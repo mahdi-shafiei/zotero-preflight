@@ -49,10 +49,11 @@ Implemented:
 7. Safety-hardened duplicate reconciliation: library-scoped refs, safe field allowlist, non-destructive trashing, and no nested transaction APIs.
 8. OpenAlex context-menu metadata update for selected regular top-level items, with safe field allowlist, exact-title missing DOI discovery, per-item transactions, and per-item failure isolation.
 9. CI/CD packaging for installable Zotero XPI artifacts, SHA-256 checksums, and `update.json` release metadata.
+10. Duplicate child attachment/note preservation by reparenting children to the survivor before trashing duplicate parent items.
 
 ## Next Milestones
 
-1. Add attachment/child-note migration before any irreversible duplicate cleanup.
-2. Add scoring-weight and threshold preferences UI.
-3. Add end-to-end tests against a dedicated Zotero development profile.
-4. Add a release smoke test that installs the packaged XPI in a disposable Zotero 9 profile.
+1. Add scoring-weight and threshold preferences UI.
+2. Add end-to-end tests against a dedicated Zotero development profile.
+3. Add a release smoke test that installs the packaged XPI in a disposable Zotero 9 profile.
+4. Add resolver confidence scoring for deterministic metadata precedence.

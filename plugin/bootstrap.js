@@ -109,6 +109,7 @@ var PaperReconciler = {
     const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
     await this.applyMergePlans(plans, {
       getItemByRef: (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)),
+      getItemByID: (id) => Zotero.Items.get(id),
       runTx: (fn) => this.runZoteroTransaction(fn)
     });
   },

@@ -39,6 +39,44 @@ async function saveInsideTransaction(item) {
   await item.save();
 }
 
+function collectChildItemIDs(item) {
+  const attachmentIDs = typeof item.getAttachments === 'function' ? item.getAttachments() : [];
+  const noteIDs = typeof item.getNotes === 'function' ? item.getNotes() : [];
+  return [...new Set([...(attachmentIDs || []), ...(noteIDs || [])])];
+}
+
+async function getChildItems(item, runtime) {
+  const childIDs = collectChildItemIDs(item);
+  if (!childIDs.length) return [];
+  if (typeof runtime.getItemByID !== 'function') {
+    throw new Error('applyMergePlans requires getItemByID to preserve duplicate child items');
+  }
+  const children = [];
+  for (const id of childIDs) {
+    const child = await runtime.getItemByID(id);
+    if (!child) throw new Error(`duplicate child item not found: ${id}`);
+    children.push(child);
+  }
+  return children;
+}
+
+async function reparentDuplicateChildren(duplicates, survivor, runtime) {
+  if (survivor.id === undefined || survivor.id === null) {
+    for (const duplicate of duplicates) {
+      if (collectChildItemIDs(duplicate).length) {
+        throw new Error(`survivor ${survivor.key} is missing id required for child reparenting`);
+      }
+    }
+    return;
+  }
+  for (const duplicate of duplicates) {
+    for (const child of await getChildItems(duplicate, runtime)) {
+      child.parentItemID = survivor.id;
+      await saveInsideTransaction(child);
+    }
+  }
+}
+
 async function applyMergePlans(plans, runtime) {
   assertRuntime(runtime);
   await runtime.runTx(async () => {
@@ -60,6 +98,8 @@ async function applyMergePlans(plans, runtime) {
         survivor.setField(field, value);
       }
       await saveInsideTransaction(survivor);
+
+      await reparentDuplicateChildren(duplicates, survivor, runtime);
 
       for (const dup of duplicates) {
         dup.deleted = true;

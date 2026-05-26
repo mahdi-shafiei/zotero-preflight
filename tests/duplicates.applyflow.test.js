@@ -35,6 +35,59 @@ test('applyMergePlans uses in-transaction save and moves duplicates to trash', a
   assert.deepEqual(calls, [['set', 'A', 'DOI', '10.1/x'], ['save', 'A'], ['save', 'B', true]]);
 });
 
+test('applyMergePlans reparents duplicate attachments and notes before trashing duplicate', async () => {
+  const calls = [];
+  const childrenByID = new Map([
+    [100, {
+      key: 'ATT',
+      parentItemID: 20,
+      save: async function save() { calls.push(['save-child', this.key, this.parentItemID]); }
+    }],
+    [101, {
+      key: 'NOTE',
+      parentItemID: 20,
+      save: async function save() { calls.push(['save-child', this.key, this.parentItemID]); }
+    }]
+  ]);
+  const items = {
+    '1:A': {
+      id: 10,
+      key: 'A',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      setField: (k, v) => calls.push(['set', 'A', k, v]),
+      save: async () => calls.push(['save', 'A'])
+    },
+    '1:B': {
+      id: 20,
+      key: 'B',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      getAttachments: () => [100],
+      getNotes: () => [101],
+      save: async function save() { calls.push(['save', 'B', this.deleted]); }
+    }
+  };
+
+  await applyMergePlans([
+    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }
+  ], {
+    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    getItemByID: (id) => childrenByID.get(id),
+    runTx: async (fn) => fn()
+  });
+
+  assert.deepEqual(calls, [
+    ['set', 'A', 'DOI', '10.1/x'],
+    ['save', 'A'],
+    ['save-child', 'ATT', 10],
+    ['save-child', 'NOTE', 10],
+    ['save', 'B', true]
+  ]);
+});
+
 test('applyMergePlans rejects attachment or note items before writing', async () => {
   const calls = [];
   const items = {
