@@ -1,5 +1,6 @@
 const { mergeNonBlank, safeResolve } = require('./common');
 const { extractPreprintContext, fetchPreprintMetadata } = require('./preprints');
+const { fetchOpenAlexMetadata } = require('./openalex');
 
 const ARXIV_ID_PART = '([a-z\\-]+\\/\\d{7}|\\d{4}\\.\\d{4,5})';
 const ARXIV_PATTERNS = [
@@ -46,13 +47,16 @@ async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
   };
 }
 
-async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetadata, fetchCrossref = fetchCrossrefMetadata } = {}) {
+async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetadata, fetchCrossref = fetchCrossrefMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
   let merged = { ...base };
   const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
   const preprintData = await safeResolve((ctx) => fetchPreprintMetadata(ctx, { fetchArxiv, fetchCrossref }), context);
   merged = mergeArxivMetadata(merged, preprintData);
   if (base.DOI && (!preprintData || preprintData.DOI?.toLowerCase() !== base.DOI.toLowerCase())) {
     merged = mergeArxivMetadata(merged, await safeResolve(fetchCrossref, base.DOI));
+  }
+  if (base.DOI && (!merged.title || !merged.year)) {
+    merged = mergeArxivMetadata(merged, await safeResolve(fetchOpenAlex, base.DOI));
   }
   return merged;
 }
