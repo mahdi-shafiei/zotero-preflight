@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.2.0",
   "scripts": {
+    "package:xpi": "bash scripts/package-xpi.sh",
     "test": "node --test"
   }
 }

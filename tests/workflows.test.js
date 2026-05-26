@@ -1,0 +1,86 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const repoRoot = path.resolve(__dirname, '..');
+
+function read(relativePath) {
+  return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+}
+
+function assertIncludes(haystack, needle) {
+  assert.ok(haystack.includes(needle), `expected file to include ${needle}`);
+}
+
+test('package script builds installable XPI from plugin root only', () => {
+  const distDir = path.join(repoRoot, 'dist');
+  fs.rmSync(distDir, { recursive: true, force: true });
+
+  execFileSync('bash', ['scripts/package-xpi.sh'], { cwd: repoRoot, stdio: 'pipe' });
+
+  const version = require('../package.json').version;
+  const xpiPath = path.join(distDir, `paper-reconciler-${version}.xpi`);
+  const checksumPath = `${xpiPath}.sha256`;
+  const updatePath = path.join(distDir, 'update.json');
+  assert.equal(fs.existsSync(xpiPath), true);
+  assert.equal(fs.existsSync(checksumPath), true);
+  assert.equal(fs.existsSync(updatePath), true);
+
+  const archiveList = execFileSync('unzip', ['-l', xpiPath], { encoding: 'utf8' });
+  assert.match(archiveList, /\bmanifest\.json\b/);
+  assert.match(archiveList, /\bbootstrap\.js\b/);
+  assert.doesNotMatch(archiveList, /\bplugin\/manifest\.json\b/);
+  assert.doesNotMatch(archiveList, /\btests\//);
+  assert.doesNotMatch(archiveList, /\bREADME\.md\b/);
+
+  const manifest = require('../plugin/manifest.json');
+  const checksum = fs.readFileSync(checksumPath, 'utf8').split(/\s+/)[0];
+  const updateManifest = JSON.parse(fs.readFileSync(updatePath, 'utf8'));
+  const updates = updateManifest.addons[manifest.applications.zotero.id].updates;
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0], {
+    version,
+    update_link: `https://github.com/mahdi-shafiei/paper-reconciler/releases/download/v${version}/paper-reconciler-${version}.xpi`,
+    update_hash: `sha256:${checksum}`,
+    applications: {
+      zotero: {
+        strict_min_version: '9.0',
+        strict_max_version: '9.*',
+      },
+    },
+  });
+
+  fs.rmSync(distDir, { recursive: true, force: true });
+});
+
+test('CI workflow tests and uploads XPI artifact with read-only permissions', () => {
+  const workflow = read('.github/workflows/ci.yml');
+
+  assertIncludes(workflow, 'pull_request:');
+  assertIncludes(workflow, 'branches: [main]');
+  assertIncludes(workflow, 'permissions:');
+  assertIncludes(workflow, 'contents: read');
+  assert.doesNotMatch(workflow, /contents:\s*write/);
+  assertIncludes(workflow, 'actions/checkout@v6');
+  assertIncludes(workflow, 'actions/setup-node@v6');
+  assertIncludes(workflow, 'npm test');
+  assertIncludes(workflow, 'npm run package:xpi');
+  assertIncludes(workflow, 'actions/upload-artifact@v7');
+  assertIncludes(workflow, 'dist/*.xpi');
+  assertIncludes(workflow, 'dist/update.json');
+});
+
+test('release workflow is tag-gated and publishes XPI with explicit write permission', () => {
+  const workflow = read('.github/workflows/release.yml');
+
+  assertIncludes(workflow, "tags: ['v*']");
+  assertIncludes(workflow, 'contents: write');
+  assertIncludes(workflow, 'npm test');
+  assertIncludes(workflow, 'npm run package:xpi');
+  assertIncludes(workflow, 'test "$version" = "$tag"');
+  assertIncludes(workflow, 'test -f dist/update.json');
+  assertIncludes(workflow, 'gh release create "$GITHUB_REF_NAME" dist/* --generate-notes');
+  assertIncludes(workflow, 'GH_TOKEN: ${{ github.token }}');
+});

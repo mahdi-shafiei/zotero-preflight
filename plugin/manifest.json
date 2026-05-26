@@ -6,7 +6,9 @@
   "applications": {
     "zotero": {
       "id": "paper-reconciler@example.com",
-      "strict_min_version": "9.0"
+      "update_url": "https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/update.json",
+      "strict_min_version": "9.0",
+      "strict_max_version": "9.*"
     }
   }
 }

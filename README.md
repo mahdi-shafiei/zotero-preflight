@@ -12,13 +12,29 @@ A Zotero plugin foundation that combines:
 - `plugin/core/` — pure, testable domain logic (runtime-agnostic)
 - `plugin/modules/` — Zotero adapters wrapping core logic
 - `plugin/bootstrap.js` — plugin lifecycle and reconciliation orchestration
+- `scripts/package-xpi.sh` — installable XPI, checksum, and Zotero update-manifest packaging
+- `.github/workflows/` — CI and tag-based release automation
 - `tests/` — Node test suite for core behavior
 
 ## Development
 
 ```bash
 npm test
+npm run package:xpi
 ```
+
+`npm run package:xpi` builds `dist/paper-reconciler-<version>.xpi` from the
+contents of `plugin/`, writes a matching SHA-256 checksum, and generates the
+Zotero update manifest at `dist/update.json`.
+
+## CI/CD
+
+- `.github/workflows/ci.yml` runs on pushes to `main` and all pull requests.
+  It tests against Node 22 and 24, then packages the Zotero XPI, checksum, and
+  update manifest as short-lived workflow artifacts.
+- `.github/workflows/release.yml` runs only for `v*` tags. It verifies that the
+  tag, `package.json`, and `plugin/manifest.json` versions match before
+  publishing the XPI, checksum, and update manifest to a GitHub Release.
 
 ## Current Status
 
@@ -32,10 +48,11 @@ Implemented:
 6. Zotero bootstrap loading for runtime-agnostic core modules without CommonJS globals.
 7. Safety-hardened duplicate reconciliation: library-scoped refs, safe field allowlist, non-destructive trashing, and no nested transaction APIs.
 8. OpenAlex context-menu metadata update for selected regular top-level items, with safe field allowlist, exact-title missing DOI discovery, per-item transactions, and per-item failure isolation.
+9. CI/CD packaging for installable Zotero XPI artifacts, SHA-256 checksums, and `update.json` release metadata.
 
 ## Next Milestones
 
 1. Add attachment/child-note migration before any irreversible duplicate cleanup.
 2. Add scoring-weight and threshold preferences UI.
 3. Add end-to-end tests against a dedicated Zotero development profile.
-4. Add packaging/release workflow for installable `.xpi` artifacts.
+4. Add a release smoke test that installs the packaged XPI in a disposable Zotero 9 profile.
