@@ -6,12 +6,13 @@ const PREPRINT_SOURCES = Object.freeze({
   medrxiv: { doiBacked: true },
   chemrxiv: { doiBacked: true },
   osf: { doiBacked: false },
-  ssrn: { doiBacked: false }
+  ssrn: { doiBacked: false },
+  techrxiv: { doiBacked: true }
 });
 
 function normalizePreprintDoi(doi) {
   if (!doi) return null;
-  return doi.toLowerCase().replace(/v\d+$/i, '');
+  return doi.toLowerCase().replace(/[.\s]+$/g, '').replace(/v\d+$/i, '').replace(/[.\s]+$/g, '');
 }
 
 function extractDoi(text = '') {
@@ -26,6 +27,7 @@ function detectPreprintSource({ url = '', extra = '' } = {}) {
   if (u.includes('medrxiv.org')) return 'medrxiv';
   if (u.includes('chemrxiv.org') || (extractDoi(extra || '') || '').startsWith('10.26434/chemrxiv')) return 'chemrxiv';
   if (u.includes('osf.io')) return 'osf';
+  if (u.includes('techrxiv.org')) return 'techrxiv';
   if (u.includes('ssrn.com') || u.includes('papers.ssrn.com')) return 'ssrn';
   return null;
 }
