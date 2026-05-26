@@ -1,0 +1,51 @@
+const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
+
+const PREPRINT_SOURCES = Object.freeze({
+  arxiv: { doiBacked: false },
+  biorxiv: { doiBacked: true },
+  medrxiv: { doiBacked: true },
+  chemrxiv: { doiBacked: true },
+  osf: { doiBacked: false },
+  ssrn: { doiBacked: false },
+  techrxiv: { doiBacked: true }
+});
+
+function normalizePreprintDoi(doi) {
+  if (!doi) return null;
+  return doi.toLowerCase().replace(/[.\s]+$/g, '').replace(/v\d+$/i, '').replace(/[.\s]+$/g, '');
+}
+
+function extractDoi(text = '') {
+  const m = text.match(DOI_RX);
+  return normalizePreprintDoi(m?.[1] || null);
+}
+
+function detectPreprintSource({ url = '', extra = '' } = {}) {
+  const u = `${url} ${extra}`.toLowerCase();
+  if (u.includes('arxiv.org') || u.includes('arxiv:')) return 'arxiv';
+  if (u.includes('biorxiv.org')) return 'biorxiv';
+  if (u.includes('medrxiv.org')) return 'medrxiv';
+  if (u.includes('chemrxiv.org') || (extractDoi(extra || '') || '').startsWith('10.26434/chemrxiv')) return 'chemrxiv';
+  if (u.includes('osf.io')) return 'osf';
+  if (u.includes('techrxiv.org')) return 'techrxiv';
+  if (u.includes('ssrn.com') || u.includes('papers.ssrn.com')) return 'ssrn';
+  return null;
+}
+
+function extractPreprintContext({ url = '', extra = '' } = {}, { extractArxivId } = {}) {
+  const source = detectPreprintSource({ url, extra });
+  return {
+    source,
+    arxivId: source === 'arxiv' && extractArxivId ? extractArxivId({ url, extra }) : null,
+    doi: extractDoi(`${url}\n${extra}`)
+  };
+}
+
+async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}) {
+  if (!context?.source) return null;
+  if (context.source === 'arxiv' && context.arxivId && fetchArxiv) return fetchArxiv(context.arxivId);
+  if (PREPRINT_SOURCES[context.source]?.doiBacked && context.doi && fetchCrossref) return fetchCrossref(context.doi);
+  return null;
+}
+
+module.exports = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
