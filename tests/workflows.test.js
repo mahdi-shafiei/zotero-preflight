@@ -31,6 +31,8 @@ test('package script builds installable XPI from plugin root only', () => {
   const archiveList = execFileSync('unzip', ['-l', xpiPath], { encoding: 'utf8' });
   assert.match(archiveList, /\bmanifest\.json\b/);
   assert.match(archiveList, /\bbootstrap\.js\b/);
+  assert.match(archiveList, /\bprefs\.js\b/);
+  assert.match(archiveList, /\bpreferences\.xhtml\b/);
   assert.doesNotMatch(archiveList, /\bplugin\/manifest\.json\b/);
   assert.doesNotMatch(archiveList, /\btests\//);
   assert.doesNotMatch(archiveList, /\bREADME\.md\b/);
@@ -83,4 +85,36 @@ test('release workflow is tag-gated and publishes XPI with explicit write permis
   assertIncludes(workflow, 'test -f dist/update.json');
   assertIncludes(workflow, 'gh release create "$GITHUB_REF_NAME" dist/* --generate-notes');
   assertIncludes(workflow, 'GH_TOKEN: ${{ github.token }}');
+});
+
+test('XPI verifier checks archive layout and update manifest hash', () => {
+  const script = read('scripts/verify-xpi.sh');
+
+  assertIncludes(script, 'unzip -l');
+  assertIncludes(script, 'manifest.json');
+  assertIncludes(script, 'bootstrap.js');
+  assertIncludes(script, 'prefs.js');
+  assertIncludes(script, 'preferences.xhtml');
+  assertIncludes(script, 'sha256sum');
+  assertIncludes(script, 'dist/update.json');
+});
+
+test('Zotero smoke script is opt-in and bounded by disposable profile variables', () => {
+  const script = read('scripts/smoke-zotero.sh');
+
+  assertIncludes(script, 'ZOTERO_BIN');
+  assertIncludes(script, 'ZOTERO_PROFILE');
+  assertIncludes(script, 'timeout');
+  assertIncludes(script, 'paper-reconciler-');
+  assertIncludes(script, '-ZoteroDebugText');
+});
+
+test('workflows verify XPI and keep Zotero smoke test opt-in', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const release = read('.github/workflows/release.yml');
+
+  assertIncludes(ci, 'bash scripts/verify-xpi.sh');
+  assertIncludes(release, 'bash scripts/verify-xpi.sh');
+  assertIncludes(ci, 'bash scripts/smoke-zotero.sh');
+  assertIncludes(ci, "if: ${{ env.ZOTERO_BIN != '' && env.ZOTERO_PROFILE != '' }}");
 });

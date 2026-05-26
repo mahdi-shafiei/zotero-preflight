@@ -1,0 +1,260 @@
+((root) => {
+const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('../core/health')
+  : root.PaperReconcilerCore;
+const { validateRepairPlan } = core;
+
+function actionByID(plan) {
+  return new Map((plan.actions || []).map((action) => [action.id, action]));
+}
+
+function refKey(ref = {}) {
+  if (!ref.key) throw new Error('item reference requires key');
+  return `${ref.libraryID ?? 'local'}:${ref.key}`;
+}
+
+function assertRuntime(runtime = {}) {
+  if (typeof runtime.getItemByRef !== 'function') throw new Error('applyRepairPlan requires getItemByRef');
+}
+
+async function defaultRunTx(fn) {
+  return fn();
+}
+
+async function saveItem(item) {
+  if (!item || typeof item.save !== 'function') throw new Error(`item ${item?.key || ''} does not expose save()`);
+  await item.save();
+}
+
+function resolveField(runtime, item, field) {
+  return typeof runtime.resolveField === 'function' ? runtime.resolveField(item, field) : field;
+}
+
+function getItem(runtime, ref) {
+  const item = runtime.getItemByRef(ref);
+  if (!item) throw new Error(`item not found: ${refKey(ref)}`);
+  return item;
+}
+
+function mergeTag(target, tag) {
+  if (typeof target.addTag === 'function') target.addTag(tag);
+  else {
+    target.tags = target.tags || [];
+    if (!target.tags.includes(tag)) target.tags.push(tag);
+  }
+}
+
+function removeTag(target, tag) {
+  if (typeof target.removeTag === 'function') target.removeTag(tag);
+  else if (Array.isArray(target.tags)) target.tags = target.tags.filter((existing) => (existing.tag || existing) !== tag);
+}
+
+function getAttachmentField(item, field) {
+  if (typeof item.getField === 'function') return item.getField(field);
+  return item.fields?.[field] ?? item[field] ?? '';
+}
+
+function setAttachmentField(item, field, value) {
+  if (typeof item.setField === 'function') item.setField(field, value);
+  else if (item.fields) item.fields[field] = value;
+  else item[field] = value;
+}
+
+function isBlank(value) {
+  return value === undefined || value === null || `${value}`.trim() === '';
+}
+
+function mergeAttachmentMetadata(keep, duplicate) {
+  let changed = false;
+  for (const field of ['title', 'url', 'accessDate']) {
+    const targetValue = getAttachmentField(keep, field);
+    const sourceValue = getAttachmentField(duplicate, field);
+    if (isBlank(targetValue) && !isBlank(sourceValue)) {
+      setAttachmentField(keep, field, sourceValue);
+      changed = true;
+    }
+  }
+  const keepNote = getAttachmentField(keep, 'note');
+  const sourceNote = getAttachmentField(duplicate, 'note');
+  if (isBlank(keepNote) && !isBlank(sourceNote)) {
+    setAttachmentField(keep, 'note', sourceNote);
+    changed = true;
+  } else if (!isBlank(keepNote) && !isBlank(sourceNote) && `${keepNote}`.trim() !== `${sourceNote}`.trim()) {
+    setAttachmentField(keep, 'note', `${keepNote}`.trimEnd() + '\n\n' + `${sourceNote}`.trimStart());
+    changed = true;
+  }
+  if (typeof duplicate.getTags === 'function') {
+    for (const tag of duplicate.getTags() || []) {
+      const tagName = tag.tag || tag.name || tag;
+      if (tagName && typeof keep.addTag === 'function') {
+        keep.addTag(tagName, tag.type);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+async function applyChange(change, runtime, touched) {
+  if (change.kind === 'reportOnly') return 0;
+  if (change.kind === 'mergeDuplicateItems') {
+    if (typeof runtime.applyMergePlans !== 'function') throw new Error('mergeDuplicateItems requires runtime.applyMergePlans');
+    await runtime.applyMergePlans([change.plan || {
+      survivor: change.survivor,
+      mergeFrom: change.mergeFrom,
+      updates: change.updates || {}
+    }], runtime);
+    return 1;
+  }
+  if (change.kind === 'setFields') {
+    const item = getItem(runtime, change.itemRef);
+    for (const [field, value] of Object.entries(change.fields || {})) {
+      const writableField = resolveField(runtime, item, field);
+      if (writableField) item.setField(writableField, value);
+    }
+    touched.add(item);
+    return Object.keys(change.fields || {}).length;
+  }
+  if (change.kind === 'setCreators') {
+    const item = getItem(runtime, change.itemRef);
+    if (typeof item.setCreators !== 'function') throw new Error(`item ${item.key} does not expose setCreators()`);
+    item.setCreators(change.creators || []);
+    touched.add(item);
+    return 1;
+  }
+  if (change.kind === 'trashItems') {
+    let count = 0;
+    for (const ref of change.itemRefs || []) {
+      const item = getItem(runtime, ref);
+      item.deleted = true;
+      touched.add(item);
+      count += 1;
+    }
+    return count;
+  }
+  if (change.kind === 'reparentChildren') {
+    let count = 0;
+    for (const ref of change.childRefs || []) {
+      const item = getItem(runtime, ref);
+      item.parentItemID = change.parentItemID;
+      touched.add(item);
+      count += 1;
+    }
+    return count;
+  }
+  if (change.kind === 'mergeAttachmentMetadata') {
+    const keep = getItem(runtime, change.keep);
+    let count = 0;
+    for (const ref of change.trash || []) {
+      const duplicate = getItem(runtime, ref);
+      mergeAttachmentMetadata(keep, duplicate);
+      duplicate.deleted = true;
+      touched.add(duplicate);
+      count += 1;
+    }
+    touched.add(keep);
+    return count;
+  }
+  if (change.kind === 'addTags') {
+    const item = getItem(runtime, change.itemRef);
+    for (const tag of change.tags || []) mergeTag(item, tag);
+    touched.add(item);
+    return (change.tags || []).length;
+  }
+  if (change.kind === 'removeTags') {
+    const item = getItem(runtime, change.itemRef);
+    for (const tag of change.tags || []) removeTag(item, tag);
+    touched.add(item);
+    return (change.tags || []).length;
+  }
+  if (change.kind === 'appendExtraLine') {
+    const item = getItem(runtime, change.itemRef);
+    const current = typeof item.getField === 'function' ? item.getField('extra') : item.fields?.extra || item.extra || '';
+    const next = `${current || ''}${current ? '\n' : ''}${change.line}`;
+    item.setField(resolveField(runtime, item, 'extra'), next);
+    touched.add(item);
+    return 1;
+  }
+  if (change.kind === 'addToReviewCollection') {
+    if (typeof runtime.addToReviewCollection === 'function') {
+      await runtime.addToReviewCollection(change.itemRef, change.collectionName);
+    }
+    return 1;
+  }
+  throw new Error(`unsupported repair action kind: ${change.kind}`);
+}
+
+async function applyAction(action, runtime) {
+  const touched = new Set();
+  let appliedChanges = 0;
+  for (const change of action.changes || []) {
+    appliedChanges += await applyChange(change, runtime, touched);
+  }
+  for (const item of touched) await saveItem(item);
+  return appliedChanges;
+}
+
+async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = {}) {
+  validateRepairPlan(plan);
+  assertRuntime(runtime);
+  const runTx = typeof runtime.runTx === 'function' ? runtime.runTx : defaultRunTx;
+  const actions = actionByID(plan);
+  const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
+  const results = [];
+
+  for (const action of selected) {
+    if ((action.changes || []).every((change) => change.kind === 'reportOnly')) {
+      results.push({ actionID: action.id, status: 'skipped', reason: 'report only' });
+      continue;
+    }
+    try {
+      let appliedChanges = 0;
+      await runTx(async () => {
+        appliedChanges = await applyAction(action, runtime);
+      });
+      results.push({ actionID: action.id, status: 'applied', appliedChanges });
+    } catch (error) {
+      results.push({ actionID: action.id, status: 'failed', error: error?.message || String(error) });
+    }
+  }
+
+  return {
+    applied: results.filter((result) => result.status === 'applied').length,
+    skipped: results.filter((result) => result.status === 'skipped').length + Math.max(0, selectedActionIDs.length - selected.length),
+    failed: results.filter((result) => result.status === 'failed').length,
+    results
+  };
+}
+
+async function runBoundedTasks(items = [], worker, { concurrency = 1, isCancelled = () => false, yieldEvery = 10, onYield = null } = {}) {
+  const queue = [...items];
+  const results = [];
+  let processed = 0;
+
+  async function runOne() {
+    while (queue.length) {
+      if (isCancelled()) {
+        results.push({ status: 'cancelled' });
+        queue.length = 0;
+        return;
+      }
+      const item = queue.shift();
+      try {
+        results.push({ status: 'fulfilled', value: await worker(item) });
+      } catch (error) {
+        results.push({ status: 'rejected', reason: error });
+      }
+      processed += 1;
+      if (onYield && processed % yieldEvery === 0) await onYield();
+    }
+  }
+
+  const workers = Array.from({ length: Math.max(1, Math.min(concurrency, queue.length || 1)) }, runOne);
+  await Promise.all(workers);
+  return results;
+}
+
+const healthRuntimeApi = { applyRepairPlan, runBoundedTasks };
+Object.assign(root, healthRuntimeApi);
+if (typeof module !== 'undefined' && module.exports) module.exports = healthRuntimeApi;
+})(typeof module !== 'undefined' && module.exports ? module.exports : (typeof globalThis !== 'undefined' ? globalThis : this));

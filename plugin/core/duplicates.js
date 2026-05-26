@@ -4,7 +4,7 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   : root.PaperReconcilerCore;
 const { isBlank } = core;
 
-const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2 });
+const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 const MERGE_UPDATE_FIELDS = Object.freeze(['title', 'DOI', 'url', 'abstractNote', 'date', 'extra']);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
@@ -18,24 +18,45 @@ function fingerprintItem(item) {
     title: normalizeText(item.title),
     doi: (item.DOI || '').toLowerCase().trim(),
     year: (item.year || '').toString().trim(),
-    arxivId: (item.arxivId || '').toLowerCase().trim()
+    arxivId: (item.arxivId || '').toLowerCase().trim(),
+    abstract: normalizeText(item.abstractNote || item.abstract)
   };
 }
 
-function similarityScore(a, b) {
+function normalizeWeights(weights = {}) {
+  return {
+    doi: Number.isFinite(Number(weights.doi)) ? Number(weights.doi) : WEIGHTS.doi,
+    arxivId: Number.isFinite(Number(weights.arxivId)) ? Number(weights.arxivId) : WEIGHTS.arxivId,
+    title: Number.isFinite(Number(weights.title)) ? Number(weights.title) : WEIGHTS.title,
+    year: Number.isFinite(Number(weights.year)) ? Number(weights.year) : WEIGHTS.year,
+    abstract: Number.isFinite(Number(weights.abstract)) ? Number(weights.abstract) : WEIGHTS.abstract
+  };
+}
+
+function normalizeDuplicateOptions(options) {
+  if (typeof options === 'number') return { threshold: options, weights: WEIGHTS };
+  return {
+    threshold: Number.isFinite(Number(options?.threshold)) ? Number(options.threshold) : DEFAULT_DUPLICATE_THRESHOLD,
+    weights: normalizeWeights(options?.weights)
+  };
+}
+
+function similarityScore(a, b, weights = WEIGHTS) {
+  const normalizedWeights = normalizeWeights(weights);
   let score = 0;
-  if (a.doi && b.doi && a.doi === b.doi) score += WEIGHTS.doi;
-  if (a.arxivId && b.arxivId && a.arxivId === b.arxivId) score += WEIGHTS.arxivId;
-  if (a.title && b.title && a.title === b.title) score += WEIGHTS.title;
-  if (a.year && b.year && a.year === b.year) score += WEIGHTS.year;
+  if (a.doi && b.doi && a.doi === b.doi) score += normalizedWeights.doi;
+  if (a.arxivId && b.arxivId && a.arxivId === b.arxivId) score += normalizedWeights.arxivId;
+  if (a.title && b.title && a.title === b.title) score += normalizedWeights.title;
+  if (a.year && b.year && a.year === b.year) score += normalizedWeights.year;
+  if (a.abstract && b.abstract && a.abstract === b.abstract) score += normalizedWeights.abstract;
   return score;
 }
 
-function buildAdjacency(fingerprints, threshold) {
+function buildAdjacency(fingerprints, threshold, weights = WEIGHTS) {
   const neighbors = Array.from({ length: fingerprints.length }, () => new Set());
   for (let i = 0; i < fingerprints.length; i++) {
     for (let j = i + 1; j < fingerprints.length; j++) {
-      if (similarityScore(fingerprints[i].fp, fingerprints[j].fp) >= threshold) {
+      if (similarityScore(fingerprints[i].fp, fingerprints[j].fp, weights) >= threshold) {
         neighbors[i].add(j);
         neighbors[j].add(i);
       }
@@ -44,9 +65,10 @@ function buildAdjacency(fingerprints, threshold) {
   return neighbors;
 }
 
-function groupDuplicates(items, threshold = DEFAULT_DUPLICATE_THRESHOLD) {
+function groupDuplicates(items, options = DEFAULT_DUPLICATE_THRESHOLD) {
+  const { threshold, weights } = normalizeDuplicateOptions(options);
   const fingerprints = items.map((item) => ({ item, fp: fingerprintItem(item) }));
-  const adjacency = buildAdjacency(fingerprints, threshold);
+  const adjacency = buildAdjacency(fingerprints, threshold, weights);
   const seen = new Set();
   const groups = [];
 
@@ -112,6 +134,8 @@ const duplicatesApi = {
   MERGE_UPDATE_FIELDS,
   normalizeText,
   fingerprintItem,
+  normalizeWeights,
+  normalizeDuplicateOptions,
   similarityScore,
   groupDuplicates,
   itemRef,

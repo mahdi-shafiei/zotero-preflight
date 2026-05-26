@@ -38,6 +38,21 @@ function makeBootstrapContext() {
         getID: (field) => `id:${field}`,
         getFieldIDFromTypeAndBase: (_itemTypeID, fieldName) => (fieldName === 'publicationTitle' ? 'mappedPublicationTitle' : null)
       },
+      PreferencePanes: {
+        register(options) {
+          menuCalls.push(['preferences', options]);
+          return options.pluginID;
+        }
+      },
+      Prefs: {
+        get(key) {
+          return {
+            'extensions.paperReconciler.duplicateThreshold': 12,
+            'extensions.paperReconciler.requestTimeoutMs': 8000,
+            'extensions.paperReconciler.showReplacementMetadata': true
+          }[key];
+        }
+      },
       DB: { executeTransaction: async (fn) => fn() },
       getActiveZoteroPane: () => null
     },
@@ -70,11 +85,16 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.equal(typeof context.PaperReconciler.applyMergePlans, 'function');
   assert.equal(typeof context.PaperReconciler.updateItemsFromOpenAlex, 'function');
   assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.fetchOpenAlexMetadataForItem, 'function');
-  assert.equal(context.menuCalls.length, 1);
+  assert.equal(context.menuCalls.filter((call) => call[0] === 'register').length, 1);
   assert.equal(context.menuCalls[0][0], 'register');
   assert.equal(context.menuCalls[0][1].target, 'main/library/item');
   assert.equal(context.menuCalls[0][1].menus[0].menuType, 'menuitem');
   assert.equal(typeof context.menuCalls[0][1].menus[0].onCommand, 'function');
+  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Update Metadata from OpenAlex'));
+  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan with Paper Reconciler'));
+  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan Current Collection with Paper Reconciler'));
+  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan Current Library with Paper Reconciler'));
+  assert.ok(context.menuCalls.some((call) => call[0] === 'preferences'));
 
   context.PaperReconciler.shutdown();
   assert.deepEqual(context.menuCalls.at(-1), ['unregister', 'paper-reconciler-update-openalex']);
@@ -138,4 +158,214 @@ test('onUpdateSelectedItemsFromOpenAlex updates selected items and reports summa
     ['tx']
   ]);
   assert.deepEqual(alerts, [['Paper Reconciler', 'OpenAlex metadata update complete.\nUpdated: 1\nSkipped: 0\nFailed: 0']]);
+});
+
+test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying selected actions', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'action-1', category: 'metadata', risk: 'safe', label: 'Update A', itemRefs: [{ key: 'A', libraryID: 1 }], changes: [] }]
+  };
+
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (items, runtime) => {
+    calls.push(['plan', items, typeof runtime.fetchOpenAlexMetadataForItem]);
+    return plan;
+  };
+  context.PaperReconciler.confirmRepairPlanPreview = (receivedPlan) => {
+    calls.push(['preview', receivedPlan.id]);
+    return ['action-1'];
+  };
+  context.PaperReconciler.applyRepairPlan = async ({ plan: receivedPlan, selectedActionIDs, runtime }) => {
+    calls.push(['apply', receivedPlan.id, selectedActionIDs]);
+    await runtime.runTx(async () => calls.push(['tx']));
+    return { applied: 1, skipped: 0, failed: 0, results: [] };
+  };
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  assert.deepEqual(calls, [
+    ['plan', [item], 'function'],
+    ['preview', 'openalex'],
+    ['apply', 'openalex', ['action-1']],
+    ['tx']
+  ]);
+  assert.deepEqual(alerts, [['Paper Reconciler', 'OpenAlex metadata update complete.\nUpdated: 1\nSkipped: 0\nFailed: 0']]);
+});
+
+test('previewRepairPlan caps prompt lines for large plans', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const preview = context.PaperReconciler.previewRepairPlan({
+    summary: { issueCount: 1000, actionCount: 1000, byCategory: { metadata: 1000 }, truncated: true },
+    actions: Array.from({ length: 1000 }, (_, index) => ({
+      id: `A${index}`,
+      category: 'metadata',
+      risk: 'safe',
+      label: `Action ${index}`,
+      itemRefs: [{ key: `K${index}`, libraryID: 1 }],
+      changes: []
+    }))
+  });
+
+  assert.equal(preview.includes('Action 60'), false);
+  assert.ok(preview.includes('950 more actions not shown'));
+  assert.ok(preview.includes('Scan results were truncated'));
+});
+
+test('confirmRepairPlanPreview allows selecting specific action numbers', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Services.prompt.prompt = (_window, _title, _message, input) => {
+    input.value = '2, 3';
+    return true;
+  };
+
+  const selected = context.PaperReconciler.confirmRepairPlanPreview({
+    summary: { issueCount: 3, actionCount: 3, byCategory: { metadata: 3 } },
+    actions: [
+      { id: 'A1', category: 'metadata', risk: 'safe', label: 'One', itemRefs: [], changes: [] },
+      { id: 'A2', category: 'metadata', risk: 'safe', label: 'Two', itemRefs: [], changes: [] },
+      { id: 'A3', category: 'metadata', risk: 'safe', label: 'Three', itemRefs: [], changes: [] }
+    ]
+  });
+
+  assert.deepEqual([...selected], ['A2', 'A3']);
+});
+
+test('whole-library scan hydrates item IDs in batches without unbounded live-item loading', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  const batches = [];
+  const scanCalls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedLibraryID: () => 1 });
+  context.Zotero.Search = function Search() {
+    this.conditions = [];
+    this.addCondition = (...condition) => this.conditions.push(condition);
+    this.search = async () => [10, 11, 12];
+  };
+  context.Zotero.Items = {
+    getAll: () => { throw new Error('getAll must not be used for whole-library scans'); },
+    getAsync: async (ids) => {
+      batches.push([...ids]);
+      return ids.map((id) => ({
+        id,
+        key: `K${id}`,
+        libraryID: 1,
+        getField: (field) => ({ title: `Title ${id}`, DOI: `10.1000/${id}`, date: '2024', publicationTitle: 'Journal' }[field] || ''),
+        getAttachments: () => [],
+        getTags: () => [],
+        getCollections: () => [],
+        isRegularItem: () => true,
+        isTopLevelItem: () => true
+      }));
+    }
+  };
+  context.PaperReconciler.runHealthScanForItems = async () => {
+    throw new Error('whole-library scan must not build a live item array');
+  };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items, scope }) => {
+    scanCalls.push({ keys: items.map((item) => item.key), scope: { ...scope } });
+    return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
+  };
+
+  await context.PaperReconciler.onScanCurrentLibrary();
+
+  assert.deepEqual(batches, [[10, 11, 12]]);
+  assert.equal(scanCalls.length, 1);
+  assert.deepEqual(Array.from(scanCalls[0].keys), ['K10', 'K11', 'K12']);
+  assert.deepEqual(JSON.parse(JSON.stringify(scanCalls[0].scope)), { kind: 'library', libraryID: 1, itemCount: 3 });
+  assert.equal(alerts.length, 0);
+});
+
+test('current-collection scan normalizes collection item ids through Zotero item lookup', async () => {
+  const context = makeBootstrapContext();
+  const item = { id: 10, key: 'A', libraryID: 1 };
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.Items = { get: (id) => (id === 10 ? item : null) };
+  context.Zotero.getActiveZoteroPane = () => ({
+    getSelectedCollection: () => ({ getChildItems: async () => [10] })
+  });
+  context.PaperReconciler.runHealthScanForItems = async (items, scope) => {
+    calls.push(['scan', items, scope]);
+  };
+
+  await context.PaperReconciler.onScanCurrentCollection();
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'scan');
+  assert.equal(calls[0][1][0].key, 'A');
+  assert.deepEqual({ ...calls[0][2] }, { kind: 'collection', libraryID: 1, itemCount: 1 });
+});
+
+test('health scan hydrates child attachment snapshots and applies preferences', async () => {
+  const context = makeBootstrapContext();
+  const attachment = {
+    id: 20,
+    key: 'PDF',
+    libraryID: 1,
+    parentItemID: 10,
+    attachmentContentType: 'application/pdf',
+    attachmentText: 'full text '.repeat(30),
+    attachmentSize: 123,
+    getField: (field) => ({ title: 'PDF title', url: 'https://example.test/pdf' }[field] || ''),
+    getTags: () => [{ tag: 'pdf-tag' }]
+  };
+  const item = {
+    id: 10,
+    key: 'A',
+    libraryID: 1,
+    getAttachments: () => [20],
+    getField: (field) => ({
+      title: 'Paper',
+      DOI: '10.1000/test',
+      date: '2024',
+      publicationTitle: 'Journal',
+      abstractNote: 'A sufficiently detailed abstract for duplicate fingerprint indexing.'
+    }[field] || ''),
+    getTags: () => [],
+    getCollections: () => [1],
+    isRegularItem: () => true,
+    isTopLevelItem: () => true
+  };
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.Items = { get: (id) => (id === 20 ? attachment : null) };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items, options }) => {
+    calls.push(['snapshot', items[0].attachments[0].key, items[0].attachments[0].size]);
+    calls.push(['abstract', items[0].abstractNote]);
+    calls.push(['options', options.duplicateThreshold, options.requestTimeoutMs, options.showReplacements]);
+    return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
+  };
+
+  await context.PaperReconciler.runHealthScanForItems([item], { kind: 'selection', libraryID: 1, itemCount: 1 });
+
+  assert.deepEqual(calls, [
+    ['snapshot', 'PDF', 123],
+    ['abstract', 'A sufficiently detailed abstract for duplicate fingerprint indexing.'],
+    ['options', 12, 8000, true]
+  ]);
 });

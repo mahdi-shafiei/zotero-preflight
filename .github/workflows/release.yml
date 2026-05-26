@@ -33,6 +33,8 @@ jobs:
           test "$version" = "$tag"
           npm run package:xpi
           test -f dist/update.json
+      - name: Verify XPI
+        run: bash scripts/verify-xpi.sh
       - name: Publish release
         run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
         env:
