@@ -5,7 +5,7 @@ A Zotero plugin foundation that combines:
 - multi-source preprint workflow support (arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, Authorea, HAL, Zenodo, OSF, SSRN)
 - metadata enrichment through preprint resolvers, Crossref, and OpenAlex fallback/update flows
 - selected-item OpenAlex metadata refresh, including high-confidence DOI discovery for records missing DOIs
-- duplicate detection and reconciliation primitives (fingerprinting, scoring, transitive grouping, merge plans)
+- duplicate detection and reconciliation primitives (fingerprinting, scoring, transitive grouping, merge plans, duplicate PDF cleanup)
 
 ## Architecture
 
@@ -50,6 +50,7 @@ Implemented:
 8. OpenAlex context-menu metadata update for selected regular top-level items, with safe field allowlist, exact-title missing DOI discovery, per-item transactions, and per-item failure isolation.
 9. CI/CD packaging for installable Zotero XPI artifacts, SHA-256 checksums, and `update.json` release metadata.
 10. Duplicate child attachment/note preservation by reparenting children to the survivor before trashing duplicate parent items.
+11. Duplicate PDF attachment cleanup after item merges: PDFs with matching normalized content fingerprints are collapsed to the largest file, attachment metadata/tags are merged into the kept PDF, and duplicate PDF attachment items are moved to Trash.
 
 ## Next Milestones
 
