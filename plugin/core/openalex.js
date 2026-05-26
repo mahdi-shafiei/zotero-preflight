@@ -1,5 +1,15 @@
+((root) => {
+const common = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('./common')
+  : root.PaperReconcilerCore;
+const { fetchJsonWithRetry } = common;
+
 function normalizeOpenAlexDoi(doiUrl = '') {
-  return (doiUrl || '').replace(/^https?:\/\/doi.org\//i, '').trim().toLowerCase();
+  return (doiUrl || '')
+    .replace(/^https?:\/\/(dx\.)?doi.org\//i, '')
+    .replace(/^doi:/i, '')
+    .trim()
+    .toLowerCase();
 }
 
 function reconstructAbstract(abstractInvertedIndex = {}) {
@@ -17,6 +27,61 @@ function hydrateCreatorsFromAuthorships(authorships = []) {
     .filter(Boolean);
 }
 
+function splitCreatorName(displayName = '') {
+  const name = `${displayName}`.replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+  const parts = name.split(' ');
+  if (parts.length === 1) return { lastName: name, creatorType: 'author', fieldMode: 1 };
+  return {
+    firstName: parts.slice(0, -1).join(' '),
+    lastName: parts.at(-1),
+    creatorType: 'author'
+  };
+}
+
+function hydrateZoteroCreatorsFromAuthorships(authorships = []) {
+  return hydrateCreatorsFromAuthorships(authorships)
+    .map(splitCreatorName)
+    .filter(Boolean);
+}
+
+function formatPages(biblio = {}) {
+  const first = biblio?.first_page;
+  const last = biblio?.last_page;
+  if (first && last) return `${first}-${last}`;
+  return first || '';
+}
+
+function pickOpenAlexUrl(work = {}) {
+  return work?.primary_location?.landing_page_url || work?.doi || work?.id || '';
+}
+
+function assignNonBlank(target, key, value) {
+  if (value !== undefined && value !== null && `${value}`.trim() !== '') target[key] = `${value}`.trim();
+}
+
+function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
+  const out = {};
+  const doi = normalizeOpenAlexDoi(work?.ids?.doi || work?.doi || '');
+  const publicationDate = work.publication_date || (work.publication_year ? String(work.publication_year) : '');
+  const pages = formatPages(work?.biblio || {});
+  const abstractNote = reconstructAbstract(work?.abstract_inverted_index || {});
+  const creators = hydrateZoteroCreatorsFromAuthorships(work?.authorships || []);
+
+  assignNonBlank(out, 'title', work.display_name || work.title || '');
+  assignNonBlank(out, 'date', publicationDate);
+  assignNonBlank(out, 'DOI', doi);
+  assignNonBlank(out, 'url', pickOpenAlexUrl(work));
+  assignNonBlank(out, 'publicationTitle', work?.primary_location?.source?.display_name || '');
+  assignNonBlank(out, 'volume', work?.biblio?.volume || '');
+  assignNonBlank(out, 'issue', work?.biblio?.issue || '');
+  assignNonBlank(out, 'pages', pages);
+  assignNonBlank(out, 'language', work.language || '');
+  assignNonBlank(out, 'abstractNote', abstractNote);
+  if (creators.length) out.creators = creators;
+  return out;
+}
+
 function hydrateFromOpenAlexWork(work = {}) {
   const doi = normalizeOpenAlexDoi(work?.ids?.doi || work?.doi || '');
   const out = {
@@ -32,12 +97,55 @@ function hydrateFromOpenAlexWork(work = {}) {
   return out;
 }
 
+function normalizeComparableTitle(title = '') {
+  return `${title}`
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractYear(value = '') {
+  const match = `${value}`.match(/\d{4}/);
+  return match ? match[0] : '';
+}
+
+function normalizeAuthorName(value = '') {
+  const normalized = `${value}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = normalized.split(' ').filter(Boolean);
+  return parts.at(-1) || '';
+}
+
+function hasAuthorOverlap(queryCreators = [], authorships = []) {
+  const queryNames = (queryCreators || []).map(normalizeAuthorName).filter(Boolean);
+  if (!queryNames.length) return true;
+  const workNames = hydrateCreatorsFromAuthorships(authorships).map(normalizeAuthorName).filter(Boolean);
+  if (!workNames.length) return true;
+  return queryNames.some((name) => workNames.includes(name));
+}
+
+function isHighConfidenceTitleMatch(itemMetadata = {}, work = {}) {
+  const currentTitle = normalizeComparableTitle(itemMetadata.title || '');
+  const workTitle = normalizeComparableTitle(work.display_name || work.title || '');
+  if (!currentTitle || currentTitle !== workTitle) return false;
+
+  const currentYear = extractYear(itemMetadata.year || itemMetadata.date || '');
+  const workYear = extractYear(work.publication_year || work.publication_date || '');
+  if (currentYear && workYear && currentYear !== workYear) return false;
+
+  return hasAuthorOverlap(itemMetadata.creators || [], work.authorships || []);
+}
+
 async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, mailto } = {}) {
   const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
   const mail = mailto ? `&mailto=${encodeURIComponent(mailto)}` : '';
-  const res = await fetchImpl(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1${mail}`);
-  if (!res.ok) return null;
-  const data = await res.json();
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1${mail}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  if (!data) return null;
   const work = data?.results?.[0];
   if (!work) return null;
   const md = hydrateFromOpenAlexWork(work);
@@ -45,4 +153,46 @@ async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, mailto } = {}) {
   return md;
 }
 
-module.exports = { normalizeOpenAlexDoi, reconstructAbstract, hydrateCreatorsFromAuthorships, hydrateFromOpenAlexWork, fetchOpenAlexMetadata };
+async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, mailto } = {}) {
+  const doi = normalizeOpenAlexDoi(itemMetadata.DOI || itemMetadata.doi || '');
+  if (doi) {
+    const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
+    const mail = mailto ? `&mailto=${encodeURIComponent(mailto)}` : '';
+    const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1${mail}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+    const work = data?.results?.[0];
+    if (!work) return null;
+    const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
+    if (!metadata.DOI) metadata.DOI = doi;
+    metadata.matchSource = 'doi';
+    return metadata;
+  }
+
+  const title = `${itemMetadata.title || ''}`.trim();
+  if (!title) return null;
+  const year = extractYear(itemMetadata.year || itemMetadata.date || '');
+  const filters = year ? `&filter=publication_year:${encodeURIComponent(year)}` : '';
+  const mail = mailto ? `&mailto=${encodeURIComponent(mailto)}` : '';
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}${mail}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  const work = (data?.results || []).find((candidate) => isHighConfidenceTitleMatch(itemMetadata, candidate));
+  if (!work) return null;
+  const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
+  metadata.matchSource = 'title';
+  return metadata;
+}
+
+const openAlexApi = {
+  normalizeOpenAlexDoi,
+  reconstructAbstract,
+  hydrateCreatorsFromAuthorships,
+  hydrateZoteroCreatorsFromAuthorships,
+  hydrateFromOpenAlexWork,
+  hydrateZoteroMetadataFromOpenAlexWork,
+  normalizeComparableTitle,
+  isHighConfidenceTitleMatch,
+  fetchOpenAlexMetadata,
+  fetchOpenAlexMetadataForItem
+};
+
+if (typeof module !== 'undefined' && module.exports) module.exports = openAlexApi;
+root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...openAlexApi };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

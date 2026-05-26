@@ -1,6 +1,18 @@
-const { mergeNonBlank, safeResolve, fetchJsonWithRetry } = require('./common');
-const { extractPreprintContext, fetchPreprintMetadata } = require('./preprints');
-const { fetchOpenAlexMetadata } = require('./openalex');
+((root) => {
+const core = typeof require === 'function'
+  && typeof module !== 'undefined'
+  && module.exports
+  ? { ...require('./common'), ...require('./preprints'), ...require('./openalex') }
+  : root.PaperReconcilerCore;
+const {
+  mergeNonBlank,
+  safeResolve,
+  fetchJsonWithRetry,
+  fetchTextWithRetry,
+  extractPreprintContext,
+  fetchPreprintMetadata,
+  fetchOpenAlexMetadata
+} = core;
 
 const ARXIV_ID_PART = '([a-z\\-]+\\/\\d{7}|\\d{4}\\.\\d{4,5})';
 const ARXIV_PATTERNS = [
@@ -27,20 +39,69 @@ function mergeArxivMetadata(current, incoming) {
   return mergeNonBlank(current, incoming);
 }
 
+function compactXmlText(text = '') {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function firstTagText(xml, tagName) {
+  const match = xml.match(new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i'));
+  return match ? compactXmlText(match[1]) : '';
+}
+
+function parseArxivAtomWithDom(xml, arxivId) {
+  if (typeof DOMParser === 'undefined') return null;
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const entry = doc.getElementsByTagName('entry')[0];
+  if (!entry) return null;
+  const text = (tagName) => compactXmlText(entry.getElementsByTagName(tagName)[0]?.textContent || '');
+  const creators = Array.from(entry.getElementsByTagName('author'))
+    .map((author) => compactXmlText(author.getElementsByTagName('name')[0]?.textContent || ''))
+    .filter(Boolean);
+  return { title: text('title'), creators, abstractNote: text('summary'), arxivId };
+}
+
+function parseArxivAtomWithRegex(xml, arxivId) {
+  const entry = xml.match(/<entry\b[^>]*>([\s\S]*?)<\/entry>/i)?.[1];
+  if (!entry) return null;
+  const creators = Array.from(entry.matchAll(/<author\b[^>]*>([\s\S]*?)<\/author>/gi))
+    .map((match) => firstTagText(match[1], 'name'))
+    .filter(Boolean);
+  return {
+    title: firstTagText(entry, 'title'),
+    creators,
+    abstractNote: firstTagText(entry, 'summary'),
+    arxivId
+  };
+}
+
+function parseArxivAtomMetadata(xml, arxivId) {
+  return parseArxivAtomWithDom(xml, arxivId) || parseArxivAtomWithRegex(xml, arxivId);
+}
+
 async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {
-  const data = await fetchJsonWithRetry(`https://api.arxiv.org/v1/papers/${encodeURIComponent(arxivId)}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
-  if (!data) return null;
-  return { title: data.title || '', creators: data.authors || [], abstractNote: data.abstract || '', arxivId };
+  const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}&max_results=1`;
+  const xml = await fetchTextWithRetry(url, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  if (!xml) return null;
+  return parseArxivAtomMetadata(xml, arxivId);
 }
 
 async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
   const data = await fetchJsonWithRetry(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
   if (!data) return null;
-  const year = data?.issued?.['date-parts']?.[0]?.[0];
+  const work = data.message || data;
+  const year = work?.issued?.['date-parts']?.[0]?.[0];
   return {
-    title: Array.isArray(data.title) ? (data.title[0] || '') : (data.title || ''),
+    title: Array.isArray(work.title) ? (work.title[0] || '') : (work.title || ''),
     year: year ? String(year) : '',
-    url: data.URL || '',
+    url: work.URL || '',
     DOI: doi
   };
 }
@@ -59,4 +120,16 @@ async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetada
   return merged;
 }
 
-module.exports = { extractArxivId, buildArxivPdfUrl, mergeArxivMetadata, fetchArxivMetadata, fetchCrossrefMetadata, enrichMetadataFromResolvers };
+const arxivApi = {
+  extractArxivId,
+  buildArxivPdfUrl,
+  mergeArxivMetadata,
+  parseArxivAtomMetadata,
+  fetchArxivMetadata,
+  fetchCrossrefMetadata,
+  enrichMetadataFromResolvers
+};
+
+if (typeof module !== 'undefined' && module.exports) module.exports = arxivApi;
+root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...arxivApi };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

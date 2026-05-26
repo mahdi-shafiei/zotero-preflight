@@ -1,7 +1,13 @@
-const { isBlank } = require('./common');
+((root) => {
+const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('./common')
+  : root.PaperReconcilerCore;
+const { isBlank } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2 });
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
+const MERGE_UPDATE_FIELDS = Object.freeze(['title', 'DOI', 'url', 'abstractNote', 'date', 'extra']);
+const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
 function normalizeText(text) {
   return (text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -60,27 +66,61 @@ function groupDuplicates(items, threshold = DEFAULT_DUPLICATE_THRESHOLD) {
   return groups;
 }
 
+function itemRef(item) {
+  return { key: item?.key, libraryID: item?.libraryID ?? null };
+}
+
+function itemRefKey(ref) {
+  if (!ref?.key) throw new Error('item reference requires a key');
+  return `${ref.libraryID ?? 'local'}:${ref.key}`;
+}
+
+function validateMergeGroup(group) {
+  const libraryIDs = new Set(group.map((item) => itemRef(item).libraryID));
+  if (libraryIDs.size > 1) throw new Error('buildMergePlan requires all items to be in the same library');
+  const refs = group.map((item) => itemRefKey(itemRef(item)));
+  if (new Set(refs).size !== refs.length) throw new Error('buildMergePlan requires distinct items');
+}
+
 function buildMergePlan(group) {
   if (!Array.isArray(group) || group.length === 0) {
     throw new Error('buildMergePlan requires at least one item');
   }
+  validateMergeGroup(group);
   const [survivor, ...others] = group;
   const updates = {};
   for (const other of others) {
     for (const [k, v] of Object.entries(other)) {
-      if (k === 'key' || k === 'raw') continue;
+      if (!MERGE_UPDATE_FIELD_SET.has(k)) continue;
       if (isBlank(survivor[k]) && !isBlank(v) && isBlank(updates[k])) updates[k] = v;
     }
   }
-  return { survivorKey: survivor.key, mergeFromKeys: others.map((x) => x.key), updates };
+  return { survivor: itemRef(survivor), mergeFrom: others.map(itemRef), updates };
 }
 
 function applyMergePlan(items, plan) {
-  const byKey = new Map(items.map((item) => [item.key, { ...item }]));
-  const survivor = byKey.get(plan.survivorKey);
-  if (!survivor) throw new Error(`applyMergePlan survivor not found: ${plan.survivorKey}`);
+  const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), { ...item }]));
+  const survivor = byRef.get(itemRefKey(plan.survivor));
+  if (!survivor) throw new Error(`applyMergePlan survivor not found: ${itemRefKey(plan.survivor)}`);
   Object.assign(survivor, plan.updates || {});
-  return { survivor, mergedKeys: [...(plan.mergeFromKeys || [])] };
+  return { survivor, mergedRefs: [...(plan.mergeFrom || [])] };
 }
 
-module.exports = { WEIGHTS, DEFAULT_DUPLICATE_THRESHOLD, normalizeText, fingerprintItem, similarityScore, groupDuplicates, buildMergePlan, applyMergePlan, buildAdjacency };
+const duplicatesApi = {
+  WEIGHTS,
+  DEFAULT_DUPLICATE_THRESHOLD,
+  MERGE_UPDATE_FIELDS,
+  normalizeText,
+  fingerprintItem,
+  similarityScore,
+  groupDuplicates,
+  itemRef,
+  itemRefKey,
+  buildMergePlan,
+  applyMergePlan,
+  buildAdjacency
+};
+
+if (typeof module !== 'undefined' && module.exports) module.exports = duplicatesApi;
+root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...duplicatesApi };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

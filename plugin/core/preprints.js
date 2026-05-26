@@ -1,3 +1,4 @@
+((root) => {
 const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
 
 const PREPRINT_SOURCES = Object.freeze({
@@ -48,4 +49,8 @@ async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}
   return null;
 }
 
-module.exports = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+
+if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
+root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...preprintsApi };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
