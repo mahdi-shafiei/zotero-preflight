@@ -20,4 +20,17 @@ async function safeResolve(resolver, arg) {
   }
 }
 
-module.exports = { isBlank, mergeNonBlank, safeResolve };
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchJsonWithRetry(url, { fetchImpl = fetch, retries = 2, baseDelayMs = 100 } = {}) {
+  for (let attempt = 0; attempt < retries; attempt++) {
+    const res = await fetchImpl(url);
+    if (res.ok) return res.json();
+    if (attempt < retries - 1) await sleep(baseDelayMs * (attempt + 1));
+  }
+  return null;
+}
+
+module.exports = { isBlank, mergeNonBlank, safeResolve, fetchJsonWithRetry };

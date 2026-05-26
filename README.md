@@ -2,8 +2,9 @@
 
 A Zotero plugin foundation that combines:
 
-- multi-preprint workflow support (arXiv, bioRxiv, medRxiv, ChemRxiv, OSF, SSRN) with metadata enrichment hooks and PDF URL generation
-- duplicate detection and reconciliation primitives (fingerprinting, scoring, grouping, merge plans)
+- multi-source preprint workflow support (arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, Authorea, HAL, Zenodo, OSF, SSRN)
+- metadata enrichment through preprint resolvers, Crossref, and OpenAlex fallback
+- duplicate detection and reconciliation primitives (fingerprinting, scoring, transitive grouping, merge plans)
 
 ## Architecture
 
@@ -18,14 +19,19 @@ A Zotero plugin foundation that combines:
 npm test
 ```
 
-## Implemented Milestones
+## Current Status
 
-1. ✅ arXiv/Crossref fetcher interfaces in `plugin/core/arxiv.js`.
-2. ✅ merge-plan generation and apply logic in `plugin/core/duplicates.js`.
-3. ✅ preview + confirm merge UI flow skeleton in `plugin/bootstrap.js` + `plugin/modules/duplicates.js`.
+Implemented:
+
+1. Preprint source registry + normalization and resolver dispatch.
+2. Crossref and OpenAlex DOI metadata fallback pipeline.
+3. Duplicate grouping via connected components.
+4. Merge-plan generation and deterministic plan application.
+5. Validation/error contracts and failure-tolerant resolver execution.
 
 ## Next Milestones
 
-1. Replace placeholder resolver endpoints with production arXiv/Crossref adapters and retries.
-2. Persist accepted merge plans to Zotero transactions (field updates + child attachment migration).
-3. Add preference-controlled scoring weights and threshold tuning UI.
+1. Replace placeholder arXiv/Crossref endpoints with production response adapters + retries.
+2. Add Zotero transaction-safe merge apply (field updates + attachment/child-note migration).
+3. Add scoring-weight and threshold preferences UI.
+4. Add end-to-end tests for adapter + bootstrap orchestration paths.

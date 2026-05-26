@@ -1,4 +1,4 @@
-const { mergeNonBlank, safeResolve } = require('./common');
+const { mergeNonBlank, safeResolve, fetchJsonWithRetry } = require('./common');
 const { extractPreprintContext, fetchPreprintMetadata } = require('./preprints');
 const { fetchOpenAlexMetadata } = require('./openalex');
 
@@ -28,16 +28,14 @@ function mergeArxivMetadata(current, incoming) {
 }
 
 async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(`https://api.arxiv.org/v1/papers/${encodeURIComponent(arxivId)}`);
-  if (!res.ok) return null;
-  const data = await res.json();
+  const data = await fetchJsonWithRetry(`https://api.arxiv.org/v1/papers/${encodeURIComponent(arxivId)}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  if (!data) return null;
   return { title: data.title || '', creators: data.authors || [], abstractNote: data.abstract || '', arxivId };
 }
 
 async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
-  if (!res.ok) return null;
-  const data = await res.json();
+  const data = await fetchJsonWithRetry(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  if (!data) return null;
   const year = data?.issued?.['date-parts']?.[0]?.[0];
   return {
     title: Array.isArray(data.title) ? (data.title[0] || '') : (data.title || ''),

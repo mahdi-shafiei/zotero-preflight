@@ -41,7 +41,7 @@ var PaperReconciler = {
   }
 };
 
-function install() {}
-function uninstall() {}
+function install() { }
+function uninstall() { }
 function startup() { PaperReconciler.startup(); }
 function shutdown() { PaperReconciler.shutdown(); }
