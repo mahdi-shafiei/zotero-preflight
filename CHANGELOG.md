@@ -2,7 +2,7 @@
 
 All notable project changes are tracked here. The project is still pre-release and targets Zotero 9 only.
 
-## Unreleased
+## 0.1.0 - 2026-05-27
 
 ### Added
 
@@ -32,4 +32,3 @@ All notable project changes are tracked here. The project is still pre-release a
 - Smoke and e2e scripts require the Zotero data directory to live inside the disposable profile.
 - The seeded e2e script requires a `paper-reconciler-e2e.*` or `paper-reconciler-e2e-*` profile name.
 - No local Zotero profile or real Zotero library should be used for smoke or e2e runs.
-
