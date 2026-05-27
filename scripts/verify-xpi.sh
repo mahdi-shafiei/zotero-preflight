@@ -19,6 +19,7 @@ required_files=(
   bootstrap.js
   prefs.js
   preferences.xhtml
+  icons/paper-reconciler.svg
   repair-plan-dialog.xhtml
   core/health.js
   modules/health-runtime.js

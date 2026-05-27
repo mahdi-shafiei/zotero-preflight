@@ -2,6 +2,15 @@
 
 All notable project changes are tracked here. The project is still pre-release and targets Zotero 9 only.
 
+## 0.1.1 - 2026-05-27
+
+### Fixed
+
+- Fixed Zotero 9 preference pane registration by awaiting `Zotero.PreferencePanes.register`.
+- Replaced the preferences document with a Zotero 9-compatible XHTML fragment using direct preference bindings.
+- Added a bundled plugin icon for Zotero settings and add-on metadata.
+- Updated the installed add-on description to reflect preview-first library hygiene, OpenAlex metadata refresh, duplicate reconciliation, PDF cleanup, tags, citation keys, and large-library safety.
+
 ## 0.1.0 - 2026-05-27
 
 ### Added

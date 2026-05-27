@@ -33,6 +33,7 @@ test('package script builds installable XPI from plugin root only', () => {
   assert.match(archiveList, /\bbootstrap\.js\b/);
   assert.match(archiveList, /\bprefs\.js\b/);
   assert.match(archiveList, /\bpreferences\.xhtml\b/);
+  assert.match(archiveList, /\bicons\/paper-reconciler\.svg\b/);
   assert.match(archiveList, /\brepair-plan-dialog\.xhtml\b/);
   assert.match(archiveList, /\bmodules\/repair-plan-dialog\.js\b/);
   assert.match(archiveList, /\bmodules\/e2e-driver\.js\b/);
@@ -98,6 +99,7 @@ test('XPI verifier checks archive layout and update manifest hash', () => {
   assertIncludes(script, 'bootstrap.js');
   assertIncludes(script, 'prefs.js');
   assertIncludes(script, 'preferences.xhtml');
+  assertIncludes(script, 'icons/paper-reconciler.svg');
   assertIncludes(script, 'repair-plan-dialog.xhtml');
   assertIncludes(script, 'modules/repair-plan-dialog.js');
   assertIncludes(script, 'modules/e2e-driver.js');

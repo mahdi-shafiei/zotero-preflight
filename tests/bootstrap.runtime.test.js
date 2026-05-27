@@ -39,7 +39,7 @@ function makeBootstrapContext() {
         getFieldIDFromTypeAndBase: (_itemTypeID, fieldName) => (fieldName === 'publicationTitle' ? 'mappedPublicationTitle' : null)
       },
       PreferencePanes: {
-        register(options) {
+        async register(options) {
           menuCalls.push(['preferences', options]);
           return options.pluginID;
         }
@@ -97,6 +97,10 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan Current Collection with Paper Reconciler'));
   assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan Current Library with Paper Reconciler'));
   assert.ok(context.menuCalls.some((call) => call[0] === 'preferences'));
+  const preferenceCall = context.menuCalls.find((call) => call[0] === 'preferences');
+  assert.equal(preferenceCall[1].src, 'preferences.xhtml');
+  assert.equal(preferenceCall[1].image, 'icons/paper-reconciler.svg');
+  assert.deepEqual(Array.from(context.PaperReconciler.preferencePaneIDs), ['paper-reconciler@example.com']);
 
   context.PaperReconciler.shutdown();
   assert.deepEqual(context.menuCalls.at(-1), ['unregister', 'paper-reconciler-update-openalex']);

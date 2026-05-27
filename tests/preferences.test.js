@@ -38,3 +38,14 @@ test('preferences expose planned safety and metadata controls', () => {
   }
   assert.match(defaults, /extensions\.paperReconciler\.scanYieldEvery", 10\)/);
 });
+
+test('preferences pane is a Zotero 9 XHTML fragment with direct preference bindings', () => {
+  const pane = read('plugin/preferences.xhtml');
+
+  assert.equal(pane.startsWith('<?xml'), false, 'preference panes must be fragments, not XML documents');
+  assert.doesNotMatch(pane, /<!DOCTYPE/i);
+  assert.match(pane, /xmlns:html="http:\/\/www\.w3\.org\/1999\/xhtml"/);
+  assert.match(pane, /<html:input\b[^>]*preference="extensions\.paperReconciler\.duplicateThreshold"/);
+  assert.match(pane, /<html:input\b[^>]*type="checkbox"[^>]*preference="extensions\.paperReconciler\.showReplacementMetadata"/);
+  assert.doesNotMatch(pane, /<textbox\b/);
+});

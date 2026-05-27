@@ -32,7 +32,7 @@ var PaperReconciler = {
 
     this.loadedUpdateItemsFromOpenAlex = this.updateItemsFromOpenAlex;
     this.registerMenus();
-    this.registerPreferences();
+    await this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
     this.startDisposableE2EIfRequested();
   },
@@ -85,12 +85,13 @@ var PaperReconciler = {
     this.registerMenus();
   },
 
-  registerPreferences() {
+  async registerPreferences() {
     if (!Zotero.PreferencePanes?.register || this.preferencePaneIDs.length) return;
-    const paneID = Zotero.PreferencePanes.register({
+    const paneID = await Zotero.PreferencePanes.register({
       pluginID: 'paper-reconciler@example.com',
-      src: `${this.rootURI}preferences.xhtml`,
-      label: 'Paper Reconciler'
+      src: 'preferences.xhtml',
+      label: 'Paper Reconciler',
+      image: 'icons/paper-reconciler.svg'
     });
     if (paneID) this.preferencePaneIDs.push(paneID);
   },
@@ -565,5 +566,5 @@ var PaperReconciler = {
 
 function install() { }
 function uninstall() { }
-function startup(data, reason) { PaperReconciler.startup(data, reason); }
+function startup(data, reason) { return PaperReconciler.startup(data, reason); }
 function shutdown(data, reason) { PaperReconciler.shutdown(data, reason); }
