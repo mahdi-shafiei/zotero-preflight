@@ -1,3 +1,4 @@
+((root) => {
 const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
 
 const PREPRINT_SOURCES = Object.freeze({
@@ -7,18 +8,18 @@ const PREPRINT_SOURCES = Object.freeze({
   chemrxiv: { doiBacked: true },
   osf: { doiBacked: false },
   ssrn: { doiBacked: false },
-  techrxiv: { doiBacked: true }
+  techrxiv: { doiBacked: true },
+  researchsquare: { doiBacked: true },
+  authorea: { doiBacked: true },
+  hal: { doiBacked: false },
+  zenodo: { doiBacked: true }
 });
 
 function normalizePreprintDoi(doi) {
   if (!doi) return null;
   return doi.toLowerCase().replace(/[.\s]+$/g, '').replace(/v\d+$/i, '').replace(/[.\s]+$/g, '');
 }
-
-function extractDoi(text = '') {
-  const m = text.match(DOI_RX);
-  return normalizePreprintDoi(m?.[1] || null);
-}
+function extractDoi(text = '') { const m = text.match(DOI_RX); return normalizePreprintDoi(m?.[1] || null); }
 
 function detectPreprintSource({ url = '', extra = '' } = {}) {
   const u = `${url} ${extra}`.toLowerCase();
@@ -28,17 +29,17 @@ function detectPreprintSource({ url = '', extra = '' } = {}) {
   if (u.includes('chemrxiv.org') || (extractDoi(extra || '') || '').startsWith('10.26434/chemrxiv')) return 'chemrxiv';
   if (u.includes('osf.io')) return 'osf';
   if (u.includes('techrxiv.org')) return 'techrxiv';
+  if (u.includes('researchsquare.com')) return 'researchsquare';
+  if (u.includes('authorea.com')) return 'authorea';
+  if (u.includes('hal.science')) return 'hal';
+  if (u.includes('zenodo.org')) return 'zenodo';
   if (u.includes('ssrn.com') || u.includes('papers.ssrn.com')) return 'ssrn';
   return null;
 }
 
 function extractPreprintContext({ url = '', extra = '' } = {}, { extractArxivId } = {}) {
   const source = detectPreprintSource({ url, extra });
-  return {
-    source,
-    arxivId: source === 'arxiv' && extractArxivId ? extractArxivId({ url, extra }) : null,
-    doi: extractDoi(`${url}\n${extra}`)
-  };
+  return { source, arxivId: source === 'arxiv' && extractArxivId ? extractArxivId({ url, extra }) : null, doi: extractDoi(`${url}\n${extra}`) };
 }
 
 async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}) {
@@ -48,4 +49,8 @@ async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}
   return null;
 }
 
-module.exports = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+
+if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
+root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...preprintsApi };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

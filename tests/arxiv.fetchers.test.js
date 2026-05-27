@@ -7,29 +7,47 @@ function mockFetch(response) {
   return async () => ({ ok: true, json: async () => response });
 }
 
-test('fetchArxivMetadata maps arXiv API response shape', async () => {
+test('fetchArxivMetadata queries arXiv Atom API and maps response shape', async () => {
+  let requestedUrl = '';
   const data = await fetchArxivMetadata('2401.12345', {
-    fetchImpl: mockFetch({
-      title: 'Sample Paper',
-      authors: ['Ada Lovelace', 'Alan Turing'],
-      abstract: 'Summary'
-    })
+    fetchImpl: async (url) => {
+      requestedUrl = url;
+      return {
+        ok: true,
+        text: async () => `<?xml version="1.0" encoding="UTF-8"?>
+          <feed xmlns="http://www.w3.org/2005/Atom">
+            <entry>
+              <id>http://arxiv.org/abs/2401.12345v2</id>
+              <title> Sample
+                Paper </title>
+              <summary> Summary
+                text </summary>
+              <author><name>Ada Lovelace</name></author>
+              <author><name>Alan Turing</name></author>
+            </entry>
+          </feed>`
+      };
+    }
   });
 
+  assert.equal(requestedUrl, 'https://export.arxiv.org/api/query?id_list=2401.12345&max_results=1');
   assert.deepEqual(data, {
     title: 'Sample Paper',
     creators: ['Ada Lovelace', 'Alan Turing'],
-    abstractNote: 'Summary',
+    abstractNote: 'Summary text',
     arxivId: '2401.12345'
   });
 });
 
-test('fetchCrossrefMetadata maps DOI response shape', async () => {
+test('fetchCrossrefMetadata maps Crossref works message response shape', async () => {
   const data = await fetchCrossrefMetadata('10.1000/test', {
     fetchImpl: mockFetch({
-      title: ['Crossref Title'],
-      issued: { 'date-parts': [[2024]] },
-      URL: 'https://doi.org/10.1000/test'
+      status: 'ok',
+      message: {
+        title: ['Crossref Title'],
+        issued: { 'date-parts': [[2024]] },
+        URL: 'https://doi.org/10.1000/test'
+      }
     })
   });
 

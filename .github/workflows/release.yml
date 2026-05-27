@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Install dependencies when lockfile exists
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          fi
+      - name: Run tests
+        run: npm test
+      - name: Verify tag and build XPI
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          manifest_version="$(node -p "require('./plugin/manifest.json').version")"
+          tag="${GITHUB_REF_NAME#v}"
+          test "$version" = "$manifest_version"
+          test "$version" = "$tag"
+          npm run package:xpi
+          test -f dist/update.json
+      - name: Verify XPI
+        run: bash scripts/verify-xpi.sh
+      - name: Publish release
+        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

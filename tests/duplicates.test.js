@@ -14,8 +14,8 @@ test('normalizeText lowercases and strips punctuation', () => {
 });
 
 test('fingerprintItem normalizes all comparable fields', () => {
-  const fp = fingerprintItem({ title: 'Hello, World', DOI: ' 10.1/ABC ', year: '2024', arxivId: '2401.1' });
-  assert.deepEqual(fp, { title: 'hello world', doi: '10.1/abc', year: '2024', arxivId: '2401.1' });
+  const fp = fingerprintItem({ title: 'Hello, World', DOI: ' 10.1/ABC ', year: '2024', arxivId: '2401.1', abstractNote: '  Same abstract. ' });
+  assert.deepEqual(fp, { title: 'hello world', doi: '10.1/abc', year: '2024', arxivId: '2401.1', abstract: 'same abstract' });
 });
 
 test('similarityScore heavily weights DOI and arXiv match', () => {
@@ -44,4 +44,27 @@ test('groupDuplicates supports custom threshold', () => {
 
   const groups = groupDuplicates(items, 6);
   assert.equal(groups.length, 1);
+});
+
+test('groupDuplicates supports custom duplicate score weights', () => {
+  const items = [
+    { key: 'A', title: 'Same title', DOI: '', year: '2021', arxivId: '' },
+    { key: 'B', title: 'Same title', DOI: '', year: '2022', arxivId: '' }
+  ];
+
+  assert.equal(groupDuplicates(items, { threshold: 7, weights: { title: 6 } }).length, 0);
+  assert.equal(groupDuplicates(items, { threshold: 7, weights: { title: 8 } }).length, 1);
+});
+
+test('groupDuplicates can match records with the same abstract when other identifiers differ', () => {
+  const abstract = 'This paper studies robust duplicate detection in large scientific libraries. '.repeat(3);
+  const items = [
+    { key: 'A', title: 'Draft title', DOI: '', year: '2021', arxivId: '', abstractNote: abstract },
+    { key: 'B', title: 'Published title', DOI: '', year: '2024', arxivId: '', abstractNote: abstract.toUpperCase() }
+  ];
+
+  const groups = groupDuplicates(items);
+
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].map((item) => item.key).sort(), ['A', 'B']);
 });

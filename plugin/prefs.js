@@ -1,0 +1,17 @@
+pref("extensions.paperReconciler.duplicateThreshold", 10);
+pref("extensions.paperReconciler.weightDoi", 10);
+pref("extensions.paperReconciler.weightArxivId", 9);
+pref("extensions.paperReconciler.weightTitle", 6);
+pref("extensions.paperReconciler.weightYear", 2);
+pref("extensions.paperReconciler.weightAbstract", 10);
+pref("extensions.paperReconciler.openAlexMailto", "");
+pref("extensions.paperReconciler.openAlexApiKey", "");
+pref("extensions.paperReconciler.scanScopeDefault", "selection");
+pref("extensions.paperReconciler.requestTimeoutMs", 10000);
+pref("extensions.paperReconciler.attachmentTextTimeoutMs", 5000);
+pref("extensions.paperReconciler.scanBatchSize", 500);
+pref("extensions.paperReconciler.scanYieldEvery", 10);
+pref("extensions.paperReconciler.maxDuplicateBucketSize", 500);
+pref("extensions.paperReconciler.maxPreviewIssues", 5000);
+pref("extensions.paperReconciler.maxPreviewActions", 5000);
+pref("extensions.paperReconciler.showReplacementMetadata", false);

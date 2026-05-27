@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.x, 24.x]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Install dependencies when lockfile exists
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          fi
+      - name: Run tests
+        run: npm test
+
+  package:
+    name: Package XPI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: test
+    env:
+      ZOTERO_BIN: ${{ vars.ZOTERO_BIN }}
+      ZOTERO_PROFILE: ${{ vars.ZOTERO_PROFILE }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Build XPI
+        run: npm run package:xpi
+      - name: Verify archive layout
+        run: bash scripts/verify-xpi.sh
+      - name: Zotero disposable-profile smoke test
+        if: ${{ env.ZOTERO_BIN != '' && env.ZOTERO_PROFILE != '' }}
+        run: bash scripts/smoke-zotero.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paper-reconciler-xpi
+          path: |
+            dist/*.xpi
+            dist/*.sha256
+            dist/update.json
+          if-no-files-found: error
+          retention-days: 14

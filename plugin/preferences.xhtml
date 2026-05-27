@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<vbox xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
+  <groupbox>
+    <label value="Paper Reconciler"/>
+    <grid>
+      <columns>
+        <column/>
+        <column flex="1"/>
+      </columns>
+      <rows>
+        <row>
+          <label value="Duplicate threshold"/>
+          <textbox preference="extensions.paperReconciler.duplicateThreshold"/>
+        </row>
+        <row>
+          <label value="DOI score weight"/>
+          <textbox preference="extensions.paperReconciler.weightDoi"/>
+        </row>
+        <row>
+          <label value="arXiv score weight"/>
+          <textbox preference="extensions.paperReconciler.weightArxivId"/>
+        </row>
+        <row>
+          <label value="Title score weight"/>
+          <textbox preference="extensions.paperReconciler.weightTitle"/>
+        </row>
+        <row>
+          <label value="Year score weight"/>
+          <textbox preference="extensions.paperReconciler.weightYear"/>
+        </row>
+        <row>
+          <label value="Abstract score weight"/>
+          <textbox preference="extensions.paperReconciler.weightAbstract"/>
+        </row>
+        <row>
+          <label value="OpenAlex mailto"/>
+          <textbox preference="extensions.paperReconciler.openAlexMailto"/>
+        </row>
+        <row>
+          <label value="OpenAlex API key"/>
+          <textbox preference="extensions.paperReconciler.openAlexApiKey"/>
+        </row>
+        <row>
+          <label value="Default scan scope"/>
+          <textbox preference="extensions.paperReconciler.scanScopeDefault"/>
+        </row>
+        <row>
+          <label value="Request timeout (ms)"/>
+          <textbox preference="extensions.paperReconciler.requestTimeoutMs"/>
+        </row>
+        <row>
+          <label value="Attachment text timeout (ms)"/>
+          <textbox preference="extensions.paperReconciler.attachmentTextTimeoutMs"/>
+        </row>
+        <row>
+          <label value="Scan batch size"/>
+          <textbox preference="extensions.paperReconciler.scanBatchSize"/>
+        </row>
+        <row>
+          <label value="UI yield interval"/>
+          <textbox preference="extensions.paperReconciler.scanYieldEvery"/>
+        </row>
+        <row>
+          <label value="Duplicate bucket cap"/>
+          <textbox preference="extensions.paperReconciler.maxDuplicateBucketSize"/>
+        </row>
+        <row>
+          <label value="Preview issue cap"/>
+          <textbox preference="extensions.paperReconciler.maxPreviewIssues"/>
+        </row>
+        <row>
+          <label value="Preview action cap"/>
+          <textbox preference="extensions.paperReconciler.maxPreviewActions"/>
+        </row>
+      </rows>
+    </grid>
+    <checkbox label="Show replacement metadata actions by default" preference="extensions.paperReconciler.showReplacementMetadata"/>
+  </groupbox>
+</vbox>

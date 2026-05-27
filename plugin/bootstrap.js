@@ -1,23 +1,224 @@
 var PaperReconciler = {
   initialized: false,
+  rootURI: '',
+  scripts: [
+    'core/common.js',
+    'core/preprints.js',
+    'core/openalex.js',
+    'core/arxiv.js',
+    'core/duplicates.js',
+    'core/metadata.js',
+    'core/health.js',
+    'modules/arxiv.js',
+    'modules/duplicates.js',
+    'modules/duplicates-runtime.js',
+    'modules/health-runtime.js',
+    'modules/openalex-update.js'
+  ],
+  menuIDs: [],
+  preferencePaneIDs: [],
+  loadedUpdateItemsFromOpenAlex: null,
 
-  async startup() {
+  async startup({ rootURI = '' } = {}) {
     if (this.initialized) return;
     this.initialized = true;
+    this.rootURI = rootURI;
 
-    Services.scriptloader.loadSubScript('chrome://paper-reconciler/content/modules/arxiv.js', this);
-    Services.scriptloader.loadSubScript('chrome://paper-reconciler/content/modules/duplicates.js', this);
+    for (const script of this.scripts) {
+      Services.scriptloader.loadSubScript(`${this.rootURI}${script}`, this);
+    }
 
+    this.loadedUpdateItemsFromOpenAlex = this.updateItemsFromOpenAlex;
+    this.registerMenus();
+    this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
   },
 
   shutdown() {
+    this.unregisterMenus();
+    this.unregisterPreferences();
     this.initialized = false;
     Zotero.debug('Paper Reconciler stopped');
   },
 
+  registerMenus() {
+    if (!Zotero.MenuManager?.registerMenu || this.menuIDs.length) return;
+    const menuID = Zotero.MenuManager.registerMenu({
+      pluginID: 'paper-reconciler@example.com',
+      menuID: 'paper-reconciler-update-openalex',
+      target: 'main/library/item',
+      menus: [
+        {
+          menuType: 'menuitem',
+          label: 'Update Metadata from OpenAlex',
+          onCommand: () => this.onUpdateSelectedItemsFromOpenAlex()
+        },
+        {
+          menuType: 'menuitem',
+          label: 'Reconcile Duplicates',
+          onCommand: () => this.onReconcileSelectedItems()
+        },
+        {
+          menuType: 'menuitem',
+          label: 'Scan with Paper Reconciler',
+          onCommand: () => this.onScanSelectedItems()
+        },
+        {
+          menuType: 'menuitem',
+          label: 'Scan Current Collection with Paper Reconciler',
+          onCommand: () => this.onScanCurrentCollection()
+        },
+        {
+          menuType: 'menuitem',
+          label: 'Scan Current Library with Paper Reconciler',
+          onCommand: () => this.onScanCurrentLibrary()
+        }
+      ]
+    });
+    if (menuID) this.menuIDs.push(menuID);
+  },
+
+  registerOpenAlexMenu() {
+    this.registerMenus();
+  },
+
+  registerPreferences() {
+    if (!Zotero.PreferencePanes?.register || this.preferencePaneIDs.length) return;
+    const paneID = Zotero.PreferencePanes.register({
+      pluginID: 'paper-reconciler@example.com',
+      src: `${this.rootURI}preferences.xhtml`,
+      label: 'Paper Reconciler'
+    });
+    if (paneID) this.preferencePaneIDs.push(paneID);
+  },
+
+  unregisterPreferences() {
+    if (!Zotero.PreferencePanes?.unregister) {
+      this.preferencePaneIDs = [];
+      return;
+    }
+    for (const paneID of this.preferencePaneIDs) Zotero.PreferencePanes.unregister(paneID);
+    this.preferencePaneIDs = [];
+  },
+
+  unregisterMenus() {
+    if (!Zotero.MenuManager?.unregisterMenu) {
+      this.menuIDs = [];
+      return;
+    }
+    for (const menuID of this.menuIDs) {
+      Zotero.MenuManager.unregisterMenu(menuID);
+    }
+    this.menuIDs = [];
+  },
+
   confirmMergePreview(message) {
     return Services.prompt.confirm(null, 'Paper Reconciler', message);
+  },
+
+  previewRepairPlan(plan) {
+    if (!plan?.actions?.length) return 'No repair actions found.';
+    const visibleActions = plan.actions.slice(0, 50);
+    const lines = visibleActions.map((action, index) => {
+      const refs = (action.itemRefs || []).map(this.PaperReconcilerCore.itemRefKey).join(', ') || '(none)';
+      return `${index + 1}. [${action.risk}] ${action.label} (${refs})`;
+    });
+    if (plan.actions.length > visibleActions.length) {
+      lines.push(`${plan.actions.length - visibleActions.length} more actions not shown.`);
+    }
+    if (plan.summary?.truncated || plan.truncated) {
+      lines.push('Scan results were truncated. Narrow the scope or raise the scan limits in preferences.');
+    }
+    return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}\n\n${lines.join('\n')}`;
+  },
+
+  confirmRepairPlanPreview(plan) {
+    const actions = plan.actions || [];
+    if (!actions.length) return [];
+    if (typeof Services.prompt.prompt === 'function') {
+      const input = { value: '' };
+      const accepted = Services.prompt.prompt(
+        null,
+        'Paper Reconciler',
+        `${this.previewRepairPlan(plan)}\n\nEnter action numbers to apply, separated by commas. Leave blank to apply all shown actions.`,
+        input,
+        null,
+        {}
+      );
+      if (!accepted) return [];
+      const raw = `${input.value || ''}`.trim();
+      if (!raw || raw.toLowerCase() === 'all' || raw === '*') return actions.map((action) => action.id);
+      const indexes = raw
+        .split(',')
+        .map((part) => Number(part.trim()))
+        .filter((value) => Number.isInteger(value) && value >= 1 && value <= actions.length);
+      return [...new Set(indexes)].map((index) => actions[index - 1].id);
+    }
+    const accepted = Services.prompt.confirm(null, 'Paper Reconciler', this.previewRepairPlan(plan));
+    return accepted ? actions.map((action) => action.id) : [];
+  },
+
+  getPref(key, fallback) {
+    try {
+      const value = Zotero.Prefs?.get?.(`extensions.paperReconciler.${key}`);
+      return value === undefined || value === null || value === '' ? fallback : value;
+    } catch (_error) {
+      return fallback;
+    }
+  },
+
+  getNumericPref(key, fallback) {
+    const value = Number(this.getPref(key, fallback));
+    return Number.isFinite(value) ? value : fallback;
+  },
+
+  getBooleanPref(key, fallback) {
+    const value = this.getPref(key, fallback);
+    if (typeof value === 'boolean') return value;
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    return fallback;
+  },
+
+  readHealthOptions() {
+    return {
+      duplicateThreshold: this.getNumericPref('duplicateThreshold', 10),
+      maxDuplicateBucketSize: this.getNumericPref('maxDuplicateBucketSize', 500),
+      duplicateWeights: {
+        doi: this.getNumericPref('weightDoi', 10),
+        arxivId: this.getNumericPref('weightArxivId', 9),
+        title: this.getNumericPref('weightTitle', 6),
+        year: this.getNumericPref('weightYear', 2),
+        abstract: this.getNumericPref('weightAbstract', 10)
+      },
+      requestTimeoutMs: this.getNumericPref('requestTimeoutMs', 10000),
+      attachmentTextTimeoutMs: this.getNumericPref('attachmentTextTimeoutMs', 5000),
+      batchSize: this.getNumericPref('scanBatchSize', 500),
+      yieldEvery: this.getNumericPref('scanYieldEvery', 10),
+      maxIssues: this.getNumericPref('maxPreviewIssues', 5000),
+      maxActions: this.getNumericPref('maxPreviewActions', 5000),
+      showReplacements: this.getBooleanPref('showReplacementMetadata', false),
+      onYield: async () => new Promise((resolve) => setTimeout(resolve, 0))
+    };
+  },
+
+  runZoteroTransaction(fn) {
+    if (Zotero.DB?.executeTransaction) return Zotero.DB.executeTransaction(fn);
+    return fn();
+  },
+
+  resolveZoteroField(item, field) {
+    try {
+      const itemFields = Zotero.ItemFields;
+      if (!itemFields?.getID) return field;
+      const fieldID = itemFields.getID(field);
+      const mapped = itemFields.getFieldIDFromTypeAndBase?.(item.itemTypeID, field)
+        || itemFields.getFieldIDFromTypeAndBase?.(item.itemTypeID, fieldID);
+      return mapped || fieldID || field;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler field mapping failed for ${field}: ${error}`);
+      return field;
+    }
   },
 
   async onReconcileSelectedItems() {
@@ -31,17 +232,312 @@ var PaperReconciler = {
     }
 
     const hydrated = await Promise.all(items.map((item) => this.enrichArxivMetadata(item)));
-    const groups = this.findDuplicateGroups(hydrated);
+    const groups = this.findDuplicateGroups(hydrated, this.readHealthOptions());
     const plans = this.buildMergePlans(groups);
     const preview = this.previewMergePlans(plans);
     const accepted = this.confirmMergePreview(preview);
 
     Zotero.debug(`Paper Reconciler found ${groups.length} potential duplicate groups`);
     Zotero.debug(`Paper Reconciler merge preview accepted: ${accepted}`);
+
+    if (!accepted || !plans.length) return;
+
+    const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
+    await this.applyMergePlans(plans, {
+      getItemByRef: (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)),
+      getItemByID: (id) => Zotero.Items.get(id),
+      runTx: (fn) => this.runZoteroTransaction(fn)
+    });
+  },
+
+  async onUpdateSelectedItemsFromOpenAlex() {
+    const pane = Zotero.getActiveZoteroPane();
+    if (!pane) return;
+
+    const items = pane.getSelectedItems();
+    if (!items?.length) {
+      Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
+      return;
+    }
+
+    const runtime = {
+      overwrite: true,
+      showReplacements: this.readHealthOptions().showReplacements,
+      fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata),
+      resolveField: (item, field) => this.resolveZoteroField(item, field),
+      runTx: (fn) => this.runZoteroTransaction(fn)
+    };
+
+    if (this.updateItemsFromOpenAlex !== this.loadedUpdateItemsFromOpenAlex) {
+      const summary = await this.updateItemsFromOpenAlex(items, runtime);
+      Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
+      Zotero.alert(
+        null,
+        'Paper Reconciler',
+        `OpenAlex metadata update complete.\nUpdated: ${summary.updated}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`
+      );
+      return;
+    }
+
+    const plan = await this.createOpenAlexUpdateRepairPlan(items, runtime);
+    const selectedActionIDs = this.confirmRepairPlanPreview(plan);
+    if (!selectedActionIDs.length) return;
+    const summary = await this.applyRepairPlan({ plan, selectedActionIDs, runtime: {
+      ...runtime,
+      getItemByRef: (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref))
+    } });
+
+    Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
+    Zotero.alert(
+      null,
+      'Paper Reconciler',
+      `OpenAlex metadata update complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`
+    );
+  },
+
+  async onScanSelectedItems() {
+    const pane = Zotero.getActiveZoteroPane();
+    if (!pane) return;
+    const items = pane.getSelectedItems();
+    if (!items?.length) {
+      Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
+      return;
+    }
+    return this.runHealthScanForItems(items, { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length });
+  },
+
+  async collectCurrentCollectionItems() {
+    const pane = Zotero.getActiveZoteroPane();
+    const collection = pane?.getSelectedCollection?.();
+    if (!collection) return [];
+    if (typeof collection.getChildItems === 'function') {
+      const children = await collection.getChildItems();
+      if (!children?.length) return [];
+      if (typeof children[0] === 'number' && typeof Zotero.Items?.get === 'function') {
+        return children.map((id) => Zotero.Items.get(id)).filter(Boolean);
+      }
+      return children;
+    }
+    if (Array.isArray(collection.items)) return collection.items;
+    return [];
+  },
+
+  async collectCurrentLibraryItems() {
+    const ids = await this.collectCurrentLibraryItemIDs();
+    return this.loadItemsByIDBatches(ids, this.readHealthOptions());
+  },
+
+  async collectCurrentLibraryItemIDs(libraryID = null) {
+    const pane = Zotero.getActiveZoteroPane();
+    const selectedLibraryID = libraryID ?? pane?.getSelectedLibraryID?.() ?? Zotero.Libraries?.userLibraryID;
+    if (!selectedLibraryID || typeof Zotero.Search !== 'function') return [];
+    const search = new Zotero.Search();
+    search.libraryID = selectedLibraryID;
+    if (typeof search.addCondition === 'function') {
+      search.addCondition('deleted', 'false');
+    }
+    return await search.search() || [];
+  },
+
+  async onScanCurrentCollection() {
+    const items = await this.collectCurrentCollectionItems();
+    if (!items?.length) {
+      Zotero.alert(null, 'Paper Reconciler', 'Select a collection with items first.');
+      return;
+    }
+    return this.runHealthScanForItems(items, { kind: 'collection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length });
+  },
+
+  async onScanCurrentLibrary() {
+    const pane = Zotero.getActiveZoteroPane();
+    const libraryID = pane?.getSelectedLibraryID?.() ?? Zotero.Libraries?.userLibraryID ?? null;
+    const itemIDs = await this.collectCurrentLibraryItemIDs(libraryID);
+    if (!itemIDs?.length) {
+      Zotero.alert(
+        null,
+        'Paper Reconciler',
+        'No library items were found to scan.'
+      );
+      return;
+    }
+    return this.runHealthScanForItemIDs(itemIDs, { kind: 'library', libraryID, itemCount: itemIDs.length });
+  },
+
+  async runHealthScanForItems(items, scope) {
+    const { snapshots, itemByRef } = await this.hydrateHealthItems(items, this.readHealthOptions());
+    return this.runHealthScanForSnapshots({ snapshots, itemByRef, scope });
+  },
+
+  async runHealthScanForItemIDs(itemIDs, scope) {
+    const { snapshots, itemByRef } = await this.hydrateHealthItemIDs(itemIDs, this.readHealthOptions());
+    return this.runHealthScanForSnapshots({ snapshots, itemByRef, scope });
+  },
+
+  async runHealthScanForSnapshots({ snapshots, itemByRef, scope }) {
+    const plan = await this.PaperReconcilerCore.createHealthScan({
+      items: snapshots,
+      scope,
+      options: this.readHealthOptions()
+    });
+    const selectedActionIDs = this.confirmRepairPlanPreview(plan);
+    if (!selectedActionIDs.length) return null;
+    const summary = await this.applyRepairPlan({
+      plan,
+      selectedActionIDs,
+      runtime: {
+        getItemByRef: (ref) => this.getMappedItem(itemByRef, ref),
+        resolveField: (item, field) => this.resolveZoteroField(item, field),
+        runTx: (fn) => this.runZoteroTransaction(fn),
+        applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
+          ...runtime,
+          getItemByID: (id) => Zotero.Items.get(id)
+        })
+      }
+    });
+    Zotero.alert(null, 'Paper Reconciler', `Library health repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
+    return summary;
+  },
+
+  getMappedItem(itemByRef, ref) {
+    const value = itemByRef.get(this.PaperReconcilerCore.itemRefKey(ref));
+    if (value && typeof value === 'object') return value;
+    if ((typeof value === 'number' || typeof value === 'string') && typeof Zotero.Items?.get === 'function') {
+      return Zotero.Items.get(value);
+    }
+    return null;
+  },
+
+  async loadItemsByIDBatches(ids, options = {}) {
+    const batchSize = Math.max(1, Number(options.batchSize || 500));
+    const items = [];
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      const batchIDs = ids.slice(offset, offset + batchSize);
+      const batch = typeof Zotero.Items?.getAsync === 'function'
+        ? await Zotero.Items.getAsync(batchIDs)
+        : batchIDs.map((id) => Zotero.Items?.get?.(id));
+      items.push(...(batch || []).filter(Boolean));
+      if (typeof options.onYield === 'function') await options.onYield();
+    }
+    return items;
+  },
+
+  async hydrateHealthItemIDs(ids, options = {}) {
+    const batchSize = Math.max(1, Number(options.batchSize || 500));
+    const itemByRef = new Map();
+    const snapshots = [];
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      const batchIDs = ids.slice(offset, offset + batchSize);
+      const batch = typeof Zotero.Items?.getAsync === 'function'
+        ? await Zotero.Items.getAsync(batchIDs)
+        : batchIDs.map((id) => Zotero.Items?.get?.(id));
+      const hydrated = await this.hydrateHealthItems((batch || []).filter(Boolean), {
+        ...options,
+        storeLiveItems: false
+      });
+      snapshots.push(...hydrated.snapshots);
+      for (const [key, value] of hydrated.itemByRef.entries()) itemByRef.set(key, value);
+      if (typeof options.onYield === 'function') await options.onYield();
+    }
+    return { snapshots, itemByRef };
+  },
+
+  async hydrateHealthItems(items, options = {}) {
+    const itemByRef = new Map();
+    const snapshots = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      if (!item?.key) continue;
+      itemByRef.set(
+        this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)),
+        options.storeLiveItems === false ? item.id : item
+      );
+      const snapshot = await this.zoteroItemToHealthSnapshot(item, itemByRef, options);
+      snapshots.push(snapshot);
+      if (typeof options.onYield === 'function' && index > 0 && index % (options.yieldEvery || 10) === 0) await options.onYield();
+    }
+    return { snapshots, itemByRef };
+  },
+
+  async zoteroItemToHealthSnapshot(item, itemByRef, options = {}) {
+    const snapshot = {
+      key: item.key,
+      id: item.id,
+      libraryID: item.libraryID ?? null,
+      itemTypeID: item.itemTypeID,
+      parentItemID: item.parentItemID,
+      deleted: Boolean(item.deleted),
+      title: this.safeGetField(item, 'title'),
+      DOI: this.safeGetField(item, 'DOI'),
+      date: this.safeGetField(item, 'date'),
+      publicationTitle: this.safeGetField(item, 'publicationTitle'),
+      abstractNote: this.safeGetField(item, 'abstractNote'),
+      extra: this.safeGetField(item, 'extra'),
+      tags: this.safeGetTags(item),
+      collections: this.safeGetCollections(item),
+      attachments: []
+    };
+    const attachmentIDs = typeof item.getAttachments === 'function' ? item.getAttachments() || [] : [];
+    for (const attachmentID of attachmentIDs) {
+      const attachment = Zotero.Items?.get?.(attachmentID);
+      if (!attachment?.key) continue;
+      itemByRef.set(
+        this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(attachment)),
+        options.storeLiveItems === false ? attachment.id : attachment
+      );
+      snapshot.attachments.push(this.zoteroAttachmentToHealthSnapshot(attachment));
+    }
+    return snapshot;
+  },
+
+  zoteroAttachmentToHealthSnapshot(attachment) {
+    return {
+      key: attachment.key,
+      id: attachment.id,
+      libraryID: attachment.libraryID ?? null,
+      parentItemID: attachment.parentItemID,
+      itemType: 'attachment',
+      itemTypeID: attachment.itemTypeID,
+      attachmentContentType: attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
+      contentType: attachment.contentType || attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
+      attachmentText: attachment.attachmentText || '',
+      text: attachment.attachmentText || '',
+      size: Number(attachment.attachmentSize ?? attachment.fileSize ?? attachment.size ?? 0),
+      fields: {
+        title: this.safeGetField(attachment, 'title'),
+        url: this.safeGetField(attachment, 'url'),
+        accessDate: this.safeGetField(attachment, 'accessDate'),
+        note: this.safeGetField(attachment, 'note')
+      },
+      tags: this.safeGetTags(attachment)
+    };
+  },
+
+  safeGetField(item, field) {
+    try {
+      return typeof item.getField === 'function' ? item.getField(field) || '' : item[field] || '';
+    } catch (_error) {
+      return '';
+    }
+  },
+
+  safeGetTags(item) {
+    try {
+      return typeof item.getTags === 'function' ? item.getTags() || [] : item.tags || [];
+    } catch (_error) {
+      return [];
+    }
+  },
+
+  safeGetCollections(item) {
+    try {
+      return typeof item.getCollections === 'function' ? item.getCollections() || [] : item.collections || [];
+    } catch (_error) {
+      return [];
+    }
   }
 };
 
-function install() {}
-function uninstall() {}
-function startup() { PaperReconciler.startup(); }
-function shutdown() { PaperReconciler.shutdown(); }
+function install() { }
+function uninstall() { }
+function startup(data, reason) { PaperReconciler.startup(data, reason); }
+function shutdown(data, reason) { PaperReconciler.shutdown(data, reason); }
