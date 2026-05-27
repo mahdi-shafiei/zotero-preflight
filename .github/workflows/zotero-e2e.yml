@@ -1,0 +1,49 @@
+name: Zotero E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zotero-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zotero-e2e:
+    name: Zotero 9 seeded disposable profile e2e
+    runs-on: [self-hosted, linux, x64, zotero-9]
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Create disposable Zotero profile
+        id: profile
+        run: |
+          profile="$(mktemp -d "${RUNNER_TEMP:-/tmp}/paper-reconciler-e2e.XXXXXX")"
+          echo "path=$profile" >> "$GITHUB_OUTPUT"
+      - name: Build XPI
+        run: npm run package:xpi
+      - name: Verify XPI
+        run: bash scripts/verify-xpi.sh
+      - name: Run Zotero seeded e2e test
+        run: bash scripts/run-zotero-e2e.sh
+        env:
+          ZOTERO_BIN: ${{ vars.ZOTERO_BIN }}
+          ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}
+          ZOTERO_E2E_LOG: ${{ runner.temp }}/paper-reconciler-zotero-e2e.log
+          ZOTERO_E2E_TIMEOUT: 45
+          PAPER_RECONCILER_E2E_RESULT: ${{ runner.temp }}/paper-reconciler-zotero-e2e-result.json
+      - name: Upload Zotero e2e logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zotero-e2e-log
+          path: |
+            ${{ runner.temp }}/paper-reconciler-zotero-e2e.log
+            ${{ runner.temp }}/paper-reconciler-zotero-e2e-result.json
+          if-no-files-found: ignore
+          retention-days: 7

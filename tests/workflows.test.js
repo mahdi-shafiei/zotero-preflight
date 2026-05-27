@@ -33,6 +33,9 @@ test('package script builds installable XPI from plugin root only', () => {
   assert.match(archiveList, /\bbootstrap\.js\b/);
   assert.match(archiveList, /\bprefs\.js\b/);
   assert.match(archiveList, /\bpreferences\.xhtml\b/);
+  assert.match(archiveList, /\brepair-plan-dialog\.xhtml\b/);
+  assert.match(archiveList, /\bmodules\/repair-plan-dialog\.js\b/);
+  assert.match(archiveList, /\bmodules\/e2e-driver\.js\b/);
   assert.doesNotMatch(archiveList, /\bplugin\/manifest\.json\b/);
   assert.doesNotMatch(archiveList, /\btests\//);
   assert.doesNotMatch(archiveList, /\bREADME\.md\b/);
@@ -95,6 +98,9 @@ test('XPI verifier checks archive layout and update manifest hash', () => {
   assertIncludes(script, 'bootstrap.js');
   assertIncludes(script, 'prefs.js');
   assertIncludes(script, 'preferences.xhtml');
+  assertIncludes(script, 'repair-plan-dialog.xhtml');
+  assertIncludes(script, 'modules/repair-plan-dialog.js');
+  assertIncludes(script, 'modules/e2e-driver.js');
   assertIncludes(script, 'sha256sum');
   assertIncludes(script, 'dist/update.json');
 });
@@ -105,16 +111,64 @@ test('Zotero smoke script is opt-in and bounded by disposable profile variables'
   assertIncludes(script, 'ZOTERO_BIN');
   assertIncludes(script, 'ZOTERO_PROFILE');
   assertIncludes(script, 'timeout');
+  assertIncludes(script, 'ZOTERO_SMOKE_LOG');
+  assertIncludes(script, 'Paper Reconciler started');
+  assertIncludes(script, 'grep');
   assertIncludes(script, 'paper-reconciler-');
   assertIncludes(script, '-ZoteroDebugText');
+  assertIncludes(script, 'empty disposable profile');
+  assertIncludes(script, 'ZOTERO_DATA_DIR must live inside');
 });
 
-test('workflows verify XPI and keep Zotero smoke test opt-in', () => {
+test('CI workflow verifies XPI without requiring Zotero GUI runner', () => {
   const ci = read('.github/workflows/ci.yml');
   const release = read('.github/workflows/release.yml');
 
   assertIncludes(ci, 'bash scripts/verify-xpi.sh');
   assertIncludes(release, 'bash scripts/verify-xpi.sh');
-  assertIncludes(ci, 'bash scripts/smoke-zotero.sh');
-  assertIncludes(ci, "if: ${{ env.ZOTERO_BIN != '' && env.ZOTERO_PROFILE != '' }}");
+  assert.doesNotMatch(ci, /smoke-zotero\.sh/);
+});
+
+test('dedicated Zotero smoke workflow uses self-hosted Zotero 9 runner and disposable profile', () => {
+  const workflow = read('.github/workflows/zotero-smoke.yml');
+
+  assertIncludes(workflow, 'workflow_dispatch:');
+  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-9]');
+  assertIncludes(workflow, 'timeout-minutes: 5');
+  assertIncludes(workflow, 'npm run package:xpi');
+  assertIncludes(workflow, 'bash scripts/smoke-zotero.sh');
+  assertIncludes(workflow, 'mktemp -d');
+  assertIncludes(workflow, 'ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}');
+  assertIncludes(workflow, 'ZOTERO_SMOKE_LOG: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log');
+});
+
+test('dedicated Zotero e2e workflow uses self-hosted Zotero 9 runner and disposable seeded profile', () => {
+  const workflow = read('.github/workflows/zotero-e2e.yml');
+  const ci = read('.github/workflows/ci.yml');
+
+  assertIncludes(workflow, 'workflow_dispatch:');
+  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-9]');
+  assertIncludes(workflow, 'timeout-minutes: 8');
+  assertIncludes(workflow, 'npm run package:xpi');
+  assertIncludes(workflow, 'bash scripts/run-zotero-e2e.sh');
+  assertIncludes(workflow, 'mktemp -d');
+  assertIncludes(workflow, 'ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}');
+  assertIncludes(workflow, 'ZOTERO_E2E_LOG: ${{ runner.temp }}/paper-reconciler-zotero-e2e.log');
+  assertIncludes(workflow, 'PAPER_RECONCILER_E2E_RESULT: ${{ runner.temp }}/paper-reconciler-zotero-e2e-result.json');
+  assert.doesNotMatch(ci, /run-zotero-e2e\.sh/);
+});
+
+test('Zotero e2e script is opt-in and refuses non-disposable paths before launch', () => {
+  const script = read('scripts/run-zotero-e2e.sh');
+
+  assertIncludes(script, 'ZOTERO_BIN');
+  assertIncludes(script, 'ZOTERO_PROFILE');
+  assertIncludes(script, 'PAPER_RECONCILER_E2E=1');
+  assertIncludes(script, 'PAPER_RECONCILER_E2E_PROFILE');
+  assertIncludes(script, 'PAPER_RECONCILER_E2E_DATA_DIR');
+  assertIncludes(script, 'PAPER_RECONCILER_E2E_RESULT');
+  assertIncludes(script, 'empty disposable profile');
+  assertIncludes(script, 'ZOTERO_DATA_DIR must live inside');
+  assertIncludes(script, 'paper-reconciler-e2e');
+  assertIncludes(script, '-ZoteroDebugText');
 });

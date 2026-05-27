@@ -1,0 +1,94 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  createRepairPlanDialogModel,
+  normalizeDialogSelection,
+  openRepairPlanDialog,
+  selectDefaultActionIDs
+} = require('../plugin/modules/repair-plan-dialog');
+
+function makePlan() {
+  return {
+    id: 'plan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    summary: { issueCount: 2, actionCount: 3, byCategory: { metadata: 2, duplicates: 1 } },
+    issues: [],
+    actions: [
+      {
+        id: 'safe-1',
+        category: 'metadata',
+        risk: 'safe',
+        label: 'Fill missing DOI',
+        itemRefs: [{ libraryID: 1, key: 'A' }],
+        changes: [{ kind: 'setFields', fields: { DOI: '10.1000/a' } }]
+      },
+      {
+        id: 'review-1',
+        category: 'metadata',
+        risk: 'review',
+        label: 'Replace title',
+        itemRefs: [{ libraryID: 1, key: 'B' }],
+        changes: [{ kind: 'setFields', fields: { title: 'Better title' }, overwrite: true }]
+      },
+      {
+        id: 'report-1',
+        category: 'duplicates',
+        risk: 'safe',
+        label: 'Report duplicate group',
+        itemRefs: [{ libraryID: 1, key: 'A' }, { libraryID: 1, key: 'B' }],
+        changes: [{ kind: 'reportOnly', reason: 'duplicate DOI' }]
+      }
+    ]
+  };
+}
+
+test('createRepairPlanDialogModel groups actions and preselects only safe non-report repairs', () => {
+  const model = createRepairPlanDialogModel(makePlan());
+
+  assert.equal(model.planID, 'plan-1');
+  assert.equal(model.summary.issueCount, 2);
+  assert.deepEqual(model.groups.map((group) => group.category), ['metadata', 'duplicates']);
+  assert.deepEqual(model.groups[0].actions.map((action) => action.id), ['safe-1', 'review-1']);
+  assert.equal(model.groups[0].actions[0].selectedByDefault, true);
+  assert.equal(model.groups[0].actions[1].selectedByDefault, false);
+  assert.equal(model.groups[1].actions[0].selectedByDefault, false);
+  assert.equal(model.groups[0].actions[0].refSummary, '1:A');
+  assert.match(model.groups[0].actions[0].changeSummary, /setFields/);
+});
+
+test('selectDefaultActionIDs returns safe repair actions without report-only actions', () => {
+  assert.deepEqual(selectDefaultActionIDs(createRepairPlanDialogModel(makePlan())), ['safe-1']);
+});
+
+test('normalizeDialogSelection filters unknown ids, dedupes, and preserves plan order', () => {
+  assert.deepEqual(
+    normalizeDialogSelection(makePlan(), ['review-1', 'missing', 'safe-1', 'review-1']),
+    ['safe-1', 'review-1']
+  );
+});
+
+test('openRepairPlanDialog opens the chrome dialog and returns normalized accepted selections', async () => {
+  const calls = [];
+  const selected = await openRepairPlanDialog(makePlan(), {
+    rootURI: 'resource://paper-reconciler/',
+    windowServices: {
+      ww: {
+        openWindow(_parent, url, name, features, io) {
+          calls.push([url, name, features, io.model.planID]);
+          io.selectedActionIDs = ['review-1', 'missing'];
+          io.accepted = true;
+        }
+      }
+    }
+  });
+
+  assert.deepEqual(calls, [[
+    'resource://paper-reconciler/repair-plan-dialog.xhtml',
+    'paper-reconciler-repair-plan-dialog',
+    'chrome,modal,centerscreen,resizable',
+    'plan-1'
+  ]]);
+  assert.deepEqual(selected, ['review-1']);
+});
+

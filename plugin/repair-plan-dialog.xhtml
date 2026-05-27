@@ -1,0 +1,94 @@
+<?xml version="1.0"?>
+<window
+  xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+  title="Paper Reconciler Repair Plan"
+  width="900"
+  height="620"
+  persist="screenX screenY width height"
+  onload="PaperReconcilerRepairPlanDialog.init();">
+  <script type="application/javascript"><![CDATA[
+    var PaperReconcilerRepairPlanDialog = {
+      io: null,
+
+      init() {
+        this.io = window.arguments?.[0]?.wrappedJSObject || window.arguments?.[0] || {};
+        document.getElementById('summary').setAttribute(
+          'value',
+          `Issues: ${this.io.model?.summary?.issueCount || 0}; Actions: ${this.io.model?.summary?.actionCount || 0}`
+        );
+        const list = document.getElementById('actions');
+        const selected = new Set(this.io.selectedActionIDs || []);
+        for (const group of this.io.model?.groups || []) {
+          const header = document.createXULElement('label');
+          header.setAttribute('value', group.category);
+          header.setAttribute('class', 'paper-reconciler-category');
+          list.appendChild(header);
+          for (const action of group.actions || []) {
+            const row = document.createXULElement('checkbox');
+            row.setAttribute('label', `[${action.risk}] ${action.label} (${action.refSummary}) - ${action.changeSummary}`);
+            row.setAttribute('data-action-id', action.id);
+            row.checked = selected.has(action.id);
+            list.appendChild(row);
+          }
+        }
+        if (this.io.model?.truncated) {
+          const warning = document.getElementById('truncated');
+          warning.setAttribute('value', `Only the first visible actions are shown. Hidden actions: ${this.io.model.hiddenActionCount || 0}`);
+          warning.hidden = false;
+        }
+      },
+
+      selectDefault() {
+        const defaults = new Set();
+        for (const group of this.io.model?.groups || []) {
+          for (const action of group.actions || []) {
+            if (action.selectedByDefault) defaults.add(action.id);
+          }
+        }
+        this.setChecked((id) => defaults.has(id));
+      },
+
+      selectAll() {
+        this.setChecked(() => true);
+      },
+
+      selectNone() {
+        this.setChecked(() => false);
+      },
+
+      setChecked(predicate) {
+        for (const node of document.querySelectorAll('checkbox[data-action-id]')) {
+          node.checked = predicate(node.getAttribute('data-action-id'));
+        }
+      },
+
+      accept() {
+        this.io.selectedActionIDs = Array.from(document.querySelectorAll('checkbox[data-action-id]'))
+          .filter((node) => node.checked)
+          .map((node) => node.getAttribute('data-action-id'));
+        this.io.accepted = true;
+        window.close();
+      },
+
+      cancel() {
+        this.io.accepted = false;
+        window.close();
+      }
+    };
+  ]]></script>
+  <vbox flex="1">
+    <label id="summary" value="Issues: 0; Actions: 0"/>
+    <label id="truncated" hidden="true"/>
+    <separator/>
+    <vbox id="actions" flex="1" style="overflow: auto;"/>
+    <separator/>
+    <hbox>
+      <button label="Safe" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
+      <button label="All" oncommand="PaperReconcilerRepairPlanDialog.selectAll();"/>
+      <button label="None" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
+      <spacer flex="1"/>
+      <button label="Cancel" oncommand="PaperReconcilerRepairPlanDialog.cancel();"/>
+      <button label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
+    </hbox>
+  </vbox>
+</window>

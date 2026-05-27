@@ -19,8 +19,11 @@ required_files=(
   bootstrap.js
   prefs.js
   preferences.xhtml
+  repair-plan-dialog.xhtml
   core/health.js
   modules/health-runtime.js
+  modules/repair-plan-dialog.js
+  modules/e2e-driver.js
 )
 for required_file in "${required_files[@]}"; do
   grep -E "[[:space:]]${required_file//./\\.}$" <<<"$archive_list" >/dev/null

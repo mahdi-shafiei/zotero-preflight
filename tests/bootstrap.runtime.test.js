@@ -84,6 +84,8 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.equal(typeof context.PaperReconciler.findDuplicateGroups, 'function');
   assert.equal(typeof context.PaperReconciler.applyMergePlans, 'function');
   assert.equal(typeof context.PaperReconciler.updateItemsFromOpenAlex, 'function');
+  assert.equal(typeof context.PaperReconciler.openRepairPlanDialog, 'function');
+  assert.equal(typeof context.PaperReconciler.runDisposableE2E, 'function');
   assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.fetchOpenAlexMetadataForItem, 'function');
   assert.equal(context.menuCalls.filter((call) => call[0] === 'register').length, 1);
   assert.equal(context.menuCalls[0][0], 'register');
@@ -201,6 +203,70 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
     ['tx']
   ]);
   assert.deepEqual(alerts, [['Paper Reconciler', 'OpenAlex metadata update complete.\nUpdated: 1\nSkipped: 0\nFailed: 0']]);
+});
+
+test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before prompt fallback', async () => {
+  const context = makeBootstrapContext();
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'action-1', category: 'metadata', risk: 'safe', label: 'Update A', itemRefs: [{ key: 'A', libraryID: 1 }], changes: [] }]
+  };
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => plan;
+  context.PaperReconciler.openRepairPlanDialog = async (receivedPlan) => {
+    calls.push(['dialog', receivedPlan.id]);
+    return ['action-1'];
+  };
+  context.PaperReconciler.confirmRepairPlanPreview = () => {
+    throw new Error('prompt fallback must not run when dialog returns a selection');
+  };
+  context.PaperReconciler.applyRepairPlan = async ({ selectedActionIDs }) => {
+    calls.push(['apply', selectedActionIDs]);
+    return { applied: 1, skipped: 0, failed: 0, results: [] };
+  };
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  assert.deepEqual(calls, [
+    ['dialog', 'openalex'],
+    ['apply', ['action-1']]
+  ]);
+});
+
+test('selectRepairActions falls back to prompt selection when the dialog is unavailable', async () => {
+  const context = makeBootstrapContext();
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const plan = {
+    id: 'plan',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'A1', category: 'metadata', risk: 'safe', label: 'One', itemRefs: [], changes: [] }]
+  };
+
+  context.PaperReconciler.openRepairPlanDialog = async () => {
+    calls.push(['dialog']);
+    return null;
+  };
+  context.PaperReconciler.confirmRepairPlanPreview = () => {
+    calls.push(['prompt']);
+    return ['A1'];
+  };
+
+  assert.deepEqual(await context.PaperReconciler.selectRepairActions(plan), ['A1']);
+  assert.deepEqual(calls, [['dialog'], ['prompt']]);
 });
 
 test('previewRepairPlan caps prompt lines for large plans', async () => {

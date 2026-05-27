@@ -39,9 +39,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: test
-    env:
-      ZOTERO_BIN: ${{ vars.ZOTERO_BIN }}
-      ZOTERO_PROFILE: ${{ vars.ZOTERO_PROFILE }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -51,9 +48,6 @@ jobs:
         run: npm run package:xpi
       - name: Verify archive layout
         run: bash scripts/verify-xpi.sh
-      - name: Zotero disposable-profile smoke test
-        if: ${{ env.ZOTERO_BIN != '' && env.ZOTERO_PROFILE != '' }}
-        run: bash scripts/smoke-zotero.sh
       - uses: actions/upload-artifact@v7
         with:
           name: paper-reconciler-xpi

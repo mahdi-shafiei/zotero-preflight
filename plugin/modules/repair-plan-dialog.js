@@ -1,0 +1,105 @@
+((root) => {
+function itemRefKey(ref = {}) {
+  return `${ref.libraryID ?? 'local'}:${ref.key ?? 'unknown'}`;
+}
+
+function isReportOnlyAction(action = {}) {
+  const changes = action.changes || [];
+  return changes.length > 0 && changes.every((change) => change.kind === 'reportOnly');
+}
+
+function changeSummary(action = {}) {
+  const kinds = [...new Set((action.changes || []).map((change) => change.kind).filter(Boolean))];
+  return kinds.length ? kinds.join(', ') : 'No changes';
+}
+
+function actionView(action = {}) {
+  return {
+    id: action.id,
+    category: action.category || 'other',
+    risk: action.risk || 'review',
+    label: action.label || action.id,
+    itemRefs: action.itemRefs || [],
+    refSummary: (action.itemRefs || []).map(itemRefKey).join(', ') || '(none)',
+    changeSummary: changeSummary(action),
+    selectedByDefault: action.risk === 'safe' && !isReportOnlyAction(action),
+    reportOnly: isReportOnlyAction(action)
+  };
+}
+
+function createRepairPlanDialogModel(plan = {}, options = {}) {
+  const maxActions = Math.max(1, Number(options.maxActions || 500));
+  const groups = [];
+  const groupByCategory = new Map();
+  const visibleActions = (plan.actions || []).slice(0, maxActions);
+
+  for (const action of visibleActions) {
+    const view = actionView(action);
+    if (!groupByCategory.has(view.category)) {
+      const group = { category: view.category, actions: [] };
+      groupByCategory.set(view.category, group);
+      groups.push(group);
+    }
+    groupByCategory.get(view.category).actions.push(view);
+  }
+
+  return {
+    planID: plan.id || '',
+    scope: plan.scope || {},
+    summary: plan.summary || { issueCount: 0, actionCount: 0, byCategory: {} },
+    truncated: Boolean(plan.truncated || plan.summary?.truncated || (plan.actions || []).length > visibleActions.length),
+    hiddenActionCount: Math.max(0, (plan.actions || []).length - visibleActions.length),
+    groups
+  };
+}
+
+function selectDefaultActionIDs(model = {}) {
+  const ids = [];
+  for (const group of model.groups || []) {
+    for (const action of group.actions || []) {
+      if (action.selectedByDefault) ids.push(action.id);
+    }
+  }
+  return ids;
+}
+
+function normalizeDialogSelection(plan = {}, selectedActionIDs = []) {
+  const selected = new Set((selectedActionIDs || []).map(String));
+  return (plan.actions || [])
+    .map((action) => action.id)
+    .filter((id) => selected.has(id));
+}
+
+async function openRepairPlanDialog(plan = {}, { rootURI = '', windowServices = null } = {}) {
+  const windowWatcher = windowServices?.ww || windowServices?.Services?.ww;
+  if (typeof windowWatcher?.openWindow !== 'function') return null;
+
+  const model = createRepairPlanDialogModel(plan);
+  const io = {
+    plan,
+    model,
+    selectedActionIDs: selectDefaultActionIDs(model),
+    accepted: false
+  };
+  io.wrappedJSObject = io;
+  windowWatcher.openWindow(
+    null,
+    `${rootURI}repair-plan-dialog.xhtml`,
+    'paper-reconciler-repair-plan-dialog',
+    'chrome,modal,centerscreen,resizable',
+    io
+  );
+  if (!io.accepted) return null;
+  return normalizeDialogSelection(plan, io.selectedActionIDs);
+}
+
+const api = {
+  createRepairPlanDialogModel,
+  selectDefaultActionIDs,
+  normalizeDialogSelection,
+  openRepairPlanDialog
+};
+
+Object.assign(root, api);
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof module !== 'undefined' && module.exports ? module.exports : (typeof globalThis !== 'undefined' ? globalThis : this));

@@ -13,7 +13,9 @@ var PaperReconciler = {
     'modules/duplicates.js',
     'modules/duplicates-runtime.js',
     'modules/health-runtime.js',
-    'modules/openalex-update.js'
+    'modules/openalex-update.js',
+    'modules/repair-plan-dialog.js',
+    'modules/e2e-driver.js'
   ],
   menuIDs: [],
   preferencePaneIDs: [],
@@ -32,6 +34,7 @@ var PaperReconciler = {
     this.registerMenus();
     this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
+    this.startDisposableE2EIfRequested();
   },
 
   shutdown() {
@@ -158,6 +161,29 @@ var PaperReconciler = {
     return accepted ? actions.map((action) => action.id) : [];
   },
 
+  async selectRepairActions(plan) {
+    if (!plan?.actions?.length) return [];
+    if (typeof this.openRepairPlanDialog === 'function') {
+      try {
+        const selected = await this.openRepairPlanDialog(plan, {
+          rootURI: this.rootURI,
+          windowServices: typeof Services !== 'undefined' ? Services : null
+        });
+        if (Array.isArray(selected)) return selected;
+      } catch (error) {
+        Zotero.debug(`Paper Reconciler repair dialog failed; falling back to prompt: ${error}`);
+      }
+    }
+    return this.confirmRepairPlanPreview(plan);
+  },
+
+  startDisposableE2EIfRequested() {
+    if (typeof this.startDisposableE2E !== 'function') return false;
+    return this.startDisposableE2E(this, {
+      setTimeout: typeof setTimeout === 'function' ? setTimeout : null
+    });
+  },
+
   getPref(key, fallback) {
     try {
       const value = Zotero.Prefs?.get?.(`extensions.paperReconciler.${key}`);
@@ -280,7 +306,7 @@ var PaperReconciler = {
     }
 
     const plan = await this.createOpenAlexUpdateRepairPlan(items, runtime);
-    const selectedActionIDs = this.confirmRepairPlanPreview(plan);
+    const selectedActionIDs = await this.selectRepairActions(plan);
     if (!selectedActionIDs.length) return;
     const summary = await this.applyRepairPlan({ plan, selectedActionIDs, runtime: {
       ...runtime,
@@ -379,7 +405,7 @@ var PaperReconciler = {
       scope,
       options: this.readHealthOptions()
     });
-    const selectedActionIDs = this.confirmRepairPlanPreview(plan);
+    const selectedActionIDs = await this.selectRepairActions(plan);
     if (!selectedActionIDs.length) return null;
     const summary = await this.applyRepairPlan({
       plan,

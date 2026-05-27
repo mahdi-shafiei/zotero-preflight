@@ -1,0 +1,44 @@
+name: Zotero Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zotero-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zotero-smoke:
+    name: Zotero 9 disposable profile smoke
+    runs-on: [self-hosted, linux, x64, zotero-9]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Create disposable Zotero profile
+        id: profile
+        run: echo "path=$(mktemp -d)" >> "$GITHUB_OUTPUT"
+      - name: Build XPI
+        run: npm run package:xpi
+      - name: Verify XPI
+        run: bash scripts/verify-xpi.sh
+      - name: Run Zotero smoke test
+        run: bash scripts/smoke-zotero.sh
+        env:
+          ZOTERO_BIN: ${{ vars.ZOTERO_BIN }}
+          ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}
+          ZOTERO_SMOKE_LOG: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log
+          ZOTERO_SMOKE_TIMEOUT: 30
+      - name: Upload Zotero smoke log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zotero-smoke-log
+          path: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log
+          if-no-files-found: ignore
+          retention-days: 7

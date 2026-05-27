@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+: "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 9 executable for the e2e test}"
+: "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable Paper Reconciler profile directory}"
+
+if [[ ! -x "$ZOTERO_BIN" ]]; then
+  echo "ZOTERO_BIN is not executable: $ZOTERO_BIN" >&2
+  exit 1
+fi
+
+profile_name="$(basename "$ZOTERO_PROFILE")"
+case "$profile_name" in
+  paper-reconciler-e2e.*|paper-reconciler-e2e-*) ;;
+  *)
+    echo "ZOTERO_PROFILE must be a disposable paper-reconciler-e2e profile: $ZOTERO_PROFILE" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "$ZOTERO_PROFILE"
+if find "$ZOTERO_PROFILE" -mindepth 1 -maxdepth 1 | grep -q .; then
+  echo "ZOTERO_PROFILE must be an empty disposable profile: $ZOTERO_PROFILE" >&2
+  exit 1
+fi
+
+zotero_data_dir="${ZOTERO_DATA_DIR:-$ZOTERO_PROFILE/zotero-data}"
+case "$zotero_data_dir" in
+  "$ZOTERO_PROFILE"/*) ;;
+  *)
+    echo "ZOTERO_DATA_DIR must live inside the disposable ZOTERO_PROFILE" >&2
+    exit 1
+    ;;
+esac
+
+version="$(node -p "require('./package.json').version")"
+xpi="dist/paper-reconciler-${version}.xpi"
+if [[ ! -f "$xpi" ]]; then
+  bash scripts/package-xpi.sh >/dev/null
+fi
+
+mkdir -p "$ZOTERO_PROFILE/extensions" "$zotero_data_dir"
+cp "$xpi" "$ZOTERO_PROFILE/extensions/paper-reconciler@example.com.xpi"
+
+PROFILE="$ZOTERO_PROFILE" DATA_DIR="$zotero_data_dir" node <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const profile = process.env.PROFILE;
+const dataDir = process.env.DATA_DIR;
+const prefs = [
+  `user_pref("extensions.zotero.dataDir", ${JSON.stringify(dataDir)});`,
+  'user_pref("extensions.zotero.useDataDir", true);',
+  'user_pref("extensions.zotero.firstRun2", false);',
+  'user_pref("extensions.zotero.debug.log", true);',
+  'user_pref("extensions.zotero.debug.store", true);',
+];
+fs.writeFileSync(path.join(profile, 'user.js'), `${prefs.join('\n')}\n`);
+NODE
+
+timeout_seconds="${ZOTERO_E2E_TIMEOUT:-45}"
+log_path="${ZOTERO_E2E_LOG:-$ZOTERO_PROFILE/paper-reconciler-zotero-e2e.log}"
+result_path="${PAPER_RECONCILER_E2E_RESULT:-$ZOTERO_PROFILE/paper-reconciler-zotero-e2e-result.json}"
+runner=("$ZOTERO_BIN")
+if [[ -z "${DISPLAY:-}" ]] && command -v xvfb-run >/dev/null 2>&1; then
+  runner=(xvfb-run -a "$ZOTERO_BIN")
+fi
+
+export PAPER_RECONCILER_E2E=1
+export PAPER_RECONCILER_E2E_PROFILE="$ZOTERO_PROFILE"
+export PAPER_RECONCILER_E2E_DATA_DIR="$zotero_data_dir"
+export PAPER_RECONCILER_E2E_RESULT="$result_path"
+
+set +e
+timeout "$timeout_seconds" "${runner[@]}" \
+  -profile "$ZOTERO_PROFILE" \
+  -ZoteroDebugText \
+  >"$log_path" 2>&1
+status=$?
+set -e
+
+if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
+  tail -100 "$log_path" >&2 || true
+  exit "$status"
+fi
+
+if [[ ! -f "$result_path" ]]; then
+  echo "Paper Reconciler E2E result was not written: $result_path" >&2
+  tail -100 "$log_path" >&2 || true
+  exit 1
+fi
+
+RESULT_PATH="$result_path" node <<'NODE'
+const fs = require('node:fs');
+const result = JSON.parse(fs.readFileSync(process.env.RESULT_PATH, 'utf8'));
+if (result.ok !== true) {
+  console.error(JSON.stringify(result, null, 2));
+  process.exit(1);
+}
+NODE
+
+if [[ "$status" -eq 124 ]]; then
+  echo "Zotero e2e launch reached the bounded timeout (${timeout_seconds}s) after writing a passing result."
+fi
+
+echo "Zotero e2e test passed with disposable profile $ZOTERO_PROFILE and data dir $zotero_data_dir."

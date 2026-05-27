@@ -1,0 +1,35 @@
+# Changelog
+
+All notable project changes are tracked here. The project is still pre-release and targets Zotero 9 only.
+
+## Unreleased
+
+### Added
+
+- Multi-source preprint source registry, normalization, and resolver dispatch for arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, Authorea, HAL, Zenodo, OSF, and SSRN.
+- Production arXiv Atom, Crossref Works, and OpenAlex metadata fallback pipeline with retries and request timeouts.
+- OpenAlex selected-item metadata refresh with preview-first repair plans, safe field allowlists, exact-title missing DOI discovery, per-item transactions, and per-item failure isolation.
+- Duplicate detection with scoring, connected components, library-scoped merge plans, and transaction-wrapped duplicate reconciliation.
+- Duplicate child attachment and note preservation by reparenting children to the survivor before trashing duplicate parent items.
+- Duplicate PDF cleanup after merges: content-equivalent PDFs are collapsed to the largest file, attachment metadata and tags are merged into the kept PDF, and duplicate PDF attachment items are moved to Trash.
+- Library hygiene repair plans for metadata, duplicates, attachments, tags, citation keys, and organization issues.
+- Report-only checks for OpenAlex mismatches, preprint-to-published candidates, missing files, missing or short PDF indexes, noisy tags, citation-key issues, unfiled items, import-inbox candidates, and standalone attachments.
+- Large-library guardrails: indexed duplicate candidate buckets, abstract fingerprint buckets, scan yielding, retained issue and action caps, bounded task execution, capped prompt previews, and preference controls for thresholds, duplicate score weights, timeouts, scan batch size, yield interval, and preview limits.
+- Zotero 9 bootstrap loading, `Zotero.MenuManager` menu registration, and preference pane registration.
+- Selectable repair-plan preview dialog with prompt fallback.
+- XPI packaging, checksum generation, `update.json`, CI workflow, release workflow, and XPI verifier.
+- Manual Zotero 9 smoke workflow for a dedicated self-hosted runner using an empty disposable profile.
+- Manual seeded disposable-profile Zotero e2e workflow and driver.
+
+### Changed
+
+- Normal CI no longer launches Zotero Desktop. Zotero GUI checks are manual workflows for a dedicated runner labeled `zotero-9`.
+- README now focuses on current usage, architecture, safety model, and operational guidance. Historical change tracking moved to this changelog.
+
+### Safety
+
+- Smoke and e2e scripts reject non-empty profiles before launching Zotero.
+- Smoke and e2e scripts require the Zotero data directory to live inside the disposable profile.
+- The seeded e2e script requires a `paper-reconciler-e2e.*` or `paper-reconciler-e2e-*` profile name.
+- No local Zotero profile or real Zotero library should be used for smoke or e2e runs.
+

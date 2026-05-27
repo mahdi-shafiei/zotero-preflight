@@ -12,6 +12,21 @@ if [[ ! -x "$ZOTERO_BIN" ]]; then
   exit 1
 fi
 
+mkdir -p "$ZOTERO_PROFILE"
+if find "$ZOTERO_PROFILE" -mindepth 1 -maxdepth 1 | grep -q .; then
+  echo "ZOTERO_PROFILE must be an empty disposable profile: $ZOTERO_PROFILE" >&2
+  exit 1
+fi
+
+zotero_data_dir="${ZOTERO_DATA_DIR:-$ZOTERO_PROFILE/zotero-data}"
+case "$zotero_data_dir" in
+  "$ZOTERO_PROFILE"/*) ;;
+  *)
+    echo "ZOTERO_DATA_DIR must live inside the disposable ZOTERO_PROFILE" >&2
+    exit 1
+    ;;
+esac
+
 version="$(node -p "require('./package.json').version")"
 xpi="dist/paper-reconciler-${version}.xpi"
 if [[ ! -f "$xpi" ]]; then
@@ -20,19 +35,51 @@ fi
 
 mkdir -p "$ZOTERO_PROFILE/extensions"
 cp "$xpi" "$ZOTERO_PROFILE/extensions/paper-reconciler@example.com.xpi"
+mkdir -p "$zotero_data_dir"
+
+PROFILE="$ZOTERO_PROFILE" DATA_DIR="$zotero_data_dir" node <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const profile = process.env.PROFILE;
+const dataDir = process.env.DATA_DIR;
+const prefs = [
+  `user_pref("extensions.zotero.dataDir", ${JSON.stringify(dataDir)});`,
+  'user_pref("extensions.zotero.useDataDir", true);',
+  'user_pref("extensions.zotero.firstRun2", false);',
+  'user_pref("extensions.zotero.debug.log", true);',
+  'user_pref("extensions.zotero.debug.store", true);',
+];
+fs.writeFileSync(path.join(profile, 'user.js'), `${prefs.join('\n')}\n`);
+NODE
 
 timeout_seconds="${ZOTERO_SMOKE_TIMEOUT:-30}"
+log_path="${ZOTERO_SMOKE_LOG:-$ZOTERO_PROFILE/paper-reconciler-zotero-smoke.log}"
+runner=("$ZOTERO_BIN")
+if [[ -z "${DISPLAY:-}" ]] && command -v xvfb-run >/dev/null 2>&1; then
+  runner=(xvfb-run -a "$ZOTERO_BIN")
+fi
+
 set +e
-timeout "$timeout_seconds" "$ZOTERO_BIN" \
+timeout "$timeout_seconds" "${runner[@]}" \
   -profile "$ZOTERO_PROFILE" \
   -ZoteroDebugText \
-  -jsconsole
+  >"$log_path" 2>&1
 status=$?
 set -e
 
-if [[ "$status" -eq 124 ]]; then
-  echo "Zotero smoke launch reached the bounded timeout (${timeout_seconds}s)."
-  exit 0
+if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
+  tail -100 "$log_path" >&2 || true
+  exit "$status"
 fi
 
-exit "$status"
+if ! grep -q "Paper Reconciler started" "$log_path"; then
+  echo "Paper Reconciler startup marker not found in Zotero debug log: $log_path" >&2
+  tail -100 "$log_path" >&2 || true
+  exit 1
+fi
+
+if [[ "$status" -eq 124 ]]; then
+  echo "Zotero smoke launch reached the bounded timeout (${timeout_seconds}s)."
+fi
+
+echo "Zotero smoke test passed with disposable profile $ZOTERO_PROFILE and data dir $zotero_data_dir."
