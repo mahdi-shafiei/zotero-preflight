@@ -5,13 +5,24 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 version="$(node -p "require('./package.json').version")"
-xpi="${1:-dist/paper-reconciler-${version}.xpi}"
+dist_dir="${DIST_DIR:-dist}"
+xpi="${1:-${dist_dir}/paper-reconciler-${version}.xpi}"
 checksum="${xpi}.sha256"
-update_manifest="dist/update.json"
+update_manifest="${dist_dir}/update.json"
 
-test -f "$xpi"
-test -f "$checksum"
-test -f "$update_manifest"
+# A bare `test -f` exits 1 with no output, which reads as a broken gate rather than a
+# missing build. Name the file and the step that produces it.
+require_build_artifact() {
+  if [[ ! -f "$1" ]]; then
+    echo "Missing build artifact: $1" >&2
+    echo "Run 'npm run package:xpi' first; 'npm test' does not leave one behind." >&2
+    exit 1
+  fi
+}
+
+require_build_artifact "$xpi"
+require_build_artifact "$checksum"
+require_build_artifact "$update_manifest"
 
 archive_list="$(unzip -l "$xpi")"
 required_files=(
@@ -40,12 +51,17 @@ fi
 
 actual_hash="$(sha256sum "$xpi" | cut -d ' ' -f1)"
 recorded_hash="$(cut -d ' ' -f1 "$checksum")"
-test "$actual_hash" = "$recorded_hash"
+if [[ "$actual_hash" != "$recorded_hash" ]]; then
+  echo "XPI checksum mismatch for $xpi" >&2
+  echo "  recorded: $recorded_hash" >&2
+  echo "  actual:   $actual_hash" >&2
+  exit 1
+fi
 
-UPDATE_HASH="sha256:${actual_hash}" node <<'NODE'
+DIST_DIR="$dist_dir" UPDATE_HASH="sha256:${actual_hash}" node <<'NODE'
 const fs = require('node:fs');
 const manifest = require('./plugin/manifest.json');
-const updateManifest = JSON.parse(fs.readFileSync('dist/update.json', 'utf8'));
+const updateManifest = JSON.parse(fs.readFileSync(`${process.env.DIST_DIR || 'dist'}/update.json`, 'utf8'));
 const updates = updateManifest.addons?.[manifest.applications.zotero.id]?.updates || [];
 if (updates.length !== 1) throw new Error('expected exactly one update entry');
 if (updates[0].update_hash !== process.env.UPDATE_HASH) {

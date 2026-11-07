@@ -33,14 +33,20 @@ console.log(`${updateURL.slice(0, -suffix.length)}/releases/download`);
 NODE
 )"
 
-rm -rf dist
-mkdir -p dist
-xpi="dist/paper-reconciler-${version}.xpi"
+# The test suite builds into its own DIST_DIR so it never removes the gate's artifact.
+dist_dir="${DIST_DIR:-dist}"
+rm -rf "$dist_dir"
+mkdir -p "$dist_dir"
+xpi="${dist_dir}/paper-reconciler-${version}.xpi"
+# zip runs from plugin/, so give it a resolved target rather than a "../" prefix, which
+# silently breaks for any dist dir that is not repo-relative.
+xpi_target="$(cd "$(dirname "$xpi")" && pwd)/$(basename "$xpi")"
 
-(cd plugin && zip -qr "../$xpi" . -x ".DS_Store" "*/.DS_Store")
+(cd plugin && zip -qr "$xpi_target" . -x ".DS_Store" "*/.DS_Store")
 sha256sum "$xpi" > "$xpi.sha256"
 hash="$(cut -d ' ' -f1 "$xpi.sha256")"
 
+DIST_DIR="$dist_dir" \
 ADDON_ID="$addon_id" \
 VERSION="$version" \
 UPDATE_LINK="${release_base}/v${version}/paper-reconciler-${version}.xpi" \
@@ -70,7 +76,7 @@ const updateManifest = {
   },
 };
 
-fs.writeFileSync('dist/update.json', `${JSON.stringify(updateManifest, null, 2)}\n`);
+fs.writeFileSync(`${process.env.DIST_DIR || 'dist'}/update.json`, `${JSON.stringify(updateManifest, null, 2)}\n`);
 NODE
 
 echo "$xpi"

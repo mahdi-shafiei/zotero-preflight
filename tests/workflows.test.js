@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 
 const repoRoot = path.resolve(__dirname, '..');
@@ -14,11 +15,18 @@ function assertIncludes(haystack, needle) {
   assert.ok(haystack.includes(needle), `expected file to include ${needle}`);
 }
 
-test('package script builds installable XPI from plugin root only', () => {
-  const distDir = path.join(repoRoot, 'dist');
-  fs.rmSync(distDir, { recursive: true, force: true });
+test('package script builds installable XPI from plugin root only', (t) => {
+  // Build into a directory of this test's own. Sharing the gate's dist/ meant `npm test`
+  // deleted the artifact `verify-xpi.sh` checks, so the declared gate only passed in one
+  // order and failed silently in any other.
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
 
-  execFileSync('bash', ['scripts/package-xpi.sh'], { cwd: repoRoot, stdio: 'pipe' });
+  execFileSync('bash', ['scripts/package-xpi.sh'], {
+    cwd: repoRoot,
+    stdio: 'pipe',
+    env: { ...process.env, DIST_DIR: distDir }
+  });
 
   const version = require('../package.json').version;
   const xpiPath = path.join(distDir, `paper-reconciler-${version}.xpi`);
@@ -62,7 +70,6 @@ test('package script builds installable XPI from plugin root only', () => {
     },
   });
 
-  fs.rmSync(distDir, { recursive: true, force: true });
 });
 
 test('CI workflow tests and uploads XPI artifact with read-only permissions', () => {
@@ -112,14 +119,31 @@ test('XPI verifier checks archive layout and update manifest hash', () => {
   assertIncludes(script, 'modules/repair-plan-dialog.js');
   assertIncludes(script, 'modules/e2e-driver.js');
   assertIncludes(script, 'sha256sum');
-  assertIncludes(script, 'dist/update.json');
+  assertIncludes(script, 'update_manifest="${dist_dir}/update.json"');
+  // The output directory is overridable so the suite never deletes the gate's artifact.
+  assertIncludes(script, 'dist_dir="${DIST_DIR:-dist}"');
 });
 
-test('package script clears stale build artifacts before creating a new XPI', () => {
-  const script = read('scripts/package-xpi.sh');
+// Asserting the shell source text pinned the implementation: three separate literals in this
+// file broke on one refactor of the same script. This proves the behaviour the name claims,
+// and exercises DIST_DIR, so it survives any rewrite that keeps the contract.
+test('package script clears stale build artifacts before creating a new XPI', (t) => {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
 
-  assertIncludes(script, 'rm -rf dist');
-  assertIncludes(script, 'mkdir -p dist');
+  const stale = path.join(distDir, 'paper-reconciler-0.0.1-stale.xpi');
+  fs.writeFileSync(stale, 'stale');
+
+  execFileSync('bash', ['scripts/package-xpi.sh'], {
+    cwd: repoRoot,
+    stdio: 'pipe',
+    env: { ...process.env, DIST_DIR: distDir }
+  });
+
+  assert.equal(fs.existsSync(stale), false, 'a stale artifact must not survive a rebuild');
+  const version = require('../package.json').version;
+  assert.equal(fs.existsSync(path.join(distDir, `paper-reconciler-${version}.xpi`)), true);
+  assert.equal(fs.existsSync(path.join(distDir, 'update.json')), true);
 });
 
 test('Zotero smoke script is opt-in and bounded by disposable profile variables', () => {
