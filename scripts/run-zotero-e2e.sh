@@ -56,6 +56,10 @@ const prefs = [
   'user_pref("extensions.zotero.firstRun2", false);',
   'user_pref("extensions.zotero.debug.log", true);',
   'user_pref("extensions.zotero.debug.store", true);',
+  // Zotero 10 ships extensions.autoDisableScopes=15, which installs a plugin
+  // dropped into <profile>/extensions but leaves it inactive until a human
+  // enables it. Without this the plugin never runs and the driver cannot work.
+  'user_pref("extensions.autoDisableScopes", 0);',
 ];
 fs.writeFileSync(path.join(profile, 'user.js'), `${prefs.join('\n')}\n`);
 NODE
