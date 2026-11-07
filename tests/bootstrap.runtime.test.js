@@ -772,3 +772,89 @@ test('health snapshots carry the url and item type the ported rules read', async
     { key: 'BYID', url: 'https://example.test/page', itemType: 'webpage' }
   ]);
 });
+
+// Zotero 10.0.1 defines `attachmentText` as `get: async function ()` (data/item.js:4135), so
+// reading it yields a Promise. Stored unresolved it stringifies to "[object Promise]" - 14
+// characters once normalized - which is below the 100-character full-text floor, so every PDF
+// reported "short indexed full-text" and the "missing full-text" check could never fire.
+test('attachment snapshots resolve the attachmentText promise', async () => {
+  const context = makeBootstrapContext();
+  let seen = null;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const attachment = {
+    id: 20,
+    key: 'PDF',
+    libraryID: 1,
+    parentItemID: 10,
+    attachmentContentType: 'application/pdf',
+    attachmentText: Promise.resolve('real extracted text '.repeat(20)),
+    attachmentSize: 4096,
+    getField: () => '',
+    getTags: () => []
+  };
+  context.Zotero.Items = { get: (id) => (id === 20 ? attachment : null) };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+    seen = items[0].attachments[0];
+    return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
+  };
+
+  await context.PaperReconciler.runHealthScanForItems([{
+    id: 10,
+    key: 'A',
+    libraryID: 1,
+    itemType: 'journalArticle',
+    getAttachments: () => [20],
+    getField: () => '',
+    getTags: () => [],
+    getCollections: () => []
+  }], { kind: 'selection', libraryID: 1, itemCount: 1 });
+
+  assert.equal(typeof seen.attachmentText, 'string');
+  assert.equal(seen.attachmentText, 'real extracted text '.repeat(20));
+  assert.equal(seen.text, seen.attachmentText);
+  assert.doesNotMatch(seen.attachmentText, /\[object Promise\]/);
+});
+
+// The getter can extract PDF text on demand (Zotero.PDFWorker.getFullText), so a slow
+// attachment must not stall a whole-library scan. This is the first consumer of the
+// long-standing extensions.paperReconciler.attachmentTextTimeoutMs pref.
+test('a hanging attachmentText falls back to empty text within the timeout', async () => {
+  const context = makeBootstrapContext();
+  let seen = null;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const attachment = {
+    id: 21,
+    key: 'SLOW',
+    libraryID: 1,
+    parentItemID: 11,
+    attachmentContentType: 'application/pdf',
+    attachmentText: new Promise(() => {}),
+    attachmentSize: 4096,
+    getField: () => '',
+    getTags: () => []
+  };
+  context.Zotero.Items = { get: (id) => (id === 21 ? attachment : null) };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+    seen = items[0].attachments[0];
+    return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
+  };
+
+  const options = { ...context.PaperReconciler.readHealthOptions(), attachmentTextTimeoutMs: 20 };
+  const { snapshots } = await context.PaperReconciler.hydrateHealthItems([{
+    id: 11,
+    key: 'B',
+    libraryID: 1,
+    itemType: 'journalArticle',
+    getAttachments: () => [21],
+    getField: () => '',
+    getTags: () => [],
+    getCollections: () => []
+  }], options);
+
+  assert.equal(snapshots[0].attachments[0].attachmentText, '');
+  assert.equal(snapshots[0].attachments[0].text, '');
+});

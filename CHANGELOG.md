@@ -4,6 +4,18 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- Attachment full-text checks read a Promise as if it were a string. Zotero defines
+  `attachmentText` as an async getter, so the unresolved value stringified to
+  `[object Promise]` — long enough to look like indexed text and short enough to look
+  truncated. Every PDF therefore reported "short indexed full-text", the "missing indexed
+  full-text" check could never fire, and the PDF text fingerprint always fell through to a
+  hash the snapshot does not carry, so text-based PDF dedupe never ran. No incorrect write
+  resulted: the fingerprint fell back to empty and the dedupe was skipped.
+  The read is now awaited and bounded by `extensions.paperReconciler.attachmentTextTimeoutMs`,
+  which until now had no consumer, because the getter can extract PDF text on demand.
+
 ### Added
 
 - Library hygiene now reports correction notices (`Correction`, `Erratum`, `Retraction`,

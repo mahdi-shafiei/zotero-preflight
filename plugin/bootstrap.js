@@ -635,12 +635,58 @@ var PaperReconciler = {
         this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(attachment)),
         options.storeLiveItems === false ? attachment.id : attachment
       );
-      snapshot.attachments.push(this.zoteroAttachmentToHealthSnapshot(attachment));
+      snapshot.attachments.push(await this.zoteroAttachmentToHealthSnapshot(attachment, options));
     }
     return snapshot;
   },
 
-  zoteroAttachmentToHealthSnapshot(attachment) {
+  // Zotero defines `attachmentText` as an async getter, so reading it yields a Promise. Stored
+  // unresolved it stringifies to "[object Promise]", which is long enough to look like indexed
+  // text and short enough to look truncated: every PDF reported "short indexed full-text" and
+  // the "missing full-text" check could never fire. The getter can also extract PDF text on
+  // demand, so the read is bounded by the attachmentTextTimeoutMs preference.
+  async safeGetAttachmentText(attachment, options = {}) {
+    try {
+      const value = attachment.attachmentText;
+      if (typeof value === 'string') return value;
+      if (!value || typeof value.then !== 'function') return '';
+      const text = await this.awaitWithTimeout(value, Number(options.attachmentTextTimeoutMs) || 0);
+      return typeof text === 'string' ? text : '';
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler attachment text unavailable for ${attachment?.key}: ${error}`);
+      return '';
+    }
+  },
+
+  // A bounded wait that owns its own timer. core/common.js's withTimeout reads an ambient
+  // setTimeout from whichever scope that file was loaded into, which is not guaranteed to be
+  // this one; a missing timer there surfaced as every attachment reporting empty text.
+  awaitWithTimeout(promise, timeoutMs) {
+    if (!timeoutMs || timeoutMs <= 0 || typeof setTimeout !== 'function') return promise;
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(''), timeoutMs);
+      const clear = () => {
+        if (typeof clearTimeout === 'function') clearTimeout(timer);
+      };
+      promise.then(
+        (value) => { clear(); finish(value); },
+        (error) => {
+          clear();
+          Zotero.debug(`Paper Reconciler bounded wait rejected: ${error}`);
+          finish('');
+        }
+      );
+    });
+  },
+
+  async zoteroAttachmentToHealthSnapshot(attachment, options = {}) {
+    const attachmentText = await this.safeGetAttachmentText(attachment, options);
     return {
       key: attachment.key,
       id: attachment.id,
@@ -650,8 +696,8 @@ var PaperReconciler = {
       itemTypeID: attachment.itemTypeID,
       attachmentContentType: attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
       contentType: attachment.contentType || attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
-      attachmentText: attachment.attachmentText || '',
-      text: attachment.attachmentText || '',
+      attachmentText,
+      text: attachmentText,
       size: Number(attachment.attachmentSize ?? attachment.fileSize ?? attachment.size ?? 0),
       fields: {
         title: this.safeGetField(attachment, 'title'),
