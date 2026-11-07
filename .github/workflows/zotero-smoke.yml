@@ -13,13 +13,36 @@ concurrency:
 jobs:
   zotero-smoke:
     name: Zotero 10 disposable profile smoke
-    runs-on: [self-hosted, linux, x64, zotero-10]
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 24.x
+      - name: Install Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+      - name: Download Zotero from the release channel
+        id: zotero
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/zotero-dist"
+          mkdir -p "$dir"
+          url="$(curl -sI --max-time 60 \
+            'https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64' \
+            | awk 'tolower($1) == "location:" { print $2 }' | tr -d '\r')"
+          test -n "$url"
+          echo "resolved download: $url"
+          curl -fsSL --max-time 600 "$url" -o "$dir/zotero.tar.xz"
+          tar -xJf "$dir/zotero.tar.xz" -C "$dir"
+          bin="$(find "$dir" -maxdepth 3 -type f -name zotero -perm -u+x -print -quit)"
+          test -n "$bin"
+          echo "ZOTERO_BIN=$bin" >> "$GITHUB_ENV"
+          # State which build was actually exercised, so the log records the instrument.
+          "$bin" --version 2>&1 || true
+          grep -E '^Version=' "$(dirname "$bin")/app/application.ini"
       - name: Create disposable Zotero profile
         id: profile
         run: echo "path=$(mktemp -d)" >> "$GITHUB_OUTPUT"
@@ -30,10 +53,9 @@ jobs:
       - name: Run Zotero smoke test
         run: bash scripts/smoke-zotero.sh
         env:
-          ZOTERO_BIN: ${{ vars.ZOTERO_BIN }}
           ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}
           ZOTERO_SMOKE_LOG: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log
-          ZOTERO_SMOKE_TIMEOUT: 30
+          ZOTERO_SMOKE_TIMEOUT: 90
       - name: Upload Zotero smoke log
         if: always()
         uses: actions/upload-artifact@v7

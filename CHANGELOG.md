@@ -49,7 +49,11 @@ All notable project changes are tracked here. The project is still pre-release a
   they throw, which broke `Scan Current Collection` and `Scan Current Library` outright.
 - `Scan Current Collection` and `Scan Current Library` now refuse a multi-row selection with a
   message instead of scanning an unstated scope, keeping the preview honest about what it covered.
-- Moved the Zotero smoke and e2e workflows to a `zotero-10` self-hosted runner label.
+- The Zotero smoke and e2e workflows now run on a GitHub-hosted Linux runner that downloads
+  Zotero from the release channel and records the version it exercised. They no longer need
+  a self-hosted runner or a `ZOTERO_BIN` repository variable, so the only thing that was
+  blocking Zotero-level verification is gone. Both remain `workflow_dispatch` only, so
+  normal CI still never launches Zotero.
 
 ### Removed
 

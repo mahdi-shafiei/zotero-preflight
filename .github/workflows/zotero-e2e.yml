@@ -13,13 +13,36 @@ concurrency:
 jobs:
   zotero-e2e:
     name: Zotero 10 seeded disposable profile e2e
-    runs-on: [self-hosted, linux, x64, zotero-10]
-    timeout-minutes: 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 24.x
+      - name: Install Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+      - name: Download Zotero from the release channel
+        id: zotero
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/zotero-dist"
+          mkdir -p "$dir"
+          url="$(curl -sI --max-time 60 \
+            'https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64' \
+            | awk 'tolower($1) == "location:" { print $2 }' | tr -d '\r')"
+          test -n "$url"
+          echo "resolved download: $url"
+          curl -fsSL --max-time 600 "$url" -o "$dir/zotero.tar.xz"
+          tar -xJf "$dir/zotero.tar.xz" -C "$dir"
+          bin="$(find "$dir" -maxdepth 3 -type f -name zotero -perm -u+x -print -quit)"
+          test -n "$bin"
+          echo "ZOTERO_BIN=$bin" >> "$GITHUB_ENV"
+          # State which build was actually exercised, so the log records the instrument.
+          "$bin" --version 2>&1 || true
+          grep -E '^Version=' "$(dirname "$bin")/app/application.ini"
       - name: Create disposable Zotero profile
         id: profile
         run: |
@@ -32,10 +55,9 @@ jobs:
       - name: Run Zotero seeded e2e test
         run: bash scripts/run-zotero-e2e.sh
         env:
-          ZOTERO_BIN: ${{ vars.ZOTERO_BIN }}
           ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}
           ZOTERO_E2E_LOG: ${{ runner.temp }}/paper-reconciler-zotero-e2e.log
-          ZOTERO_E2E_TIMEOUT: 45
+          ZOTERO_E2E_TIMEOUT: 120
           PAPER_RECONCILER_E2E_RESULT: ${{ runner.temp }}/paper-reconciler-zotero-e2e-result.json
       - name: Upload Zotero e2e logs
         if: always()

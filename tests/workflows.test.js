@@ -146,12 +146,16 @@ test('CI workflow verifies XPI without requiring Zotero GUI runner', () => {
   assert.doesNotMatch(ci, /smoke-zotero\.sh/);
 });
 
-test('dedicated Zotero smoke workflow uses self-hosted Zotero 10 runner and disposable profile', () => {
+test('Zotero smoke workflow downloads Zotero onto a hosted runner and uses a disposable profile', () => {
   const workflow = read('.github/workflows/zotero-smoke.yml');
 
   assertIncludes(workflow, 'workflow_dispatch:');
-  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-10]');
-  assertIncludes(workflow, 'timeout-minutes: 5');
+  // A hosted runner fetches Zotero itself, so no dedicated hardware has to be provisioned.
+  assertIncludes(workflow, 'runs-on: ubuntu-latest');
+  assert.doesNotMatch(workflow, /self-hosted/);
+  assertIncludes(workflow, 'channel=release&platform=linux-x86_64');
+  assertIncludes(workflow, 'ZOTERO_BIN=$bin');
+  assertIncludes(workflow, 'xvfb');
   assertIncludes(workflow, 'npm run package:xpi');
   assertIncludes(workflow, 'bash scripts/smoke-zotero.sh');
   assertIncludes(workflow, 'mktemp -d');
@@ -159,13 +163,15 @@ test('dedicated Zotero smoke workflow uses self-hosted Zotero 10 runner and disp
   assertIncludes(workflow, 'ZOTERO_SMOKE_LOG: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log');
 });
 
-test('dedicated Zotero e2e workflow uses self-hosted Zotero 10 runner and disposable seeded profile', () => {
+test('Zotero e2e workflow downloads Zotero onto a hosted runner and seeds a disposable profile', () => {
   const workflow = read('.github/workflows/zotero-e2e.yml');
   const ci = read('.github/workflows/ci.yml');
 
   assertIncludes(workflow, 'workflow_dispatch:');
-  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-10]');
-  assertIncludes(workflow, 'timeout-minutes: 8');
+  assertIncludes(workflow, 'runs-on: ubuntu-latest');
+  assert.doesNotMatch(workflow, /self-hosted/);
+  assertIncludes(workflow, 'channel=release&platform=linux-x86_64');
+  assertIncludes(workflow, 'paper-reconciler-e2e.XXXXXX');
   assertIncludes(workflow, 'npm run package:xpi');
   assertIncludes(workflow, 'bash scripts/run-zotero-e2e.sh');
   assertIncludes(workflow, 'mktemp -d');

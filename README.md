@@ -54,7 +54,7 @@ bash scripts/verify-xpi.sh
 contents of `plugin/`, writes a matching SHA-256 checksum, and generates the
 Zotero update manifest at `dist/update.json`.
 
-Do not run the Zotero smoke or e2e scripts against your everyday Zotero install or library. They are meant for a dedicated runner with Zotero 10 installed and disposable profiles created specifically for each run.
+Do not run the Zotero smoke or e2e scripts against your everyday Zotero install or library. They are meant for a throwaway runner and disposable profiles created specifically for each run; the hosted workflows below do exactly that.
 
 ## CI/CD
 
@@ -66,19 +66,17 @@ Do not run the Zotero smoke or e2e scripts against your everyday Zotero install 
   tag, `package.json`, and `plugin/manifest.json` versions match before
   verifying and publishing the XPI, checksum, and update manifest to a GitHub
   Release.
-- `.github/workflows/zotero-smoke.yml` is a manual workflow for a dedicated
-  self-hosted Linux runner labeled `zotero-10`. It launches Zotero only with an
+- `.github/workflows/zotero-smoke.yml` is a manual workflow on a GitHub-hosted Linux
+  runner. It downloads Zotero from the release channel, then launches it only with an
   empty disposable profile and a data directory inside that profile.
-- `.github/workflows/zotero-e2e.yml` is a manual workflow for the same dedicated
-  runner class. It seeds a disposable Zotero profile, runs a bounded preview-first
-  metadata repair, and checks a JSON result file written by the plugin.
+- `.github/workflows/zotero-e2e.yml` is a manual workflow on the same hosted runner.
+  It seeds a disposable Zotero profile, runs a bounded preview-first metadata repair,
+  and checks a JSON result file written by the plugin.
 
-Dedicated runner requirements:
-
-1. Install Zotero 10 on an isolated Linux runner.
-2. Label the runner `self-hosted`, `linux`, `x64`, and `zotero-10`.
-3. Set the repository variable `ZOTERO_BIN` to the Zotero executable path on that runner.
-4. Run `Zotero Smoke` and `Zotero E2E` manually with `workflow_dispatch`.
+Both are `workflow_dispatch` only, so normal CI never launches Zotero. Neither needs a
+self-hosted runner or a `ZOTERO_BIN` repository variable: the job resolves the current
+release itself and records the version it exercised in the log. Run them from the Actions
+tab, or with `gh workflow run "Zotero Smoke"`.
 
 The workflows create fresh temporary profiles. They should not reuse a human profile or a persistent Zotero data directory.
 
@@ -100,6 +98,6 @@ Project history is tracked in [CHANGELOG.md](CHANGELOG.md). Keep the README focu
 
 ## Operational Follow-ups
 
-1. Run the manual Zotero smoke and seeded e2e workflows on a dedicated Zotero 10 runner.
+1. Run the manual Zotero smoke and seeded e2e workflows; they provision Zotero themselves.
 2. Expand the seeded e2e driver with duplicate-merge and duplicate-PDF cleanup scenarios, still only against disposable profiles.
 3. Add richer dialog affordances for filtering by category, risk, and item.
