@@ -613,9 +613,11 @@ var PaperReconciler = {
       id: item.id,
       libraryID: item.libraryID ?? null,
       itemTypeID: item.itemTypeID,
+      itemType: this.safeGetItemTypeName(item),
       parentItemID: item.parentItemID,
       deleted: Boolean(item.deleted),
       title: this.safeGetField(item, 'title'),
+      url: this.safeGetField(item, 'url'),
       DOI: this.safeGetField(item, 'DOI'),
       date: this.safeGetField(item, 'date'),
       publicationTitle: this.safeGetField(item, 'publicationTitle'),
@@ -664,6 +666,15 @@ var PaperReconciler = {
   safeGetField(item, field) {
     try {
       return typeof item.getField === 'function' ? item.getField(field) || '' : item[field] || '';
+    } catch (_error) {
+      return '';
+    }
+  },
+
+  safeGetItemTypeName(item) {
+    try {
+      if (typeof item.itemType === 'string' && item.itemType) return item.itemType;
+      return Zotero.ItemTypes?.getName?.(item.itemTypeID) || '';
     } catch (_error) {
       return '';
     }

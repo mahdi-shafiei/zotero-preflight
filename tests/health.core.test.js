@@ -174,9 +174,10 @@ test('findDuplicateCandidateGroups uses identifier/title buckets instead of all-
 });
 
 test('findDuplicateCandidateGroups honors duplicate threshold option', () => {
+  // Three content words, or the title earns no weight and both thresholds return 0.
   const items = [
-    { key: 'A', libraryID: 1, title: 'Shared Title', DOI: '', date: '2024' },
-    { key: 'B', libraryID: 1, title: 'Shared Title', DOI: '', date: '2024' }
+    { key: 'A', libraryID: 1, title: 'Shared Discriminating Title', DOI: '', date: '2024' },
+    { key: 'B', libraryID: 1, title: 'Shared Discriminating Title', DOI: '', date: '2024' }
   ];
 
   assert.equal(findDuplicateCandidateGroups(items, { threshold: 8 }).length, 1);

@@ -5,12 +5,23 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
 const { isBlank } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
+// Ported from the maintainer's earlier DOI pipeline: "under 3 content words a title is not
+// discriminating at all". Two unrelated items can both be titled "Preface" in the same
+// year, which at a lowered threshold is enough to propose a merge. The pipeline's fuzzy
+// overlap bands are deliberately not ported: scoring here is exact equality between two
+// library items, so overlap matching would loosen it and manufacture false merges.
+const MIN_DISCRIMINATING_TITLE_WORDS = 3;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 const MERGE_UPDATE_FIELDS = Object.freeze(['title', 'DOI', 'url', 'abstractNote', 'date', 'extra']);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
 function normalizeText(text) {
   return (text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function isDiscriminatingTitle(normalizedTitle = '') {
+  if (!normalizedTitle) return false;
+  return normalizedTitle.split(' ').filter(Boolean).length >= MIN_DISCRIMINATING_TITLE_WORDS;
 }
 
 function fingerprintItem(item) {
@@ -46,7 +57,9 @@ function similarityScore(a, b, weights = WEIGHTS) {
   let score = 0;
   if (a.doi && b.doi && a.doi === b.doi) score += normalizedWeights.doi;
   if (a.arxivId && b.arxivId && a.arxivId === b.arxivId) score += normalizedWeights.arxivId;
-  if (a.title && b.title && a.title === b.title) score += normalizedWeights.title;
+  if (a.title && b.title && a.title === b.title && isDiscriminatingTitle(a.title)) {
+    score += normalizedWeights.title;
+  }
   if (a.year && b.year && a.year === b.year) score += normalizedWeights.year;
   if (a.abstract && b.abstract && a.abstract === b.abstract) score += normalizedWeights.abstract;
   return score;
@@ -131,6 +144,8 @@ function applyMergePlan(items, plan) {
 const duplicatesApi = {
   WEIGHTS,
   DEFAULT_DUPLICATE_THRESHOLD,
+  MIN_DISCRIMINATING_TITLE_WORDS,
+  isDiscriminatingTitle,
   MERGE_UPDATE_FIELDS,
   normalizeText,
   fingerprintItem,

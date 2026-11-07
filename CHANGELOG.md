@@ -4,7 +4,30 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Added
+
+- Library hygiene now reports correction notices (`Correction`, `Erratum`, `Retraction`,
+  `Addendum`) and supplementary deposits (`<doi>.s001`, `<doi>/mm1`) and holds both out of
+  duplicate merging. Each shares its title with the article it belongs to, so at a lowered
+  duplicate threshold they were merge candidates for a record that is not a duplicate.
+- A URL that resolves an arXiv DOI through `doi.org` is repaired to the arXiv page
+  (`https://arxiv.org/abs/<id>`), leaving the DOI field untouched. Candidates are matched as a
+  whole URL rather than on a `48550` substring, which also matches innocent identifiers such as
+  the PubMed id `24855027`; the arXiv id is validated, versions resolve to the latest, and a
+  URL whose id does not validate is reported rather than guessed at.
+- Health snapshots now carry the item type and URL, which the checks above read.
+
 ### Changed
+
+- DOI normalization strips what URLs bolt onto a DOI: query strings, fragments, viewer path
+  segments (`/full`, `/abstract`, `/supplemental`), file extensions (`.pdf`, `.xml`, `.epub`)
+  and the bioRxiv dated version suffix. Multi-segment DOIs keep every segment.
+- A missing DOI is reported only for the item types where a DOI is expected, so webpages,
+  software and presentations no longer fill a preview a human has to read. An unrecognized
+  item type still reports, rather than dropping the finding silently.
+- Duplicate scoring awards title weight only to titles of three or more content words. Two
+  unrelated items can both be titled `Preface` in the same year, which at a lowered threshold
+  was enough to propose a merge.
 
 - Retargeted the plugin at Zotero 10 (`strict_min_version` `10.0`, `strict_max_version` `10.0.*`).
   Zotero 10 enables a plugin only inside its declared range, so the previous `9.*` ceiling

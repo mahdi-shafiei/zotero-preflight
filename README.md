@@ -87,6 +87,8 @@ The workflows create fresh temporary profiles. They should not reuse a human pro
 - `Update Metadata from OpenAlex` builds a selected-item repair plan, opens the repair-plan selector, and only applies selected actions.
 - `Reconcile Duplicates` preserves child attachments and notes, merges safe metadata into the survivor, moves duplicate parents to Trash, and dedupes content-equivalent PDFs.
 - `Scan with Paper Reconciler`, `Scan Current Collection with Paper Reconciler`, and `Scan Current Library with Paper Reconciler` run library hygiene scans and preview repair actions before writes.
+- Library hygiene scans hold correction notices and supplementary deposits out of duplicate
+  merging, and report them instead; both share a title with the record they belong to.
 - Zotero 10 allows several collections or libraries to be selected at once. The collection and
   library scans each preview one scope, so a wider selection is refused with a message rather
   than silently narrowed to the first row or widened across libraries.

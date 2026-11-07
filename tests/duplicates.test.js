@@ -19,8 +19,9 @@ test('fingerprintItem normalizes all comparable fields', () => {
 });
 
 test('similarityScore heavily weights DOI and arXiv match', () => {
-  const a = { doi: 'x', arxivId: 'a', title: 't', year: '2020' };
-  const b = { doi: 'x', arxivId: 'a', title: 't', year: '2020' };
+  // The title needs three or more content words to earn its weight at all.
+  const a = { doi: 'x', arxivId: 'a', title: 'a discriminating paper title', year: '2020' };
+  const b = { doi: 'x', arxivId: 'a', title: 'a discriminating paper title', year: '2020' };
   assert.equal(similarityScore(a, b), 27);
 });
 
@@ -37,9 +38,10 @@ test('groupDuplicates groups transitive matches', () => {
 });
 
 test('groupDuplicates supports custom threshold', () => {
+  // Three or more content words, or the title earns no weight and the threshold is moot.
   const items = [
-    { key: 'A', title: 'Same title', DOI: '', year: '2021', arxivId: '' },
-    { key: 'B', title: 'Same title', DOI: '', year: '2022', arxivId: '' }
+    { key: 'A', title: 'Same shared paper title', DOI: '', year: '2021', arxivId: '' },
+    { key: 'B', title: 'Same shared paper title', DOI: '', year: '2022', arxivId: '' }
   ];
 
   const groups = groupDuplicates(items, 6);
@@ -48,8 +50,8 @@ test('groupDuplicates supports custom threshold', () => {
 
 test('groupDuplicates supports custom duplicate score weights', () => {
   const items = [
-    { key: 'A', title: 'Same title', DOI: '', year: '2021', arxivId: '' },
-    { key: 'B', title: 'Same title', DOI: '', year: '2022', arxivId: '' }
+    { key: 'A', title: 'Same shared paper title', DOI: '', year: '2021', arxivId: '' },
+    { key: 'B', title: 'Same shared paper title', DOI: '', year: '2022', arxivId: '' }
   ];
 
   assert.equal(groupDuplicates(items, { threshold: 7, weights: { title: 6 } }).length, 0);

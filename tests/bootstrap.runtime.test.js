@@ -729,3 +729,46 @@ test('library scan falls back to the user library when the pane selects nothing'
   assert.deepEqual(ids, []);
   assert.deepEqual(searches, [7]);
 });
+
+// The ported arXiv-URL and DOI-expected-type rules read `url` and `itemType` off the health
+// snapshot. The core rules can be green while nothing feeds them, so this covers the wiring.
+test('health snapshots carry the url and item type the ported rules read', async () => {
+  const context = makeBootstrapContext();
+  const seen = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.ItemTypes = { getName: (id) => (id === 7 ? 'webpage' : '') };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+    seen.push(...items.map((item) => ({ key: item.key, url: item.url, itemType: item.itemType })));
+    return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
+  };
+
+  await context.PaperReconciler.runHealthScanForItems([
+    {
+      id: 1,
+      key: 'STR',
+      libraryID: 1,
+      itemType: 'journalArticle',
+      getField: (field) => ({ url: 'https://doi.org/10.48550/arXiv.2607.11079' }[field] || ''),
+      getAttachments: () => [],
+      getTags: () => [],
+      getCollections: () => []
+    },
+    {
+      id: 2,
+      key: 'BYID',
+      libraryID: 1,
+      itemTypeID: 7,
+      getField: (field) => ({ url: 'https://example.test/page' }[field] || ''),
+      getAttachments: () => [],
+      getTags: () => [],
+      getCollections: () => []
+    }
+  ], { kind: 'selection', libraryID: 1, itemCount: 2 });
+
+  assert.deepEqual(seen, [
+    { key: 'STR', url: 'https://doi.org/10.48550/arXiv.2607.11079', itemType: 'journalArticle' },
+    { key: 'BYID', url: 'https://example.test/page', itemType: 'webpage' }
+  ]);
+});

@@ -25,6 +25,35 @@ const ALLOWED_ACTION_KINDS = Object.freeze([
 ]);
 const ALLOWED_ACTION_KIND_SET = new Set(ALLOWED_ACTION_KINDS);
 const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
+// Rules ported from the maintainer's earlier DOI pipeline, where each is recorded as a
+// bug that shipped. Its mechanism does not transfer (it reads a Zotero SQLite copy offline
+// and emits an RDF to re-import, creating new items beside the originals); the rules do.
+//
+// "URLs bolt things onto the end that are not part of the DOI: a bioRxiv version, a file
+// extension, a viewer segment or a query string. Left in place these produce DOIs that
+// resolve nowhere."
+const DOI_VIEWER_SEGMENT_RX = /\/(?:full|abstract|long|pdf|epdf|meta|supplemental)\/?$/i;
+const DOI_FILE_EXTENSION_RX = /\.(?:pdf|full|abstract|xml|html?|epub)$/i;
+// Only the bioRxiv dated shape carries a strippable version, so a DOI that merely ends in
+// something like "v1" keeps it.
+const BIORXIV_VERSIONED_DOI_RX = /\d{4}\.\d{2}\.\d{2}\.\d+v\d+$/;
+// zdb.py EXPECT: the types where a DOI is normally expected. Reporting a missing DOI on a
+// webpage or a piece of software is noise in a preview a human has to read.
+const DOI_EXPECTED_TYPES = Object.freeze(new Set([
+  'journalArticle', 'conferencePaper', 'preprint', 'bookSection', 'dataset',
+  'report', 'thesis', 'book', 'encyclopediaArticle'
+]));
+// "Correction notices share their title with the original article." They would otherwise
+// be merge candidates on title and year alone.
+const CORRECTION_TITLE_RX = /^\s*(?:correction|erratum|retraction|addendum)\b/i;
+// "ACS deposits <doi>.s001 for supporting information and IEEE deposits <doi>/mm1 for
+// video. They inherit the article's title but carry no authors."
+const SUPPLEMENTARY_DOI_RX = /(?:\.s\d{3,}|\/mm\d+)$/i;
+// A doi.org arXiv URL, matched as a whole URL. Searching for "48550" alone also matches
+// innocent items: a PubMed id (24855027), a journal article id (S0021925819348550).
+const ARXIV_DOI_URL_RX = /^https?:\/\/(?:dx\.)?doi\.org\/10\.48550\/arxiv[./](.+)$/i;
+const ARXIV_NEW_ID_RX = /^\d{4}\.\d{4,5}$/;
+const ARXIV_OLD_ID_RX = /^[a-z][a-z-]+(?:\.[A-Z]{2})?\/\d{7}$/;
 const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
 const DEFAULT_REVIEW_COLLECTION = 'Paper Reconciler Review';
 const DEFAULT_YIELD_EVERY = 10;
@@ -91,13 +120,50 @@ function isRegularItemSnapshot(item = {}) {
   return !isAttachmentLike(item);
 }
 
+function stripDoiUrlArtifacts(doi = '') {
+  let next = `${doi}`.split('?')[0].split('#')[0];
+  next = next.replace(DOI_VIEWER_SEGMENT_RX, '');
+  next = next.replace(DOI_FILE_EXTENSION_RX, '');
+  if (BIORXIV_VERSIONED_DOI_RX.test(next)) next = next.replace(/v\d+$/, '');
+  return next.replace(/[.,;:)\]}]+$/, '');
+}
+
 function normalizeDoi(value = '') {
   const raw = `${value || ''}`
-    .replace(/^https?:\/\/(dx\.)?doi.org\//i, '')
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')
     .replace(/^doi:\s*/i, '')
     .trim();
   const match = raw.match(DOI_RX);
-  return match ? match[1].replace(/[.,;)\]]+$/, '').toLowerCase() : raw.toLowerCase();
+  return stripDoiUrlArtifacts(match ? match[1] : raw).toLowerCase();
+}
+
+function expectsDoi(item = {}) {
+  const itemType = cleanString(item.itemType || '');
+  // An unknown type fails open: keep reporting, rather than silently dropping a finding.
+  return itemType ? DOI_EXPECTED_TYPES.has(itemType) : true;
+}
+
+function isCorrectionNotice(item = {}) {
+  return CORRECTION_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
+}
+
+function isSupplementaryRecord(item = {}) {
+  return SUPPLEMENTARY_DOI_RX.test(normalizeDoi(getField(item, 'DOI') || item.DOI || ''));
+}
+
+// Excluding either kind from merge candidacy fails toward NOT merging, so a false positive
+// costs a missed merge rather than a bad write.
+function isDuplicateMergeCandidate(item = {}) {
+  return isRegularItemSnapshot(item) && !isCorrectionNotice(item) && !isSupplementaryRecord(item);
+}
+
+function arxivIdFromDoiUrl(url = '') {
+  const match = `${url}`.trim().match(ARXIV_DOI_URL_RX);
+  if (!match) return null;
+  const raw = match[1];
+  const id = raw.replace(/[>)\].,;:'"]+$/, '').replace(/v\d+$/i, '');
+  if (ARXIV_NEW_ID_RX.test(id) || ARXIV_OLD_ID_RX.test(id)) return { id };
+  return { unparseable: raw };
 }
 
 function validDoi(value = '') {
@@ -254,7 +320,7 @@ function addMetadataIssues(items, issues, actions, collector) {
     const rawDoi = getField(item, 'DOI') || item.DOI || '';
     const normalizedDoi = normalizeDoi(rawDoi);
 
-    if (isBlank(rawDoi)) {
+    if (isBlank(rawDoi) && expectsDoi(item)) {
       const actionID = `metadata-missing-doi-${refKey}`;
       collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'missing DOI' }
@@ -287,6 +353,42 @@ function addMetadataIssues(items, issues, actions, collector) {
         ]));
         collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], title, `${field} is blank.`, { field }, [actionID]));
       }
+    }
+
+    const arxivFromDoiUrl = arxivIdFromDoiUrl(getField(item, 'url') || item.url || '');
+    if (arxivFromDoiUrl?.id) {
+      const rewrittenUrl = `https://arxiv.org/abs/${arxivFromDoiUrl.id}`;
+      const currentUrl = getField(item, 'url') || item.url || '';
+      if (rewrittenUrl !== currentUrl) {
+        const actionID = `metadata-arxiv-doi-url-${refKey}`;
+        // Only the URL changes; the DOI field is left untouched.
+        collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Point arXiv URL at the arXiv page', [ref], [
+          { kind: 'setFields', itemRef: ref, fields: { url: rewrittenUrl }, overwrite: true }
+        ]));
+        collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'arXiv URL goes through doi.org', 'The URL resolves an arXiv DOI through doi.org; the arXiv page is the direct link.', { current: currentUrl, rewritten: rewrittenUrl }, [actionID]));
+      }
+    } else if (arxivFromDoiUrl?.unparseable) {
+      const actionID = `metadata-unparseable-arxiv-url-${refKey}`;
+      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report unparseable arXiv URL', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: `unparseable arXiv id in doi.org URL: ${arxivFromDoiUrl.unparseable}` }
+      ]));
+      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unparseable arXiv URL', 'The URL is a doi.org arXiv link but the identifier did not validate, so it was left alone.', { extracted: arxivFromDoiUrl.unparseable }, [actionID]));
+    }
+
+    if (isCorrectionNotice(item)) {
+      const actionID = `metadata-correction-notice-${refKey}`;
+      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report correction notice', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: 'correction notice; excluded from duplicate merging' }
+      ]));
+      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Correction notice', 'The title marks this as a correction, erratum, retraction or addendum. It shares its title with the article it corrects, so it is held out of duplicate merging.', { title: getField(item, 'title') || item.title || '' }, [actionID]));
+    }
+
+    if (isSupplementaryRecord(item)) {
+      const actionID = `metadata-supplementary-record-${refKey}`;
+      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report supplementary record', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: 'supplementary record; excluded from duplicate merging' }
+      ]));
+      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Supplementary record', 'The DOI is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.', { DOI: rawDoi }, [actionID]));
     }
 
     const extra = getExtra(item);
@@ -345,7 +447,7 @@ function duplicateBucketKeys(item) {
 
 function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_DUPLICATE_BUCKET_SIZE, threshold, weights } = {}) {
   const buckets = new Map();
-  for (const item of items.filter(isRegularItemSnapshot)) {
+  for (const item of items.filter(isDuplicateMergeCandidate)) {
     for (const key of duplicateBucketKeys(item)) {
       if (!buckets.has(key)) buckets.set(key, []);
       buckets.get(key).push(item);
@@ -701,6 +803,11 @@ const healthApi = {
   createHealthScan,
   findDuplicateCandidateGroups,
   normalizeDoi,
+  expectsDoi,
+  isCorrectionNotice,
+  isSupplementaryRecord,
+  isDuplicateMergeCandidate,
+  arxivIdFromDoiUrl,
   parseCitationKey,
   attachmentFingerprint
 };
