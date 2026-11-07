@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-: "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 9 executable for the e2e test}"
+: "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 10 executable for the e2e test}"
 : "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable Paper Reconciler profile directory}"
 
 if [[ ! -x "$ZOTERO_BIN" ]]; then

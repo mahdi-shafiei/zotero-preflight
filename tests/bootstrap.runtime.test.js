@@ -13,9 +13,28 @@ function runScript(context, relativePath) {
   vm.runInContext(fs.readFileSync(filename, 'utf8'), scriptContext, { filename });
 }
 
-function makeBootstrapContext() {
+function makeBootstrapContext({ chromeRegistration = false } = {}) {
   const rootURI = 'resource://paper-reconciler/';
   const menuCalls = [];
+  const ftlCalls = [];
+  const chromeCalls = [];
+  const mockWindow = {
+    openDialog(url, name, features, io) {
+      menuCalls.push(['dialog', { url, name, features, io }]);
+      return { closed: false };
+    },
+    MozXULElement: {
+      insertFTLIfNeeded(file) {
+        ftlCalls.push(['insert', file]);
+      }
+    },
+    document: {
+      querySelector(selector) {
+        ftlCalls.push(['query', selector]);
+        return { remove: () => ftlCalls.push(['remove', selector]) };
+      }
+    }
+  };
   const context = vm.createContext({
     console,
     setTimeout,
@@ -44,6 +63,7 @@ function makeBootstrapContext() {
           return options.pluginID;
         }
       },
+      getMainWindow: () => mockWindow,
       Prefs: {
         get(key) {
           return {
@@ -54,10 +74,27 @@ function makeBootstrapContext() {
         }
       },
       DB: { executeTransaction: async (fn) => fn() },
-      getActiveZoteroPane: () => null
+      getActiveZoteroPane: () => null,
+      getMainWindows: () => [mockWindow]
     },
     Services: {
+      io: {
+        newURI(uri) {
+          return { spec: uri };
+        }
+      },
       prompt: { confirm: () => false },
+      wm: {
+        getMostRecentWindow() {
+          return mockWindow;
+        }
+      },
+      ww: {
+        openWindow(_parent, url, name, features, io) {
+          menuCalls.push(['window', { url, name, features, io }]);
+          return { closed: false };
+        }
+      },
       scriptloader: {
         loadSubScript(url, target) {
           assert.ok(url.startsWith(rootURI), `expected ${url} to use plugin rootURI`);
@@ -67,10 +104,53 @@ function makeBootstrapContext() {
       }
     }
   });
+  if (chromeRegistration) {
+    context.Components = {
+      classes: {
+        '@mozilla.org/addons/addon-manager-startup;1': {
+          getService(interfaceName) {
+            chromeCalls.push(['service', interfaceName]);
+            return {
+              registerChrome(manifestURI, entries) {
+                chromeCalls.push(['registerChrome', manifestURI.spec, entries]);
+                return {
+                  destruct() {
+                    chromeCalls.push(['destruct']);
+                  }
+                };
+              }
+            };
+          }
+        }
+      },
+      interfaces: {
+        amIAddonManagerStartup: 'amIAddonManagerStartup'
+      }
+    };
+  }
   context.globalThis = context;
   context.rootURI = rootURI;
   context.menuCalls = menuCalls;
+  context.ftlCalls = ftlCalls;
+  context.chromeCalls = chromeCalls;
+  context.mockWindow = mockWindow;
   return context;
+}
+
+// Zotero 10 keeps the singular selection getters but makes them throw, naming the plural
+// replacement. Mirroring that here means a regression to a singular getter fails loudly
+// instead of quietly passing against a permissive mock.
+function makeZotero10Pane({ collections = [], libraryIDs = [], items = [] } = {}) {
+  const throwForSingular = (replacement) => () => {
+    throw new Error(`Singular selection getter removed in Zotero 10; use ${replacement}`);
+  };
+  return {
+    getSelectedItems: () => items,
+    getSelectedCollection: throwForSingular('getSelectedCollections'),
+    getSelectedLibraryID: throwForSingular('getSelectedLibraryIDs'),
+    getSelectedCollections: () => collections,
+    getSelectedLibraryIDs: () => libraryIDs
+  };
 }
 
 test('bootstrap startup loads core and runtime modules without CommonJS globals', async () => {
@@ -85,17 +165,30 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.equal(typeof context.PaperReconciler.applyMergePlans, 'function');
   assert.equal(typeof context.PaperReconciler.updateItemsFromOpenAlex, 'function');
   assert.equal(typeof context.PaperReconciler.openRepairPlanDialog, 'function');
+  assert.equal(typeof context.PaperReconciler.openProgressDialog, 'function');
   assert.equal(typeof context.PaperReconciler.runDisposableE2E, 'function');
   assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.fetchOpenAlexMetadataForItem, 'function');
   assert.equal(context.menuCalls.filter((call) => call[0] === 'register').length, 1);
   assert.equal(context.menuCalls[0][0], 'register');
   assert.equal(context.menuCalls[0][1].target, 'main/library/item');
-  assert.equal(context.menuCalls[0][1].menus[0].menuType, 'menuitem');
-  assert.equal(typeof context.menuCalls[0][1].menus[0].onCommand, 'function');
-  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Update Metadata from OpenAlex'));
-  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan with Paper Reconciler'));
-  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan Current Collection with Paper Reconciler'));
-  assert.ok(context.menuCalls[0][1].menus.some((menu) => menu.label === 'Scan Current Library with Paper Reconciler'));
+  assert.deepEqual(context.ftlCalls, [['insert', 'paper-reconciler.ftl']]);
+  const rootMenu = context.menuCalls[0][1].menus[0];
+  assert.equal(rootMenu.menuType, 'submenu');
+  assert.equal(rootMenu.l10nID, 'paper-reconciler-menu-root');
+  assert.equal(rootMenu.label, undefined);
+  assert.deepEqual(
+    Array.from(rootMenu.menus.map((menu) => menu.l10nID)),
+    [
+      'paper-reconciler-menu-update-openalex',
+      'paper-reconciler-menu-reconcile-duplicates',
+      'paper-reconciler-menu-scan-selection',
+      'paper-reconciler-menu-scan-collection',
+      'paper-reconciler-menu-scan-library'
+    ]
+  );
+  assert.ok(rootMenu.menus.every((menu) => menu.menuType === 'menuitem'));
+  assert.ok(rootMenu.menus.every((menu) => typeof menu.onCommand === 'function'));
+  assert.ok(rootMenu.menus.every((menu) => menu.label === undefined));
   assert.ok(context.menuCalls.some((call) => call[0] === 'preferences'));
   const preferenceCall = context.menuCalls.find((call) => call[0] === 'preferences');
   assert.equal(preferenceCall[1].src, 'preferences.xhtml');
@@ -103,7 +196,29 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.deepEqual(Array.from(context.PaperReconciler.preferencePaneIDs), ['paper-reconciler@example.com']);
 
   context.PaperReconciler.shutdown();
+  assert.deepEqual(context.ftlCalls.slice(-2), [
+    ['query', '[href="paper-reconciler.ftl"]'],
+    ['remove', '[href="paper-reconciler.ftl"]']
+  ]);
   assert.deepEqual(context.menuCalls.at(-1), ['unregister', 'paper-reconciler-update-openalex']);
+});
+
+test('bootstrap registers plugin chrome content for dialog windows and unregisters on shutdown', async () => {
+  const context = makeBootstrapContext({ chromeRegistration: true });
+
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.chromeCalls.slice(0, 2))), [
+    ['service', 'amIAddonManagerStartup'],
+    ['registerChrome', `${context.rootURI}manifest.json`, [
+      ['content', 'paper-reconciler', `${context.rootURI}chrome/content/`]
+    ]]
+  ]);
+  assert.equal(context.PaperReconciler.chromeURI, 'chrome://paper-reconciler/content/');
+
+  context.PaperReconciler.shutdown();
+  assert.deepEqual(context.chromeCalls.at(-1), ['destruct']);
 });
 
 test('onReconcileSelectedItems applies accepted merge plans transactionally', async () => {
@@ -136,7 +251,7 @@ test('onReconcileSelectedItems applies accepted merge plans transactionally', as
   ]);
 });
 
-test('onUpdateSelectedItemsFromOpenAlex updates selected items and reports summary', async () => {
+test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through preview pipeline', async () => {
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
@@ -144,21 +259,32 @@ test('onUpdateSelectedItemsFromOpenAlex updates selected items and reports summa
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const calls = [];
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'action-1', category: 'metadata', risk: 'safe', label: 'Update A', itemRefs: [{ key: 'A', libraryID: 1 }], changes: [] }]
+  };
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.updateItemsFromOpenAlex = async (items, runtime) => {
-    calls.push(['items', items]);
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (items, runtime) => {
+    calls.push(['plan', items]);
     calls.push(['field', runtime.resolveField(item, 'publicationTitle')]);
     calls.push(['fetcher', typeof runtime.fetchOpenAlexMetadataForItem]);
+    return plan;
+  };
+  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
     await runtime.runTx(async () => calls.push(['tx']));
-    return { updated: 1, skipped: 0, failed: 0, results: [] };
+    return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
   await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
 
   assert.deepEqual(calls, [
-    ['items', [item]],
+    ['plan', [item]],
     ['field', 'mappedPublicationTitle'],
     ['fetcher', 'function'],
     ['tx']
@@ -207,6 +333,102 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
     ['tx']
   ]);
   assert.deepEqual(alerts, [['Paper Reconciler', 'OpenAlex metadata update complete.\nUpdated: 1\nSkipped: 0\nFailed: 0']]);
+});
+
+test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and reports item status', async () => {
+  const context = makeBootstrapContext({ chromeRegistration: true });
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2, getDisplayTitle: () => 'Paper A' };
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'action-1', category: 'metadata', risk: 'safe', label: 'Update A', itemRefs: [{ key: 'A', libraryID: 1 }], changes: [] }]
+  };
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+    runtime.reportProgress({ item, status: 'checking', message: 'Looking up OpenAlex metadata' });
+    runtime.reportProgress({ item, status: 'updates', message: '1 metadata change available' });
+    return plan;
+  };
+  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-progress-dialog');
+  assert.ok(progressWindow);
+  assert.equal(progressWindow[1].url, 'chrome://paper-reconciler/content/progress-dialog.xhtml');
+  assert.equal(progressWindow[1].features, 'chrome,dialog=no,centerscreen,resizable=yes,width=760,height=420');
+  assert.equal(progressWindow[1].io.model.title, 'Checking OpenAlex metadata');
+  assert.equal(progressWindow[1].io.model.rows[0].status, 'updates');
+  assert.equal(progressWindow[1].io.model.rows[0].message, '1 metadata change available');
+  assert.equal(progressWindow[1].io.model.message, 'OpenAlex update complete. Updated: 1; Skipped: 0; Failed: 0.');
+  assert.deepEqual(calls, []);
+});
+
+test('onUpdateSelectedItemsFromOpenAlex still opens progress if the legacy updater was replaced', async () => {
+  const context = makeBootstrapContext({ chromeRegistration: true });
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2, getDisplayTitle: () => 'Paper A' };
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'action-1', category: 'metadata', risk: 'safe', label: 'Update A', itemRefs: [{ key: 'A', libraryID: 1 }], changes: [] }]
+  };
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.updateItemsFromOpenAlex = async () => {
+    throw new Error('selected-item menu must use the preview/progress pipeline');
+  };
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+    runtime.reportProgress({ item, status: 'checking', message: 'Looking up OpenAlex metadata' });
+    return plan;
+  };
+  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-progress-dialog');
+  assert.ok(progressWindow);
+});
+
+test('onUpdateSelectedItemsFromOpenAlex reports when OpenAlex finds no metadata updates', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => ({
+    id: 'openalex-empty',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 0, actionCount: 0, byCategory: {} },
+    issues: [],
+    actions: []
+  });
+  context.PaperReconciler.selectRepairActions = async () => {
+    throw new Error('repair dialog must not open when there are no actions');
+  };
+  context.PaperReconciler.applyRepairPlan = async () => {
+    throw new Error('empty OpenAlex plans must not be applied');
+  };
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  assert.deepEqual(alerts, [['Paper Reconciler', 'No OpenAlex metadata updates found for the selected items.']]);
 });
 
 test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before prompt fallback', async () => {
@@ -326,7 +548,7 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
-  context.Zotero.getActiveZoteroPane = () => ({ getSelectedLibraryID: () => 1 });
+  context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1] });
   context.Zotero.Search = function Search() {
     this.conditions = [];
     this.addCondition = (...condition) => this.conditions.push(condition);
@@ -374,8 +596,9 @@ test('current-collection scan normalizes collection item ids through Zotero item
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 10 ? item : null) };
-  context.Zotero.getActiveZoteroPane = () => ({
-    getSelectedCollection: () => ({ getChildItems: async () => [10] })
+  context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({
+    collections: [{ getChildItems: async () => [10] }],
+    libraryIDs: [1]
   });
   context.PaperReconciler.runHealthScanForItems = async (items, scope) => {
     calls.push(['scan', items, scope]);
@@ -438,4 +661,71 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
     ['abstract', 'A sufficiently detailed abstract for duplicate fingerprint indexing.'],
     ['options', 12, 8000, true]
   ]);
+});
+
+test('current-collection scan refuses more than one selected collection', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({
+    collections: [
+      { getChildItems: async () => [10] },
+      { getChildItems: async () => [11] }
+    ],
+    libraryIDs: [1]
+  });
+  context.PaperReconciler.runHealthScanForItems = async () => {
+    throw new Error('a multi-collection selection must not reach the scan');
+  };
+
+  await context.PaperReconciler.onScanCurrentCollection();
+
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][1], /one collection at a time/i);
+});
+
+test('whole-library scan refuses more than one selected library', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1, 2] });
+  context.Zotero.Search = function Search() {
+    throw new Error('a multi-library selection must not build a search');
+  };
+  context.PaperReconciler.runHealthScanForItemIDs = async () => {
+    throw new Error('a multi-library selection must not reach the scan');
+  };
+
+  await context.PaperReconciler.onScanCurrentLibrary();
+
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][1], /one library at a time/i);
+});
+
+test('library scan falls back to the user library when the pane selects nothing', async () => {
+  const context = makeBootstrapContext();
+  const searches = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [] });
+  context.Zotero.Libraries = { userLibraryID: 7 };
+  context.Zotero.Search = function Search() {
+    this.addCondition = () => {};
+    this.search = async () => {
+      searches.push(this.libraryID);
+      return [];
+    };
+  };
+
+  const ids = await context.PaperReconciler.collectCurrentLibraryItemIDs();
+
+  assert.deepEqual(ids, []);
+  assert.deepEqual(searches, [7]);
 });

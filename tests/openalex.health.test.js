@@ -101,6 +101,60 @@ test('createOpenAlexUpdateRepairPlan skips unsupported, unmatched, and failed it
   assert.ok(plan.actions.some((action) => action.changes.some((change) => change.kind === 'reportOnly' && /network down/.test(change.reason))));
 });
 
+test('createOpenAlexUpdateRepairPlan reports per-item lookup progress', async () => {
+  const unsupported = makeItem({ key: 'U', title: 'Unsupported' }, { regular: false });
+  const unmatched = makeItem({ key: 'N', title: 'No Match' });
+  const failed = makeItem({ key: 'F', title: 'Failure' });
+  const matched = makeItem({ key: 'M', title: 'Matched' });
+  const progress = [];
+
+  await createOpenAlexUpdateRepairPlan([unsupported, unmatched, failed, matched], {
+    reportProgress: (event) => progress.push([event.item?.key, event.status, event.message]),
+    fetchOpenAlexMetadataForItem: async (metadata) => {
+      if (metadata.title === 'No Match') return null;
+      if (metadata.title === 'Failure') throw new Error('timeout');
+      return { matchSource: 'title', DOI: `10.1000/${metadata.title}` };
+    }
+  });
+
+  assert.deepEqual(progress, [
+    ['U', 'unsupported', 'Unsupported item'],
+    ['N', 'checking', 'Looking up OpenAlex metadata'],
+    ['N', 'unchanged', 'No OpenAlex match'],
+    ['F', 'checking', 'Looking up OpenAlex metadata'],
+    ['F', 'failed', 'timeout'],
+    ['M', 'checking', 'Looking up OpenAlex metadata'],
+    ['M', 'updates', '1 metadata change available']
+  ]);
+});
+
+test('createOpenAlexUpdateRepairPlan stops between items when cancelled', async () => {
+  const items = [
+    makeItem({ key: 'A', title: 'One' }),
+    makeItem({ key: 'B', title: 'Two' }),
+    makeItem({ key: 'C', title: 'Three' })
+  ];
+  const progress = [];
+  let fetchCount = 0;
+
+  const plan = await createOpenAlexUpdateRepairPlan(items, {
+    isCancelled: () => fetchCount >= 1,
+    reportProgress: (event) => progress.push([event.item?.key, event.status, event.message]),
+    fetchOpenAlexMetadataForItem: async () => {
+      fetchCount += 1;
+      return { matchSource: 'title', DOI: '10.1000/one' };
+    }
+  });
+
+  assert.equal(fetchCount, 1);
+  assert.equal(plan.actions.length, 1);
+  assert.deepEqual(progress, [
+    ['A', 'checking', 'Looking up OpenAlex metadata'],
+    ['A', 'updates', '1 metadata change available'],
+    ['B', 'cancelled', 'Cancelled']
+  ]);
+});
+
 test('updateItemsFromOpenAlex preserves existing direct-update API for existing callers', async () => {
   const calls = [];
   const item = makeItem({ key: 'A', title: 'Old', DOI: '' }, { calls });

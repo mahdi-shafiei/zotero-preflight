@@ -1,0 +1,100 @@
+<?xml version="1.0"?>
+<window
+  xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+  xmlns:html="http://www.w3.org/1999/xhtml"
+  title="Paper Reconciler Progress"
+  windowtype="paper-reconciler:progress"
+  width="760"
+  height="420"
+  style="min-width: 760px; min-height: 420px;"
+  persist="screenX screenY width height"
+  onload="PaperReconcilerProgressDialog.init();"
+  onunload="PaperReconcilerProgressDialog.shutdown();">
+  <script type="application/javascript"><![CDATA[
+    var PaperReconcilerProgressDialog = {
+      io: null,
+      timer: null,
+
+      init() {
+        this.io = window.arguments?.[0]?.wrappedJSObject || window.arguments?.[0] || {};
+        document.getElementById('title').setAttribute('value', this.io.model?.title || 'Paper Reconciler');
+        this.render();
+        this.timer = setInterval(() => this.render(), 250);
+      },
+
+      shutdown() {
+        if (this.timer) clearInterval(this.timer);
+      },
+
+      render() {
+        const model = this.io?.model || {};
+        const summary = model.summary || {};
+        const byStatus = summary.byStatus || {};
+        document.getElementById('summary').setAttribute(
+          'value',
+          `Checked: ${summary.completed || 0}/${summary.total || 0}  ` +
+          `Updates: ${byStatus.updates || 0}  ` +
+          `No change: ${byStatus.unchanged || 0}  ` +
+          `Failed: ${byStatus.failed || 0}`
+        );
+        document.getElementById('message').setAttribute('value', model.message || '');
+        const hidden = summary.hiddenRows || 0;
+        const hiddenNode = document.getElementById('hidden');
+        hiddenNode.hidden = !hidden;
+        hiddenNode.setAttribute('value', hidden ? `${hidden} additional items are tracked in the totals but not listed.` : '');
+
+        const rows = document.getElementById('rows');
+        while (rows.firstChild) rows.removeChild(rows.firstChild);
+        for (const row of model.rows || []) {
+          const line = document.createXULElement('hbox');
+          line.setAttribute('class', `paper-reconciler-progress-row status-${row.status || 'pending'}`);
+          const status = document.createXULElement('label');
+          status.setAttribute('value', row.status || 'pending');
+          status.setAttribute('class', 'paper-reconciler-progress-status');
+          const title = document.createXULElement('label');
+          title.setAttribute('value', row.title || row.key);
+          title.setAttribute('class', 'paper-reconciler-progress-title');
+          title.setAttribute('crop', 'end');
+          title.setAttribute('flex', '1');
+          const message = document.createXULElement('label');
+          message.setAttribute('value', row.message || '');
+          message.setAttribute('class', 'paper-reconciler-progress-message');
+          message.setAttribute('crop', 'end');
+          message.setAttribute('flex', '1');
+          line.appendChild(status);
+          line.appendChild(title);
+          line.appendChild(message);
+          rows.appendChild(line);
+        }
+      },
+
+      cancel() {
+        this.io.cancelled = true;
+        if (this.io.model) {
+          this.io.model.cancelled = true;
+          this.io.model.message = 'Cancelling...';
+        }
+        this.render();
+      },
+
+      closeWindow() {
+        this.io.closed = true;
+        window.close();
+      }
+    };
+  ]]></script>
+  <vbox flex="1" style="margin: 12px; gap: 8px;">
+    <label id="title" value="Paper Reconciler"/>
+    <label id="summary" value="Checked: 0/0"/>
+    <label id="message" value=""/>
+    <label id="hidden" hidden="true"/>
+    <separator/>
+    <vbox id="rows" flex="1" style="overflow: auto;"/>
+    <separator/>
+    <hbox>
+      <button label="Cancel" oncommand="PaperReconcilerProgressDialog.cancel();"/>
+      <spacer flex="1"/>
+      <button label="Close" oncommand="PaperReconcilerProgressDialog.closeWindow();"/>
+    </hbox>
+  </vbox>
+</window>

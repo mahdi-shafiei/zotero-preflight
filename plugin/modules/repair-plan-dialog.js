@@ -1,4 +1,10 @@
 ((root) => {
+const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
+
+function dialogUtils() {
+  return root.PaperReconcilerDialogUtils || (typeof require !== 'undefined' ? require('./dialog-utils') : {});
+}
+
 function itemRefKey(ref = {}) {
   return `${ref.libraryID ?? 'local'}:${ref.key ?? 'unknown'}`;
 }
@@ -70,10 +76,7 @@ function normalizeDialogSelection(plan = {}, selectedActionIDs = []) {
     .filter((id) => selected.has(id));
 }
 
-async function openRepairPlanDialog(plan = {}, { rootURI = '', windowServices = null } = {}) {
-  const windowWatcher = windowServices?.ww || windowServices?.Services?.ww;
-  if (typeof windowWatcher?.openWindow !== 'function') return null;
-
+async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', windowServices = null } = {}) {
   const model = createRepairPlanDialogModel(plan);
   const io = {
     plan,
@@ -82,13 +85,16 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', windowServices = 
     accepted: false
   };
   io.wrappedJSObject = io;
-  windowWatcher.openWindow(
-    null,
-    `${rootURI}repair-plan-dialog.xhtml`,
-    'paper-reconciler-repair-plan-dialog',
-    'chrome,modal,centerscreen,resizable',
-    io
-  );
+  const opened = dialogUtils().openAddonDialog?.({
+    rootURI,
+    chromeURI,
+    fileName: 'repair-plan-dialog.xhtml',
+    name: 'paper-reconciler-repair-plan-dialog',
+    features: DIALOG_FEATURES,
+    io,
+    windowServices
+  });
+  if (!opened?.window) return null;
   if (!io.accepted) return null;
   return normalizeDialogSelection(plan, io.selectedActionIDs);
 }

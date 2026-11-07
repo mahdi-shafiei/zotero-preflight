@@ -19,10 +19,14 @@ required_files=(
   bootstrap.js
   prefs.js
   preferences.xhtml
+  locale/en-US/paper-reconciler.ftl
   icons/paper-reconciler.svg
-  repair-plan-dialog.xhtml
+  chrome/content/progress-dialog.xhtml
+  chrome/content/repair-plan-dialog.xhtml
   core/health.js
   modules/health-runtime.js
+  modules/dialog-utils.js
+  modules/progress-dialog.js
   modules/repair-plan-dialog.js
   modules/e2e-driver.js
 )

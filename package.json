@@ -1,7 +1,7 @@
 {
   "name": "paper-reconciler",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "scripts": {
     "package:xpi": "bash scripts/package-xpi.sh",
     "test": "node --test"

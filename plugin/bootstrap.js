@@ -1,3 +1,11 @@
+// Zotero 10 allows several collections, searches and libraries to be selected at once. A scan
+// previews one scope, so a wider selection is refused rather than silently narrowed or widened:
+// a preview that does not say what it covered is the one thing this plugin must not produce.
+const MULTI_COLLECTION_SCAN_MESSAGE =
+  'Several collections are selected. Paper Reconciler scans one collection at a time, so select a single collection first.';
+const MULTI_LIBRARY_SCAN_MESSAGE =
+  'Several libraries are selected. Paper Reconciler scans one library at a time, so select a single library first.';
+
 var PaperReconciler = {
   initialized: false,
   rootURI: '',
@@ -13,24 +21,32 @@ var PaperReconciler = {
     'modules/duplicates.js',
     'modules/duplicates-runtime.js',
     'modules/health-runtime.js',
+    'modules/dialog-utils.js',
     'modules/openalex-update.js',
+    'modules/progress-dialog.js',
     'modules/repair-plan-dialog.js',
     'modules/e2e-driver.js'
   ],
   menuIDs: [],
   preferencePaneIDs: [],
+  localizationFile: 'paper-reconciler.ftl',
+  chromeNamespace: 'paper-reconciler',
+  chromeURI: '',
+  chromeHandle: null,
   loadedUpdateItemsFromOpenAlex: null,
 
   async startup({ rootURI = '' } = {}) {
     if (this.initialized) return;
     this.initialized = true;
     this.rootURI = rootURI;
+    this.registerChromeResources();
 
     for (const script of this.scripts) {
       Services.scriptloader.loadSubScript(`${this.rootURI}${script}`, this);
     }
 
     this.loadedUpdateItemsFromOpenAlex = this.updateItemsFromOpenAlex;
+    this.registerLocalizationForOpenMainWindows();
     this.registerMenus();
     await this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
@@ -38,10 +54,43 @@ var PaperReconciler = {
   },
 
   shutdown() {
+    this.unregisterLocalizationForOpenMainWindows();
     this.unregisterMenus();
     this.unregisterPreferences();
+    this.unregisterChromeResources();
     this.initialized = false;
     Zotero.debug('Paper Reconciler stopped');
+  },
+
+  registerChromeResources() {
+    if (this.chromeHandle) return true;
+    try {
+      const componentClasses = typeof Components !== 'undefined' ? Components.classes : (typeof Cc !== 'undefined' ? Cc : null);
+      const componentInterfaces = typeof Components !== 'undefined' ? Components.interfaces : (typeof Ci !== 'undefined' ? Ci : null);
+      const aomStartup = componentClasses?.['@mozilla.org/addons/addon-manager-startup;1']
+        ?.getService?.(componentInterfaces?.amIAddonManagerStartup);
+      if (!aomStartup?.registerChrome || !Services.io?.newURI) return false;
+      const manifestURI = Services.io.newURI(`${this.rootURI}manifest.json`);
+      this.chromeHandle = aomStartup.registerChrome(manifestURI, [
+        ['content', this.chromeNamespace, `${this.rootURI}chrome/content/`]
+      ]);
+      this.chromeURI = `chrome://${this.chromeNamespace}/content/`;
+      return true;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler chrome registration failed: ${error}`);
+      return false;
+    }
+  },
+
+  unregisterChromeResources() {
+    if (!this.chromeHandle) return;
+    try {
+      this.chromeHandle.destruct();
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler chrome unregistration failed: ${error}`);
+    }
+    this.chromeHandle = null;
+    this.chromeURI = '';
   },
 
   registerMenus() {
@@ -52,29 +101,35 @@ var PaperReconciler = {
       target: 'main/library/item',
       menus: [
         {
-          menuType: 'menuitem',
-          label: 'Update Metadata from OpenAlex',
-          onCommand: () => this.onUpdateSelectedItemsFromOpenAlex()
-        },
-        {
-          menuType: 'menuitem',
-          label: 'Reconcile Duplicates',
-          onCommand: () => this.onReconcileSelectedItems()
-        },
-        {
-          menuType: 'menuitem',
-          label: 'Scan with Paper Reconciler',
-          onCommand: () => this.onScanSelectedItems()
-        },
-        {
-          menuType: 'menuitem',
-          label: 'Scan Current Collection with Paper Reconciler',
-          onCommand: () => this.onScanCurrentCollection()
-        },
-        {
-          menuType: 'menuitem',
-          label: 'Scan Current Library with Paper Reconciler',
-          onCommand: () => this.onScanCurrentLibrary()
+          menuType: 'submenu',
+          l10nID: 'paper-reconciler-menu-root',
+          menus: [
+            {
+              menuType: 'menuitem',
+              l10nID: 'paper-reconciler-menu-update-openalex',
+              onCommand: () => this.onUpdateSelectedItemsFromOpenAlex()
+            },
+            {
+              menuType: 'menuitem',
+              l10nID: 'paper-reconciler-menu-reconcile-duplicates',
+              onCommand: () => this.onReconcileSelectedItems()
+            },
+            {
+              menuType: 'menuitem',
+              l10nID: 'paper-reconciler-menu-scan-selection',
+              onCommand: () => this.onScanSelectedItems()
+            },
+            {
+              menuType: 'menuitem',
+              l10nID: 'paper-reconciler-menu-scan-collection',
+              onCommand: () => this.onScanCurrentCollection()
+            },
+            {
+              menuType: 'menuitem',
+              l10nID: 'paper-reconciler-menu-scan-library',
+              onCommand: () => this.onScanCurrentLibrary()
+            }
+          ]
         }
       ]
     });
@@ -83,6 +138,31 @@ var PaperReconciler = {
 
   registerOpenAlexMenu() {
     this.registerMenus();
+  },
+
+  registerLocalizationForOpenMainWindows() {
+    if (!Zotero.getMainWindows) return;
+    for (const window of Zotero.getMainWindows()) {
+      this.onMainWindowLoad({ window });
+    }
+  },
+
+  unregisterLocalizationForOpenMainWindows() {
+    if (!Zotero.getMainWindows) return;
+    for (const window of Zotero.getMainWindows()) {
+      this.onMainWindowUnload({ window });
+    }
+  },
+
+  onMainWindowLoad({ window } = {}) {
+    if (!window?.MozXULElement?.insertFTLIfNeeded) return false;
+    window.MozXULElement.insertFTLIfNeeded(this.localizationFile);
+    return true;
+  },
+
+  onMainWindowUnload({ window } = {}) {
+    const link = window?.document?.querySelector?.(`[href="${this.localizationFile}"]`);
+    if (link?.remove) link.remove();
   },
 
   async registerPreferences() {
@@ -168,7 +248,11 @@ var PaperReconciler = {
       try {
         const selected = await this.openRepairPlanDialog(plan, {
           rootURI: this.rootURI,
-          windowServices: typeof Services !== 'undefined' ? Services : null
+          chromeURI: this.chromeURI,
+          windowServices: {
+            Services: typeof Services !== 'undefined' ? Services : null,
+            Zotero
+          }
         });
         if (Array.isArray(selected)) return selected;
       } catch (error) {
@@ -295,25 +379,45 @@ var PaperReconciler = {
       runTx: (fn) => this.runZoteroTransaction(fn)
     };
 
-    if (this.updateItemsFromOpenAlex !== this.loadedUpdateItemsFromOpenAlex) {
-      const summary = await this.updateItemsFromOpenAlex(items, runtime);
-      Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
-      Zotero.alert(
-        null,
-        'Paper Reconciler',
-        `OpenAlex metadata update complete.\nUpdated: ${summary.updated}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`
-      );
-      return;
-    }
+    const progress = typeof this.openProgressDialog === 'function'
+      ? this.openProgressDialog({
+        id: `openalex-${Date.now()}`,
+        title: 'Checking OpenAlex metadata',
+        items,
+        rootURI: this.rootURI,
+        chromeURI: this.chromeURI,
+        windowServices: {
+          Services: typeof Services !== 'undefined' ? Services : null,
+          Zotero
+        }
+      })
+      : null;
+    runtime.reportProgress = (event) => progress?.update(event);
+    runtime.isCancelled = () => progress?.isCancelled?.() === true;
 
     const plan = await this.createOpenAlexUpdateRepairPlan(items, runtime);
+    if (runtime.isCancelled()) {
+      progress?.finish('OpenAlex metadata lookup cancelled.');
+      Zotero.alert(null, 'Paper Reconciler', 'OpenAlex metadata update cancelled.');
+      return;
+    }
+    if (!plan.actions?.length) {
+      progress?.finish('No OpenAlex metadata updates found.');
+      Zotero.alert(null, 'Paper Reconciler', 'No OpenAlex metadata updates found for the selected items.');
+      return;
+    }
+    progress?.finish('OpenAlex preview ready.');
     const selectedActionIDs = await this.selectRepairActions(plan);
-    if (!selectedActionIDs.length) return;
+    if (!selectedActionIDs.length) {
+      progress?.finish('No OpenAlex repair actions selected.');
+      return;
+    }
     const summary = await this.applyRepairPlan({ plan, selectedActionIDs, runtime: {
       ...runtime,
       getItemByRef: (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref))
     } });
 
+    progress?.finish(`OpenAlex update complete. Updated: ${summary.applied}; Skipped: ${summary.skipped}; Failed: ${summary.failed}.`);
     Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
     Zotero.alert(
       null,
@@ -333,9 +437,24 @@ var PaperReconciler = {
     return this.runHealthScanForItems(items, { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length });
   },
 
-  async collectCurrentCollectionItems() {
+  readSelectedCollections() {
     const pane = Zotero.getActiveZoteroPane();
-    const collection = pane?.getSelectedCollection?.();
+    const collections = pane?.getSelectedCollections?.();
+    return Array.isArray(collections) ? collections.filter(Boolean) : [];
+  },
+
+  readSelectedLibraryIDs() {
+    const pane = Zotero.getActiveZoteroPane();
+    const libraryIDs = pane?.getSelectedLibraryIDs?.();
+    const selected = Array.isArray(libraryIDs)
+      ? libraryIDs.filter((libraryID) => libraryID !== null && libraryID !== undefined)
+      : [];
+    if (selected.length) return selected;
+    const userLibraryID = Zotero.Libraries?.userLibraryID;
+    return userLibraryID === null || userLibraryID === undefined ? [] : [userLibraryID];
+  },
+
+  async collectCollectionItems(collection) {
     if (!collection) return [];
     if (typeof collection.getChildItems === 'function') {
       const children = await collection.getChildItems();
@@ -349,14 +468,8 @@ var PaperReconciler = {
     return [];
   },
 
-  async collectCurrentLibraryItems() {
-    const ids = await this.collectCurrentLibraryItemIDs();
-    return this.loadItemsByIDBatches(ids, this.readHealthOptions());
-  },
-
   async collectCurrentLibraryItemIDs(libraryID = null) {
-    const pane = Zotero.getActiveZoteroPane();
-    const selectedLibraryID = libraryID ?? pane?.getSelectedLibraryID?.() ?? Zotero.Libraries?.userLibraryID;
+    const selectedLibraryID = libraryID ?? this.readSelectedLibraryIDs()[0] ?? null;
     if (!selectedLibraryID || typeof Zotero.Search !== 'function') return [];
     const search = new Zotero.Search();
     search.libraryID = selectedLibraryID;
@@ -367,7 +480,12 @@ var PaperReconciler = {
   },
 
   async onScanCurrentCollection() {
-    const items = await this.collectCurrentCollectionItems();
+    const collections = this.readSelectedCollections();
+    if (collections.length > 1) {
+      Zotero.alert(null, 'Paper Reconciler', MULTI_COLLECTION_SCAN_MESSAGE);
+      return;
+    }
+    const items = await this.collectCollectionItems(collections[0]);
     if (!items?.length) {
       Zotero.alert(null, 'Paper Reconciler', 'Select a collection with items first.');
       return;
@@ -376,8 +494,12 @@ var PaperReconciler = {
   },
 
   async onScanCurrentLibrary() {
-    const pane = Zotero.getActiveZoteroPane();
-    const libraryID = pane?.getSelectedLibraryID?.() ?? Zotero.Libraries?.userLibraryID ?? null;
+    const libraryIDs = this.readSelectedLibraryIDs();
+    if (libraryIDs.length > 1) {
+      Zotero.alert(null, 'Paper Reconciler', MULTI_LIBRARY_SCAN_MESSAGE);
+      return;
+    }
+    const libraryID = libraryIDs[0] ?? null;
     const itemIDs = await this.collectCurrentLibraryItemIDs(libraryID);
     if (!itemIDs?.length) {
       Zotero.alert(
@@ -567,4 +689,6 @@ var PaperReconciler = {
 function install() { }
 function uninstall() { }
 function startup(data, reason) { return PaperReconciler.startup(data, reason); }
+function onMainWindowLoad(data, reason) { return PaperReconciler.onMainWindowLoad(data, reason); }
+function onMainWindowUnload(data, reason) { return PaperReconciler.onMainWindowUnload(data, reason); }
 function shutdown(data, reason) { PaperReconciler.shutdown(data, reason); }

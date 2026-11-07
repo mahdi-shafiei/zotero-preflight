@@ -39,7 +39,7 @@ test('preferences expose planned safety and metadata controls', () => {
   assert.match(defaults, /extensions\.paperReconciler\.scanYieldEvery", 10\)/);
 });
 
-test('preferences pane is a Zotero 9 XHTML fragment with direct preference bindings', () => {
+test('preferences pane is a Zotero 10 XHTML fragment with direct preference bindings', () => {
   const pane = read('plugin/preferences.xhtml');
 
   assert.equal(pane.startsWith('<?xml'), false, 'preference panes must be fragments, not XML documents');

@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   zotero-smoke:
-    name: Zotero 9 disposable profile smoke
-    runs-on: [self-hosted, linux, x64, zotero-9]
+    name: Zotero 10 disposable profile smoke
+    runs-on: [self-hosted, linux, x64, zotero-10]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6

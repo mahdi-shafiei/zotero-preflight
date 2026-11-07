@@ -157,14 +157,21 @@ function reportOnlyAction(id, category, severity, item, title, detail, reason) {
 async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
   const fetcher = runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem;
   const showReplacements = runtime.showReplacements === true;
+  const reportProgress = typeof runtime.reportProgress === 'function' ? runtime.reportProgress : () => {};
+  const isCancelled = typeof runtime.isCancelled === 'function' ? runtime.isCancelled : () => false;
   const issues = [];
   const actions = [];
 
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
+    if (isCancelled()) {
+      reportProgress({ item, index, status: 'cancelled', message: 'Cancelled' });
+      break;
+    }
     const ref = itemRef(item || {});
     const refKey = item?.key ? itemRefKey(ref) : `item-${index + 1}`;
     if (!isMetadataUpdateCandidate(item)) {
+      reportProgress({ item, index, status: 'unsupported', message: 'Unsupported item' });
       const report = reportOnlyAction(`openalex-unsupported-${refKey}`, 'metadata', 'info', item, 'Unsupported item', 'The selected item cannot be updated from OpenAlex.', 'unsupported item');
       issues.push(report.issue);
       actions.push(report.action);
@@ -173,8 +180,12 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
 
     try {
       const current = zoteroItemToMetadata(item);
+      reportProgress({ item, index, status: 'checking', message: 'Looking up OpenAlex metadata' });
       const incoming = await fetcher(current);
-      if (!incoming) continue;
+      if (!incoming) {
+        reportProgress({ item, index, status: 'unchanged', message: 'No OpenAlex match' });
+        continue;
+      }
 
       const { fields, risk: fieldRisk } = buildPreviewFieldChanges(current, incoming, { showReplacements });
       const changes = [];
@@ -187,9 +198,18 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
         changes.push({ kind: 'setCreators', itemRef: ref, creators: incomingCreators, overwrite: true });
       }
 
-      if (!changes.length) continue;
+      if (!changes.length) {
+        reportProgress({ item, index, status: 'unchanged', message: 'No metadata changes' });
+        continue;
+      }
       const actionID = `openalex-update-${refKey}`;
       const risk = fieldRisk === 'review' || (hasCurrentCreators(item) && incomingCreators.length) ? 'review' : 'safe';
+      reportProgress({
+        item,
+        index,
+        status: 'updates',
+        message: `${changes.length} metadata ${changes.length === 1 ? 'change' : 'changes'} available`
+      });
       actions.push({
         id: actionID,
         category: 'metadata',
@@ -209,6 +229,7 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
         actionIDs: [actionID]
       });
     } catch (error) {
+      reportProgress({ item, index, status: 'failed', message: error?.message || String(error) });
       const report = reportOnlyAction(`openalex-failed-${refKey}`, 'metadata', 'warning', item, 'OpenAlex lookup failed', 'OpenAlex metadata lookup failed for this item.', error?.message || String(error));
       issues.push(report.issue);
       actions.push(report.action);

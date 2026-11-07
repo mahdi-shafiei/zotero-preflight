@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   zotero-e2e:
-    name: Zotero 9 seeded disposable profile e2e
-    runs-on: [self-hosted, linux, x64, zotero-9]
+    name: Zotero 10 seeded disposable profile e2e
+    runs-on: [self-hosted, linux, x64, zotero-10]
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6

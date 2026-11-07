@@ -4,11 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const manifest = require('../plugin/manifest.json');
+const pkg = require('../package.json');
 const repoRoot = path.resolve(__dirname, '..');
 
-test('manifest targets Zotero 9 plugin runtime', () => {
-  assert.equal(manifest.applications.zotero.strict_min_version, '9.0');
-  assert.equal(manifest.applications.zotero.strict_max_version, '9.*');
+test('package and manifest versions match for Zotero upgrades', () => {
+  assert.equal(manifest.version, pkg.version);
+});
+
+test('manifest targets Zotero 10 plugin runtime', () => {
+  assert.equal(manifest.applications.zotero.strict_min_version, '10.0');
+  assert.equal(manifest.applications.zotero.strict_max_version, '10.0.*');
 });
 
 test('manifest points Zotero at the GitHub update manifest', () => {

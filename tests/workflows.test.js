@@ -33,8 +33,12 @@ test('package script builds installable XPI from plugin root only', () => {
   assert.match(archiveList, /\bbootstrap\.js\b/);
   assert.match(archiveList, /\bprefs\.js\b/);
   assert.match(archiveList, /\bpreferences\.xhtml\b/);
+  assert.match(archiveList, /\blocale\/en-US\/paper-reconciler\.ftl\b/);
   assert.match(archiveList, /\bicons\/paper-reconciler\.svg\b/);
-  assert.match(archiveList, /\brepair-plan-dialog\.xhtml\b/);
+  assert.match(archiveList, /\bchrome\/content\/progress-dialog\.xhtml\b/);
+  assert.match(archiveList, /\bchrome\/content\/repair-plan-dialog\.xhtml\b/);
+  assert.match(archiveList, /\bmodules\/dialog-utils\.js\b/);
+  assert.match(archiveList, /\bmodules\/progress-dialog\.js\b/);
   assert.match(archiveList, /\bmodules\/repair-plan-dialog\.js\b/);
   assert.match(archiveList, /\bmodules\/e2e-driver\.js\b/);
   assert.doesNotMatch(archiveList, /\bplugin\/manifest\.json\b/);
@@ -52,8 +56,8 @@ test('package script builds installable XPI from plugin root only', () => {
     update_hash: `sha256:${checksum}`,
     applications: {
       zotero: {
-        strict_min_version: '9.0',
-        strict_max_version: '9.*',
+        strict_min_version: '10.0',
+        strict_max_version: '10.0.*',
       },
     },
   });
@@ -99,12 +103,23 @@ test('XPI verifier checks archive layout and update manifest hash', () => {
   assertIncludes(script, 'bootstrap.js');
   assertIncludes(script, 'prefs.js');
   assertIncludes(script, 'preferences.xhtml');
+  assertIncludes(script, 'locale/en-US/paper-reconciler.ftl');
   assertIncludes(script, 'icons/paper-reconciler.svg');
-  assertIncludes(script, 'repair-plan-dialog.xhtml');
+  assertIncludes(script, 'chrome/content/progress-dialog.xhtml');
+  assertIncludes(script, 'chrome/content/repair-plan-dialog.xhtml');
+  assertIncludes(script, 'modules/dialog-utils.js');
+  assertIncludes(script, 'modules/progress-dialog.js');
   assertIncludes(script, 'modules/repair-plan-dialog.js');
   assertIncludes(script, 'modules/e2e-driver.js');
   assertIncludes(script, 'sha256sum');
   assertIncludes(script, 'dist/update.json');
+});
+
+test('package script clears stale build artifacts before creating a new XPI', () => {
+  const script = read('scripts/package-xpi.sh');
+
+  assertIncludes(script, 'rm -rf dist');
+  assertIncludes(script, 'mkdir -p dist');
 });
 
 test('Zotero smoke script is opt-in and bounded by disposable profile variables', () => {
@@ -131,11 +146,11 @@ test('CI workflow verifies XPI without requiring Zotero GUI runner', () => {
   assert.doesNotMatch(ci, /smoke-zotero\.sh/);
 });
 
-test('dedicated Zotero smoke workflow uses self-hosted Zotero 9 runner and disposable profile', () => {
+test('dedicated Zotero smoke workflow uses self-hosted Zotero 10 runner and disposable profile', () => {
   const workflow = read('.github/workflows/zotero-smoke.yml');
 
   assertIncludes(workflow, 'workflow_dispatch:');
-  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-9]');
+  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-10]');
   assertIncludes(workflow, 'timeout-minutes: 5');
   assertIncludes(workflow, 'npm run package:xpi');
   assertIncludes(workflow, 'bash scripts/smoke-zotero.sh');
@@ -144,12 +159,12 @@ test('dedicated Zotero smoke workflow uses self-hosted Zotero 9 runner and dispo
   assertIncludes(workflow, 'ZOTERO_SMOKE_LOG: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log');
 });
 
-test('dedicated Zotero e2e workflow uses self-hosted Zotero 9 runner and disposable seeded profile', () => {
+test('dedicated Zotero e2e workflow uses self-hosted Zotero 10 runner and disposable seeded profile', () => {
   const workflow = read('.github/workflows/zotero-e2e.yml');
   const ci = read('.github/workflows/ci.yml');
 
   assertIncludes(workflow, 'workflow_dispatch:');
-  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-9]');
+  assertIncludes(workflow, 'runs-on: [self-hosted, linux, x64, zotero-10]');
   assertIncludes(workflow, 'timeout-minutes: 8');
   assertIncludes(workflow, 'npm run package:xpi');
   assertIncludes(workflow, 'bash scripts/run-zotero-e2e.sh');

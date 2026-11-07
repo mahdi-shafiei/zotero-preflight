@@ -1,6 +1,38 @@
 # Changelog
 
-All notable project changes are tracked here. The project is still pre-release and targets Zotero 9 only.
+All notable project changes are tracked here. The project is still pre-release and targets Zotero 10 only.
+
+## Unreleased
+
+### Changed
+
+- Retargeted the plugin at Zotero 10 (`strict_min_version` `10.0`, `strict_max_version` `10.0.*`).
+  Zotero 10 enables a plugin only inside its declared range, so the previous `9.*` ceiling
+  disabled the plugin on upgrade before any of its code ran. Zotero 9 is no longer supported.
+- Replaced the singular collection and library selection getters with the plural ones Zotero 10
+  requires. `getSelectedCollection()` and `getSelectedLibraryID()` were not removed in Zotero 10;
+  they throw, which broke `Scan Current Collection` and `Scan Current Library` outright.
+- `Scan Current Collection` and `Scan Current Library` now refuse a multi-row selection with a
+  message instead of scanning an unstated scope, keeping the preview honest about what it covered.
+- Moved the Zotero smoke and e2e workflows to a `zotero-10` self-hosted runner label.
+
+### Removed
+
+- Removed the unreferenced `collectCurrentLibraryItems()` and `collectCurrentCollectionItems()`
+  bootstrap helpers; the collection scan now calls `collectCollectionItems()` with the one
+  selected collection.
+
+## 0.1.2 - 2026-05-27
+
+### Fixed
+
+- Fixed Zotero item context-menu entries rendering as blank rows by switching to Zotero 9 Fluent localization IDs.
+- Grouped item context-menu actions under a visible `Paper Reconciler` submenu.
+- Added user feedback when OpenAlex finds no metadata updates for the selected items.
+- Added a modeless OpenAlex progress window with per-item status, aggregate counts, capped visible rows, and cancellation support.
+- Registered plugin XHTML dialogs as Zotero chrome content and open them from the main Zotero window so progress and repair-plan windows appear reliably.
+- Added native Zotero progress-window feedback alongside the richer modeless dialog.
+- Bundled and verified the English Fluent localization file in the XPI.
 
 ## 0.1.1 - 2026-05-27
 

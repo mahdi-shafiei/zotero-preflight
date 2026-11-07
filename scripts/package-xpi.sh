@@ -33,9 +33,9 @@ console.log(`${updateURL.slice(0, -suffix.length)}/releases/download`);
 NODE
 )"
 
+rm -rf dist
 mkdir -p dist
 xpi="dist/paper-reconciler-${version}.xpi"
-rm -f "$xpi" "$xpi.sha256" dist/update.json
 
 (cd plugin && zip -qr "../$xpi" . -x ".DS_Store" "*/.DS_Store")
 sha256sum "$xpi" > "$xpi.sha256"

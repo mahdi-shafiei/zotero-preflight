@@ -1,6 +1,6 @@
 # Paper Reconciler
 
-Paper Reconciler is a Zotero 9 plugin for keeping large research libraries clean without unsafe automatic writes. It uses a preview-first repair pipeline:
+Paper Reconciler is a Zotero 10 plugin for keeping large research libraries clean without unsafe automatic writes. It uses a preview-first repair pipeline:
 
 ```text
 scan -> build repair plan -> select actions -> apply selected repairs -> report results
@@ -21,7 +21,7 @@ The plugin currently includes:
 - `plugin/modules/` — Zotero adapters wrapping core logic
 - `plugin/bootstrap.js` — plugin lifecycle and reconciliation orchestration
 - `plugin/prefs.js` and `plugin/preferences.xhtml` — Zotero preference defaults and preference pane
-- `plugin/repair-plan-dialog.xhtml` — selectable preview dialog for repair-plan actions
+- `plugin/chrome/content/` — registered Zotero chrome XHTML dialogs for progress and selectable repair-plan previews
 - `scripts/package-xpi.sh` — installable XPI, checksum, and Zotero update-manifest packaging
 - `scripts/smoke-zotero.sh` — bounded startup smoke test for a disposable Zotero profile
 - `scripts/run-zotero-e2e.sh` — bounded seeded e2e test for a disposable Zotero profile
@@ -54,7 +54,7 @@ bash scripts/verify-xpi.sh
 contents of `plugin/`, writes a matching SHA-256 checksum, and generates the
 Zotero update manifest at `dist/update.json`.
 
-Do not run the Zotero smoke or e2e scripts against your everyday Zotero install or library. They are meant for a dedicated runner with Zotero 9 installed and disposable profiles created specifically for each run.
+Do not run the Zotero smoke or e2e scripts against your everyday Zotero install or library. They are meant for a dedicated runner with Zotero 10 installed and disposable profiles created specifically for each run.
 
 ## CI/CD
 
@@ -67,7 +67,7 @@ Do not run the Zotero smoke or e2e scripts against your everyday Zotero install 
   verifying and publishing the XPI, checksum, and update manifest to a GitHub
   Release.
 - `.github/workflows/zotero-smoke.yml` is a manual workflow for a dedicated
-  self-hosted Linux runner labeled `zotero-9`. It launches Zotero only with an
+  self-hosted Linux runner labeled `zotero-10`. It launches Zotero only with an
   empty disposable profile and a data directory inside that profile.
 - `.github/workflows/zotero-e2e.yml` is a manual workflow for the same dedicated
   runner class. It seeds a disposable Zotero profile, runs a bounded preview-first
@@ -75,8 +75,8 @@ Do not run the Zotero smoke or e2e scripts against your everyday Zotero install 
 
 Dedicated runner requirements:
 
-1. Install Zotero 9 on an isolated Linux runner.
-2. Label the runner `self-hosted`, `linux`, `x64`, and `zotero-9`.
+1. Install Zotero 10 on an isolated Linux runner.
+2. Label the runner `self-hosted`, `linux`, `x64`, and `zotero-10`.
 3. Set the repository variable `ZOTERO_BIN` to the Zotero executable path on that runner.
 4. Run `Zotero Smoke` and `Zotero E2E` manually with `workflow_dispatch`.
 
@@ -87,6 +87,9 @@ The workflows create fresh temporary profiles. They should not reuse a human pro
 - `Update Metadata from OpenAlex` builds a selected-item repair plan, opens the repair-plan selector, and only applies selected actions.
 - `Reconcile Duplicates` preserves child attachments and notes, merges safe metadata into the survivor, moves duplicate parents to Trash, and dedupes content-equivalent PDFs.
 - `Scan with Paper Reconciler`, `Scan Current Collection with Paper Reconciler`, and `Scan Current Library with Paper Reconciler` run library hygiene scans and preview repair actions before writes.
+- Zotero 10 allows several collections or libraries to be selected at once. The collection and
+  library scans each preview one scope, so a wider selection is refused with a message rather
+  than silently narrowed to the first row or widened across libraries.
 - The repair-plan dialog preselects safe non-report actions. Review-risk actions and report-only findings require explicit selection or review.
 
 ## Changelog
@@ -95,6 +98,6 @@ Project history is tracked in [CHANGELOG.md](CHANGELOG.md). Keep the README focu
 
 ## Operational Follow-ups
 
-1. Run the manual Zotero smoke and seeded e2e workflows on a dedicated Zotero 9 runner.
+1. Run the manual Zotero smoke and seeded e2e workflows on a dedicated Zotero 10 runner.
 2. Expand the seeded e2e driver with duplicate-merge and duplicate-PDF cleanup scenarios, still only against disposable profiles.
 3. Add richer dialog affordances for filtering by category, risk, and item.

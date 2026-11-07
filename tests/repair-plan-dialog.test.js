@@ -78,17 +78,17 @@ test('openRepairPlanDialog opens the chrome dialog and returns normalized accept
           calls.push([url, name, features, io.model.planID]);
           io.selectedActionIDs = ['review-1', 'missing'];
           io.accepted = true;
+          return { closed: false };
         }
       }
     }
   });
 
   assert.deepEqual(calls, [[
-    'resource://paper-reconciler/repair-plan-dialog.xhtml',
+    'resource://paper-reconciler/chrome/content/repair-plan-dialog.xhtml',
     'paper-reconciler-repair-plan-dialog',
-    'chrome,modal,centerscreen,resizable',
+    'chrome,modal,centerscreen,resizable=yes,width=900,height=620',
     'plan-1'
   ]]);
   assert.deepEqual(selected, ['review-1']);
 });
-
