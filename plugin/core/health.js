@@ -209,8 +209,35 @@ function nearTagKey(tag = '') {
   return normalizeComparisonText(tag).replace(/\b(and|the|of)\b/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Reduce a title to the ASCII words a citation key may be built from.
+ *
+ * A citation key is a BibTeX and LaTeX interchange value, where non-ASCII keys are poorly
+ * supported and Zotero's own Better BibTeX transliterates. The comparison key keeps letters of
+ * every script -- correctly, for comparison -- and building a citation key on it directly made the
+ * plugin write keys like `氢气交换的速率-2026` that its own validity check, /^[A-Za-z0-9:_-]+$/ in
+ * addCitationKeyIssues, then called malformed. Every scan proposed another suffix, forever.
+ *
+ * So the generator restricts to ASCII rather than the check accepting more. The comparison
+ * normalizer's fold runs first, so an accented Latin title still yields letters -- "Méthodes"
+ * becomes "methodes" rather than being dropped. A title with no ASCII content yields '', and
+ * makeCitationKey falls back to `item-<year>`: uninformative but valid and stable, which is what
+ * such a title produced before the comparison key began keeping every script. Romanising Chinese
+ * or Cyrillic would need a transliteration table this repository has no basis to invent; a
+ * maintained package is the way to do it, and none is vendored here.
+ *
+ * @param {unknown} text a title, or any value
+ * @returns {string} lowercase ASCII words joined by single spaces, possibly empty
+ */
+function asciiKeyText(text = '') {
+  return normalizeComparisonText(text)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function makeCitationKey(item = {}, existing = new Set()) {
-  const title = normalizeComparisonText(getField(item, 'title') || item.title || item.key || 'item');
+  const title = asciiKeyText(getField(item, 'title') || item.title || item.key || 'item');
   const year = `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || 'nodate';
   const base = `${(title.split(' ').slice(0, 3).join('-') || 'item')}-${year}`;
   let candidate = base;
