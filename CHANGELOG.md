@@ -6,6 +6,22 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- Core modules now extend the shared `PaperReconcilerCore` namespace in place instead of
+  rebuilding it. Each of the seven replaced the object with a fresh spread, while ten files read
+  it once into a `const` at load time (twelve sites), so a capture taken before a later core
+  module loaded was frozen and could never gain anything added afterwards. The final namespace was
+  always complete, which is why nothing failed: bootstrap's load order happens to be
+  dependency-correct, and no core module currently needs an api from one loaded after it. A
+  reorder, or one new backwards dependency, would have produced a stale object with no error and a
+  symptom far from the cause. The node tests could not see it either, because they `require()`
+  each module and bypass the shared object entirely.
+- Two tests cover it: a capture taken before `core/duplicates` loads must gain that module's api
+  (identity is the mechanism), and no two core modules may export the same name, which keeps the
+  mutable-shared-state trade explicit rather than discovered later.
+
+
+### Fixed
+
 - Module exports now reach the plugin object, so the plugin does something past startup. Every
   module resolved its export target as `globalThis`, but a script loaded with
   `Services.scriptloader.loadSubScript(url, target)` sees `target` as its top-level `this` while

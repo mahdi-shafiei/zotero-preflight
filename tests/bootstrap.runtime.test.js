@@ -1153,3 +1153,70 @@ test('the e2e driver is handed Services by bootstrap', async () => {
   assert.ok(passed, 'startDisposableE2E was not called');
   assert.equal(Object.prototype.hasOwnProperty.call(passed, 'services'), true);
 });
+
+// Every core module ends by REPLACING the shared namespace:
+//   root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...someApi }
+// The final object is complete whichever order they load in, because each rebuild spreads the
+// current value. What is not safe is a CAPTURE: ten files read `root.PaperReconcilerCore` once
+// into a `const` at load time (twelve sites), and a capture taken before a later replacement is
+// frozen -- it can never gain anything added afterwards. Today bootstrap's `scripts` order
+// happens to be dependency-correct, so the trap is latent; a reorder, or a core module gaining a
+// dependency on one loaded after it, turns it into a stale object with no signal at all. The node
+// tests cannot see it either, because they `require()` each module and bypass `root`.
+test('a namespace capture taken before a later core module still gains that module API', () => {
+  const duplicatesCore = require('../plugin/core/duplicates');
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  const target = {};
+
+  runSubScript(context, target, 'plugin/core/common.js');
+  // This is what every core and runtime module does at load time.
+  const capturedEarly = target.PaperReconcilerCore;
+  assert.equal(typeof capturedEarly, 'object');
+  assert.equal(typeof capturedEarly.isBlank, 'function', 'the capture should see what was loaded before it');
+
+  runSubScript(context, target, 'plugin/core/duplicates.js');
+
+  assert.equal(
+    target.PaperReconcilerCore,
+    capturedEarly,
+    'the namespace must keep its object identity, or every earlier capture is silently frozen'
+  );
+  for (const name of Object.keys(duplicatesCore)) {
+    assert.equal(
+      typeof capturedEarly[name],
+      typeof duplicatesCore[name],
+      `a capture taken before core/duplicates loaded must gain ${name}`
+    );
+  }
+});
+
+// Mutating one shared object instead of rebuilding it makes the namespace mutable shared state,
+// so two core modules exporting the same name would overwrite each other for every holder of a
+// capture rather than only for later readers. Keep that trade explicit: the names must not
+// collide in the first place.
+test('no two core modules export the same name into the shared namespace', () => {
+  const coreModules = {
+    common: require('../plugin/core/common'),
+    preprints: require('../plugin/core/preprints'),
+    openalex: require('../plugin/core/openalex'),
+    arxiv: require('../plugin/core/arxiv'),
+    duplicates: require('../plugin/core/duplicates'),
+    metadata: require('../plugin/core/metadata'),
+    health: require('../plugin/core/health')
+  };
+
+  const owner = new Map();
+  const collisions = [];
+  for (const [moduleName, api] of Object.entries(coreModules)) {
+    for (const exportName of Object.keys(api)) {
+      if (owner.has(exportName)) {
+        collisions.push(`${exportName}: ${owner.get(exportName)} and ${moduleName}`);
+      } else {
+        owner.set(exportName, moduleName);
+      }
+    }
+  }
+
+  assert.deepEqual(collisions, [], `core modules must not export colliding names: ${collisions.join('; ')}`);
+});
