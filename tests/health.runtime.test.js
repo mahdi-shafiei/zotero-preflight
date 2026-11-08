@@ -155,3 +155,37 @@ test('runBoundedTasks yields during long batches', async () => {
   assert.equal(results.length, 25);
   assert.equal(yieldCount >= 5, true);
 });
+
+// Applying a plan opens one transaction per action. With no yield between them a large plan
+// runs as hundreds of back-to-back transactions and the UI never gets a turn.
+test('applying a plan yields between actions', async () => {
+  const { applyRepairPlan } = require('../plugin/modules/health-runtime');
+  const yields = [];
+  const actions = Array.from({ length: 12 }, (_, index) => ({
+    id: `metadata-${index}`,
+    category: 'metadata',
+    risk: 'safe',
+    label: 'Normalize DOI',
+    itemRefs: [{ key: `K${index}`, libraryID: 1 }],
+    changes: [{ kind: 'setFields', itemRef: { key: `K${index}`, libraryID: 1 }, fields: { DOI: '10.1/x' }, overwrite: true }]
+  }));
+
+  const summary = await applyRepairPlan({
+    plan: {
+      id: 'scan-yield',
+      scope: { kind: 'library', libraryID: 1, itemCount: 12 },
+      summary: { issueCount: 12, actionCount: 12, byCategory: { metadata: 12 } },
+      actions
+    },
+    selectedActionIDs: actions.map((action) => action.id),
+    runtime: {
+      getItemByRef: (ref) => ({ key: ref.key, libraryID: 1, setField() {}, save: async () => {} }),
+      yieldEvery: 4,
+      onYield: (index, phase) => yields.push(phase)
+    }
+  });
+
+  assert.equal(summary.failed, 0);
+  assert.ok(yields.length >= 2, `expected the apply loop to yield; it yielded ${yields.length} times`);
+  assert.deepEqual([...new Set(yields)], ['apply']);
+});

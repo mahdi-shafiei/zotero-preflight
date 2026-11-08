@@ -6,6 +6,22 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- A library scan no longer freezes Zotero. Five of the six per-item scan phases already handed
+  control back to the event loop, but the metadata phase did not, and it is the heaviest: on a
+  whole-library scan it ran to completion without yielding once. The yield callback now carries
+  the phase name, so "the scan yields" can no longer be true overall while one phase starves
+  the UI for its entire pass.
+- Applying a repair plan no longer blocks the UI for its whole run. It opens one transaction
+  per action, so a large plan was hundreds of them back to back with no yield between; the
+  apply loop now yields on the same preference a scan uses.
+- A failing item-menu command is reported instead of escaping. Zotero 10 invokes menu hooks
+  with no `try`/`catch` of its own (`pluginAPI/menuManager.js`), so an uncaught error surfaces
+  inside menu construction rather than as a failed command. The menu is now built from one
+  table, so a new entry cannot be added without the guard.
+- Shutdown removes every localization link rather than only the first. A stale link breaks
+  `translateFragment` and with it the item context menu, and `insertFTLIfNeeded` appends to the
+  document, so one left behind by a disable/re-enable cycle stayed broken until restart.
+
 - Merging duplicates from a library health scan stalled Zotero for 30 seconds and then failed.
   `Zotero.DB.executeTransaction` does not nest — it waits on its own transaction id and rejects
   with a `TimeoutError` after 30 seconds — and a `mergeDuplicateItems` change reaches

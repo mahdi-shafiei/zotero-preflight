@@ -256,3 +256,63 @@ test('a short title does not stop a DOI match from grouping', () => {
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0].map((item) => item.key).sort(), ['D1', 'D2']);
 });
+
+// ---------------------------------------------------------------- responsiveness
+// Zotero's UI is single threaded. A scan that never returns control to the event loop freezes
+// the application for its whole duration, so every per-item phase must yield. The yield
+// callback carries the phase name, which makes this assertion exact rather than a count.
+function manyItems(count) {
+  return Array.from({ length: count }, (_, index) => snapshot({
+    key: `K${index}`,
+    title: `A sufficiently discriminating title number ${index}`,
+    DOI: '',
+    date: '2026'
+  }));
+}
+
+test('the metadata phase yields to the event loop', async () => {
+  const phases = new Set();
+  const items = manyItems(24);
+
+  await createHealthScan({
+    items,
+    scope: { kind: 'library', libraryID: 1, itemCount: items.length },
+    options: { yieldEvery: 4, onYield: (_index, phase) => phases.add(phase) }
+  });
+
+  assert.ok(phases.has('metadata'), `metadata never yielded; saw ${[...phases].join(', ') || 'nothing'}`);
+});
+
+test('each per-item scan phase identifies itself when it yields', async () => {
+  const phases = new Set();
+  const items = manyItems(24);
+
+  await createHealthScan({
+    items,
+    scope: { kind: 'library', libraryID: 1, itemCount: items.length },
+    options: { yieldEvery: 4, onYield: (_index, phase) => phases.add(phase) }
+  });
+
+  for (const phase of ['metadata', 'attachments', 'tags', 'citation-keys', 'organization']) {
+    assert.ok(phases.has(phase), `${phase} never yielded`);
+  }
+});
+
+test('a scan lets a queued task run before it finishes', async () => {
+  let ranDuringScan = false;
+  const items = manyItems(40);
+
+  const scan = createHealthScan({
+    items,
+    scope: { kind: 'library', libraryID: 1, itemCount: items.length },
+    options: {
+      yieldEvery: 4,
+      onYield: () => new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  });
+  setTimeout(() => { ranDuringScan = true; }, 0);
+
+  await scan;
+
+  assert.equal(ranDuringScan, true, 'the scan starved the event loop for its whole duration');
+});

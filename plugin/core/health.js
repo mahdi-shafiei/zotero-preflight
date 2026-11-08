@@ -96,10 +96,14 @@ function getField(item = {}, field) {
   return item[field] || '';
 }
 
-async function maybeYield(index, options = {}) {
+// Zotero's UI is single threaded, so every per-item phase has to hand control back. The phase
+// name travels with the yield: without it, "the scan yields" can be true overall while one
+// phase starves the event loop for its entire pass, which is how the metadata phase went
+// unnoticed.
+async function maybeYield(index, options = {}, phase = 'scan') {
   const yieldEvery = Number(options.yieldEvery || DEFAULT_YIELD_EVERY);
   if (!options.onYield || !yieldEvery || yieldEvery <= 0) return;
-  if (index > 0 && index % yieldEvery === 0) await options.onYield(index);
+  if (index > 0 && index % yieldEvery === 0) await options.onYield(index, phase);
 }
 
 function getItemRef(item = {}) {
@@ -312,9 +316,12 @@ function normalizeScope(scope, items) {
   };
 }
 
-function addMetadataIssues(items, issues, actions, collector) {
+async function addMetadataIssues(items, issues, actions, options = {}) {
   const doiGroups = new Map();
-  for (const item of items.filter(isRegularItemSnapshot)) {
+  const regularItems = items.filter(isRegularItemSnapshot);
+  for (let itemIndex = 0; itemIndex < regularItems.length; itemIndex += 1) {
+    await maybeYield(itemIndex, options, 'metadata');
+    const item = regularItems[itemIndex];
     const ref = getItemRef(item);
     const refKey = itemRefKey(ref);
     const rawDoi = getField(item, 'DOI') || item.DOI || '';
@@ -322,22 +329,22 @@ function addMetadataIssues(items, issues, actions, collector) {
 
     if (isBlank(rawDoi) && expectsDoi(item)) {
       const actionID = `metadata-missing-doi-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'missing DOI' }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Missing DOI', 'The item has no DOI.', { field: 'DOI' }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Missing DOI', 'The item has no DOI.', { field: 'DOI' }, [actionID]));
     } else if (normalizedDoi !== cleanString(rawDoi).toLowerCase() && validDoi(normalizedDoi)) {
       const actionID = `metadata-normalize-doi-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Normalize DOI', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Normalize DOI', [ref], [
         { kind: 'setFields', itemRef: ref, fields: { DOI: normalizedDoi }, overwrite: true }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unnormalized DOI', 'The DOI can be normalized safely.', { current: rawDoi, normalized: normalizedDoi }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unnormalized DOI', 'The DOI can be normalized safely.', { current: rawDoi, normalized: normalizedDoi }, [actionID]));
     } else if (!validDoi(normalizedDoi)) {
       const actionID = `metadata-invalid-doi-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report invalid DOI', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report invalid DOI', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: `invalid DOI: ${rawDoi}` }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Malformed DOI', 'The DOI does not match the DOI pattern.', { DOI: rawDoi }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Malformed DOI', 'The DOI does not match the DOI pattern.', { DOI: rawDoi }, [actionID]));
     }
 
     if (!isBlank(normalizedDoi) && validDoi(normalizedDoi)) {
@@ -348,10 +355,10 @@ function addMetadataIssues(items, issues, actions, collector) {
     for (const [field, title] of [['title', 'Missing title'], ['date', 'Missing date'], ['publicationTitle', 'Missing venue']]) {
       if (isBlank(getField(item, field) || item[field])) {
         const actionID = `metadata-${field}-${refKey}`;
-        collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', `Report ${title.toLowerCase()}`, [ref], [
+        actions.push(makeAction(actionID, 'metadata', 'safe', `Report ${title.toLowerCase()}`, [ref], [
           { kind: 'reportOnly', itemRef: ref, reason: `${field} is blank` }
         ]));
-        collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], title, `${field} is blank.`, { field }, [actionID]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], title, `${field} is blank.`, { field }, [actionID]));
       }
     }
 
@@ -362,61 +369,61 @@ function addMetadataIssues(items, issues, actions, collector) {
       if (rewrittenUrl !== currentUrl) {
         const actionID = `metadata-arxiv-doi-url-${refKey}`;
         // Only the URL changes; the DOI field is left untouched.
-        collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Point arXiv URL at the arXiv page', [ref], [
+        actions.push(makeAction(actionID, 'metadata', 'safe', 'Point arXiv URL at the arXiv page', [ref], [
           { kind: 'setFields', itemRef: ref, fields: { url: rewrittenUrl }, overwrite: true }
         ]));
-        collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'arXiv URL goes through doi.org', 'The URL resolves an arXiv DOI through doi.org; the arXiv page is the direct link.', { current: currentUrl, rewritten: rewrittenUrl }, [actionID]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'arXiv URL goes through doi.org', 'The URL resolves an arXiv DOI through doi.org; the arXiv page is the direct link.', { current: currentUrl, rewritten: rewrittenUrl }, [actionID]));
       }
     } else if (arxivFromDoiUrl?.unparseable) {
       const actionID = `metadata-unparseable-arxiv-url-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report unparseable arXiv URL', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report unparseable arXiv URL', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: `unparseable arXiv id in doi.org URL: ${arxivFromDoiUrl.unparseable}` }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unparseable arXiv URL', 'The URL is a doi.org arXiv link but the identifier did not validate, so it was left alone.', { extracted: arxivFromDoiUrl.unparseable }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unparseable arXiv URL', 'The URL is a doi.org arXiv link but the identifier did not validate, so it was left alone.', { extracted: arxivFromDoiUrl.unparseable }, [actionID]));
     }
 
     if (isCorrectionNotice(item)) {
       const actionID = `metadata-correction-notice-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report correction notice', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report correction notice', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'correction notice; excluded from duplicate merging' }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Correction notice', 'The title marks this as a correction, erratum, retraction or addendum. It shares its title with the article it corrects, so it is held out of duplicate merging.', { title: getField(item, 'title') || item.title || '' }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Correction notice', 'The title marks this as a correction, erratum, retraction or addendum. It shares its title with the article it corrects, so it is held out of duplicate merging.', { title: getField(item, 'title') || item.title || '' }, [actionID]));
     }
 
     if (isSupplementaryRecord(item)) {
       const actionID = `metadata-supplementary-record-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report supplementary record', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report supplementary record', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'supplementary record; excluded from duplicate merging' }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Supplementary record', 'The DOI is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.', { DOI: rawDoi }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Supplementary record', 'The DOI is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.', { DOI: rawDoi }, [actionID]));
     }
 
     const extra = getExtra(item);
     const openAlexDoi = item.openAlexDoi || item.openalexDoi || extractExtraLine(extra, 'OpenAlex DOI');
     if (!isBlank(rawDoi) && !isBlank(openAlexDoi) && normalizeDoi(rawDoi) !== normalizeDoi(openAlexDoi)) {
       const actionID = `metadata-openalex-mismatch-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report OpenAlex mismatch', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report OpenAlex mismatch', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: `OpenAlex DOI ${openAlexDoi} differs from item DOI ${rawDoi}` }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'OpenAlex mismatch', 'The stored OpenAlex DOI does not match the item DOI.', { DOI: rawDoi, openAlexDoi }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'OpenAlex mismatch', 'The stored OpenAlex DOI does not match the item DOI.', { DOI: rawDoi, openAlexDoi }, [actionID]));
     }
 
     if (hasPreprintMarker(item) && !isBlank(rawDoi) && !isBlank(getField(item, 'publicationTitle') || item.publicationTitle)) {
       const actionID = `metadata-preprint-published-${refKey}`;
-      collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report preprint-to-published candidate', [ref], [
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report preprint-to-published candidate', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'preprint marker appears on an item with published venue metadata' }
       ]));
-      collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Preprint-to-published candidate', 'The item has preprint evidence and published-record metadata; review whether it should be reconciled with a published version.', { extra }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Preprint-to-published candidate', 'The item has preprint evidence and published-record metadata; review whether it should be reconciled with a published version.', { extra }, [actionID]));
     }
   }
 
   for (const [doi, refs] of doiGroups) {
     if (refs.length < 2) continue;
     const actionID = `metadata-duplicate-doi-${doi}`;
-    collector.addAction(actions, makeAction(actionID, 'metadata', 'safe', 'Report duplicate DOI', refs, [
+    actions.push(makeAction(actionID, 'metadata', 'safe', 'Report duplicate DOI', refs, [
       { kind: 'reportOnly', itemRefs: refs, reason: `duplicate DOI ${doi}` }
     ]));
-    collector.addIssue(issues, makeIssue(`issue-${actionID}`, 'metadata', 'warning', refs, 'Duplicate DOI', 'Multiple records share the same DOI.', { DOI: doi }, [actionID]));
+    issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', refs, 'Duplicate DOI', 'Multiple records share the same DOI.', { DOI: doi }, [actionID]));
   }
 }
 
@@ -477,7 +484,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     weights: options.duplicateWeights
   });
   for (let i = 0; i < duplicateGroups.length; i += 1) {
-    await maybeYield(i, options);
+    await maybeYield(i, options, 'duplicates');
     const groupItems = duplicateGroups[i];
     const refs = groupItems.map(getItemRef);
     const plan = buildMergePlan(groupItems.map(comparableFromItem));
@@ -543,7 +550,7 @@ function duplicatePdfChange(items) {
 
 async function addAttachmentIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-    await maybeYield(itemIndex, options);
+    await maybeYield(itemIndex, options, 'attachments');
     const item = items[itemIndex];
     if (isAttachmentLike(item) && isPdf(item) && (item.parentItemID === null || item.parentItemID === undefined)) {
       const ref = getItemRef(item);
@@ -623,7 +630,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
 
 async function addTagIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-    await maybeYield(itemIndex, options);
+    await maybeYield(itemIndex, options, 'tags');
     const item = items[itemIndex];
     const ref = getItemRef(item);
     const refKey = itemRefKey(ref);
@@ -705,7 +712,7 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
   const existing = new Set();
   const regularItems = items.filter(isRegularItemSnapshot);
   for (let itemIndex = 0; itemIndex < regularItems.length; itemIndex += 1) {
-    await maybeYield(itemIndex, options);
+    await maybeYield(itemIndex, options, 'citation-keys');
     const item = regularItems[itemIndex];
     const ref = getItemRef(item);
     const extra = getField(item, 'extra') || item.extra || '';
@@ -744,7 +751,7 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
 async function addOrganizationIssues(items, issues, actions, options) {
   const reviewCollectionName = options.reviewCollectionName || DEFAULT_REVIEW_COLLECTION;
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-    await maybeYield(itemIndex, options);
+    await maybeYield(itemIndex, options, 'organization');
     const item = items[itemIndex];
     const ref = getItemRef(item);
     if (isRegularItemSnapshot(item) && getCollections(item).length === 0) {
@@ -779,7 +786,7 @@ async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
   const issueSink = { push: (issue) => collector.addIssue(issues, issue) };
   const actionSink = { push: (action) => collector.addAction(actions, action) };
 
-  addMetadataIssues(items, issues, actions, collector);
+  await addMetadataIssues(items, issueSink, actionSink, options);
   await addDuplicateIssues(items, issueSink, actionSink, options);
   await addAttachmentIssues(items, issueSink, actionSink, options);
   await addTagIssues(items, issueSink, actionSink, options);
@@ -802,6 +809,7 @@ const healthApi = {
   validateRepairPlan,
   createHealthScan,
   findDuplicateCandidateGroups,
+  maybeYield,
   normalizeDoi,
   expectsDoi,
   isCorrectionNotice,

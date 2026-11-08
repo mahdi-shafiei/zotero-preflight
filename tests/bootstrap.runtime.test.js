@@ -32,6 +32,10 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
       querySelector(selector) {
         ftlCalls.push(['query', selector]);
         return { remove: () => ftlCalls.push(['remove', selector]) };
+      },
+      querySelectorAll(selector) {
+        ftlCalls.push(['queryAll', selector]);
+        return [{ remove: () => ftlCalls.push(['remove', selector]) }];
       }
     }
   };
@@ -197,7 +201,7 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
 
   context.PaperReconciler.shutdown();
   assert.deepEqual(context.ftlCalls.slice(-2), [
-    ['query', '[href="paper-reconciler.ftl"]'],
+    ['queryAll', '[href="paper-reconciler.ftl"]'],
     ['remove', '[href="paper-reconciler.ftl"]']
   ]);
   assert.deepEqual(context.menuCalls.at(-1), ['unregister', 'paper-reconciler-update-openalex']);
@@ -964,4 +968,123 @@ test('a merge action inside a repair plan does not nest transactions', async () 
 
   assert.equal(summary.failed, 0);
   assert.deepEqual(merged, [1]);
+});
+
+// Lessons verified in Zotero 10.0.8's own pluginAPI/menuManager.js: onShowing is invoked at
+// line 702, and _addMenuHook's listener invokes its hook, with no try/catch in either place.
+// A throwing or rejecting menu hook is therefore not contained by Zotero, so nothing this
+// plugin puts on a menu may be allowed to escape.
+test('a failing menu command is reported instead of escaping into Zotero', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.PaperReconciler.onScanSelectedItems = async () => {
+    throw new Error('scan exploded');
+  };
+
+  const registered = context.menuCalls.find((call) => call[0] === 'register')[1];
+  const scanItem = registered.menus[0].menus.find((m) => m.l10nID === 'paper-reconciler-menu-scan-selection');
+
+  // Must resolve, not reject: Zotero does not catch what a hook throws.
+  await scanItem.onCommand();
+
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][1], /scan exploded/);
+});
+
+test('a synchronously throwing menu command also stays contained', async () => {
+  const context = makeBootstrapContext();
+  const alerts = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
+  context.PaperReconciler.onReconcileSelectedItems = () => {
+    throw new Error('sync boom');
+  };
+
+  const registered = context.menuCalls.find((call) => call[0] === 'register')[1];
+  const item = registered.menus[0].menus.find((m) => m.l10nID === 'paper-reconciler-menu-reconcile-duplicates');
+
+  await item.onCommand();
+
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][1], /sync boom/);
+});
+
+// A stale localization link left in a window breaks translateFragment and with it the item
+// context menu, which is the documented Zotero 10 failure mode for this. querySelector removes
+// only the first match, so a disable/re-enable cycle could leave one behind forever.
+test('shutdown removes every localization link, not just the first', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const links = [{ removed: false }, { removed: false }];
+  for (const link of links) link.remove = () => { link.removed = true; };
+  context.mockWindow.document = {
+    querySelector: () => links.find((l) => !l.removed) || null,
+    querySelectorAll: () => links.filter((l) => !l.removed)
+  };
+
+  context.PaperReconciler.shutdown();
+
+  assert.deepEqual(links.map((l) => l.removed), [true, true]);
+});
+
+test('startup after shutdown leaves exactly one localization link', async () => {
+  const context = makeBootstrapContext();
+  const inserted = [];
+  runScript(context, 'plugin/bootstrap.js');
+
+  const present = [];
+  context.mockWindow.MozXULElement = {
+    insertFTLIfNeeded: (file) => {
+      inserted.push(file);
+      // Mirror insertFTLIfNeeded: it is a no-op when the link is already there.
+      if (!present.includes(file)) present.push(file);
+    }
+  };
+  context.mockWindow.document = {
+    querySelector: () => (present.length ? { remove: () => present.pop() } : null),
+    querySelectorAll: () => present.map(() => ({ remove: () => present.pop() }))
+  };
+
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  assert.deepEqual(present, ['paper-reconciler.ftl']);
+  context.PaperReconciler.shutdown();
+  assert.deepEqual(present, []);
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  assert.deepEqual(present, ['paper-reconciler.ftl']);
+});
+
+// The apply loop's yield is inert unless bootstrap puts the settings in the runtime, so the
+// core can be green while Zotero still freezes. This covers that wiring.
+test('the apply runtime carries the yield settings', async () => {
+  const context = makeBootstrapContext();
+  let seen = null;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+    summary: { issueCount: 0, actionCount: 1, byCategory: {} },
+    actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'x', itemRefs: [], changes: [] }]
+  });
+  context.PaperReconciler.selectRepairActions = async () => ['a1'];
+  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+    seen = runtime;
+    return { applied: 1, skipped: 0, failed: 0 };
+  };
+
+  await context.PaperReconciler.runHealthScanForSnapshots({
+    snapshots: [],
+    itemByRef: new Map(),
+    scope: { kind: 'selection', libraryID: 1, itemCount: 0 }
+  });
+
+  assert.equal(typeof seen.onYield, 'function');
+  assert.equal(Number.isFinite(seen.yieldEvery), true);
 });

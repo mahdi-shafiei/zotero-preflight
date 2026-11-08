@@ -30,6 +30,16 @@ var PaperReconciler = {
   menuIDs: [],
   preferencePaneIDs: [],
   localizationFile: 'paper-reconciler.ftl',
+  // One table, so a new entry cannot be added without the error guard. Zotero 10 invokes menu
+  // hooks with no try/catch (pluginAPI/menuManager.js), so anything escaping one is Zotero's
+  // problem, not ours to leak.
+  menuCommands: [
+    { l10nID: 'paper-reconciler-menu-update-openalex', label: 'Update Metadata from OpenAlex', handler: 'onUpdateSelectedItemsFromOpenAlex' },
+    { l10nID: 'paper-reconciler-menu-reconcile-duplicates', label: 'Reconcile Duplicates', handler: 'onReconcileSelectedItems' },
+    { l10nID: 'paper-reconciler-menu-scan-selection', label: 'Scan Selected Items', handler: 'onScanSelectedItems' },
+    { l10nID: 'paper-reconciler-menu-scan-collection', label: 'Scan Current Collection', handler: 'onScanCurrentCollection' },
+    { l10nID: 'paper-reconciler-menu-scan-library', label: 'Scan Current Library', handler: 'onScanCurrentLibrary' }
+  ],
   chromeNamespace: 'paper-reconciler',
   chromeURI: '',
   chromeHandle: null,
@@ -103,37 +113,32 @@ var PaperReconciler = {
         {
           menuType: 'submenu',
           l10nID: 'paper-reconciler-menu-root',
-          menus: [
-            {
-              menuType: 'menuitem',
-              l10nID: 'paper-reconciler-menu-update-openalex',
-              onCommand: () => this.onUpdateSelectedItemsFromOpenAlex()
-            },
-            {
-              menuType: 'menuitem',
-              l10nID: 'paper-reconciler-menu-reconcile-duplicates',
-              onCommand: () => this.onReconcileSelectedItems()
-            },
-            {
-              menuType: 'menuitem',
-              l10nID: 'paper-reconciler-menu-scan-selection',
-              onCommand: () => this.onScanSelectedItems()
-            },
-            {
-              menuType: 'menuitem',
-              l10nID: 'paper-reconciler-menu-scan-collection',
-              onCommand: () => this.onScanCurrentCollection()
-            },
-            {
-              menuType: 'menuitem',
-              l10nID: 'paper-reconciler-menu-scan-library',
-              onCommand: () => this.onScanCurrentLibrary()
-            }
-          ]
+          menus: this.menuCommands.map(({ l10nID, label, handler }) => ({
+            menuType: 'menuitem',
+            l10nID,
+            onCommand: () => this.runMenuCommand(label, () => this[handler]())
+          }))
         }
       ]
     });
     if (menuID) this.menuIDs.push(menuID);
+  },
+
+  // Nothing a menu command does may escape: Zotero 10 calls onShowing and the menu hooks
+  // without a try/catch, so an uncaught error surfaces inside menu construction rather than
+  // as a failed command.
+  async runMenuCommand(label, run) {
+    try {
+      return await run();
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler "${label}" failed: ${error}`);
+      try {
+        Zotero.alert(null, 'Paper Reconciler', `${label} failed.\n\n${error?.message || error}`);
+      } catch (_alertError) {
+        // Reporting the failure must not fail into Zotero's menu machinery either.
+      }
+      return null;
+    }
   },
 
   registerOpenAlexMenu() {
@@ -160,9 +165,18 @@ var PaperReconciler = {
     return true;
   },
 
+  // Remove every matching link, not just the first. A stale localization link breaks
+  // translateFragment and with it the item context menu, and insertFTLIfNeeded appends to the
+  // document, so one left behind by a disable/re-enable cycle stays broken until restart.
   onMainWindowUnload({ window } = {}) {
-    const link = window?.document?.querySelector?.(`[href="${this.localizationFile}"]`);
-    if (link?.remove) link.remove();
+    const selector = `[href="${this.localizationFile}"]`;
+    const document = window?.document;
+    const links = typeof document?.querySelectorAll === 'function'
+      ? [...document.querySelectorAll(selector)]
+      : [document?.querySelector?.(selector)];
+    for (const link of links) {
+      if (typeof link?.remove === 'function') link.remove();
+    }
   },
 
   async registerPreferences() {
@@ -318,6 +332,13 @@ var PaperReconciler = {
   // change reaches applyMergePlans, which opens a transaction through this same helper, so an
   // unguarded call stalled the UI for 30 seconds and then failed the merge. Reuse the open
   // transaction instead; the work is already atomic inside it.
+  // The apply loop yields through the same settings as a scan, so one preference governs how
+  // often Zotero gets a turn in both.
+  readApplyYieldOptions() {
+    const options = this.readHealthOptions();
+    return { yieldEvery: options.yieldEvery, onYield: options.onYield };
+  },
+
   runZoteroTransaction(fn) {
     if (!Zotero.DB?.executeTransaction) return fn();
     if (Zotero.DB.inTransaction?.()) return fn();
@@ -378,6 +399,7 @@ var PaperReconciler = {
     }
 
     const runtime = {
+      ...this.readApplyYieldOptions(),
       overwrite: true,
       showReplacements: this.readHealthOptions().showReplacements,
       fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata),
@@ -540,6 +562,7 @@ var PaperReconciler = {
       plan,
       selectedActionIDs,
       runtime: {
+        ...this.readApplyYieldOptions(),
         getItemByRef: (ref) => this.getMappedItem(itemByRef, ref),
         resolveField: (item, field) => this.resolveZoteroField(item, field),
         runTx: (fn) => this.runZoteroTransaction(fn),

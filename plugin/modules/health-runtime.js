@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
   : root.PaperReconcilerCore;
-const { validateRepairPlan } = core;
+const { validateRepairPlan, maybeYield } = core;
 
 function actionByID(plan) {
   return new Map((plan.actions || []).map((action) => [action.id, action]));
@@ -202,7 +202,11 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
   const results = [];
 
-  for (const action of selected) {
+  for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
+    const action = selected[actionIndex];
+    await maybeYield(actionIndex, runtime, 'apply');
+    // One transaction per action, so a large plan is hundreds of them back to back. Without a
+    // yield here the UI gets no turn for the whole apply.
     if ((action.changes || []).every((change) => change.kind === 'reportOnly')) {
       results.push({ actionID: action.id, status: 'skipped', reason: 'report only' });
       continue;
