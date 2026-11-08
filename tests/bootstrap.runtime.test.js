@@ -171,6 +171,39 @@ function makeZotero10Pane({ collections = [], libraryIDs = [], items = [] } = {}
   };
 }
 
+// Guards the harness itself. Everything below depends on runSubScript reproducing Zotero's
+// scope split, and nothing else would notice if it stopped: with correct module tails the suite
+// passes whether or not the two objects are distinct, which is precisely how the original defect
+// stayed invisible through 182 green tests and a passing smoke run. Assert the split directly.
+test('a module loaded the way Zotero loads one sees the target as this, not as globalThis', () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  const target = {};
+
+  runSubScript(context, target, 'tests/fixtures/scope-probe.js');
+
+  assert.ok(target.scopeProbe, 'the module must write its exports onto the load target');
+  assert.equal(target.scopeProbe.thisIsTarget, true);
+  assert.equal(
+    target.scopeProbe.thisIsGlobalThis,
+    false,
+    'top-level `this` and `globalThis` must be different objects, as they are in Zotero'
+  );
+  assert.equal(
+    target.scopeProbe.globalHasZotero,
+    true,
+    'globalThis must still be the sandbox global that carries Zotero, not an empty object'
+  );
+  // The tail every module uses must resolve to the target. This is the assertion that fails if
+  // anyone restores `typeof globalThis !== "undefined" ? globalThis : this`.
+  assert.equal(
+    target.scopeProbe.resolvedRootIsTarget,
+    false,
+    'resolving the export target as globalThis must NOT yield the load target -- if this is true '
+    + 'the harness has collapsed the two scopes and can no longer catch the globalThis tail'
+  );
+});
+
 test('bootstrap startup loads core and runtime modules without CommonJS globals', async () => {
   const context = makeBootstrapContext();
 
