@@ -156,6 +156,306 @@ test('runBoundedTasks yields during long batches', async () => {
   assert.equal(yieldCount >= 5, true);
 });
 
+test('applyRepairPlan stages one undo action per applied action inside that action transaction', async () => {
+  const calls = [];
+  const items = { A: makeItem('A', calls), B: makeItem('B', calls), C: makeItem('C', calls) };
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 3 },
+    summary: { issueCount: 2, actionCount: 2, byCategory: { metadata: 1, attachments: 1 } },
+    issues: [],
+    actions: [
+      {
+        id: 'one-item',
+        category: 'metadata',
+        risk: 'safe',
+        label: 'Normalize DOI',
+        itemRefs: [{ key: 'A', libraryID: 1 }],
+        changes: [{ kind: 'setFields', itemRef: { key: 'A', libraryID: 1 }, fields: { DOI: '10.1/a' } }]
+      },
+      {
+        id: 'two-items',
+        category: 'attachments',
+        risk: 'review',
+        label: 'Trash standalone attachments',
+        itemRefs: [{ key: 'B', libraryID: 1 }, { key: 'C', libraryID: 1 }],
+        changes: [{ kind: 'trashItems', itemRefs: [{ key: 'B', libraryID: 1 }, { key: 'C', libraryID: 1 }] }]
+      }
+    ]
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['one-item', 'two-items'],
+    runtime: {
+      getItemByRef: (ref) => items[ref.key] || null,
+      resolveField: (_item, field) => field,
+      runTx: async (fn) => {
+        calls.push(['tx:start']);
+        await fn();
+        calls.push(['tx:end']);
+      },
+      stageUndoAction: (action, actionArgs) => calls.push(['stage', action, actionArgs])
+    }
+  });
+
+  assert.equal(summary.applied, 2);
+  // Each transaction commits one undo entry, so the label is staged once per
+  // transaction, between that transaction's start and end, counting the items it wrote.
+  assert.deepEqual(calls.filter((call) => call[0] !== 'setField' && call[0] !== 'save'), [
+    ['tx:start'],
+    ['stage', 'paper-reconciler-undo-repair-metadata', { count: 1 }],
+    ['tx:end'],
+    ['tx:start'],
+    ['stage', 'paper-reconciler-undo-repair-metadata', { count: 2 }],
+    ['tx:end']
+  ]);
+});
+
+test('applyRepairPlan stages no undo action for an action that failed to write', async () => {
+  const staged = [];
+  const calls = [];
+  const bad = makeItem('BAD', calls);
+  bad.save = async () => { throw new Error('database locked'); };
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{
+      id: 'bad',
+      category: 'metadata',
+      risk: 'safe',
+      label: 'Bad write',
+      itemRefs: [{ key: 'BAD', libraryID: 1 }],
+      changes: [{ kind: 'setFields', itemRef: { key: 'BAD', libraryID: 1 }, fields: { DOI: '10.bad' } }]
+    }]
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['bad'],
+    runtime: {
+      getItemByRef: () => bad,
+      runTx: async (fn) => fn(),
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(staged, []);
+});
+
+test('applyRepairPlan stages no undo action for report-only actions', async () => {
+  const staged = [];
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{
+      id: 'report',
+      category: 'metadata',
+      risk: 'safe',
+      label: 'Report missing DOI',
+      itemRefs: [{ key: 'A', libraryID: 1 }],
+      changes: [{ kind: 'reportOnly', itemRef: { key: 'A', libraryID: 1 }, reason: 'missing DOI' }]
+    }]
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['report'],
+    runtime: {
+      getItemByRef: () => null,
+      runTx: async (fn) => fn(),
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  assert.equal(summary.skipped, 1);
+  assert.deepEqual(staged, []);
+});
+
+// Once a nested runTx joins the open transaction instead of opening its own, a duplicates
+// action and the merge it delegates share one transaction, and therefore one undo entry.
+// Zotero's stageAction is last-call-wins, so whatever this path stages last is the label the
+// user sees. An action that merges duplicates has to read as a duplicate merge even when it
+// also rewrites attachment metadata, and the count has to cover every item the entry restores.
+test('applyRepairPlan labels a merge that also writes attachments as a duplicate merge', async () => {
+  const staged = [];
+  const keep = makeItem('PDFKEEP', []);
+  const trash = makeItem('PDFTRASH', []);
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 3 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { duplicates: 1 } },
+    issues: [],
+    actions: [{
+      id: 'duplicates-1',
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge duplicate records',
+      itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
+      changes: [
+        {
+          kind: 'mergeDuplicateItems',
+          survivor: { key: 'A', libraryID: 1 },
+          mergeFrom: [{ key: 'B', libraryID: 1 }, { key: 'C', libraryID: 1 }],
+          updates: {}
+        },
+        {
+          kind: 'mergeAttachmentMetadata',
+          keep: { key: 'PDFKEEP', libraryID: 1 },
+          trash: [{ key: 'PDFTRASH', libraryID: 1 }]
+        }
+      ]
+    }]
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['duplicates-1'],
+    runtime: {
+      getItemByRef: (ref) => ({ PDFKEEP: keep, PDFTRASH: trash }[ref.key] || null),
+      runTx: async (fn) => fn(),
+      // Mirrors the real applyMergePlans: it stages its own label in this same
+      // transaction and reports how many items it wrote.
+      applyMergePlans: async (_plans, runtime) => {
+        runtime.stageUndoAction?.('paper-reconciler-undo-merge-duplicates', { count: 3 });
+        return { savedItemCount: 3 };
+      },
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  assert.equal(summary.applied, 1);
+  // 3 merged records plus the kept and trashed PDF attachments.
+  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 5 }]);
+  assert.ok(
+    !staged.some(([action]) => action === 'paper-reconciler-undo-repair-metadata'),
+    'a duplicates action must never be labelled as a metadata repair'
+  );
+});
+
+test('applyRepairPlan keeps the merge label for a merge-only action', async () => {
+  const staged = [];
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { duplicates: 1 } },
+    issues: [],
+    actions: [{
+      id: 'duplicates-1',
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge duplicate records',
+      itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
+      changes: [{
+        kind: 'mergeDuplicateItems',
+        survivor: { key: 'A', libraryID: 1 },
+        mergeFrom: [{ key: 'B', libraryID: 1 }],
+        updates: {}
+      }]
+    }]
+  };
+
+  await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['duplicates-1'],
+    runtime: {
+      getItemByRef: () => null,
+      runTx: async (fn) => fn(),
+      applyMergePlans: async (_plans, runtime) => {
+        runtime.stageUndoAction?.('paper-reconciler-undo-merge-duplicates', { count: 2 });
+        return { savedItemCount: 2 };
+      },
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 2 }]);
+});
+
+// Replaces an earlier test that asserted this path stages nothing at all. That asserted the
+// mechanism rather than the contract: the contract is that the entry is labelled as a merge and
+// never as a repair, which is what the two tests above pin. This one keeps the remaining part of
+// the old assertion that still matters -- a runtime whose applyMergePlans reports no count must
+// not produce a repair label either.
+test('applyRepairPlan does not invent a repair label when a merge reports no count', async () => {
+  const staged = [];
+  const mergeCalls = [];
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { duplicates: 1 } },
+    issues: [],
+    actions: [{
+      id: 'merge',
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge duplicates',
+      itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
+      changes: [{
+        kind: 'mergeDuplicateItems',
+        survivor: { key: 'A', libraryID: 1 },
+        mergeFrom: [{ key: 'B', libraryID: 1 }],
+        updates: {}
+      }]
+    }]
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['merge'],
+    runtime: {
+      getItemByRef: () => null,
+      runTx: async (fn) => fn(),
+      applyMergePlans: async (plans) => mergeCalls.push(plans.length),
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  assert.equal(summary.applied, 1);
+  assert.deepEqual(mergeCalls, [1]);
+  // applyMergePlans opens its own transaction and stages its own merge label there;
+  // a metadata label staged here as well would mislabel the entry.
+  assert.deepEqual(staged, []);
+});
+
+test('applyRepairPlan applies normally when the runtime exposes no stageUndoAction', async () => {
+  const calls = [];
+  const item = makeItem('A', calls, { title: 'Old' });
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{
+      id: 'metadata-A',
+      category: 'metadata',
+      risk: 'safe',
+      label: 'Update metadata',
+      itemRefs: [{ key: 'A', libraryID: 1 }],
+      changes: [{ kind: 'setFields', itemRef: { key: 'A', libraryID: 1 }, fields: { DOI: '10.1000/x' } }]
+    }]
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['metadata-A'],
+    runtime: {
+      getItemByRef: () => item,
+      resolveField: (_item, field) => field,
+      runTx: async (fn) => fn()
+    }
+  });
+
+  assert.equal(summary.applied, 1);
+  assert.equal(summary.failed, 0);
+  assert.equal(item.fields.DOI, '10.1000/x');
+});
+
 // Applying a plan opens one transaction per action. With no yield between them a large plan
 // runs as hundreds of back-to-back transactions and the UI never gets a turn.
 test('applying a plan yields between actions', async () => {

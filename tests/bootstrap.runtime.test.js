@@ -714,6 +714,172 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
   ]);
 });
 
+// Mirrors the Zotero 10 undo API closely enough that a missing in-transaction
+// guard fails loudly: the real Zotero.UndoHistory.stageAction() calls
+// Zotero.DB.requireTransaction(), which throws outside a transaction.
+function makeZotero10UndoContext() {
+  const context = makeBootstrapContext();
+  const undoCalls = [];
+  const localizationCalls = [];
+
+  context.Zotero.DB = {
+    _transactionID: null,
+    inTransaction() { return !!this._transactionID; },
+    requireTransaction() {
+      if (!this._transactionID) throw new Error('Not in transaction');
+      return this._transactionID;
+    },
+    async executeTransaction(fn) {
+      this._transactionID = 'tx';
+      try {
+        return await fn();
+      } finally {
+        this._transactionID = null;
+      }
+    }
+  };
+  context.Zotero.UndoHistory = {
+    stageAction(action, actionArgs) {
+      context.Zotero.DB.requireTransaction();
+      undoCalls.push([action, actionArgs]);
+    }
+  };
+  // bootstrap.js runs inside the vm context, so arrays it passes out carry that
+  // realm's Array.prototype; copy them here so strict assertions compare values.
+  context.Zotero.ftl = {
+    addResourceIds(resourceIds) { localizationCalls.push(['add', [...resourceIds]]); },
+    removeResourceIds(resourceIds) { localizationCalls.push(['remove', [...resourceIds]]); }
+  };
+
+  context.undoCalls = undoCalls;
+  context.localizationCalls = localizationCalls;
+  return context;
+}
+
+test('startup registers the plugin FTL with Zotero.ftl and shutdown removes it', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  assert.deepEqual(context.localizationCalls, [['add', ['paper-reconciler.ftl']]]);
+
+  context.PaperReconciler.shutdown();
+
+  assert.deepEqual(context.localizationCalls, [
+    ['add', ['paper-reconciler.ftl']],
+    ['remove', ['paper-reconciler.ftl']]
+  ]);
+});
+
+test('startup and shutdown succeed on a Zotero without ftl or UndoHistory', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+
+  assert.equal(context.Zotero.ftl, undefined);
+  assert.equal(context.Zotero.UndoHistory, undefined);
+
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  assert.equal(context.PaperReconciler.initialized, true);
+  context.PaperReconciler.shutdown();
+  assert.equal(context.PaperReconciler.initialized, false);
+});
+
+test('stageUndoAction reaches Zotero.UndoHistory only from inside a transaction', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  // Outside a transaction the real API throws, so the plugin must not call it.
+  assert.equal(context.PaperReconciler.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 1 }), false);
+  assert.deepEqual(context.undoCalls, []);
+
+  const staged = await context.PaperReconciler.runZoteroTransaction(
+    async () => context.PaperReconciler.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 3 })
+  );
+
+  assert.equal(staged, true);
+  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-repair-metadata', { count: 3 }]]);
+});
+
+test('stageUndoAction is a no-op when Zotero.UndoHistory is absent', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  assert.equal(context.PaperReconciler.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 }), false);
+});
+
+test('onReconcileSelectedItems hands applyMergePlans a runtime that can stage undo actions', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1 };
+  const plans = [{ survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }];
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.enrichArxivMetadata = async (selected) => selected;
+  context.PaperReconciler.findDuplicateGroups = () => [[item]];
+  context.PaperReconciler.buildMergePlans = () => plans;
+  context.PaperReconciler.previewMergePlans = () => 'preview';
+  context.PaperReconciler.confirmMergePreview = () => true;
+  context.PaperReconciler.applyMergePlans = async (_plans, runtime) => {
+    await runtime.runTx(async () => {
+      runtime.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 });
+    });
+  };
+
+  await context.PaperReconciler.onReconcileSelectedItems();
+
+  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-merge-duplicates', { count: 2 }]]);
+});
+
+test('the repair-plan runtime can stage undo actions', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'action-1', category: 'metadata', risk: 'safe', label: 'Update A', itemRefs: [{ key: 'A', libraryID: 1 }], changes: [] }]
+  };
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => plan;
+  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+    await runtime.runTx(async () => {
+      runtime.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 1 });
+    });
+    return { applied: 1, skipped: 0, failed: 0, results: [] };
+  };
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-repair-metadata', { count: 1 }]]);
+});
+
+test('every undo message id the runtimes stage is defined in the shipped FTL file', () => {
+  const { UNDO_ACTION_REPAIR_METADATA } = require('../plugin/modules/health-runtime');
+  const { UNDO_ACTION_MERGE_DUPLICATES } = require('../plugin/modules/duplicates-runtime');
+  const ftl = fs.readFileSync(path.join(repoRoot, 'plugin/locale/en-US/paper-reconciler.ftl'), 'utf8');
+
+  for (const messageID of [UNDO_ACTION_REPAIR_METADATA, UNDO_ACTION_MERGE_DUPLICATES]) {
+    assert.ok(messageID, 'runtime must export a non-empty undo message id');
+    assert.match(
+      ftl,
+      new RegExp(`^${messageID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} =`, 'm'),
+      `expected ${messageID} to be defined in plugin/locale/en-US/paper-reconciler.ftl`
+    );
+    // Zotero formats the label through Zotero.ftl with { count }, so the
+    // message has to select on $count rather than ignore it.
+    assert.ok(ftl.includes('$count'), 'undo labels must use $count for the affected item count');
+  }
+});
 test('current-collection scan refuses more than one selected collection', async () => {
   const context = makeBootstrapContext();
   const alerts = [];

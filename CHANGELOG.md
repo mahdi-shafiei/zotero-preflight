@@ -94,6 +94,18 @@ All notable project changes are tracked here. The project is still pre-release a
   the PubMed id `24855027`; the arXiv id is validated, versions resolve to the latest, and a
   URL whose id does not validate is reported rather than guessed at.
 - Health snapshots now carry the item type and URL, which the checks above read.
+- One-step undo for applied repairs. Zotero 10 commits one undo entry per database transaction,
+  so each repair transaction now stages a single labelled entry through
+  `Zotero.UndoHistory.stageAction`; a save with no action label is never added to the undo stack
+  at all, so a batch of item writes previously left nothing to undo. A duplicate merge runs all
+  of its plans in one transaction and yields one entry counting every item it wrote. A repair
+  plan keeps its one-transaction-per-action isolation, so each applied action is separately
+  undoable, and an action that writes nothing locally is left unlabelled, which leaves a
+  delegated merge to be labelled by the merge path alone.
+- Undo labels are this plugin's own Fluent strings, distinguishing a repair from a duplicate
+  merge and selecting on the number of items affected. They are registered on the `Zotero.ftl`
+  bundle as well as on each main window, because Zotero formats the Edit menu's undo entry
+  through that bundle rather than through window localization.
 
 ### Changed
 

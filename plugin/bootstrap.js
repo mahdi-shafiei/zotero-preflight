@@ -56,7 +56,10 @@ var PaperReconciler = {
     }
 
     this.loadedUpdateItemsFromOpenAlex = this.updateItemsFromOpenAlex;
+    // The same Fluent file is needed by two different consumers: each main
+    // window's DOM, and the Zotero.ftl bundle that formats undo labels.
     this.registerLocalizationForOpenMainWindows();
+    this.registerUndoLocalization();
     this.registerMenus();
     await this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
@@ -64,12 +67,38 @@ var PaperReconciler = {
   },
 
   shutdown() {
+    this.unregisterUndoLocalization();
     this.unregisterLocalizationForOpenMainWindows();
     this.unregisterMenus();
     this.unregisterPreferences();
     this.unregisterChromeResources();
     this.initialized = false;
     Zotero.debug('Paper Reconciler stopped');
+  },
+
+  // Undo labels are formatted through Zotero.ftl rather than a window's own
+  // l10n, so the plugin's Fluent file has to be registered on that bundle too --
+  // the window registration alone would leave the Edit menu's label unresolved.
+  registerUndoLocalization() {
+    if (!Zotero.ftl?.addResourceIds) return false;
+    Zotero.ftl.addResourceIds([this.localizationFile]);
+    return true;
+  },
+
+  unregisterUndoLocalization() {
+    if (!Zotero.ftl?.removeResourceIds) return false;
+    Zotero.ftl.removeResourceIds([this.localizationFile]);
+    return true;
+  },
+
+  // Zotero.UndoHistory.stageAction() requires an open transaction and throws
+  // outside one. A missing undo label must never cost the user their repair, so
+  // the transaction is checked here rather than letting the write roll back.
+  stageUndoAction(action, actionArgs) {
+    if (!Zotero.UndoHistory?.stageAction) return false;
+    if (!Zotero.DB?.inTransaction?.()) return false;
+    Zotero.UndoHistory.stageAction(action, actionArgs);
+    return true;
   },
 
   registerChromeResources() {
@@ -390,7 +419,8 @@ var PaperReconciler = {
     await this.applyMergePlans(plans, {
       getItemByRef: (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)),
       getItemByID: (id) => Zotero.Items.get(id),
-      runTx: (fn) => this.runZoteroTransaction(fn)
+      runTx: (fn) => this.runZoteroTransaction(fn),
+      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs)
     });
   },
 
@@ -410,7 +440,8 @@ var PaperReconciler = {
       showReplacements: this.readHealthOptions().showReplacements,
       fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata),
       resolveField: (item, field) => this.resolveZoteroField(item, field),
-      runTx: (fn) => this.runZoteroTransaction(fn)
+      runTx: (fn) => this.runZoteroTransaction(fn),
+      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs)
     };
 
     const progress = typeof this.openProgressDialog === 'function'
@@ -572,6 +603,7 @@ var PaperReconciler = {
         getItemByRef: (ref) => this.getMappedItem(itemByRef, ref),
         resolveField: (item, field) => this.resolveZoteroField(item, field),
         runTx: (fn) => this.runZoteroTransaction(fn),
+        stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
         applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
           ...runtime,
           getItemByID: (id) => Zotero.Items.get(id)

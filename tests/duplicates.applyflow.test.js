@@ -282,3 +282,143 @@ test('applyMergePlans rejects attachment or note items before writing', async ()
   );
   assert.deepEqual(calls, []);
 });
+
+function makeMergePair({ survivorKey, survivorID, duplicateKey, duplicateID, calls }) {
+  return {
+    [`1:${survivorKey}`]: {
+      id: survivorID,
+      key: survivorKey,
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      setField: (k, v) => calls.push(['set', survivorKey, k, v]),
+      save: async () => calls.push(['save', survivorKey])
+    },
+    [`1:${duplicateKey}`]: {
+      id: duplicateID,
+      key: duplicateKey,
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      save: async function save() { calls.push(['save', duplicateKey, this.deleted]); }
+    }
+  };
+}
+
+test('applyMergePlans stages exactly one undo action for the whole merge inside the transaction', async () => {
+  const calls = [];
+  const items = {
+    ...makeMergePair({ survivorKey: 'A', survivorID: 10, duplicateKey: 'B', duplicateID: 20, calls }),
+    ...makeMergePair({ survivorKey: 'C', survivorID: 30, duplicateKey: 'D', duplicateID: 40, calls })
+  };
+
+  await applyMergePlans([
+    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } },
+    { survivor: { key: 'C', libraryID: 1 }, mergeFrom: [{ key: 'D', libraryID: 1 }], updates: { DOI: '10.1/y' } }
+  ], {
+    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    runTx: async (fn) => {
+      calls.push(['tx:start']);
+      await fn();
+      calls.push(['tx:end']);
+    },
+    stageUndoAction: (action, actionArgs) => calls.push(['stage', action, actionArgs])
+  });
+
+  // Both plans share one transaction, so they share one undo entry labelled with
+  // every item the merge wrote: two survivors plus two trashed duplicates.
+  assert.deepEqual(calls.filter((call) => call[0] !== 'set' && call[0] !== 'save'), [
+    ['tx:start'],
+    ['stage', 'paper-reconciler-undo-merge-duplicates', { count: 4 }],
+    ['tx:end']
+  ]);
+});
+
+test('applyMergePlans counts reparented children and trashed duplicate PDFs in the undo label', async () => {
+  const calls = [];
+  const childrenByID = new Map([
+    [100, { key: 'ATT', parentItemID: 20, save: async function save() { calls.push(['save-child', this.key]); } }],
+    [101, { key: 'NOTE', parentItemID: 20, save: async function save() { calls.push(['save-child', this.key]); } }]
+  ]);
+  const items = {
+    '1:A': {
+      id: 10,
+      key: 'A',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      setField: (k, v) => calls.push(['set', 'A', k, v]),
+      save: async () => calls.push(['save', 'A'])
+    },
+    '1:B': {
+      id: 20,
+      key: 'B',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      getAttachments: () => [100],
+      getNotes: () => [101],
+      save: async function save() { calls.push(['save', 'B', this.deleted]); }
+    }
+  };
+
+  const staged = [];
+  await applyMergePlans([
+    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }
+  ], {
+    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    getItemByID: (id) => childrenByID.get(id),
+    runTx: async (fn) => fn(),
+    stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+  });
+
+  // survivor A, children ATT and NOTE, trashed duplicate B
+  assert.deepEqual(staged, [['paper-reconciler-undo-merge-duplicates', { count: 4 }]]);
+});
+
+test('applyMergePlans stages nothing when a plan is rejected before writing', async () => {
+  const staged = [];
+  const items = {
+    '1:A': {
+      key: 'A',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      setField: () => {},
+      save: async () => {}
+    },
+    '1:B': {
+      key: 'B',
+      libraryID: 1,
+      isRegularItem: () => false,
+      isTopLevelItem: () => true,
+      save: async () => {}
+    }
+  };
+
+  await assert.rejects(
+    () => applyMergePlans([
+      { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }
+    ], {
+      getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+      runTx: async (fn) => fn(),
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }),
+    /regular top-level/
+  );
+  assert.deepEqual(staged, []);
+});
+
+test('applyMergePlans merges normally when the runtime exposes no stageUndoAction', async () => {
+  const calls = [];
+  const items = makeMergePair({ survivorKey: 'A', survivorID: 10, duplicateKey: 'B', duplicateID: 20, calls });
+
+  await applyMergePlans([
+    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }
+  ], {
+    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    runTx: async (fn) => fn()
+  });
+
+  assert.deepEqual(calls, [['set', 'A', 'DOI', '10.1/x'], ['save', 'A'], ['save', 'B', true]]);
+});

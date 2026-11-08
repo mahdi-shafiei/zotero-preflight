@@ -3,6 +3,17 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { validateRepairPlan, maybeYield } = core;
+// An action that delegates a merge is labelled with the merge path's own message id, so it is
+// read from there rather than restated here. bootstrap loads duplicates-runtime first, and
+// the id is read at use time, so neither load order nor a missing module can strand it.
+const duplicatesRuntime = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('./duplicates-runtime')
+  : root;
+
+// Fluent message id for the undo stack entry a repair action leaves behind.
+// Defined in plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero
+// through Zotero.ftl, so the two must stay in step.
+const UNDO_ACTION_REPAIR_METADATA = 'paper-reconciler-undo-repair-metadata';
 
 function actionByID(plan) {
   return new Map((plan.actions || []).map((action) => [action.id, action]));
@@ -95,15 +106,19 @@ function mergeAttachmentMetadata(keep, duplicate) {
   return changed;
 }
 
-async function applyChange(change, runtime, touched) {
+async function applyChange(change, runtime, touched, tally) {
   if (change.kind === 'reportOnly') return 0;
   if (change.kind === 'mergeDuplicateItems') {
     if (typeof runtime.applyMergePlans !== 'function') throw new Error('mergeDuplicateItems requires runtime.applyMergePlans');
-    await runtime.applyMergePlans([change.plan || {
+    const merged = await runtime.applyMergePlans([change.plan || {
       survivor: change.survivor,
       mergeFrom: change.mergeFrom,
       updates: change.updates || {}
     }], runtime);
+    // The merge writes its own items and does not add them to `touched`, so its count has to
+    // come back from applyMergePlans to be included in this action's undo label.
+    tally.hasMerge = true;
+    tally.mergedItemCount += Number(merged?.savedItemCount) || 0;
     return 1;
   }
   if (change.kind === 'setFields') {
@@ -186,12 +201,17 @@ async function applyChange(change, runtime, touched) {
 
 async function applyAction(action, runtime) {
   const touched = new Set();
+  const tally = { hasMerge: false, mergedItemCount: 0 };
   let appliedChanges = 0;
   for (const change of action.changes || []) {
-    appliedChanges += await applyChange(change, runtime, touched);
+    appliedChanges += await applyChange(change, runtime, touched, tally);
   }
   for (const item of touched) await saveItem(item);
-  return appliedChanges;
+  return {
+    appliedChanges,
+    hasMerge: tally.hasMerge,
+    savedItemCount: touched.size + tally.mergedItemCount
+  };
 }
 
 async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = {}) {
@@ -214,7 +234,27 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
     try {
       let appliedChanges = 0;
       await runTx(async () => {
-        appliedChanges = await applyAction(action, runtime);
+        const applied = await applyAction(action, runtime);
+        appliedChanges = applied.appliedChanges;
+        // Each action gets its own transaction so one failure cannot roll back the
+        // others, and Zotero commits one undo entry per transaction. Staging here --
+        // inside the transaction, once, after the writes -- is therefore what turns
+        // an action's many item saves into a single labelled undo step.
+        //
+        // A delegated merge runs in this same transaction once a nested runTx joins
+        // it, and stages its own label first. stageAction is last-call-wins, so this
+        // call decides what the user reads: an action that merged anything must stay
+        // labelled as a merge, counting the merged records as well as any attachment
+        // writes that rode along in the same action. Report-only actions, which wrote
+        // nothing, are left unlabelled and so never reach the undo stack.
+        if (applied.savedItemCount > 0) {
+          runtime.stageUndoAction?.(
+            applied.hasMerge
+              ? duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES
+              : UNDO_ACTION_REPAIR_METADATA,
+            { count: applied.savedItemCount }
+          );
+        }
       });
       results.push({ actionID: action.id, status: 'applied', appliedChanges });
     } catch (error) {
@@ -258,7 +298,7 @@ async function runBoundedTasks(items = [], worker, { concurrency = 1, isCancelle
   return results;
 }
 
-const healthRuntimeApi = { applyRepairPlan, runBoundedTasks };
+const healthRuntimeApi = { applyRepairPlan, runBoundedTasks, UNDO_ACTION_REPAIR_METADATA };
 Object.assign(root, healthRuntimeApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = healthRuntimeApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
