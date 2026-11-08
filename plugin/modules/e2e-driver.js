@@ -101,6 +101,69 @@ function nonReportActionIDs(plan = {}) {
     .map((action) => action.id);
 }
 
+async function seedDisposableDuplicatePair(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const libraryID = Zotero.Libraries?.userLibraryID || 1;
+  const seeded = [];
+  // Same title, year, journal and DOI, so duplicate scoring groups them without depending on
+  // a particular threshold.
+  for (let index = 0; index < 2; index += 1) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = libraryID;
+    item.setField('title', 'Paper Reconciler Disposable E2E Duplicate');
+    item.setField('date', '2026');
+    item.setField('publicationTitle', 'Paper Reconciler E2E Journal');
+    item.setField('DOI', '10.5555/paper-reconciler-e2e-duplicate');
+    await item.saveTx();
+    seeded.push(item);
+  }
+  return seeded;
+}
+
+// Reads back what the Edit menu would show. Fluent formats lazily, so resolving the message is
+// the only evidence it exists; a headless run never builds the menu that would do it otherwise.
+function readUndoEntry(rootContext) {
+  const Zotero = getZotero(rootContext);
+  try {
+    const entry = Zotero?.UndoHistory?.getUndoAction?.();
+    if (!entry?.action) return null;
+    let label = null;
+    try {
+      label = Zotero?.ftl?.formatValueSync?.(entry.action, entry.actionArgs || {}) ?? null;
+    } catch (_error) {
+      label = null;
+    }
+    return { action: entry.action, actionArgs: entry.actionArgs ?? null, label };
+  } catch (_error) {
+    return null;
+  }
+}
+
+function makeApplyRuntime(rootContext, itemsByRef) {
+  const itemByID = (id) => getZotero(rootContext)?.Items?.get?.(id) || null;
+  return {
+    getItemByRef: (ref) => itemsByRef.get(itemRefKey(ref)) || null,
+    getItemByID: itemByID,
+    runTx: async (fn) => {
+      const Zotero = getZotero(rootContext);
+      if (typeof Zotero?.DB?.executeTransaction !== 'function') return fn();
+      // executeTransaction does not nest; join an open one instead.
+      if (Zotero.DB.inTransaction?.()) return fn();
+      return Zotero.DB.executeTransaction(fn);
+    },
+    // Without this the driver applies repairs and stages nothing, so undo reads as exercised
+    // when it is not: measured against Zotero 10.0.1, stageAction was never called at all and
+    // the undo stack stayed empty while the plan applied cleanly.
+    stageUndoAction: (action, actionArgs) => rootContext.stageUndoAction?.(action, actionArgs),
+    applyMergePlans: (plans, runtime) => {
+      const apply = rootContext.applyMergePlans || rootContext.PaperReconciler?.applyMergePlans;
+      if (typeof apply !== 'function') throw new Error('applyMergePlans is unavailable');
+      return apply(plans, { ...runtime, getItemByID: itemByID });
+    }
+  };
+}
+
 async function runDisposableE2E(rootContext = root, options = {}) {
   const profileDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_PROFILE');
   const dataDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_DATA_DIR');
@@ -128,24 +191,53 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const summary = await applyPlan({
     plan,
     selectedActionIDs,
-    runtime: {
-      getItemByRef: (ref) => itemsByRef.get(itemRefKey(ref)) || null,
-      runTx: async (fn) => {
-        const Zotero = getZotero(rootContext);
-        if (typeof Zotero?.DB?.executeTransaction === 'function') {
-          return Zotero.DB.executeTransaction(fn);
-        }
-        return fn();
-      }
-    }
+    runtime: makeApplyRuntime(rootContext, itemsByRef)
   });
+  const metadataUndo = readUndoEntry(rootContext);
+
+  // The duplicate-merge path is the one whose undo entry depends on stageAction ordering inside
+  // a transaction shared with applyMergePlans, so it needs exercising separately.
+  const createDuplicatePlan = rootContext.createDuplicateRepairPlan
+    || rootContext.PaperReconciler?.createDuplicateRepairPlan;
+  if (typeof createDuplicatePlan !== 'function') throw new Error('createDuplicateRepairPlan is unavailable');
+  const duplicateItems = await seedDisposableDuplicatePair(rootContext);
+  const duplicatesByRef = new Map(duplicateItems.map((seeded) => [itemRefKey(itemRef(seeded)), seeded]));
+  const duplicatePlan = await createDuplicatePlan(duplicateItems, {
+    scope: { kind: 'selection', libraryID: duplicateItems[0]?.libraryID ?? null, itemCount: duplicateItems.length }
+  });
+  const duplicateActionIDs = nonReportActionIDs(duplicatePlan);
+  const duplicateSummary = await applyPlan({
+    plan: duplicatePlan,
+    selectedActionIDs: duplicateActionIDs,
+    runtime: makeApplyRuntime(rootContext, duplicatesByRef)
+  });
+  const duplicatesUndo = readUndoEntry(rootContext);
+
+  const metadataOk = summary.failed === 0 && summary.applied === selectedActionIDs.length;
+  const duplicatesOk = duplicateActionIDs.length > 0
+    && duplicateSummary.failed === 0
+    && duplicateSummary.applied === duplicateActionIDs.length;
+  // Only assert the label where the host can produce one, so a build with undo disabled does not
+  // fail the leg -- but where it can, a merge that is not labelled as a merge is a failure.
+  const expectedMergeAction = rootContext.UNDO_ACTION_MERGE_DUPLICATES
+    || rootContext.PaperReconciler?.UNDO_ACTION_MERGE_DUPLICATES;
+  const undoAvailable = typeof getZotero(rootContext)?.UndoHistory?.getUndoAction === 'function';
+  const undoOk = !undoAvailable
+    || (Boolean(expectedMergeAction) && duplicatesUndo?.action === expectedMergeAction);
 
   const result = {
-    ok: summary.failed === 0 && summary.applied === selectedActionIDs.length,
+    ok: metadataOk && duplicatesOk && undoOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
-    summary
+    summary,
+    duplicates: {
+      seededItems: duplicateItems.length,
+      plannedActions: duplicatePlan.actions.length,
+      selectedActionIDs: duplicateActionIDs,
+      summary: duplicateSummary
+    },
+    undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);

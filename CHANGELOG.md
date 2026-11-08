@@ -102,6 +102,13 @@ All notable project changes are tracked here. The project is still pre-release a
   plan keeps its one-transaction-per-action isolation, so each applied action is separately
   undoable, and an action that writes nothing locally is left unlabelled, which leaves a
   delegated merge to be labelled by the merge path alone.
+- The disposable e2e driver now exercises the duplicate-merge path as well as the metadata path,
+  and wires undo into both. It previously passed `getItemByRef` and `runTx` but no
+  `stageUndoAction`, so a repair applied and staged nothing: measured against Zotero 10.0.1,
+  `stageAction` was never called and the undo stack stayed empty while the plan applied cleanly.
+  The driver now records the undo entry for each scenario and resolves its label through
+  `Zotero.ftl`, which is the only way to prove a Fluent message exists without building the Edit
+  menu, and the leg fails if a merge is not labelled as a merge.
 - Undo labels are this plugin's own Fluent strings, distinguishing a repair from a duplicate
   merge and selecting on the number of items affected. They are registered on the `Zotero.ftl`
   bundle as well as on each main window, because Zotero formats the Edit menu's undo entry

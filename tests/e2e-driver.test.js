@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const health = require('../plugin/core/health');
 const openAlexUpdate = require('../plugin/modules/openalex-update');
 const healthRuntime = require('../plugin/modules/health-runtime');
+const duplicates = require('../plugin/modules/duplicates');
+const duplicatesRuntimeModule = require('../plugin/modules/duplicates-runtime');
 const {
   assertDisposableE2EPaths,
   runDisposableE2E,
@@ -67,6 +69,12 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
       return true;
     }
 
+    getTags() {
+      return [];
+    }
+
+    addTag() {}
+
     async saveTx() {
       idCounter += 1;
       this.id = idCounter;
@@ -78,10 +86,16 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     }
   }
 
+  // The driver now runs a duplicate-merge scenario as well, so it needs those collaborators.
+  // This is the driver's contract widening, not an assertion being relaxed: the metadata
+  // expectations below are unchanged apart from naming the item they are about.
   const result = await runDisposableE2E({
     PaperReconcilerCore: health,
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
+    createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
+    applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
+    UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
       Libraries: { userLibraryID: 1 },
@@ -102,8 +116,10 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
   assert.equal(result.seededItems, 1);
   assert.equal(result.plannedActions, 1);
   assert.equal(result.summary.applied, 1);
-  assert.equal(saves.length, 1);
-  assert.equal(saves[0].fields.DOI, '10.5555/paper-reconciler-e2e');
+  const metadataSaves = saves.filter((save) => save.fields.DOI === '10.5555/paper-reconciler-e2e');
+  assert.equal(metadataSaves.length, 1);
+  assert.equal(metadataSaves[0].fields.DOI, '10.5555/paper-reconciler-e2e');
+  assert.equal(result.duplicates.summary.applied, 1);
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], '/tmp/paper-reconciler-e2e.abc/result.json');
   assert.equal(writes[0][1].ok, true);
@@ -174,8 +190,15 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
       return true;
     }
 
+    getTags() {
+      return [];
+    }
+
+    addTag() {}
+
     async saveTx() {
       idCounter += 1;
+      this.id = idCounter;
       store.set(this.key, this);
     }
 
@@ -185,6 +208,7 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
   global.Zotero = {
     Item: FakeZoteroItem,
     Libraries: { userLibraryID: 1 },
+    Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: { executeTransaction: async (fn) => fn() },
     debug() {}
   };
@@ -192,7 +216,10 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
   try {
     const result = await runDisposableE2E({
       createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
-      applyRepairPlan: healthRuntime.applyRepairPlan
+      applyRepairPlan: healthRuntime.applyRepairPlan,
+      createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
+      applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
+      UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES
     }, {
       env: {
         PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
@@ -250,4 +277,166 @@ test('startDisposableE2E stays off when the injected environment does not reques
   const started = driver.startDisposableE2E({}, { services, setTimeout: () => {} });
 
   assert.equal(started, false);
+});
+
+// The e2e leg only ever exercised the OpenAlex metadata path, so the duplicate-merge path --
+// the one whose undo label depends on stageAction ordering inside a transaction shared with
+// applyMergePlans -- had never run against a real Zotero at all. This covers the driver half.
+test('runDisposableE2E merges a seeded duplicate pair and records the merge undo entry', async () => {
+  const duplicatesModule = require('../plugin/modules/duplicates');
+  const duplicatesRuntime = require('../plugin/modules/duplicates-runtime');
+  let idCounter = 0;
+  const store = new Map();
+  const staged = [];
+  const writes = [];
+  let inTransaction = false;
+
+  class FakeZoteroItem {
+    constructor() {
+      this.key = `DUP${idCounter + 1}`;
+      this.libraryID = 1;
+      this.fields = {};
+      this.creators = [];
+    }
+
+    getField(field) { return this.fields[field] || ''; }
+    setField(field, value) { this.fields[field] = value; }
+    getCreators() { return this.creators; }
+    setCreators(creators) { this.creators = creators; }
+    getTags() { return []; }
+    addTag() {}
+    isRegularItem() { return true; }
+    isTopLevelItem() { return true; }
+    async saveTx() { idCounter += 1; this.id = idCounter; store.set(this.key, this); }
+    async save() {}
+  }
+
+  const Zotero = {
+    Item: FakeZoteroItem,
+    Libraries: { userLibraryID: 1 },
+    Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
+    DB: {
+      inTransaction: () => inTransaction,
+      async executeTransaction(fn) {
+        inTransaction = true;
+        try { return await fn(); } finally { inTransaction = false; }
+      }
+    },
+    // Mirrors Zotero 10: last stageAction in a transaction wins, and the entry is what the
+    // Edit menu reads back.
+    UndoHistory: {
+      stageAction(action, actionArgs) {
+        if (!inTransaction) throw new Error('Not in transaction');
+        staged.push([action, actionArgs]);
+      },
+      getUndoAction() {
+        const last = staged[staged.length - 1];
+        return last ? { action: last[0], actionArgs: last[1] } : null;
+      }
+    },
+    ftl: {
+      formatValueSync: (id, args) => `[${id}|${JSON.stringify(args)}]`
+    },
+    debug() {}
+  };
+
+  const result = await runDisposableE2E({
+    PaperReconcilerCore: health,
+    createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
+    applyRepairPlan: healthRuntime.applyRepairPlan,
+    createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
+    applyMergePlans: duplicatesRuntime.applyMergePlans,
+    UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
+    stageUndoAction: (action, actionArgs) => {
+      if (!Zotero.DB.inTransaction()) return false;
+      Zotero.UndoHistory.stageAction(action, actionArgs);
+      return true;
+    },
+    Zotero
+  }, {
+    env: {
+      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
+      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
+      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+    },
+    writeTextFile: async (filePath, text) => writes.push([filePath, JSON.parse(text)])
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+
+  // The duplicates scenario ran and merged the pair.
+  assert.equal(result.duplicates.seededItems, 2);
+  assert.equal(result.duplicates.plannedActions, 1);
+  assert.equal(result.duplicates.summary.applied, 1);
+  assert.equal(result.duplicates.summary.failed, 0);
+
+  // The entry the Edit menu would read is the merge label, not a metadata repair, and its count
+  // covers both merged records.
+  assert.equal(result.undo.duplicates.action, duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES);
+  assert.equal(result.undo.duplicates.actionArgs.count, 2);
+  // Fluent formats lazily, so a resolved label is the only evidence the message exists.
+  assert.equal(
+    result.undo.duplicates.label,
+    `[${duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES}|{"count":2}]`
+  );
+
+  // The metadata scenario still stages its own, separate entry.
+  assert.equal(result.undo.metadata.action, 'paper-reconciler-undo-repair-metadata');
+
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][1].ok, true);
+});
+
+test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', async () => {
+  const duplicatesModule = require('../plugin/modules/duplicates');
+  const duplicatesRuntime = require('../plugin/modules/duplicates-runtime');
+  let idCounter = 0;
+  const store = new Map();
+
+  class FakeZoteroItem {
+    constructor() {
+      this.key = `NOUNDO${idCounter + 1}`;
+      this.libraryID = 1;
+      this.fields = {};
+      this.creators = [];
+    }
+    getField(field) { return this.fields[field] || ''; }
+    setField(field, value) { this.fields[field] = value; }
+    getCreators() { return this.creators; }
+    setCreators(creators) { this.creators = creators; }
+    getTags() { return []; }
+    addTag() {}
+    isRegularItem() { return true; }
+    isTopLevelItem() { return true; }
+    async saveTx() { idCounter += 1; this.id = idCounter; store.set(this.key, this); }
+    async save() {}
+  }
+
+  const result = await runDisposableE2E({
+    PaperReconcilerCore: health,
+    createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
+    applyRepairPlan: healthRuntime.applyRepairPlan,
+    createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
+    applyMergePlans: duplicatesRuntime.applyMergePlans,
+    UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
+    Zotero: {
+      Item: FakeZoteroItem,
+      Libraries: { userLibraryID: 1 },
+      Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
+      DB: { executeTransaction: async (fn) => fn() },
+      debug() {}
+    }
+  }, {
+    env: {
+      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
+      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
+      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+    },
+    writeTextFile: async () => {}
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result, null, 2));
+  assert.equal(result.duplicates.summary.applied, 1);
+  assert.equal(result.undo.duplicates, null);
+  assert.equal(result.undo.metadata, null);
 });
