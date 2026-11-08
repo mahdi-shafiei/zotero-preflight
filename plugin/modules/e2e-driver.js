@@ -24,11 +24,16 @@ function assertDisposableE2EPaths({ profileDir, dataDir } = {}) {
   return true;
 }
 
+// `Services` is not reachable as a property of the global from a loaded sub-script, so an
+// injected services object is the only dependable source here. Every other module in this
+// plugin is handed `Services` by bootstrap for the same reason; this one read it off the
+// global instead, so the gate variable always came back empty and the driver never started.
 function getEnv(rootContext, options, key) {
   if (options.env && Object.prototype.hasOwnProperty.call(options.env, key)) return options.env[key];
   try {
     const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
-    const value = (rootContext.Services?.env || globalServices?.env)?.get?.(key);
+    const services = options.services || rootContext.Services || globalServices;
+    const value = services?.env?.get?.(key);
     if (value !== undefined && value !== null && value !== '') return value;
   } catch (_error) {
     return '';

@@ -1088,3 +1088,21 @@ test('the apply runtime carries the yield settings', async () => {
   assert.equal(typeof seen.onYield, 'function');
   assert.equal(Number.isFinite(seen.yieldEvery), true);
 });
+
+// Bootstrap must hand Services to the e2e driver, or the driver's env read has nothing
+// dependable to use and the harness silently never starts.
+test('the e2e driver is handed Services by bootstrap', async () => {
+  const context = makeBootstrapContext();
+  let passed = null;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.PaperReconciler.startDisposableE2E = (_root, options) => {
+    passed = options;
+    return true;
+  };
+
+  assert.equal(context.PaperReconciler.startDisposableE2EIfRequested(), true);
+  assert.ok(passed, 'startDisposableE2E was not called');
+  assert.equal(Object.prototype.hasOwnProperty.call(passed, 'services'), true);
+});

@@ -6,6 +6,12 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- The disposable end-to-end driver never started. It was the only module that reached for
+  `Services` as a property of the global, which does not resolve from a loaded sub-script, so
+  its `PAPER_RECONCILER_E2E` check always read an empty value and returned before logging
+  anything. `Services` is now handed in, as it already is for the dialog modules. No test
+  caught this because they all inject `options.env` and bypass the lookup entirely.
+
 - A library scan no longer freezes Zotero. Five of the six per-item scan phases already handed
   control back to the event loop, but the metadata phase did not, and it is the heaviest: on a
   whole-library scan it ran to completion without yielding once. The yield callback now carries

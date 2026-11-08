@@ -279,6 +279,9 @@ var PaperReconciler = {
   startDisposableE2EIfRequested() {
     if (typeof this.startDisposableE2E !== 'function') return false;
     return this.startDisposableE2E(this, {
+      // Hand `Services` in, as the dialog modules are. Reading it off globalThis does not work
+      // from a sub-script scope, which is why the driver never saw PAPER_RECONCILER_E2E.
+      services: typeof Services !== 'undefined' ? Services : null,
       setTimeout: typeof setTimeout === 'function' ? setTimeout : null
     });
   },

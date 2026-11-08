@@ -208,3 +208,46 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
     global.Zotero = previousZotero;
   }
 });
+
+// The driver was the only module reaching for `globalThis.Services`; every other one is handed
+// `Services` by bootstrap. Reading it off the global is what made the env check fail inside a
+// real Zotero sub-script scope, and no test caught it because they all pass `options.env` and
+// bypass the Services path. This one exercises that path with no global to fall back on.
+test('startDisposableE2E reads the environment through an injected services object', () => {
+  const driver = require('../plugin/modules/e2e-driver');
+  const reads = [];
+  const env = {
+    PAPER_RECONCILER_E2E: '1',
+    PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
+    PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
+    PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+  };
+  const services = {
+    env: {
+      get: (key) => {
+        reads.push(key);
+        return env[key] ?? '';
+      }
+    }
+  };
+
+  assert.equal(typeof globalThis.Services, 'undefined', 'this test is only meaningful with no global Services');
+
+  const started = driver.startDisposableE2E({}, {
+    services,
+    setTimeout: () => {},
+    writeTextFile: async () => {}
+  });
+
+  assert.equal(started, true);
+  assert.ok(reads.includes('PAPER_RECONCILER_E2E'), 'the gate variable was never read');
+});
+
+test('startDisposableE2E stays off when the injected environment does not request it', () => {
+  const driver = require('../plugin/modules/e2e-driver');
+  const services = { env: { get: () => '' } };
+
+  const started = driver.startDisposableE2E({}, { services, setTimeout: () => {} });
+
+  assert.equal(started, false);
+});
