@@ -472,7 +472,16 @@ function duplicateBucketKeys(item) {
   const keys = [];
   if (comparable.DOI) keys.push(`doi:${comparable.DOI}`);
   if (comparable.arxivId) keys.push(`arxiv:${comparable.arxivId}`);
-  if (comparable.title && comparable.year) keys.push(`title-year:${normalizeComparisonText(comparable.title)}:${comparable.year}`);
+  // Guard on the NORMALIZED title, which is the value this key is built from. Guarding on the raw
+  // one instead meant that every title written in a script the comparison key does not keep --
+  // which is every non-Latin script, since it keeps only [a-z0-9] -- produced the same
+  // `title-year::<year>`, so unrelated records shared one bucket and were scored against each
+  // other pairwise. No merge could come of it, because similarityScore guards the title weight on
+  // `a.title && b.title` before the discriminating-word floor is even consulted, so an empty title
+  // contributes nothing at any weight. The two keys either side of this one already guard on the
+  // normalized value, as does the near-duplicate tag path.
+  const normalizedTitle = normalizeComparisonText(comparable.title);
+  if (normalizedTitle && comparable.year) keys.push(`title-year:${normalizedTitle}:${comparable.year}`);
   const normalizedAbstract = normalizeComparisonText(comparable.abstractNote);
   if (isDiscriminatingAbstract(normalizedAbstract)) {
     keys.push(`abstract:${normalizedAbstract.length}:${hashText(normalizedAbstract)}`);
@@ -845,6 +854,7 @@ const healthApi = {
   parseCitationKey,
   attachmentFingerprint,
   comparableFromItem,
+  duplicateBucketKeys,
   getField,
   isPdf,
   attachmentRef
