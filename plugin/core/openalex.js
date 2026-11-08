@@ -102,13 +102,28 @@ function hydrateFromOpenAlexWork(work = {}) {
 // non-alphanumeric collapse here does not remove a tag so much as leave its letters behind
 // ("<i>X</i>" -> "i x i"), so the correct work was rejected and the item reported as having
 // no OpenAlex match. Only items with no DOI were affected: the DOI filter returns first.
+/**
+ * The title key the high-confidence match gate compares.
+ *
+ * The shared comparison normalizer does the work, which fixes two defects at once. This reduced to
+ * [a-z0-9], so a title in any non-Latin script became the empty string and the gate rejected even
+ * two IDENTICAL Chinese titles: an item with no DOI could never be matched and was reported as
+ * having no OpenAlex record. And it did not fold, so "Méthodes" compared as "m thodes" -- the
+ * accent split the word and left a fragment, exactly as it did for author surnames -- while
+ * duplicate detection, which uses the shared normalizer, considered the same two titles equal. The
+ * two halves of the plugin disagreed about whether two titles are the same.
+ *
+ * The ampersand step stays, and stays BEFORE the shared normalizer, because that normalizer
+ * reduces `&` to a space: sanitizeFieldText has already decoded `&amp;` by this point, so turning
+ * the character into the word is what makes "Algae & Fungi" match "Algae and Fungi". Sanitizing
+ * twice is harmless -- it is idempotent on text that carries no markup or entities, which is what
+ * the first pass leaves.
+ *
+ * @param {unknown} title a stored title
+ * @returns {string} the comparable key
+ */
 function normalizeComparableTitle(title = '') {
-  return sanitizeFieldText(title)
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeComparisonText(sanitizeFieldText(title).replace(/&/g, ' and '));
 }
 
 function extractYear(value = '') {
