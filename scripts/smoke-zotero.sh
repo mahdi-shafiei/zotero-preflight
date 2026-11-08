@@ -83,6 +83,16 @@ if ! grep -q "Paper Reconciler started" "$log_path"; then
   exit 1
 fi
 
+# Startup succeeding has never been evidence that anything works: the module-scope defect left
+# this marker in the log while every command threw on first use. The plugin now reports its own
+# wiring, so the absence of that report is an assertion this test can honestly make -- it seeds
+# no items and drives no command, so it cannot check anything further.
+if grep -q "Paper Reconciler wiring check failed" "$log_path"; then
+  echo "Paper Reconciler reported a startup wiring failure: $log_path" >&2
+  grep -n "Paper Reconciler wiring" "$log_path" >&2 || true
+  exit 1
+fi
+
 if [[ "$status" -eq 124 ]]; then
   echo "Zotero smoke launch reached the bounded timeout (${timeout_seconds}s)."
 fi

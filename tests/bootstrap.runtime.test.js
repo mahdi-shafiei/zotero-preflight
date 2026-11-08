@@ -1386,3 +1386,98 @@ test('no two core modules export the same name into the shared namespace', () =>
 
   assert.deepEqual(collisions, [], `core modules must not export colliding names: ${collisions.join('; ')}`);
 });
+
+// A startup wiring self-check. Every defect on this plugin that survived into review was a
+// contract asserted on only one side: module exports landing on an object nothing read, a
+// collaborator omitted from a runtime so `?.()` made it a silent no-op, a namespace capture
+// frozen before a later module loaded. A test can only check the wiring it was told to expect;
+// this fires in the product, on a user's machine, against wiring nobody expected to be wrong.
+function wiringContext() {
+  const context = makeBootstrapContext();
+  const debugLines = [];
+  context.Zotero.debug = (message) => debugLines.push(String(message));
+  return { context, debugLines };
+}
+
+test('startup reports nothing when every required collaborator is wired', async () => {
+  const { context, debugLines } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const complaints = debugLines.filter((line) => /wiring/i.test(line));
+  assert.deepEqual(complaints, [], `healthy startup must not complain: ${complaints.join(' | ')}`);
+});
+
+test('startup names a module method that never reached the plugin object', async () => {
+  const { context, debugLines } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  debugLines.length = 0;
+
+  delete context.PaperReconciler.applyRepairPlan;
+  const report = context.PaperReconciler.verifyModuleWiring();
+
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('applyRepairPlan'), JSON.stringify(report.missing));
+  assert.ok(
+    debugLines.some((line) => line.includes('applyRepairPlan')),
+    'the missing name must appear in the log, not just the return value'
+  );
+});
+
+test('startup names a core api member that never reached the namespace', async () => {
+  const { context } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  delete context.PaperReconciler.PaperReconcilerCore.createHealthScan;
+  const report = context.PaperReconciler.verifyModuleWiring();
+
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('PaperReconcilerCore.createHealthScan'), JSON.stringify(report.missing));
+});
+
+test('startup reports a missing undo action id', async () => {
+  const { context } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.PaperReconciler.UNDO_ACTION_MERGE_DUPLICATES = '';
+  const report = context.PaperReconciler.verifyModuleWiring();
+
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('UNDO_ACTION_MERGE_DUPLICATES'), JSON.stringify(report.missing));
+});
+
+test('the whole namespace being absent is reported once, not as every member', async () => {
+  const { context } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  delete context.PaperReconciler.PaperReconcilerCore;
+  const report = context.PaperReconciler.verifyModuleWiring();
+
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('PaperReconcilerCore'));
+  assert.equal(
+    report.missing.some((name) => name.startsWith('PaperReconcilerCore.')),
+    false,
+    'a missing namespace must not also list each of its members'
+  );
+});
+
+// The check must not decide product behaviour: failing closed versus running degraded is a
+// decision about someone's library, so it logs and continues.
+test('a wiring failure does not stop startup or menu registration', async () => {
+  const { context } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  context.PaperReconciler.scripts = [];
+
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  assert.equal(context.PaperReconciler.initialized, true);
+  assert.ok(
+    context.menuCalls.some((call) => call[0] === 'register'),
+    'menus must still register when the wiring check fails'
+  );
+});

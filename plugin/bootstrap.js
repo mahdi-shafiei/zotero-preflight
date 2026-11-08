@@ -56,6 +56,7 @@ var PaperReconciler = {
     }
 
     this.loadedUpdateItemsFromOpenAlex = this.updateItemsFromOpenAlex;
+    this.verifyModuleWiring();
     // The same Fluent file is needed by two different consumers: each main
     // window's DOM, and the Zotero.ftl bundle that formats undo labels.
     this.registerLocalizationForOpenMainWindows();
@@ -64,6 +65,63 @@ var PaperReconciler = {
     await this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
     this.startDisposableE2EIfRequested();
+  },
+
+  // Names this file reads off `this` or off the shared namespace, which only a loaded module can
+  // supply. Derived from bootstrap's own call sites rather than from memory.
+  requiredModuleMethods: [
+    'applyMergePlans',
+    'applyRepairPlan',
+    'buildMergePlans',
+    'createOpenAlexUpdateRepairPlan',
+    'enrichArxivMetadata',
+    'findDuplicateGroups',
+    'openProgressDialog',
+    'openRepairPlanDialog',
+    'previewMergePlans',
+    'startDisposableE2E',
+    'updateItemsFromOpenAlex'
+  ],
+  requiredCoreMembers: ['createHealthScan', 'fetchOpenAlexMetadataForItem', 'itemRef', 'itemRefKey'],
+  requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
+
+  // Every defect here that survived into review was a contract asserted on only one side: module
+  // exports landing on an object nothing read, a collaborator omitted from a runtime so an
+  // optional call became a silent no-op, a namespace capture frozen before a later module loaded.
+  // Each left startup succeeding and every command failing on first use. A test can only check
+  // the wiring it was told to expect; this runs in the product, so it catches wiring nobody
+  // expected to be wrong.
+  //
+  // It reports and returns. Whether to run degraded or refuse to work is a decision about
+  // someone's library, so it is not made here.
+  verifyModuleWiring() {
+    const missing = [];
+
+    for (const name of this.requiredModuleMethods) {
+      if (typeof this[name] !== 'function') missing.push(name);
+    }
+
+    const core = this.PaperReconcilerCore;
+    if (!core || typeof core !== 'object') {
+      // Report the namespace once rather than every member of it.
+      missing.push('PaperReconcilerCore');
+    } else {
+      for (const name of this.requiredCoreMembers) {
+        if (typeof core[name] !== 'function') missing.push(`PaperReconcilerCore.${name}`);
+      }
+    }
+
+    for (const name of this.requiredUndoActions) {
+      const value = this[name];
+      if (typeof value !== 'string' || !value.length) missing.push(name);
+    }
+
+    const report = { ok: missing.length === 0, missing };
+    if (!report.ok) {
+      Zotero.debug(`Paper Reconciler wiring check failed. Missing: ${missing.join(', ')}`);
+      Zotero.debug('Paper Reconciler wiring: commands needing those will fail on use. A module most likely exported to the wrong object.');
+    }
+    return report;
   },
 
   shutdown() {

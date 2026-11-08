@@ -159,6 +159,9 @@ test('Zotero smoke script is opt-in and bounded by disposable profile variables'
   assertIncludes(script, '-ZoteroDebugText');
   assertIncludes(script, 'empty disposable profile');
   assertIncludes(script, 'ZOTERO_DATA_DIR must live inside');
+  // The startup marker alone passed while every command was broken; the wiring report is the
+  // one further thing this script can check without seeding items or driving a command.
+  assertIncludes(script, 'Paper Reconciler wiring check failed');
 });
 
 test('CI workflow verifies XPI without requiring Zotero GUI runner', () => {

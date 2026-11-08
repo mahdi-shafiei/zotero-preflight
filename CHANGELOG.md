@@ -4,6 +4,17 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Added
+
+- The plugin now checks its own wiring at startup and reports what is missing. Every defect that
+  reached review in this release was a contract asserted on only one side — module exports
+  landing on an object nothing read, a collaborator omitted from a runtime so an optional call
+  became a silent no-op, a namespace capture frozen before a later module loaded. Each left
+  startup succeeding and every command failing on first use, with a green test suite. The check
+  names the missing collaborators in the debug log and continues: whether to run degraded or
+  refuse to work is a decision about someone's library, so it is not made here. The smoke test
+  now asserts that report is absent, which is the one further thing it can honestly check.
+
 ### Fixed
 
 - Core modules now extend the shared `PaperReconcilerCore` namespace in place instead of
