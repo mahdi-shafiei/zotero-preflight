@@ -41,10 +41,17 @@ function assertDistinctRefs(survivorRef, mergeRefs = []) {
   }
 }
 
+// Identity rather than object reference: a caller that owns the surrounding transaction needs to
+// de-duplicate these against items it wrote itself, and the two paths do not necessarily hold the
+// same instance of an item.
+function itemIdentity(item) {
+  return item?.key ? `${item.libraryID ?? 'local'}:${item.key}` : item;
+}
+
 async function saveInsideTransaction(item, savedItems) {
   if (typeof item.save !== 'function') throw new Error(`item ${item.key} does not expose save()`);
   await item.save();
-  savedItems.add(item);
+  savedItems.add(itemIdentity(item));
 }
 
 function collectChildItemIDs(item) {
@@ -258,12 +265,14 @@ async function reparentDuplicateChildren(duplicates, survivor, runtime, savedIte
 /**
  * Apply merge plans inside one transaction.
  *
- * @returns {Promise<{savedItemCount: number}>} how many distinct items were written, so a
- *   caller that owns the surrounding transaction can label the shared undo entry.
+ * @returns {Promise<{savedItemCount: number, savedItemKeys: string[]}>} the distinct items
+ *   written, by identity, so a caller that owns the surrounding transaction can label the shared
+ *   undo entry without counting an item both paths wrote twice.
  */
 async function applyMergePlans(plans, runtime) {
   assertRuntime(runtime);
   let savedItemCount = 0;
+  let savedItemKeys = [];
   await runtime.runTx(async () => {
     // Every plan in this call shares one transaction, and Zotero commits one undo
     // entry per transaction, so the whole merge is undone as a single step. The
@@ -298,11 +307,12 @@ async function applyMergePlans(plans, runtime) {
     }
 
     savedItemCount = savedItems.size;
+    savedItemKeys = [...savedItems].filter((identity) => typeof identity === 'string');
     if (savedItemCount > 0) {
       runtime.stageUndoAction?.(UNDO_ACTION_MERGE_DUPLICATES, { count: savedItemCount });
     }
   });
-  return { savedItemCount };
+  return { savedItemCount, savedItemKeys };
 }
 
 root.applyMergePlans = applyMergePlans;

@@ -489,3 +489,112 @@ test('applying a plan yields between actions', async () => {
   assert.ok(yields.length >= 2, `expected the apply loop to yield; it yielded ${yields.length} times`);
   assert.deepEqual([...new Set(yields)], ['apply']);
 });
+
+// Finding 1: applyRepairPlan read the merge message id off another module via `root`, which
+// resolved only because bootstrap's scripts array happens to load duplicates-runtime first.
+// If it were ever undefined, staging it would overwrite the label applyMergePlans had already
+// staged in the same transaction, and Zotero discards an entry whose action is falsy -- so a
+// merge would lose its undo entry silently. health-runtime now owns the id.
+test('health-runtime owns the merge action id it stages and agrees with the duplicates runtime', () => {
+  const healthRuntimeApi = require('../plugin/modules/health-runtime');
+  const duplicatesRuntimeApi = require('../plugin/modules/duplicates-runtime');
+
+  assert.equal(typeof healthRuntimeApi.UNDO_ACTION_MERGE_DUPLICATES, 'string');
+  assert.ok(healthRuntimeApi.UNDO_ACTION_MERGE_DUPLICATES.length > 0);
+  assert.equal(
+    healthRuntimeApi.UNDO_ACTION_MERGE_DUPLICATES,
+    duplicatesRuntimeApi.UNDO_ACTION_MERGE_DUPLICATES,
+    'the two modules must stage the same id; a drift would label one path wrongly'
+  );
+});
+
+// Finding 2: the count summed `touched.size` and the merge's own count, but a duplicates action
+// carries a mergeAttachmentMetadata change alongside the merge whenever the group has
+// content-equivalent PDFs, and both paths write those same attachments. Summing counted them
+// twice, so the label overstated how many items the entry restores.
+test('applyRepairPlan counts items written by both the merge and its sibling change only once', async () => {
+  const staged = [];
+  const keep = makeItem('PDFKEEP', []);
+  const trash = makeItem('PDFTRASH', []);
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { duplicates: 1 } },
+    issues: [],
+    actions: [{
+      id: 'duplicates-1',
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge duplicate records',
+      itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
+      changes: [
+        {
+          kind: 'mergeDuplicateItems',
+          survivor: { key: 'A', libraryID: 1 },
+          mergeFrom: [{ key: 'B', libraryID: 1 }],
+          updates: {}
+        },
+        {
+          kind: 'mergeAttachmentMetadata',
+          keep: { key: 'PDFKEEP', libraryID: 1 },
+          trash: [{ key: 'PDFTRASH', libraryID: 1 }]
+        }
+      ]
+    }]
+  };
+
+  await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['duplicates-1'],
+    runtime: {
+      getItemByRef: (ref) => ({ PDFKEEP: keep, PDFTRASH: trash }[ref.key] || null),
+      runTx: async (fn) => fn(),
+      // The real applyMergePlans writes the survivor, the duplicate, and -- via its own PDF
+      // dedupe -- the same two attachments the sibling change touches.
+      applyMergePlans: async () => ({
+        savedItemCount: 4,
+        savedItemKeys: ['1:A', '1:B', '1:PDFKEEP', '1:PDFTRASH']
+      }),
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  // Four distinct items were written, not 4 + 2.
+  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 4 }]);
+});
+
+test('applyRepairPlan falls back to the reported count when a merge reports no item keys', async () => {
+  const staged = [];
+  const keep = makeItem('PDFKEEP', []);
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { duplicates: 1 } },
+    issues: [],
+    actions: [{
+      id: 'duplicates-1',
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge duplicate records',
+      itemRefs: [{ key: 'A', libraryID: 1 }],
+      changes: [
+        { kind: 'mergeDuplicateItems', survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} },
+        { kind: 'mergeAttachmentMetadata', keep: { key: 'PDFKEEP', libraryID: 1 }, trash: [] }
+      ]
+    }]
+  };
+
+  await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['duplicates-1'],
+    runtime: {
+      getItemByRef: () => keep,
+      runTx: async (fn) => fn(),
+      applyMergePlans: async () => ({ savedItemCount: 2 }),
+      stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
+    }
+  });
+
+  // No keys to compare, so the two cannot be de-duplicated; 2 merged plus the kept attachment.
+  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 3 }]);
+});

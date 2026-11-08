@@ -422,3 +422,69 @@ test('applyMergePlans merges normally when the runtime exposes no stageUndoActio
 
   assert.deepEqual(calls, [['set', 'A', 'DOI', '10.1/x'], ['save', 'A'], ['save', 'B', true]]);
 });
+
+// applyRepairPlan de-duplicates the merge's writes against its own by identity, so it needs the
+// identities and not only a count. Nothing asserted that this side produces them: dropping
+// savedItemKeys from the return left the whole suite green, because the health-runtime tests stub
+// applyMergePlans. This covers the producing half of that contract.
+test('applyMergePlans reports the identities of every item it wrote, not just how many', async () => {
+  const calls = [];
+  const items = {
+    ...makeMergePair({ survivorKey: 'A', survivorID: 10, duplicateKey: 'B', duplicateID: 20, calls }),
+    ...makeMergePair({ survivorKey: 'C', survivorID: 30, duplicateKey: 'D', duplicateID: 40, calls })
+  };
+
+  const result = await applyMergePlans([
+    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } },
+    { survivor: { key: 'C', libraryID: 1 }, mergeFrom: [{ key: 'D', libraryID: 1 }], updates: { DOI: '10.1/y' } }
+  ], {
+    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    runTx: async (fn) => fn()
+  });
+
+  assert.equal(result.savedItemCount, 4);
+  assert.deepEqual([...result.savedItemKeys].sort(), ['1:A', '1:B', '1:C', '1:D']);
+  // The count and the identities must describe the same set, or the caller silently falls back
+  // to summing and double-counts items both paths wrote.
+  assert.equal(result.savedItemKeys.length, result.savedItemCount);
+});
+
+test('applyMergePlans identities cover reparented children and trashed duplicate PDFs', async () => {
+  const calls = [];
+  const childrenByID = new Map([
+    [100, { key: 'ATT', libraryID: 1, parentItemID: 20, save: async function save() { calls.push(['save-child', this.key]); } }],
+    [101, { key: 'NOTE', libraryID: 1, parentItemID: 20, save: async function save() { calls.push(['save-child', this.key]); } }]
+  ]);
+  const items = {
+    '1:A': {
+      id: 10,
+      key: 'A',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      setField: () => {},
+      save: async () => {}
+    },
+    '1:B': {
+      id: 20,
+      key: 'B',
+      libraryID: 1,
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      getAttachments: () => [100],
+      getNotes: () => [101],
+      save: async () => {}
+    }
+  };
+
+  const result = await applyMergePlans([
+    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }
+  ], {
+    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    getItemByID: (id) => childrenByID.get(id),
+    runTx: async (fn) => fn()
+  });
+
+  assert.deepEqual([...result.savedItemKeys].sort(), ['1:A', '1:ATT', '1:B', '1:NOTE']);
+  assert.equal(result.savedItemCount, 4);
+});

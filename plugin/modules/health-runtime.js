@@ -3,17 +3,25 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { validateRepairPlan, maybeYield } = core;
-// An action that delegates a merge is labelled with the merge path's own message id, so it is
-// read from there rather than restated here. bootstrap loads duplicates-runtime first, and
-// the id is read at use time, so neither load order nor a missing module can strand it.
-const duplicatesRuntime = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('./duplicates-runtime')
-  : root;
 
-// Fluent message id for the undo stack entry a repair action leaves behind.
-// Defined in plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero
-// through Zotero.ftl, so the two must stay in step.
+// Fluent message ids for the undo stack entry a repair action leaves behind. Both are defined in
+// plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero through Zotero.ftl, so the
+// three have to stay in step; a test pins these against the duplicates runtime's own copy.
+//
+// The merge id is declared here rather than read off the duplicates runtime. Reading it across
+// modules worked only because bootstrap's `scripts` array loads duplicates-runtime first, and
+// that array's order is already load-bearing for other reasons. An undefined id here would be
+// worse than a missing label: staging it would overwrite the label applyMergePlans has already
+// staged in this same transaction, and Zotero drops an entry whose action is falsy at commit, so
+// a merge applied from a health scan would lose its undo entry with no error anywhere.
 const UNDO_ACTION_REPAIR_METADATA = 'paper-reconciler-undo-repair-metadata';
+const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
+
+// Identity rather than object reference, because the merge path and a sibling attachment change
+// can write the same item without handing back the same instance.
+function itemIdentity(item) {
+  return item?.key ? `${item.libraryID ?? 'local'}:${item.key}` : item;
+}
 
 function actionByID(plan) {
   return new Map((plan.actions || []).map((action) => [action.id, action]));
@@ -115,10 +123,23 @@ async function applyChange(change, runtime, touched, tally) {
       mergeFrom: change.mergeFrom,
       updates: change.updates || {}
     }], runtime);
-    // The merge writes its own items and does not add them to `touched`, so its count has to
-    // come back from applyMergePlans to be included in this action's undo label.
+    // The merge writes its own items and does not add them to `touched`, so what it wrote has to
+    // come back from applyMergePlans to be counted in this action's undo label. Prefer the
+    // identities: a duplicates action carries a mergeAttachmentMetadata change alongside the
+    // merge whenever the group has content-equivalent PDFs, and both paths write those same
+    // attachments, so adding the two counts would report them twice.
     tally.hasMerge = true;
-    tally.mergedItemCount += Number(merged?.savedItemCount) || 0;
+    const mergedCount = Number(merged?.savedItemCount) || 0;
+    const mergedKeys = Array.isArray(merged?.savedItemKeys)
+      ? merged.savedItemKeys.filter((key) => typeof key === 'string')
+      : [];
+    if (mergedCount > 0 && mergedKeys.length === mergedCount) {
+      for (const key of mergedKeys) tally.mergedIdentities.add(key);
+    } else {
+      // No usable identities, so these cannot be de-duplicated against `touched`. Counting them
+      // separately can overstate, which is better than dropping them from the label entirely.
+      tally.uncountedMergedItems += mergedCount;
+    }
     return 1;
   }
   if (change.kind === 'setFields') {
@@ -201,16 +222,21 @@ async function applyChange(change, runtime, touched, tally) {
 
 async function applyAction(action, runtime) {
   const touched = new Set();
-  const tally = { hasMerge: false, mergedItemCount: 0 };
+  const tally = { hasMerge: false, mergedIdentities: new Set(), uncountedMergedItems: 0 };
   let appliedChanges = 0;
   for (const change of action.changes || []) {
     appliedChanges += await applyChange(change, runtime, touched, tally);
   }
   for (const item of touched) await saveItem(item);
+
+  // One set of identities across both paths, so an item written by the merge and again by a
+  // sibling change in the same action counts once.
+  const writtenIdentities = new Set(tally.mergedIdentities);
+  for (const item of touched) writtenIdentities.add(itemIdentity(item));
   return {
     appliedChanges,
     hasMerge: tally.hasMerge,
-    savedItemCount: touched.size + tally.mergedItemCount
+    savedItemCount: writtenIdentities.size + tally.uncountedMergedItems
   };
 }
 
@@ -249,9 +275,7 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
         // nothing, are left unlabelled and so never reach the undo stack.
         if (applied.savedItemCount > 0) {
           runtime.stageUndoAction?.(
-            applied.hasMerge
-              ? duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES
-              : UNDO_ACTION_REPAIR_METADATA,
+            applied.hasMerge ? UNDO_ACTION_MERGE_DUPLICATES : UNDO_ACTION_REPAIR_METADATA,
             { count: applied.savedItemCount }
           );
         }
@@ -298,7 +322,12 @@ async function runBoundedTasks(items = [], worker, { concurrency = 1, isCancelle
   return results;
 }
 
-const healthRuntimeApi = { applyRepairPlan, runBoundedTasks, UNDO_ACTION_REPAIR_METADATA };
+const healthRuntimeApi = {
+  applyRepairPlan,
+  runBoundedTasks,
+  UNDO_ACTION_REPAIR_METADATA,
+  UNDO_ACTION_MERGE_DUPLICATES
+};
 Object.assign(root, healthRuntimeApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = healthRuntimeApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --

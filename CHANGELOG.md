@@ -102,6 +102,19 @@ All notable project changes are tracked here. The project is still pre-release a
   plan keeps its one-transaction-per-action isolation, so each applied action is separately
   undoable, and an action that writes nothing locally is left unlabelled, which leaves a
   delegated merge to be labelled by the merge path alone.
+- The undo label for an action that delegates a merge no longer depends on module load order.
+  `applyRepairPlan` read the merge message id off the duplicates runtime via the shared plugin
+  object, which resolved only because `bootstrap.js` loads that module first. An undefined id
+  would have been worse than a missing label: staging it overwrites the label `applyMergePlans`
+  already staged in the same transaction, and Zotero drops an entry whose action is falsy at
+  commit, so a merge applied from a health scan would lose its undo entry with no error. Both ids
+  are now declared where they are staged, with a test pinning them equal across the two modules.
+- The undo label's item count no longer double-counts. It summed the items a repair action wrote
+  with the count reported by the merge it delegated, but a duplicates action carries a
+  `mergeAttachmentMetadata` change alongside the merge whenever the group has content-equivalent
+  PDFs, and both paths write those same attachments. A group of two records sharing one PDF
+  reported six items where four were written. `applyMergePlans` now reports the identities of
+  what it wrote and the count is taken over one set.
 - The disposable e2e driver now exercises the duplicate-merge path as well as the metadata path,
   and wires undo into both. It previously passed `getItemByRef` and `runTx` but no
   `stageUndoAction`, so a repair applied and staged nothing: measured against Zotero 10.0.1,
