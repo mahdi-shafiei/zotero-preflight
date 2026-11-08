@@ -140,6 +140,15 @@ function readUndoEntry(rootContext) {
   }
 }
 
+// An entry counts only if it is the action we expect and its label resolved. Fluent returns null
+// for a message it cannot find, so a renamed FTL key, a locale left out of the XPI, or
+// addResourceIds never being called all show up here rather than passing unnoticed.
+function undoEntryMatches(entry, expectedAction) {
+  if (!expectedAction) return false;
+  if (entry?.action !== expectedAction) return false;
+  return typeof entry.label === 'string' && entry.label.length > 0;
+}
+
 function makeApplyRuntime(rootContext, itemsByRef) {
   const itemByID = (id) => getZotero(rootContext)?.Items?.get?.(id) || null;
   return {
@@ -217,13 +226,19 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const duplicatesOk = duplicateActionIDs.length > 0
     && duplicateSummary.failed === 0
     && duplicateSummary.applied === duplicateActionIDs.length;
-  // Only assert the label where the host can produce one, so a build with undo disabled does not
-  // fail the leg -- but where it can, a merge that is not labelled as a merge is a failure.
+  // Only assert where the host can produce an undo entry, so a build with undo disabled does not
+  // fail the leg -- but where it can, both entries must carry the right action AND a label that
+  // actually resolved. Checking the action alone would record an unresolved label and still pass,
+  // which is the same recorded-but-unasserted gap that let this leg report a working undo path
+  // while stageAction was never called.
   const expectedMergeAction = rootContext.UNDO_ACTION_MERGE_DUPLICATES
     || rootContext.PaperReconciler?.UNDO_ACTION_MERGE_DUPLICATES;
+  const expectedRepairAction = rootContext.UNDO_ACTION_REPAIR_METADATA
+    || rootContext.PaperReconciler?.UNDO_ACTION_REPAIR_METADATA;
   const undoAvailable = typeof getZotero(rootContext)?.UndoHistory?.getUndoAction === 'function';
   const undoOk = !undoAvailable
-    || (Boolean(expectedMergeAction) && duplicatesUndo?.action === expectedMergeAction);
+    || (undoEntryMatches(metadataUndo, expectedRepairAction)
+      && undoEntryMatches(duplicatesUndo, expectedMergeAction));
 
   const result = {
     ok: metadataOk && duplicatesOk && undoOk,

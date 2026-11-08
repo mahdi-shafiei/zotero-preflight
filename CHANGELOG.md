@@ -108,7 +108,9 @@ All notable project changes are tracked here. The project is still pre-release a
   `stageAction` was never called and the undo stack stayed empty while the plan applied cleanly.
   The driver now records the undo entry for each scenario and resolves its label through
   `Zotero.ftl`, which is the only way to prove a Fluent message exists without building the Edit
-  menu, and the leg fails if a merge is not labelled as a merge.
+  menu. The leg fails unless both entries carry the expected action *and* a label that resolved:
+  asserting the action alone would record an unresolved label and still pass, so a renamed FTL
+  key, a locale left out of the XPI, or `addResourceIds` never being called would go unnoticed.
 - Undo labels are this plugin's own Fluent strings, distinguishing a repair from a duplicate
   merge and selecting on the number of items affected. They are registered on the `Zotero.ftl`
   bundle as well as on each main window, because Zotero formats the Edit menu's undo entry

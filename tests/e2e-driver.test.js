@@ -347,6 +347,8 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
+    // Both action ids are required now that the leg gates both entries, not just the merge.
+    UNDO_ACTION_REPAIR_METADATA: healthRuntime.UNDO_ACTION_REPAIR_METADATA,
     stageUndoAction: (action, actionArgs) => {
       if (!Zotero.DB.inTransaction()) return false;
       Zotero.UndoHistory.stageAction(action, actionArgs);
@@ -439,4 +441,129 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
   assert.equal(result.duplicates.summary.applied, 1);
   assert.equal(result.undo.duplicates, null);
   assert.equal(result.undo.metadata, null);
+});
+
+// Recording a value and asserting it are different things, and the gap between them is what let
+// the undo path look exercised while stageAction was never called. The labels were recorded but
+// unasserted, so a Fluent regression -- a renamed FTL key, a locale left out of the XPI,
+// addResourceIds never called -- would leave `label: null` and still exit 0.
+function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
+  let inTransaction = false;
+  let counter = 0;
+
+  class FakeZoteroItem {
+    constructor() {
+      this.key = `${idPrefix}${counter + 1}`;
+      this.libraryID = 1;
+      this.fields = {};
+      this.creators = [];
+    }
+    getField(field) { return this.fields[field] || ''; }
+    setField(field, value) { this.fields[field] = value; }
+    getCreators() { return this.creators; }
+    setCreators(creators) { this.creators = creators; }
+    getTags() { return []; }
+    addTag() {}
+    isRegularItem() { return true; }
+    isTopLevelItem() { return true; }
+    async saveTx() { counter += 1; this.id = counter; store.set(this.key, this); }
+    async save() {}
+  }
+
+  const Zotero = {
+    Item: FakeZoteroItem,
+    Libraries: { userLibraryID: 1 },
+    Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
+    DB: {
+      inTransaction: () => inTransaction,
+      async executeTransaction(fn) {
+        inTransaction = true;
+        try { return await fn(); } finally { inTransaction = false; }
+      }
+    },
+    UndoHistory: {
+      stageAction(action, actionArgs) {
+        if (!inTransaction) throw new Error('Not in transaction');
+        staged.push([action, actionArgs]);
+      },
+      getUndoAction() {
+        const last = staged[staged.length - 1];
+        return last ? { action: last[0], actionArgs: last[1] } : null;
+      }
+    },
+    ftl: { formatValueSync },
+    debug() {}
+  };
+
+  return {
+    PaperReconcilerCore: health,
+    createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
+    applyRepairPlan: healthRuntime.applyRepairPlan,
+    createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
+    applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
+    UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
+    UNDO_ACTION_REPAIR_METADATA: healthRuntime.UNDO_ACTION_REPAIR_METADATA,
+    stageUndoAction: (action, actionArgs) => {
+      if (!Zotero.DB.inTransaction()) return false;
+      Zotero.UndoHistory.stageAction(action, actionArgs);
+      return true;
+    },
+    Zotero
+  };
+}
+
+const E2E_ENV = {
+  PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
+  PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
+  PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+};
+
+test('runDisposableE2E fails the leg when an undo label does not resolve', async () => {
+  const result = await runDisposableE2E(
+    makeUndoDriverContext({
+      store: new Map(),
+      staged: [],
+      idPrefix: 'NOLABEL',
+      // What Fluent returns for a message it cannot find.
+      formatValueSync: () => null
+    }),
+    { env: E2E_ENV, writeTextFile: async () => {} }
+  );
+
+  assert.equal(result.ok, false, 'an unresolved label must fail the leg, not be recorded silently');
+  assert.equal(result.duplicates.summary.applied, 1, 'the merge itself still succeeded');
+  assert.equal(result.undo.duplicates.action, duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES);
+  assert.equal(result.undo.duplicates.label, null);
+});
+
+test('runDisposableE2E fails the leg when an undo label resolves to an empty string', async () => {
+  const result = await runDisposableE2E(
+    makeUndoDriverContext({
+      store: new Map(),
+      staged: [],
+      idPrefix: 'EMPTY',
+      formatValueSync: () => ''
+    }),
+    { env: E2E_ENV, writeTextFile: async () => {} }
+  );
+
+  assert.equal(result.ok, false);
+});
+
+test('runDisposableE2E gates the metadata undo entry as well as the merge one', async () => {
+  const staged = [];
+  const context = makeUndoDriverContext({
+    store: new Map(),
+    staged,
+    idPrefix: 'METAGATE',
+    formatValueSync: (id, args) => `[${id}|${JSON.stringify(args)}]`
+  });
+  // Drop the metadata action id, so the metadata entry can no longer be recognised. The merge
+  // half stays intact, which is what makes this test about the metadata gate specifically.
+  context.UNDO_ACTION_REPAIR_METADATA = undefined;
+
+  const result = await runDisposableE2E(context, { env: E2E_ENV, writeTextFile: async () => {} });
+
+  assert.equal(result.ok, false, 'the metadata entry must be gated, not merely reported');
+  assert.equal(result.undo.duplicates.action, duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES);
 });
