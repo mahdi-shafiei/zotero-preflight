@@ -6,6 +6,27 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- Module exports now reach the plugin object, so the plugin does something past startup. Every
+  module resolved its export target as `globalThis`, but a script loaded with
+  `Services.scriptloader.loadSubScript(url, target)` sees `target` as its top-level `this` while
+  `globalThis` remains the plugin's own sandbox global -- a different object. The modules wrote
+  their exports to the sandbox global and `bootstrap.js` read them off the plugin object, so
+  `PaperReconcilerCore`, `applyMergePlans`, `applyRepairPlan`, `updateItemsFromOpenAlex`,
+  `openProgressDialog` and `startDisposableE2E` were all undefined at use. Startup, menu
+  registration and preference-pane registration did not touch them and so succeeded, while every
+  menu command failed on first use and the disposable e2e driver was never entered. The tails now
+  resolve to `this`, which is correct both as the load target in Zotero and as the global in a
+  plain script.
+- The bootstrap test harness aliased `globalThis` to the load target, making the two objects
+  identical in tests -- the one dimension in which they differ in Zotero. Modules therefore
+  resolved correctly under test and incorrectly in production, with a fully green suite and a
+  passing smoke run. The harness now evaluates a module with the target as its `this` inside a
+  context whose global is the bootstrap scope, as Zotero does, so this class of defect fails the
+  suite instead of shipping.
+
+
+### Fixed
+
 - The disposable end-to-end driver never started. It was the only module that reached for
   `Services` as a property of the global, which does not resolve from a loaded sub-script, so
   its `PAPER_RECONCILER_E2E` check always read an empty value and returned before logging

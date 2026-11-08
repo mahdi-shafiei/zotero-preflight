@@ -279,8 +279,11 @@ var PaperReconciler = {
   startDisposableE2EIfRequested() {
     if (typeof this.startDisposableE2E !== 'function') return false;
     return this.startDisposableE2E(this, {
-      // Hand `Services` in, as the dialog modules are. Reading it off globalThis does not work
-      // from a sub-script scope, which is why the driver never saw PAPER_RECONCILER_E2E.
+      // Hand `Services` in, as the dialog modules are, so the driver does not depend on how a
+      // sub-script reaches it. Reading it off globalThis does in fact work -- measured on Zotero
+      // 10.0.1, the sandbox global holds Services -- so this is consistency, not a fix. What
+      // stopped the driver was that the modules were never on `this` at all; see the module
+      // tails, which now resolve to the loadSubScript target rather than to globalThis.
       services: typeof Services !== 'undefined' ? Services : null,
       setTimeout: typeof setTimeout === 'function' ? setTimeout : null
     });

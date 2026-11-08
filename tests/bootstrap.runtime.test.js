@@ -9,8 +9,23 @@ const repoRoot = path.resolve(__dirname, '..');
 function runScript(context, relativePath) {
   const filename = path.join(repoRoot, relativePath);
   const scriptContext = vm.isContext(context) ? context : vm.createContext(context);
-  scriptContext.globalThis = scriptContext;
   vm.runInContext(fs.readFileSync(filename, 'utf8'), scriptContext, { filename });
+}
+
+// Zotero loads the plugin's modules with Services.scriptloader.loadSubScript(url, target), which
+// puts `target` on the script's scope chain -- top-level `this` is the target -- while leaving
+// `globalThis` as the plugin's own sandbox global, a DIFFERENT object. Measured on Zotero 10.0.1:
+// inside a loaded module, `this === PaperReconciler` is true and `this === globalThis` is false.
+//
+// Aliasing globalThis to the target here instead, as this harness used to, collapses the two into
+// one object -- the single dimension in which they differ in Zotero -- so a module that resolves
+// its export target as `globalThis` landed correctly under test and on the wrong object in
+// production. The whole suite passed while no command worked. Keep these two objects distinct.
+function runSubScript(bootstrapContext, target, relativePath) {
+  const filename = path.join(repoRoot, relativePath);
+  const source = fs.readFileSync(filename, 'utf8');
+  const factory = vm.runInContext(`(function () {\n${source}\n})`, bootstrapContext, { filename });
+  factory.call(target);
 }
 
 function makeBootstrapContext({ chromeRegistration = false } = {}) {
@@ -103,7 +118,7 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
         loadSubScript(url, target) {
           assert.ok(url.startsWith(rootURI), `expected ${url} to use plugin rootURI`);
           const relativePath = `plugin/${url.slice(rootURI.length)}`;
-          runScript(target, relativePath);
+          runSubScript(context, target, relativePath);
         }
       }
     }
@@ -132,7 +147,6 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
       }
     };
   }
-  context.globalThis = context;
   context.rootURI = rootURI;
   context.menuCalls = menuCalls;
   context.ftlCalls = ftlCalls;

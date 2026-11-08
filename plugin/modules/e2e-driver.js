@@ -24,10 +24,13 @@ function assertDisposableE2EPaths({ profileDir, dataDir } = {}) {
   return true;
 }
 
-// `Services` is not reachable as a property of the global from a loaded sub-script, so an
-// injected services object is the only dependable source here. Every other module in this
-// plugin is handed `Services` by bootstrap for the same reason; this one read it off the
-// global instead, so the gate variable always came back empty and the driver never started.
+// Prefer the injected services object, as every other module does, so this does not depend on
+// how a sub-script reaches `Services`. The global fallback is kept because it does work:
+// measured on Zotero 10.0.1, a loaded sub-script's globalThis is the plugin's sandbox global and
+// that object holds Services. The reason the driver never started was unrelated -- the module
+// tails resolved their export target as globalThis rather than the loadSubScript target, so
+// `startDisposableE2E` never reached the PaperReconciler object and bootstrap's first check
+// returned before this function ran.
 function getEnv(rootContext, options, key) {
   if (options.env && Object.prototype.hasOwnProperty.call(options.env, key)) return options.env[key];
   try {
@@ -180,4 +183,9 @@ const api = {
 
 Object.assign(root, api);
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
-})(typeof module !== 'undefined' && module.exports ? module.exports : (typeof globalThis !== 'undefined' ? globalThis : this));
+// `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
+// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
+// globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
+// nothing read them and every command failed on first use while startup still succeeded.
+})(typeof module !== 'undefined' && module.exports ? module.exports : this);

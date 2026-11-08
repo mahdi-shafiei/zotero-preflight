@@ -53,4 +53,9 @@ const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detec
 
 if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
 root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...preprintsApi };
-})(typeof globalThis !== 'undefined' ? globalThis : this);
+// `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
+// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
+// globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
+// nothing read them and every command failed on first use while startup still succeeded.
+})(this);
