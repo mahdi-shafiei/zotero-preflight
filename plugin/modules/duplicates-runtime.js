@@ -2,9 +2,11 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/duplicates') }
   : root.PaperReconcilerCore;
-const { MERGE_UPDATE_FIELDS, itemRefKey, isBlank, pdfTextFingerprint, rawHashFingerprint } = core;
+const {
+  MERGE_UPDATE_FIELDS, itemRefKey, isBlank, itemIdentity, pdfTextFingerprint, rawHashFingerprint,
+  ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeAttachmentMetadata
+} = core;
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
-const ATTACHMENT_METADATA_FIELDS = Object.freeze(['title', 'url', 'accessDate']);
 
 // Fluent message id for the undo stack entry a duplicate merge leaves behind.
 // Defined in plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero
@@ -43,10 +45,6 @@ function assertDistinctRefs(survivorRef, mergeRefs = []) {
 // Identity rather than object reference: a caller that owns the surrounding transaction needs to
 // de-duplicate these against items it wrote itself, and the two paths do not necessarily hold the
 // same instance of an item.
-function itemIdentity(item) {
-  return item?.key ? `${item.libraryID ?? 'local'}:${item.key}` : item;
-}
-
 async function saveInsideTransaction(item, savedItems) {
   if (typeof item.save !== 'function') throw new Error(`item ${item.key} does not expose save()`);
   await item.save();
@@ -65,20 +63,6 @@ function isPdfAttachment(item) {
   return contentType === 'application/pdf';
 }
 
-function getAttachmentField(item, field) {
-  try {
-    if (typeof item.getField === 'function') return item.getField(field);
-    return item[field];
-  } catch (_error) {
-    return undefined;
-  }
-}
-
-function setAttachmentField(item, field, value) {
-  if (typeof item.setField === 'function') item.setField(field, value);
-  else item[field] = value;
-}
-
 async function getAttachmentText(item, runtime) {
   if (typeof runtime.getAttachmentText === 'function') return runtime.getAttachmentText(item);
   return item.attachmentText;
@@ -88,6 +72,21 @@ function getAttachmentRawHash(item) {
   return item.md5 || item.contentHash || item.attachmentHash || getAttachmentField(item, 'md5');
 }
 
+/**
+ * Fingerprint a PDF attachment at apply time, by the same rule the plan previewed.
+ *
+ * Exported for one reason: core/health.js computes the fingerprint that decides which attachment
+ * a plan shows as the survivor, this recomputes it when the merge is applied, and an agreement
+ * nothing asserts is how the two came apart. tests/pdf-fingerprint.agreement.test.js pins it.
+ *
+ * Prefers a fingerprint the host offers, then the shared text fingerprint, then the stored
+ * content hash. A missing full-text cache or an unreadable file yields the hash rather than
+ * blocking the merge.
+ *
+ * @param {object} item a Zotero attachment item
+ * @param {object} runtime the host adapter; may provide getAttachmentFingerprint/getAttachmentText
+ * @returns {Promise<string|null>} `custom:`, `text:` or `raw:` fingerprint, or null
+ */
 async function getPdfContentFingerprint(item, runtime) {
   if (!isPdfAttachment(item)) return null;
   try {
@@ -112,46 +111,6 @@ function getAttachmentSize(item, runtime) {
   const size = item.fileSize ?? item.size ?? item.attachmentSize ?? getAttachmentField(item, 'size');
   const parsed = Number(size);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function mergeTags(target, source) {
-  if (typeof source.getTags !== 'function' || typeof target.addTag !== 'function') return false;
-  const existing = new Set(
-    (typeof target.getTags === 'function' ? target.getTags() : [])
-      .map((tag) => tag.tag || tag.name || tag)
-      .filter(Boolean)
-  );
-  let changed = false;
-  for (const tag of source.getTags() || []) {
-    const tagName = tag.tag || tag.name || tag;
-    if (!tagName || existing.has(tagName)) continue;
-    target.addTag(tagName, tag.type);
-    existing.add(tagName);
-    changed = true;
-  }
-  return changed;
-}
-
-function mergeAttachmentMetadata(target, source) {
-  let changed = false;
-  for (const field of ATTACHMENT_METADATA_FIELDS) {
-    const targetValue = getAttachmentField(target, field);
-    const sourceValue = getAttachmentField(source, field);
-    if (isBlank(targetValue) && !isBlank(sourceValue)) {
-      setAttachmentField(target, field, sourceValue);
-      changed = true;
-    }
-  }
-  const targetNote = getAttachmentField(target, 'note');
-  const sourceNote = getAttachmentField(source, 'note');
-  if (isBlank(targetNote) && !isBlank(sourceNote)) {
-    setAttachmentField(target, 'note', sourceNote);
-    changed = true;
-  } else if (!isBlank(targetNote) && !isBlank(sourceNote) && `${targetNote}`.trim() !== `${sourceNote}`.trim()) {
-    setAttachmentField(target, 'note', `${targetNote}`.trimEnd() + '\n\n' + `${sourceNote}`.trimStart());
-    changed = true;
-  }
-  return mergeTags(target, source) || changed;
 }
 
 async function collectAttachmentItems(parent, runtime) {

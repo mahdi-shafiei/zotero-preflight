@@ -1437,6 +1437,25 @@ test('startup names a core api member that never reached the namespace', async (
   assert.ok(report.missing.includes('PaperReconcilerCore.createHealthScan'), JSON.stringify(report.missing));
 });
 
+// A missing CONSTANT is as fatal as a missing function: `new Set(MERGE_UPDATE_FIELDS)` on
+// undefined throws exactly as calling an absent function does. The check tested members for
+// function-ness, which no constant can satisfy, so the three constants the contract carries were
+// unverifiable -- and the list could not name them without failing a healthy startup.
+test('startup names a core api constant that never reached the namespace', async () => {
+  const { context } = wiringContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  delete context.PaperReconciler.PaperReconcilerCore.MERGE_UPDATE_FIELDS;
+  const report = context.PaperReconciler.verifyModuleWiring();
+
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.missing.includes('PaperReconcilerCore.MERGE_UPDATE_FIELDS'),
+    JSON.stringify(report.missing)
+  );
+});
+
 test('startup reports a missing undo action id', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');

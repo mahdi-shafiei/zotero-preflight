@@ -91,3 +91,55 @@ test('the shared builder takes the arXiv resolver from its caller', () => {
   const [b] = SAME_PAPER.map((entry) => zoteroItemToComparable(entry, undefined));
   assert.equal(b.arxivId, '');
 });
+
+// A repair plan is the boundary between the planners and the appliers, and it was validated for
+// scope, action id and change kind but not for the refs it carries. itemRefKey exists in four
+// copies that agree on every realistic ref and disagree only on a ref with no key: core throws,
+// the e2e driver and the metadata updater return 'local:undefined', the dialog renders
+// 'local:unknown'. So a keyless ref would have been shown to the user as a row and then thrown on
+// apply -- preview and apply disagreeing, which is the defect class this plugin keeps producing.
+// Validating at the boundary makes those branches unreachable instead of consolidating them.
+test('validateRepairPlan rejects an action whose itemRefs lack a key', () => {
+  const { validateRepairPlan } = require('../plugin/core/health');
+  const plan = {
+    id: 'p1',
+    scope: { kind: 'selection' },
+    issues: [],
+    actions: [{ id: 'a1', category: 'metadata', risk: 'safe', itemRefs: [{ libraryID: 1 }], changes: [] }]
+  };
+  assert.throws(() => validateRepairPlan(plan), /requires a key/);
+});
+
+test('validateRepairPlan rejects a change whose refs lack a key', () => {
+  const { validateRepairPlan } = require('../plugin/core/health');
+  const plan = {
+    id: 'p1',
+    scope: { kind: 'selection' },
+    issues: [],
+    actions: [{
+      id: 'a1',
+      category: 'metadata',
+      risk: 'safe',
+      itemRefs: [{ key: 'AAAA', libraryID: 1 }],
+      changes: [{ kind: 'setFields', itemRef: { libraryID: 1 }, fields: { title: 'x' } }]
+    }]
+  };
+  assert.throws(() => validateRepairPlan(plan), /requires a key/);
+});
+
+test('CONTROL: a plan whose refs all carry keys still validates', () => {
+  const { validateRepairPlan } = require('../plugin/core/health');
+  const plan = {
+    id: 'p1',
+    scope: { kind: 'selection' },
+    issues: [],
+    actions: [{
+      id: 'a1',
+      category: 'metadata',
+      risk: 'safe',
+      itemRefs: [{ key: 'AAAA', libraryID: 1 }],
+      changes: [{ kind: 'setFields', itemRef: { key: 'AAAA', libraryID: 1 }, fields: { title: 'x' } }]
+    }]
+  };
+  assert.equal(validateRepairPlan(plan), true);
+});

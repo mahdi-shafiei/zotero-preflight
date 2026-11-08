@@ -106,3 +106,37 @@ test('an entity reference outside the table is left intact', () => {
   assert.equal(sanitizeFieldText('Growth at 25&ndash;30 C'), 'Growth at 25&ndash;30 C');
   assert.equal(sanitizeFieldText('5&mu;M solution'), '5&mu;M solution');
 });
+
+// The short-name rule above protects prose, and it also excluded the attributed forms publisher
+// markup actually uses: '<p class="first">', '<i style="x">', '<a href="...">', '<td colspan="2">'
+// were left in place, so their letters landed in the comparison key exactly as the original
+// defect did -- 'flux in i style x chlamydomonas'. Five of twelve measured shapes leaked.
+//
+// A short name may therefore carry attributes when an attribute value is QUOTED. XML requires
+// quoted attribute values and this markup is XML- and JATS-derived, while prose is not quoted, so
+// the quote is what separates '<i style="x">' from 'where a<b and c=d>e holds'.
+test('an attributed short tag is recognised as markup', () => {
+  assert.equal(sanitizeFieldText('<p class="first">One</p><p>Two</p>'), 'One Two');
+  assert.equal(sanitizeFieldText('<h4 class="sec">Background</h4>The rate rose'), 'Background The rate rose');
+  assert.equal(sanitizeFieldText('Flux in <i style="x">Chlamydomonas</i> sp.'), 'Flux in Chlamydomonas sp.');
+  assert.equal(sanitizeFieldText('See <a href="http://x.y">the source</a> for detail'), 'See the source for detail');
+  assert.equal(sanitizeFieldText('<td colspan="2">Value</td>'), 'Value');
+});
+
+test('a single-quoted attribute counts too', () => {
+  assert.equal(sanitizeFieldText("<p class='first'>One</p>"), 'One');
+});
+
+// The quote is the whole discriminator, so prose containing an equals sign between angle
+// brackets stays intact -- which an equals-only rule would have eaten.
+test('prose with an unquoted equals sign between brackets survives', () => {
+  assert.equal(sanitizeFieldText('where a<b and c=d>e holds'), 'where a<b and c=d>e holds');
+  assert.equal(sanitizeFieldText('given p<q and r>s today'), 'given p<q and r>s today');
+});
+
+// The accepted limit, pinned so it is a recorded decision rather than a later surprise: an
+// unquoted attribute is not valid XML, so a short tag carrying one is left as text. The cost is a
+// failed match, never a false merge.
+test('an unquoted attribute leaves the short tag as text', () => {
+  assert.equal(sanitizeFieldText('<td colspan=2>Value</td>'), '<td colspan=2>Value');
+});

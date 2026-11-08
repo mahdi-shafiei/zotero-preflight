@@ -34,16 +34,28 @@ function mergeNonBlank(target, source, { skipKeys = [] } = {}) {
 // with the HTML and JATS markup the corpus actually shows. Omitting a name only costs a failed
 // match; deleting a span costs a false merge, so the list is generous about names.
 //
-// A name of one or two characters has to close immediately, because "<b and c>" reads equally
-// well as prose ("where a<b and c>d holds") and as a bold tag carrying attributes. This is the
-// shape of Zotero's own regex, which permits no attributes on i/b/sub/sup. Longer names may carry
-// attributes: a sentence would have to contain a literal "<span " to be caught.
+// A name of one or two characters is ambiguous with prose, because "<b and c>" reads equally well
+// as a bold tag carrying attributes and as part of "where a<b and c>d holds". Zotero resolves it
+// by permitting no attributes at all on i/b/sub/sup; permitting none here left the attributed
+// forms publisher markup does use -- '<p class="first">', '<i style="x">', '<a href="...">',
+// '<td colspan="2">' -- unrecognised, so their letters landed in the comparison key exactly as the
+// original defect did. Five of twelve measured shapes leaked that way.
+//
+// So a short name may carry attributes when an attribute value is QUOTED. XML requires quoted
+// attribute values and this markup is XML- and JATS-derived, while prose is not quoted: the quote
+// is what separates '<i style="x">' from 'where a<b and c=d>e holds', which an equals-only rule
+// would have eaten. An unquoted attribute is not valid XML, so such a tag stays as text -- a
+// failed match, never a false merge. Longer names may carry anything: a sentence would have to
+// contain a literal "<span " to be caught.
 const BLOCK_TAG_NAMES = 'h[1-6]|p|div|hr|li|ul|ol|dl|dt|dd|br|table|thead|tbody|tr|td|th|section|article|blockquote|pre|figure|figcaption|sec|title|abstract';
 const INLINE_TAG_NAMES = 'i|b|u|s|a|q|em|strong|sub|sup|span|small|mark|cite|abbr|code|var|samp|kbd|del|ins|italic|bold|sc|roman|monospace|underline|styled-content';
 const shortNames = (names) => names.split('|').filter((name) => name.replace(/\[.*\]/, 'x').length <= 2).join('|');
 const longNames = (names) => names.split('|').filter((name) => name.replace(/\[.*\]/, 'x').length > 2).join('|');
 const tagPattern = (names) => new RegExp(
-  `</?(?:(?:${shortNames(names)})\\s*/?>|(?:${longNames(names)})(?:\\s[^>]*)?/?>)`,
+  '</?(?:'
+    + `(?:${shortNames(names)})(?:\\s[^>]*=\\s*["'][^>]*)?\\s*/?>`
+    + `|(?:${longNames(names)})(?:\\s[^>]*)?/?>`
+  + ')',
   'gi'
 );
 
@@ -153,6 +165,120 @@ function hashText(text) {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+/**
+ * A stable identity for an item, for counting what a transaction actually saved.
+ *
+ * Returns `<libraryID>:<key>` for anything with a key, and the value itself otherwise, so a set
+ * of these de-duplicates items that two paths touched without requiring one object instance. Both
+ * appliers had their own byte-identical copy of this.
+ *
+ * @param {object} item
+ * @returns {string|object} the identity string, or the item when it has no key
+ */
+function itemIdentity(item) {
+  return item?.key ? `${item.libraryID ?? 'local'}:${item.key}` : item;
+}
+
+const ATTACHMENT_METADATA_FIELDS = Object.freeze(['title', 'url', 'accessDate']);
+
+/**
+ * Read a field from an attachment, whether it is a Zotero item or a plain snapshot.
+ *
+ * The union of two copies that had drifted: one wrapped the host call in try/catch and returned
+ * undefined, the other had no guard but fell back to `item.fields`. Both are needed -- a stub in a
+ * test carries `fields`, and a real attachment can throw from getField.
+ *
+ * @param {object} item
+ * @param {string} field
+ * @returns {unknown} the value, or undefined when there is none
+ */
+function getAttachmentField(item, field) {
+  try {
+    if (typeof item?.getField === 'function') return item.getField(field);
+    return item?.fields?.[field] ?? item?.[field];
+  } catch (_error) {
+    return undefined;
+  }
+}
+
+/**
+ * Write a field to an attachment, whether it is a Zotero item or a plain snapshot.
+ *
+ * @param {object} item
+ * @param {string} field
+ * @param {unknown} value
+ * @returns {void}
+ */
+function setAttachmentField(item, field, value) {
+  if (typeof item?.setField === 'function') item.setField(field, value);
+  else if (item?.fields) item.fields[field] = value;
+  else item[field] = value;
+}
+
+/**
+ * Copy the source's tags onto the target, reporting whether anything was actually added.
+ *
+ * The `existing` set is the point: the other copy of this reported a change for every tag on the
+ * source, including ones the target already carried, which would mark an unchanged attachment as
+ * needing a save. That copy's caller discarded the flag, so it never showed -- this one's caller
+ * uses it to decide whether to save.
+ *
+ * @param {object} target
+ * @param {object} source
+ * @returns {boolean} true when a tag was added
+ */
+function mergeTags(target, source) {
+  if (typeof source?.getTags !== 'function' || typeof target?.addTag !== 'function') return false;
+  const existing = new Set(
+    (typeof target.getTags === 'function' ? target.getTags() || [] : [])
+      .map((tag) => tag?.tag || tag?.name || tag)
+      .filter(Boolean)
+  );
+  let changed = false;
+  for (const tag of source.getTags() || []) {
+    const tagName = tag?.tag || tag?.name || tag;
+    if (!tagName || existing.has(tagName)) continue;
+    target.addTag(tagName, tag?.type);
+    existing.add(tagName);
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Move metadata a duplicate attachment has and the survivor lacks onto the survivor.
+ *
+ * Title, url and accessDate are filled only where the survivor is blank. Notes are concatenated
+ * when both exist and differ, because a note is content rather than a field value. One
+ * implementation for both appliers: it was duplicated, and the copies had drifted on how tags
+ * reported a change.
+ *
+ * @param {object} target the attachment being kept
+ * @param {object} source the attachment being trashed
+ * @returns {boolean} true when the target was modified
+ */
+function mergeAttachmentMetadata(target, source) {
+  let changed = false;
+  for (const field of ATTACHMENT_METADATA_FIELDS) {
+    const targetValue = getAttachmentField(target, field);
+    const sourceValue = getAttachmentField(source, field);
+    if (isBlank(targetValue) && !isBlank(sourceValue)) {
+      setAttachmentField(target, field, sourceValue);
+      changed = true;
+    }
+  }
+  const targetNote = getAttachmentField(target, 'note');
+  const sourceNote = getAttachmentField(source, 'note');
+  if (isBlank(targetNote) && !isBlank(sourceNote)) {
+    setAttachmentField(target, 'note', sourceNote);
+    changed = true;
+  } else if (!isBlank(targetNote) && !isBlank(sourceNote) && `${targetNote}`.trim() !== `${sourceNote}`.trim()) {
+    setAttachmentField(target, 'note', `${targetNote}`.trimEnd() + '\n\n' + `${sourceNote}`.trimStart());
+    changed = true;
+  }
+  return mergeTags(target, source) || changed;
+}
+
 async function safeResolve(resolver, arg) {
   try {
     return await resolver(arg);
@@ -206,7 +332,7 @@ async function fetchTextWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.text(), options);
 }
 
-const commonApi = { isBlank, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
+const commonApi = { isBlank, itemIdentity, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = commonApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

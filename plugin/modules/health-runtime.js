@@ -1,8 +1,11 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('../core/health')
+  ? { ...require('../core/common'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { validateRepairPlan, maybeYield } = core;
+const {
+  validateRepairPlan, maybeYield, isBlank, itemIdentity,
+  getAttachmentField, setAttachmentField, mergeAttachmentMetadata
+} = core;
 
 // Fluent message ids for the undo stack entry a repair action leaves behind. Both are defined in
 // plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero through Zotero.ftl, so the
@@ -19,10 +22,6 @@ const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
 
 // Identity rather than object reference, because the merge path and a sibling attachment change
 // can write the same item without handing back the same instance.
-function itemIdentity(item) {
-  return item?.key ? `${item.libraryID ?? 'local'}:${item.key}` : item;
-}
-
 function actionByID(plan) {
   return new Map((plan.actions || []).map((action) => [action.id, action]));
 }
@@ -66,52 +65,6 @@ function mergeTag(target, tag) {
 function removeTag(target, tag) {
   if (typeof target.removeTag === 'function') target.removeTag(tag);
   else if (Array.isArray(target.tags)) target.tags = target.tags.filter((existing) => (existing.tag || existing) !== tag);
-}
-
-function getAttachmentField(item, field) {
-  if (typeof item.getField === 'function') return item.getField(field);
-  return item.fields?.[field] ?? item[field] ?? '';
-}
-
-function setAttachmentField(item, field, value) {
-  if (typeof item.setField === 'function') item.setField(field, value);
-  else if (item.fields) item.fields[field] = value;
-  else item[field] = value;
-}
-
-function isBlank(value) {
-  return value === undefined || value === null || `${value}`.trim() === '';
-}
-
-function mergeAttachmentMetadata(keep, duplicate) {
-  let changed = false;
-  for (const field of ['title', 'url', 'accessDate']) {
-    const targetValue = getAttachmentField(keep, field);
-    const sourceValue = getAttachmentField(duplicate, field);
-    if (isBlank(targetValue) && !isBlank(sourceValue)) {
-      setAttachmentField(keep, field, sourceValue);
-      changed = true;
-    }
-  }
-  const keepNote = getAttachmentField(keep, 'note');
-  const sourceNote = getAttachmentField(duplicate, 'note');
-  if (isBlank(keepNote) && !isBlank(sourceNote)) {
-    setAttachmentField(keep, 'note', sourceNote);
-    changed = true;
-  } else if (!isBlank(keepNote) && !isBlank(sourceNote) && `${keepNote}`.trim() !== `${sourceNote}`.trim()) {
-    setAttachmentField(keep, 'note', `${keepNote}`.trimEnd() + '\n\n' + `${sourceNote}`.trimStart());
-    changed = true;
-  }
-  if (typeof duplicate.getTags === 'function') {
-    for (const tag of duplicate.getTags() || []) {
-      const tagName = tag.tag || tag.name || tag;
-      if (tagName && typeof keep.addTag === 'function') {
-        keep.addTag(tagName, tag.type);
-        changed = true;
-      }
-    }
-  }
-  return changed;
 }
 
 async function applyChange(change, runtime, touched, tally) {

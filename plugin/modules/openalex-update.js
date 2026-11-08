@@ -2,7 +2,12 @@
 const core = typeof require === 'function'
   && typeof module !== 'undefined'
   && module.exports
-  ? { ...require('../core/common'), ...require('../core/metadata'), ...require('../core/openalex') }
+  ? {
+    ...require('../core/common'),
+    ...require('../core/metadata'),
+    ...require('../core/openalex'),
+    ...require('../core/duplicates')
+  }
   : root.PaperReconcilerCore;
 const health = typeof require === 'function'
   && typeof module !== 'undefined'
@@ -14,17 +19,9 @@ const {
   fetchOpenAlexMetadataForItem,
   METADATA_UPDATE_FIELDS
 } = core;
-const { createRepairPlan, validateRepairPlan } = health;
+const { createRepairPlan, validateRepairPlan, getField } = health;
+const { sameValue, extractYear, itemRef, itemRefKey } = core;
 
-function getField(item, field) {
-  if (typeof item?.getField !== 'function') return '';
-  return item.getField(field) || '';
-}
-
-function extractYear(value = '') {
-  const match = `${value}`.match(/\d{4}/);
-  return match ? match[0] : '';
-}
 
 function creatorName(creator = {}) {
   if (creator.creatorType && creator.creatorType !== 'author') return '';
@@ -100,17 +97,7 @@ function skippedResult(item, index, reason) {
   return { key: resultKey(item, index), status: 'skipped', reason };
 }
 
-function itemRef(item) {
-  return { key: item.key, libraryID: item.libraryID ?? null };
-}
 
-function itemRefKey(ref) {
-  return `${ref.libraryID ?? 'local'}:${ref.key}`;
-}
-
-function sameValue(left, right) {
-  return `${left ?? ''}`.trim() === `${right ?? ''}`.trim();
-}
 
 function buildPreviewFieldChanges(current = {}, incoming = {}, { showReplacements = false } = {}) {
   const fields = {};

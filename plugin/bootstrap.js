@@ -82,24 +82,57 @@ var PaperReconciler = {
     'startDisposableE2E',
     'updateItemsFromOpenAlex'
   ],
-  // The last four are listed because they are destructured off the namespace at LOAD time rather
-  // than called through it: sanitizeFieldText by core/duplicates.js, core/health.js,
-  // core/openalex.js and core/arxiv.js (four modules, not the two an earlier version of this
-  // comment claimed), normalizeComparisonText by core/duplicates.js and core/health.js, and the
-  // two fingerprint helpers by core/health.js and modules/duplicates-runtime.js. Were any absent,
-  // every comparison key would throw on first use while startup still succeeded -- the shape this
-  // check exists to catch. The pair matters most: the planner previews which attachment a merge
-  // keeps and the applier trashes the rest, so they must compute identity with one function.
+  // Derived, not curated. The criterion is the one this list always claimed: every name a module
+  // destructures off the shared namespace at LOAD time, because an absent one breaks that module
+  // on first use while startup still succeeds -- the failure shape this whole check exists to
+  // catch. Maintained by hand it drifted from its own criterion: 21 of the 29 qualifying names
+  // were missing, and a later change added four more without checking the population. The list is
+  // now enforced by tests/wiring-contract.derived.test.js, which parses the destructures out of
+  // the sources and fails if one is not here, so it cannot drift again.
+  //
+  // createHealthScan is the one entry not destructured anywhere -- bootstrap calls it through the
+  // namespace, and it is kept because that call is the plugin's main entry point.
   requiredCoreMembers: [
+    'ATTACHMENT_METADATA_FIELDS',
+    'MERGE_UPDATE_FIELDS',
+    'METADATA_UPDATE_FIELDS',
+    'PDF_TEXT_FINGERPRINT_MIN_LENGTH',
+    'attachmentRef',
+    'buildMergePlan',
+    'buildMetadataUpdatePlan',
+    'comparableFromItem',
     'createHealthScan',
+    'createRepairPlan',
+    'enrichMetadataFromResolvers',
+    'extractArxivId',
+    'extractPreprintContext',
+    'extractYear',
+    'fetchJsonWithRetry',
+    'fetchOpenAlexMetadata',
     'fetchOpenAlexMetadataForItem',
+    'fetchPreprintMetadata',
+    'fetchTextWithRetry',
+    'getAttachmentField',
+    'getField',
+    'groupDuplicates',
+    'hashText',
+    'isBlank',
+    'isDiscriminatingAbstract',
+    'isPdf',
+    'itemIdentity',
     'itemRef',
     'itemRefKey',
-    'sanitizeFieldText',
+    'maybeYield',
+    'mergeAttachmentMetadata',
+    'mergeNonBlank',
     'normalizeComparisonText',
     'pdfTextFingerprint',
     'rawHashFingerprint',
-    'comparableFromItem'
+    'safeResolve',
+    'sameValue',
+    'sanitizeFieldText',
+    'setAttachmentField',
+    'validateRepairPlan'
   ],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
 
@@ -124,8 +157,13 @@ var PaperReconciler = {
       // Report the namespace once rather than every member of it.
       missing.push('PaperReconcilerCore');
     } else {
+      // Presence, not function-ness. The criterion is that a module destructured the name off
+      // this namespace at load time, and a missing CONSTANT is just as fatal as a missing
+      // function -- `new Set(MERGE_UPDATE_FIELDS)` on undefined throws exactly as calling an
+      // absent function does. Testing for a function could never be satisfied by the three
+      // constants the list carries, so the test disagreed with the criterion it enforced.
       for (const name of this.requiredCoreMembers) {
-        if (typeof core[name] !== 'function') missing.push(`PaperReconcilerCore.${name}`);
+        if (core[name] === undefined) missing.push(`PaperReconcilerCore.${name}`);
       }
     }
 

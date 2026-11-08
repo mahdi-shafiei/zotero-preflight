@@ -50,7 +50,8 @@ function buildMetadataUpdatePlan(current = {}, incoming = {}, { overwrite = true
   };
 }
 
-const metadataApi = { METADATA_UPDATE_FIELDS, buildMetadataUpdatePlan };
+const metadataApi = {
+  sameValue, METADATA_UPDATE_FIELDS, buildMetadataUpdatePlan };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = metadataApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

@@ -6,7 +6,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { groupDuplicates, buildMergePlan, itemRefKey } = core;
-const { createRepairPlan, comparableFromItem } = health;
+const { createRepairPlan, comparableFromItem, isPdf, attachmentRef } = health;
 
 function isComparableZoteroItem(item) {
   if (!item?.key || !item.getField) return false;
@@ -53,14 +53,6 @@ root.previewMergePlans = function previewMergePlans(plans) {
 function attachmentTextFingerprint(attachment = {}) {
   if (typeof health.attachmentFingerprint === 'function') return health.attachmentFingerprint(attachment);
   return '';
-}
-
-function isPdf(attachment = {}) {
-  return (attachment.contentType || attachment.attachmentContentType) === 'application/pdf';
-}
-
-function attachmentRef(attachment = {}, libraryID = null) {
-  return { key: attachment.key, libraryID: attachment.libraryID ?? libraryID };
 }
 
 function duplicatePdfEvidence(group) {

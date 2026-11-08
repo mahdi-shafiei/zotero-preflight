@@ -278,14 +278,40 @@ function makeCollector(options = {}) {
   };
 }
 
+// Every field on a change that names an item, so a ref cannot slip through unvalidated by
+// arriving under a key this list forgot. `trash` and `mergeFrom` hold arrays.
+const REF_FIELDS = Object.freeze(['itemRef', 'survivor', 'keep']);
+const REF_LIST_FIELDS = Object.freeze(['itemRefs', 'mergeFrom', 'trash']);
+
+function assertRefHasKey(ref, where) {
+  if (!ref || typeof ref !== 'object' || !ref.key) {
+    throw new Error(`repair plan ${where} requires a key on every item reference`);
+  }
+}
+
 function validateRepairPlan(plan) {
   if (!plan || typeof plan !== 'object') throw new Error('repair plan is required');
   if (!plan.scope?.kind) throw new Error('repair plan requires scope.kind');
   for (const action of plan.actions || []) {
     if (!action.id) throw new Error('repair action requires id');
+    // The plan is the boundary between every planner and every applier, and it was validated for
+    // scope, id and change kind but never for the refs it carries. itemRefKey exists in several
+    // copies that agree on any ref with a key and disagree only without one -- core throws, a
+    // driver returns 'local:undefined', the dialog renders 'local:unknown'. A keyless ref would
+    // therefore have been shown to the user as a row and then thrown on apply. Rejecting it here
+    // makes those branches unreachable, which is the fix; consolidating the copies would only
+    // have made them agree about a plan that should never have been built.
+    for (const ref of action.itemRefs || []) assertRefHasKey(ref, `action ${action.id}`);
     for (const change of action.changes || []) {
       if (!ALLOWED_ACTION_KIND_SET.has(change.kind)) {
         throw new Error(`unsupported repair action kind: ${change.kind}`);
+      }
+      for (const field of REF_FIELDS) {
+        if (change[field] !== undefined) assertRefHasKey(change[field], `${change.kind}.${field}`);
+      }
+      for (const field of REF_LIST_FIELDS) {
+        if (change[field] === undefined) continue;
+        for (const ref of change[field]) assertRefHasKey(ref, `${change.kind}.${field}`);
       }
     }
   }
@@ -818,7 +844,10 @@ const healthApi = {
   arxivIdFromDoiUrl,
   parseCitationKey,
   attachmentFingerprint,
-  comparableFromItem
+  comparableFromItem,
+  getField,
+  isPdf,
+  attachmentRef
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = healthApi;

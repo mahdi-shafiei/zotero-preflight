@@ -189,6 +189,7 @@ async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fet
 }
 
 const openAlexApi = {
+  extractYear,
   normalizeOpenAlexDoi,
   reconstructAbstract,
   hydrateCreatorsFromAuthorships,
