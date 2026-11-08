@@ -2,15 +2,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  normalizeText,
   fingerprintItem,
   similarityScore,
   groupDuplicates,
   DEFAULT_DUPLICATE_THRESHOLD
 } = require('../plugin/core/duplicates');
+// The comparison normalizer lives in core/common: it is one function used by the scorer, the
+// bucket keys and the PDF fingerprint, and no two core modules may export the same name.
+const { normalizeComparisonText } = require('../plugin/core/common');
 
-test('normalizeText lowercases and strips punctuation', () => {
-  assert.equal(normalizeText('  A Study: On, AI!  '), 'a study on ai');
+test('normalizeComparisonText lowercases and strips punctuation', () => {
+  assert.equal(normalizeComparisonText('  A Study: On, AI!  '), 'a study on ai');
 });
 
 test('fingerprintItem normalizes all comparable fields', () => {

@@ -1,10 +1,9 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('../core/duplicates')
+  ? { ...require('../core/common'), ...require('../core/duplicates') }
   : root.PaperReconcilerCore;
-const { MERGE_UPDATE_FIELDS, itemRefKey } = core;
+const { MERGE_UPDATE_FIELDS, itemRefKey, isBlank, pdfTextFingerprint, rawHashFingerprint } = core;
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
-const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
 const ATTACHMENT_METADATA_FIELDS = Object.freeze(['title', 'url', 'accessDate']);
 
 // Fluent message id for the undo stack entry a duplicate merge leaves behind.
@@ -60,31 +59,10 @@ function collectChildItemIDs(item) {
   return [...new Set([...(attachmentIDs || []), ...(noteIDs || [])])];
 }
 
-function isBlank(value) {
-  return value === undefined || value === null || `${value}`.trim() === '';
-}
-
 function isPdfAttachment(item) {
   if (!item || item.deleted) return false;
   const contentType = item.attachmentContentType || getAttachmentField(item, 'contentType');
   return contentType === 'application/pdf';
-}
-
-function normalizeAttachmentText(text = '') {
-  return `${text}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function hashText(text) {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 function getAttachmentField(item, field) {
@@ -118,15 +96,15 @@ async function getPdfContentFingerprint(item, runtime) {
       if (!isBlank(fingerprint)) return `custom:${fingerprint}`;
     }
 
-    const normalizedText = normalizeAttachmentText(await getAttachmentText(item, runtime));
-    if (normalizedText.length >= PDF_TEXT_FINGERPRINT_MIN_LENGTH) return `text:${normalizedText.length}:${hashText(normalizedText)}`;
+    // The planner's own function, not a second implementation of it: core/health.js previews
+    // which attachment survives using exactly this, and the loop below is what trashes the rest.
+    const textFingerprint = pdfTextFingerprint(await getAttachmentText(item, runtime));
+    if (textFingerprint) return textFingerprint;
   } catch (_error) {
     // Missing full-text cache or inaccessible files should not block item merging.
   }
 
-  const rawHash = getAttachmentRawHash(item);
-  if (!isBlank(rawHash)) return `raw:${rawHash}`;
-  return null;
+  return rawHashFingerprint(getAttachmentRawHash(item)) || null;
 }
 
 function getAttachmentSize(item, runtime) {
@@ -317,7 +295,9 @@ async function applyMergePlans(plans, runtime) {
 
 root.applyMergePlans = applyMergePlans;
 root.UNDO_ACTION_MERGE_DUPLICATES = UNDO_ACTION_MERGE_DUPLICATES;
-if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, UNDO_ACTION_MERGE_DUPLICATES };
+// getPdfContentFingerprint is exported for one reason: it has to agree with the fingerprint
+// core/health.js previewed, and an agreement nothing asserts is how the two came apart.
+if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, getPdfContentFingerprint, UNDO_ACTION_MERGE_DUPLICATES };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
 // bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's

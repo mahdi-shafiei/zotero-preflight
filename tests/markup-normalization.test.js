@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { findDuplicateCandidateGroups, createHealthScan } = require('../plugin/core/health');
-const { normalizeText, isDiscriminatingTitle } = require('../plugin/core/duplicates');
+const { isDiscriminatingTitle } = require('../plugin/core/duplicates');
+const { normalizeComparisonText } = require('../plugin/core/common');
 
 // 140 characters of real prose, comfortably over ABSTRACT_INDEX_MIN_LENGTH (80) once
 // normalized, so the abstract earns a bucket key and its weight decides the group.
@@ -86,9 +87,9 @@ test('an arXiv-id pair still groups regardless of title markup', () => {
 // padded the word count ("i preface i" is three words); after it, the real one-word title is
 // visible and must still be refused as non-discriminating.
 test('markup no longer pads a title past the discriminating-word floor', () => {
-  assert.equal(normalizeText('<i>Preface</i>'), 'preface');
-  assert.equal(isDiscriminatingTitle(normalizeText('<i>Preface</i>')), false);
-  assert.equal(isDiscriminatingTitle(normalizeText('<i>Preface to the volume</i>')), true);
+  assert.equal(normalizeComparisonText('<i>Preface</i>'), 'preface');
+  assert.equal(isDiscriminatingTitle(normalizeComparisonText('<i>Preface</i>')), false);
+  assert.equal(isDiscriminatingTitle(normalizeComparisonText('<i>Preface to the volume</i>')), true);
 });
 
 test('two items titled only "Preface" do not group on title and year', () => {

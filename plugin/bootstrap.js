@@ -82,10 +82,24 @@ var PaperReconciler = {
     'startDisposableE2E',
     'updateItemsFromOpenAlex'
   ],
-  // sanitizeFieldText is listed because core/health.js and core/arxiv.js destructure it from
-  // the namespace at load time: were it absent, every comparison key and every Atom field
-  // would throw on first use, which is the failure shape this check exists to catch early.
-  requiredCoreMembers: ['createHealthScan', 'fetchOpenAlexMetadataForItem', 'itemRef', 'itemRefKey', 'sanitizeFieldText'],
+  // The last four are listed because they are destructured off the namespace at LOAD time rather
+  // than called through it: sanitizeFieldText by core/duplicates.js, core/health.js,
+  // core/openalex.js and core/arxiv.js (four modules, not the two an earlier version of this
+  // comment claimed), normalizeComparisonText by core/duplicates.js and core/health.js, and the
+  // two fingerprint helpers by core/health.js and modules/duplicates-runtime.js. Were any absent,
+  // every comparison key would throw on first use while startup still succeeded -- the shape this
+  // check exists to catch. The pair matters most: the planner previews which attachment a merge
+  // keeps and the applier trashes the rest, so they must compute identity with one function.
+  requiredCoreMembers: [
+    'createHealthScan',
+    'fetchOpenAlexMetadataForItem',
+    'itemRef',
+    'itemRefKey',
+    'sanitizeFieldText',
+    'normalizeComparisonText',
+    'pdfTextFingerprint',
+    'rawHashFingerprint'
+  ],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
 
   // Every defect here that survived into review was a contract asserted on only one side: module

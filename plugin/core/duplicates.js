@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./common')
   : root.PaperReconcilerCore;
-const { isBlank, sanitizeFieldText } = core;
+const { isBlank, normalizeComparisonText, hashText } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // Ported from the maintainer's earlier DOI pipeline: "under 3 content words a title is not
@@ -21,13 +21,11 @@ const MIN_DISCRIMINATING_ABSTRACT_LENGTH = 80;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 const MERGE_UPDATE_FIELDS = Object.freeze(['title', 'DOI', 'url', 'abstractNote', 'date', 'extra']);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
-
-// Sanitizing comes first: this reduces every non-alphanumeric character to a space, so a tag
-// left in place does not disappear, it contributes its letters ("<i>X</i>" -> "i x i") and the
-// item stops matching its own unmarked twin. Feeds fingerprintItem, i.e. the similarity score.
-function normalizeText(text) {
-  return sanitizeFieldText(text).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-}
+// Below this, extracted PDF text is too short to identify a file, and the stored content hash is
+// used instead. It lives here rather than beside either caller because the planner in
+// core/health.js and the applier in modules/duplicates-runtime.js must agree on it: the planner
+// shows a human which attachment will be kept, and the applier is what trashes the others.
+const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
 
 function isDiscriminatingTitle(normalizedTitle = '') {
   if (!normalizedTitle) return false;
@@ -40,12 +38,39 @@ function isDiscriminatingAbstract(normalizedAbstract = '') {
 
 function fingerprintItem(item) {
   return {
-    title: normalizeText(item.title),
+    title: normalizeComparisonText(item.title),
     doi: (item.DOI || '').toLowerCase().trim(),
     year: (item.year || '').toString().trim(),
     arxivId: (item.arxivId || '').toLowerCase().trim(),
-    abstract: normalizeText(item.abstractNote || item.abstract)
+    abstract: normalizeComparisonText(item.abstractNote || item.abstract)
   };
+}
+
+/**
+ * Fingerprint a PDF by its extracted text, or '' when there is too little of it.
+ *
+ * The single implementation of this, called by the planner that previews which attachment to keep
+ * and by the applier that trashes the rest. They were separate implementations of one pipeline,
+ * so improving the planner's normalizer silently parted them: on text carrying an entity or a tag
+ * the two produced different fingerprints, and the applier does not read the preview's decision.
+ *
+ * @param {string} text extracted PDF text
+ * @returns {string} `text:<length>:<hash>`, or '' below the length floor
+ */
+function pdfTextFingerprint(text = '') {
+  const normalized = normalizeComparisonText(text);
+  if (normalized.length < PDF_TEXT_FINGERPRINT_MIN_LENGTH) return '';
+  return `text:${normalized.length}:${hashText(normalized)}`;
+}
+
+/**
+ * Fingerprint a PDF by its stored content hash, the fallback when there is too little text.
+ *
+ * @param {unknown} hash md5 or content hash as the host reports it
+ * @returns {string} `raw:<hash>`, or '' when there is none
+ */
+function rawHashFingerprint(hash) {
+  return isBlank(hash) ? '' : `raw:${`${hash}`.trim()}`;
 }
 
 function normalizeWeights(weights = {}) {
@@ -165,7 +190,9 @@ const duplicatesApi = {
   isDiscriminatingTitle,
   isDiscriminatingAbstract,
   MERGE_UPDATE_FIELDS,
-  normalizeText,
+  PDF_TEXT_FINGERPRINT_MIN_LENGTH,
+  pdfTextFingerprint,
+  rawHashFingerprint,
   fingerprintItem,
   normalizeWeights,
   normalizeDuplicateOptions,

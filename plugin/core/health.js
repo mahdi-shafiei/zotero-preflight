@@ -5,8 +5,12 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
 
 const {
   isBlank,
-  sanitizeFieldText,
+  normalizeComparisonText,
+  hashText,
   isDiscriminatingAbstract,
+  PDF_TEXT_FINGERPRINT_MIN_LENGTH,
+  pdfTextFingerprint,
+  rawHashFingerprint,
   groupDuplicates,
   buildMergePlan,
   itemRef,
@@ -57,7 +61,6 @@ const SUPPLEMENTARY_DOI_RX = /(?:\.s\d{3,}|\/mm\d+)$/i;
 const ARXIV_DOI_URL_RX = /^https?:\/\/(?:dx\.)?doi\.org\/10\.48550\/arxiv[./](.+)$/i;
 const ARXIV_NEW_ID_RX = /^\d{4}\.\d{4,5}$/;
 const ARXIV_OLD_ID_RX = /^[a-z][a-z-]+(?:\.[A-Z]{2})?\/\d{7}$/;
-const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
 const DEFAULT_REVIEW_COLLECTION = 'Paper Reconciler Review';
 const DEFAULT_YIELD_EVERY = 10;
 const DEFAULT_MAX_DUPLICATE_BUCKET_SIZE = 500;
@@ -66,30 +69,6 @@ const DEFAULT_MAX_ACTIONS = 5000;
 
 function cleanString(value) {
   return `${value ?? ''}`.replace(/\s+/g, ' ').trim();
-}
-
-// A separate implementation from core/duplicates.js's normalizeText and deliberately so: that
-// one keeps existing spacing per character and feeds the similarity score, this one collapses
-// runs and feeds duplicateBucketKeys -- which decides which pairs are compared at all -- plus
-// the citation-key and PDF-text-fingerprint paths. Sanitizing both is what fixes markup
-// matching; sanitizing only one leaves the abstract bucket key markup-sensitive and nothing
-// changes. Note the two length thresholds downstream (MIN_DISCRIMINATING_ABSTRACT_LENGTH,
-// PDF_TEXT_FINGERPRINT_MIN_LENGTH) measure the result, so stripping shortens what they see.
-function normalizeText(value = '') {
-  return sanitizeFieldText(value)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function hashText(text) {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 function getField(item = {}, field) {
@@ -227,11 +206,11 @@ function hasPreprintMarker(item = {}) {
 }
 
 function nearTagKey(tag = '') {
-  return normalizeText(tag).replace(/\b(and|the|of)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  return normalizeComparisonText(tag).replace(/\b(and|the|of)\b/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function makeCitationKey(item = {}, existing = new Set()) {
-  const title = normalizeText(getField(item, 'title') || item.title || item.key || 'item');
+  const title = normalizeComparisonText(getField(item, 'title') || item.title || item.key || 'item');
   const year = `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || 'nodate';
   const base = `${(title.split(' ').slice(0, 3).join('-') || 'item')}-${year}`;
   let candidate = base;
@@ -449,8 +428,8 @@ function duplicateBucketKeys(item) {
   const keys = [];
   if (comparable.DOI) keys.push(`doi:${comparable.DOI}`);
   if (comparable.arxivId) keys.push(`arxiv:${comparable.arxivId}`);
-  if (comparable.title && comparable.year) keys.push(`title-year:${normalizeText(comparable.title)}:${comparable.year}`);
-  const normalizedAbstract = normalizeText(comparable.abstractNote);
+  if (comparable.title && comparable.year) keys.push(`title-year:${normalizeComparisonText(comparable.title)}:${comparable.year}`);
+  const normalizedAbstract = normalizeComparisonText(comparable.abstractNote);
   if (isDiscriminatingAbstract(normalizedAbstract)) {
     keys.push(`abstract:${normalizedAbstract.length}:${hashText(normalizedAbstract)}`);
   }
@@ -516,10 +495,8 @@ function attachmentText(attachment = {}) {
 
 function attachmentFingerprint(attachment = {}) {
   if (!isPdf(attachment)) return '';
-  const normalized = normalizeText(attachmentText(attachment));
-  if (normalized.length >= PDF_TEXT_FINGERPRINT_MIN_LENGTH) return `text:${normalized.length}:${hashText(normalized)}`;
-  const rawHash = attachment.md5 || attachment.contentHash || attachment.attachmentHash || '';
-  return rawHash ? `raw:${rawHash}` : '';
+  return pdfTextFingerprint(attachmentText(attachment))
+    || rawHashFingerprint(attachment.md5 || attachment.contentHash || attachment.attachmentHash || '');
 }
 
 function attachmentSize(attachment = {}) {
@@ -587,14 +564,14 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
         ]));
         issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'warning', [ref], 'Missing file', 'The attachment file appears to be missing.', {}, [actionID]));
       }
-      if (normalizeText(attachmentText(attachment)).length > 0 && normalizeText(attachmentText(attachment)).length < PDF_TEXT_FINGERPRINT_MIN_LENGTH) {
+      if (normalizeComparisonText(attachmentText(attachment)).length > 0 && normalizeComparisonText(attachmentText(attachment)).length < PDF_TEXT_FINGERPRINT_MIN_LENGTH) {
         const actionID = `attachments-short-text-${itemRefKey(ref)}`;
         actions.push(makeAction(actionID, 'attachments', 'safe', 'Report short full-text index', [ref], [
           { kind: 'reportOnly', itemRef: ref, reason: 'short indexed full-text for PDF' }
         ]));
         issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Short full-text index', 'The PDF full-text index is missing or too short for safe content comparison.', {}, [actionID]));
       }
-      if (normalizeText(attachmentText(attachment)).length === 0) {
+      if (normalizeComparisonText(attachmentText(attachment)).length === 0) {
         const actionID = `attachments-missing-text-${itemRefKey(ref)}`;
         actions.push(makeAction(actionID, 'attachments', 'safe', 'Report missing full-text index', [ref], [
           { kind: 'reportOnly', itemRef: ref, reason: 'missing indexed full-text for PDF' }
