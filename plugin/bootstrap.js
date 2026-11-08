@@ -313,9 +313,15 @@ var PaperReconciler = {
     };
   },
 
+  // Zotero.DB.executeTransaction does not nest: it spins on its own transaction id and rejects
+  // with a TimeoutError after 30s (xpcom/db.js). A repair plan containing a mergeDuplicateItems
+  // change reaches applyMergePlans, which opens a transaction through this same helper, so an
+  // unguarded call stalled the UI for 30 seconds and then failed the merge. Reuse the open
+  // transaction instead; the work is already atomic inside it.
   runZoteroTransaction(fn) {
-    if (Zotero.DB?.executeTransaction) return Zotero.DB.executeTransaction(fn);
-    return fn();
+    if (!Zotero.DB?.executeTransaction) return fn();
+    if (Zotero.DB.inTransaction?.()) return fn();
+    return Zotero.DB.executeTransaction(fn);
   },
 
   resolveZoteroField(item, field) {

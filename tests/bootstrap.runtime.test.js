@@ -858,3 +858,110 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
   assert.equal(snapshots[0].attachments[0].attachmentText, '');
   assert.equal(snapshots[0].attachments[0].text, '');
 });
+
+// Zotero 10's executeTransaction spins on `while (this._transactionID)` and rejects with a
+// TimeoutError after options.waitTimeout || 30000 (xpcom/db.js:439-454). A nested call made
+// from inside the outer transaction's own callback therefore waits for a transaction that can
+// never release. This mock mirrors that rather than tolerating nesting, so the bug fails the
+// test instead of only showing up as a 30-second stall on a real library.
+function makeNestingHostileDB() {
+  let depth = 0;
+  return {
+    inTransaction: () => depth > 0,
+    executeTransaction: async (fn) => {
+      if (depth > 0) {
+        throw new Error('executeTransaction does not nest: the outer transaction can never release');
+      }
+      depth += 1;
+      try {
+        return await fn();
+      } finally {
+        depth -= 1;
+      }
+    }
+  };
+}
+
+test('runZoteroTransaction reuses an open transaction instead of nesting', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.DB = makeNestingHostileDB();
+  const order = [];
+
+  await context.PaperReconciler.runZoteroTransaction(async () => {
+    order.push('outer');
+    // applyRepairPlan reaches applyMergePlans for a mergeDuplicateItems change, and that
+    // helper opens a transaction of its own through the same runtime.runTx.
+    await context.PaperReconciler.runZoteroTransaction(async () => {
+      order.push('inner');
+    });
+  });
+
+  assert.deepEqual(order, ['outer', 'inner']);
+});
+
+test('runZoteroTransaction still opens a transaction when none is open', async () => {
+  const context = makeBootstrapContext();
+  const calls = [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.DB = {
+    inTransaction: () => false,
+    executeTransaction: async (fn) => {
+      calls.push('executeTransaction');
+      return fn();
+    }
+  };
+
+  const result = await context.PaperReconciler.runZoteroTransaction(async () => 'done');
+
+  assert.equal(result, 'done');
+  assert.deepEqual(calls, ['executeTransaction']);
+});
+
+test('a merge action inside a repair plan does not nest transactions', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.Zotero.DB = makeNestingHostileDB();
+  context.Zotero.Items = { get: () => null };
+  const merged = [];
+
+  const summary = await context.PaperReconciler.applyRepairPlan({
+    plan: {
+      id: 'scan-nesting',
+      scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+      summary: { issueCount: 1, actionCount: 1, byCategory: { duplicates: 1 } },
+      actions: [{
+        id: 'duplicates-1',
+        category: 'duplicates',
+        risk: 'review',
+        label: 'Merge duplicate records',
+        itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
+        changes: [{
+          kind: 'mergeDuplicateItems',
+          survivor: { key: 'A', libraryID: 1 },
+          mergeFrom: [{ key: 'B', libraryID: 1 }],
+          updates: {},
+          plan: { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }
+        }]
+      }]
+    },
+    selectedActionIDs: ['duplicates-1'],
+    runtime: {
+      getItemByRef: (ref) => ({ key: ref.key, libraryID: 1, id: ref.key === 'A' ? 1 : 2 }),
+      runTx: (fn) => context.PaperReconciler.runZoteroTransaction(fn),
+      applyMergePlans: async (plans, runtime) => {
+        // Reproduces bootstrap's own wiring: the merge helper opens a transaction too.
+        await runtime.runTx(async () => { merged.push(plans.length); });
+      }
+    }
+  });
+
+  assert.equal(summary.failed, 0);
+  assert.deepEqual(merged, [1]);
+});

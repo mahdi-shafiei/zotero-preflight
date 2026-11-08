@@ -6,6 +6,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- Merging duplicates from a library health scan stalled Zotero for 30 seconds and then failed.
+  `Zotero.DB.executeTransaction` does not nest — it waits on its own transaction id and rejects
+  with a `TimeoutError` after 30 seconds — and a `mergeDuplicateItems` change reaches
+  `applyMergePlans`, which opened a transaction through the same helper from inside the outer
+  one. `runZoteroTransaction` now reuses an already-open transaction, matching Zotero's own
+  guard pattern.
+
 - Attachment full-text checks read a Promise as if it were a string. Zotero defines
   `attachmentText` as an async getter, so the unresolved value stringified to
   `[object Promise]` — long enough to look like indexed text and short enough to look
