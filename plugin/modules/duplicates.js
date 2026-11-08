@@ -6,14 +6,15 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { groupDuplicates, buildMergePlan, itemRefKey } = core;
-const { createRepairPlan, comparableFromItem, isPdf, attachmentRef } = health;
+const { createRepairPlan, comparableFromItem, isDuplicateMergeCandidate, duplicatePdfChange } = health;
 
+// Candidacy is core's question and core answers it -- this had its own copy, and the two
+// disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
+// requirement this command has about its INPUT rather than about candidacy: it drives live Zotero
+// items through getField and cannot read a plain snapshot, which the scan can.
 function isComparableZoteroItem(item) {
-  if (!item?.key || !item.getField) return false;
-  if (typeof item.isRegularItem === 'function' && !item.isRegularItem()) return false;
-  if (typeof item.isTopLevelItem === 'function' && !item.isTopLevelItem()) return false;
-  if (item.deleted) return false;
-  return true;
+  if (typeof item?.getField !== 'function') return false;
+  return isDuplicateMergeCandidate(item);
 }
 
 // core/health.js owns the builder; this adds the back-reference the merge plan needs to return
@@ -50,33 +51,7 @@ root.previewMergePlans = function previewMergePlans(plans) {
   return `Paper Reconciler merge preview\n\n${lines.join('\n')}`;
 };
 
-function attachmentTextFingerprint(attachment = {}) {
-  if (typeof health.attachmentFingerprint === 'function') return health.attachmentFingerprint(attachment);
-  return '';
-}
 
-function duplicatePdfEvidence(group) {
-  const groups = new Map();
-  for (const parent of group) {
-    for (const attachment of parent.attachments || []) {
-      if (!isPdf(attachment)) continue;
-      const fingerprint = attachmentTextFingerprint(attachment);
-      if (!fingerprint) continue;
-      if (!groups.has(fingerprint)) groups.set(fingerprint, []);
-      groups.get(fingerprint).push({ parent, attachment });
-    }
-  }
-  const duplicateGroup = [...groups.values()].find((entries) => entries.length > 1);
-  if (!duplicateGroup) return null;
-  const keep = [...duplicateGroup].sort((a, b) => Number(b.attachment.size || 0) - Number(a.attachment.size || 0))[0];
-  return {
-    kind: 'mergeAttachmentMetadata',
-    keep: attachmentRef(keep.attachment, keep.parent.libraryID ?? null),
-    trash: duplicateGroup
-      .filter((entry) => entry !== keep)
-      .map((entry) => attachmentRef(entry.attachment, entry.parent.libraryID ?? null))
-  };
-}
 
 async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights } = {}) {
   const groups = root.findDuplicateGroups(items, {
@@ -90,7 +65,7 @@ async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThre
     const plan = root.buildMergePlans([group])[0];
     const refs = [plan.survivor, ...(plan.mergeFrom || [])];
     const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
-    const pdfChange = duplicatePdfEvidence(group);
+    const pdfChange = duplicatePdfChange(group);
     if (pdfChange) changes.push(pdfChange);
     const actionID = `duplicates-${index + 1}`;
     actions.push({

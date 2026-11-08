@@ -1,4 +1,9 @@
 ((root) => {
+const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('../core/duplicates')
+  : root.PaperReconcilerCore;
+const { itemRef, itemRefKey } = core;
+
 function cleanPath(value = '') {
   return `${value || ''}`.replace(/\\/g, '/').replace(/\/+$/g, '');
 }
@@ -87,13 +92,7 @@ async function seedDisposableItem(rootContext) {
   return item;
 }
 
-function itemRef(item) {
-  return { key: item.key, libraryID: item.libraryID ?? null };
-}
 
-function itemRefKey(ref = {}) {
-  return `${ref.libraryID ?? 'local'}:${ref.key}`;
-}
 
 function nonReportActionIDs(plan = {}) {
   return (plan.actions || [])

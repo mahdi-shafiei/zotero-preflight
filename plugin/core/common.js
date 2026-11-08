@@ -318,6 +318,26 @@ function mergeAttachmentMetadata(target, source) {
   return mergeTags(target, source) || changed;
 }
 
+/**
+ * Save an item inside an open transaction, optionally recording what was saved.
+ *
+ * One function where there were three: two named saveInsideTransaction and one saveItem, differing
+ * only in whether they tracked identities and how they named the item in the error. The merge
+ * applier needs the identities, because its undo label counts what it actually wrote; the other
+ * callers do not, so the set is optional rather than a reason for a second copy.
+ *
+ * @param {object} item a Zotero item with save()
+ * @param {Set<string|object>} [savedItems] when given, receives this item's identity
+ * @returns {Promise<void>}
+ */
+async function saveInsideTransaction(item, savedItems) {
+  if (!item || typeof item.save !== 'function') {
+    throw new Error(`item ${item?.key || ''} does not expose save()`);
+  }
+  await item.save();
+  if (savedItems) savedItems.add(itemIdentity(item));
+}
+
 async function safeResolve(resolver, arg) {
   try {
     return await resolver(arg);
@@ -371,7 +391,7 @@ async function fetchTextWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.text(), options);
 }
 
-const commonApi = { isBlank, itemIdentity, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
+const commonApi = { isBlank, itemIdentity, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = commonApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

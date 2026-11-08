@@ -20,7 +20,7 @@ const {
   METADATA_UPDATE_FIELDS
 } = core;
 const { createRepairPlan, validateRepairPlan, getField } = health;
-const { sameValue, extractYear, itemRef, itemRefKey } = core;
+const { sameValue, extractYear, itemRef, itemRefKey, saveInsideTransaction } = core;
 
 
 function creatorName(creator = {}) {
@@ -63,10 +63,6 @@ function resultKey(item, index) {
   return item?.key || item?.id || `item-${index + 1}`;
 }
 
-async function saveInsideTransaction(item) {
-  if (typeof item.save !== 'function') throw new Error(`item ${item?.key || ''} does not expose save()`);
-  await item.save();
-}
 
 function resolveWritableField(item, field, runtime = {}) {
   if (typeof runtime.resolveField !== 'function') return field;

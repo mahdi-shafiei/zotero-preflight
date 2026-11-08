@@ -1,13 +1,15 @@
 ((root) => {
+const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('../core/duplicates')
+  : root.PaperReconcilerCore;
+const { itemRefKey } = core;
+
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
 function dialogUtils() {
   return root.PaperReconcilerDialogUtils || (typeof require !== 'undefined' ? require('./dialog-utils') : {});
 }
 
-function itemRefKey(ref = {}) {
-  return `${ref.libraryID ?? 'local'}:${ref.key ?? 'unknown'}`;
-}
 
 function isReportOnlyAction(action = {}) {
   const changes = action.changes || [];

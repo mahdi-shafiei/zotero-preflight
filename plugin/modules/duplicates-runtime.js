@@ -4,7 +4,8 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   : root.PaperReconcilerCore;
 const {
   MERGE_UPDATE_FIELDS, itemRefKey, isBlank, itemIdentity, pdfTextFingerprint, rawHashFingerprint,
-  ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeAttachmentMetadata
+  ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeAttachmentMetadata,
+  saveInsideTransaction
 } = core;
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
@@ -45,11 +46,6 @@ function assertDistinctRefs(survivorRef, mergeRefs = []) {
 // Identity rather than object reference: a caller that owns the surrounding transaction needs to
 // de-duplicate these against items it wrote itself, and the two paths do not necessarily hold the
 // same instance of an item.
-async function saveInsideTransaction(item, savedItems) {
-  if (typeof item.save !== 'function') throw new Error(`item ${item.key} does not expose save()`);
-  await item.save();
-  savedItems.add(itemIdentity(item));
-}
 
 function collectChildItemIDs(item) {
   const attachmentIDs = typeof item.getAttachments === 'function' ? item.getAttachments() : [];

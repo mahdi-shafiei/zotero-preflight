@@ -1,9 +1,9 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('../core/common'), ...require('../core/health') }
+  ? { ...require('../core/common'), ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
 const {
-  validateRepairPlan, maybeYield, isBlank, itemIdentity,
+  validateRepairPlan, maybeYield, isBlank, itemIdentity, itemRefKey, saveInsideTransaction,
   getAttachmentField, setAttachmentField, mergeAttachmentMetadata
 } = core;
 
@@ -26,10 +26,6 @@ function actionByID(plan) {
   return new Map((plan.actions || []).map((action) => [action.id, action]));
 }
 
-function refKey(ref = {}) {
-  if (!ref.key) throw new Error('item reference requires key');
-  return `${ref.libraryID ?? 'local'}:${ref.key}`;
-}
 
 function assertRuntime(runtime = {}) {
   if (typeof runtime.getItemByRef !== 'function') throw new Error('applyRepairPlan requires getItemByRef');
@@ -39,10 +35,6 @@ async function defaultRunTx(fn) {
   return fn();
 }
 
-async function saveItem(item) {
-  if (!item || typeof item.save !== 'function') throw new Error(`item ${item?.key || ''} does not expose save()`);
-  await item.save();
-}
 
 function resolveField(runtime, item, field) {
   return typeof runtime.resolveField === 'function' ? runtime.resolveField(item, field) : field;
@@ -50,7 +42,7 @@ function resolveField(runtime, item, field) {
 
 function getItem(runtime, ref) {
   const item = runtime.getItemByRef(ref);
-  if (!item) throw new Error(`item not found: ${refKey(ref)}`);
+  if (!item) throw new Error(`item not found: ${itemRefKey(ref)}`);
   return item;
 }
 
@@ -180,7 +172,7 @@ async function applyAction(action, runtime) {
   for (const change of action.changes || []) {
     appliedChanges += await applyChange(change, runtime, touched, tally);
   }
-  for (const item of touched) await saveItem(item);
+  for (const item of touched) await saveInsideTransaction(item);
 
   // One set of identities across both paths, so an item written by the merge and again by a
   // sibling change in the same action counts once.

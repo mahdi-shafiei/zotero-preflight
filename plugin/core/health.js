@@ -90,10 +90,6 @@ async function maybeYield(index, options = {}, phase = 'scan') {
   if (index > 0 && index % yieldEvery === 0) await options.onYield(index, phase);
 }
 
-function getItemRef(item = {}) {
-  return { key: item.key, libraryID: item.libraryID ?? null };
-}
-
 function isAttachmentLike(item = {}) {
   return item.itemType === 'attachment'
     || item.itemTypeID === 'attachment'
@@ -359,7 +355,7 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < regularItems.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'metadata');
     const item = regularItems[itemIndex];
-    const ref = getItemRef(item);
+    const ref = itemRef(item);
     const refKey = itemRefKey(ref);
     const rawDoi = getField(item, 'DOI') || item.DOI || '';
     const normalizedDoi = normalizeDoi(rawDoi);
@@ -531,11 +527,11 @@ function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_
     if (bucket.length < 2 || bucket.length > maxBucketSize) continue;
     const groups = groupDuplicates(bucket.map((entry) => comparableFromItem(entry)), { threshold, weights });
     for (const group of groups) {
-      const keySet = new Set(group.map((entry) => itemRefKey(getItemRef(entry))));
+      const keySet = new Set(group.map((entry) => itemRefKey(itemRef(entry))));
       const signature = [...keySet].sort().join('|');
       if (seenGroups.has(signature)) continue;
       seenGroups.add(signature);
-      out.push(bucket.filter((item) => keySet.has(itemRefKey(getItemRef(item)))));
+      out.push(bucket.filter((item) => keySet.has(itemRefKey(itemRef(item)))));
     }
   }
   return out;
@@ -550,7 +546,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
   for (let i = 0; i < duplicateGroups.length; i += 1) {
     await maybeYield(i, options, 'duplicates');
     const groupItems = duplicateGroups[i];
-    const refs = groupItems.map(getItemRef);
+    const refs = groupItems.map(itemRef);
     const plan = buildMergePlan(groupItems.map((entry) => comparableFromItem(entry)));
     const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
     const pdfChange = duplicatePdfChange(groupItems);
@@ -615,7 +611,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
     await maybeYield(itemIndex, options, 'attachments');
     const item = items[itemIndex];
     if (isAttachmentLike(item) && isPdf(item) && (item.parentItemID === null || item.parentItemID === undefined)) {
-      const ref = getItemRef(item);
+      const ref = itemRef(item);
       const actionID = `attachments-standalone-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'attachments', 'safe', 'Report standalone PDF', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'standalone PDF attachment' }
@@ -626,7 +622,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
     const attachments = item.attachments || [];
     const pdfs = attachments.filter(isPdf);
     if (isRegularItemSnapshot(item) && !pdfs.length) {
-      const ref = getItemRef(item);
+      const ref = itemRef(item);
       const actionID = `attachments-no-pdf-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'attachments', 'safe', 'Report item without PDF', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'item has no PDF attachment' }
@@ -668,7 +664,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
       if (group.length < 2) continue;
       const keep = [...group].sort((a, b) => attachmentSize(b) - attachmentSize(a))[0];
       const refs = group.map((attachment) => attachmentRef(attachment, item.libraryID ?? null));
-      const actionID = `attachments-duplicate-pdf-${itemRefKey(getItemRef(item))}-${attachmentRef(keep, item.libraryID ?? null).key}`;
+      const actionID = `attachments-duplicate-pdf-${itemRefKey(itemRef(item))}-${attachmentRef(keep, item.libraryID ?? null).key}`;
       actions.push(makeAction(actionID, 'attachments', 'review', 'Merge duplicate PDF attachments', refs, [
         {
           kind: 'mergeAttachmentMetadata',
@@ -680,7 +676,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
     }
 
     if (pdfs.length > 1 && ![...groups.values()].some((group) => group.length > 1)) {
-      const ref = getItemRef(item);
+      const ref = itemRef(item);
       const actionID = `attachments-multiple-pdfs-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'attachments', 'safe', 'Report multiple PDFs', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'multiple nonduplicate PDFs' }
@@ -694,7 +690,7 @@ async function addTagIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'tags');
     const item = items[itemIndex];
-    const ref = getItemRef(item);
+    const ref = itemRef(item);
     const refKey = itemRefKey(ref);
     const tags = getTagEntries(item);
     const normalizedTags = tags.map(normalizeTag).filter(Boolean);
@@ -776,7 +772,7 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < regularItems.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'citation-keys');
     const item = regularItems[itemIndex];
-    const ref = getItemRef(item);
+    const ref = itemRef(item);
     const extra = getField(item, 'extra') || item.extra || '';
     const citationKey = parseCitationKey(extra);
     if (!citationKey) {
@@ -815,7 +811,7 @@ async function addOrganizationIssues(items, issues, actions, options) {
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'organization');
     const item = items[itemIndex];
-    const ref = getItemRef(item);
+    const ref = itemRef(item);
     if (isRegularItemSnapshot(item) && getCollections(item).length === 0) {
       const actionID = `organization-unfiled-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'organization', 'safe', 'Add to review collection', [ref], [
@@ -882,6 +878,7 @@ const healthApi = {
   attachmentFingerprint,
   comparableFromItem,
   duplicateBucketKeys,
+  duplicatePdfChange,
   getField,
   isPdf,
   attachmentRef

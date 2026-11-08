@@ -103,6 +103,7 @@ var PaperReconciler = {
     'comparableFromItem',
     'createHealthScan',
     'createRepairPlan',
+    'duplicatePdfChange',
     'enrichMetadataFromResolvers',
     'extractArxivId',
     'extractPreprintContext',
@@ -118,6 +119,7 @@ var PaperReconciler = {
     'hashText',
     'isBlank',
     'isDiscriminatingAbstract',
+    'isDuplicateMergeCandidate',
     'isPdf',
     'itemIdentity',
     'itemRef',
@@ -131,6 +133,7 @@ var PaperReconciler = {
     'safeResolve',
     'sameValue',
     'sanitizeFieldText',
+    'saveInsideTransaction',
     'setAttachmentField',
     'validateRepairPlan'
   ],
