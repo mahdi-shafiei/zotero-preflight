@@ -6,7 +6,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { groupDuplicates, buildMergePlan, itemRefKey } = core;
-const { createRepairPlan } = health;
+const { createRepairPlan, comparableFromItem } = health;
 
 function isComparableZoteroItem(item) {
   if (!item?.key || !item.getField) return false;
@@ -16,17 +16,11 @@ function isComparableZoteroItem(item) {
   return true;
 }
 
+// core/health.js owns the builder; this adds the back-reference the merge plan needs to return
+// the original items. It was a second implementation, and it compared a raw DOI field and a
+// possibly-empty year, so this command and the health scan disagreed about the same pair.
 function zoteroItemToComparable(item, extractArxivId) {
-  return {
-    key: item.key,
-    libraryID: item.libraryID ?? null,
-    raw: item,
-    title: item.getField('title'),
-    DOI: item.getField('DOI'),
-    year: item.getField('year'),
-    arxivId: typeof extractArxivId === 'function' ? extractArxivId(item) || '' : '',
-    abstractNote: item.getField('abstractNote')
-  };
+  return { ...comparableFromItem(item, { extractArxivId }), raw: item };
 }
 
 root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {

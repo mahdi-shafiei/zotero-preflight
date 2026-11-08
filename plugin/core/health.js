@@ -411,14 +411,32 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
   }
 }
 
-function comparableFromItem(item) {
+/**
+ * Build the object duplicate detection compares, from a Zotero item or a snapshot of one.
+ *
+ * The single builder for both commands. The health scan and the standalone Reconcile Duplicates
+ * command had one each, and they disagreed: the standalone one read the DOI field raw and took
+ * Zotero's `year` field with no fallback to `date`, so for one pair of records -- the same DOI
+ * stored once as a URL and once bare, with the year only in `date` -- the scan proposed a merge
+ * and the command found nothing. Normalizing the DOI is what makes the DOI weight reachable at
+ * all, and the date fallback is what restores the year weight for an imported item.
+ *
+ * `extractArxivId` is the one field the callers legitimately source differently: the scan reads a
+ * prepared snapshot's own value, while the command derives it from the item's url and extra. It is
+ * a parameter rather than a reason for a second copy of this function.
+ *
+ * @param {object} item a Zotero item, or a plain snapshot carrying the same fields
+ * @param {{ extractArxivId?: (item: object) => string }} [options]
+ * @returns {object} the comparable: key, libraryID, title, DOI, year, arxivId, abstractNote
+ */
+function comparableFromItem(item, { extractArxivId } = {}) {
   return {
     key: item.key,
     libraryID: item.libraryID ?? null,
     title: getField(item, 'title') || item.title || '',
     DOI: normalizeDoi(getField(item, 'DOI') || item.DOI || ''),
     year: getField(item, 'year') || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || '',
-    arxivId: item.arxivId || '',
+    arxivId: typeof extractArxivId === 'function' ? extractArxivId(item) || '' : item.arxivId || '',
     abstractNote: getField(item, 'abstractNote') || item.abstractNote || item.abstract || ''
   };
 }
@@ -449,7 +467,7 @@ function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_
   const out = [];
   for (const bucket of buckets.values()) {
     if (bucket.length < 2 || bucket.length > maxBucketSize) continue;
-    const groups = groupDuplicates(bucket.map(comparableFromItem), { threshold, weights });
+    const groups = groupDuplicates(bucket.map((entry) => comparableFromItem(entry)), { threshold, weights });
     for (const group of groups) {
       const keySet = new Set(group.map((entry) => itemRefKey(getItemRef(entry))));
       const signature = [...keySet].sort().join('|');
@@ -471,7 +489,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     await maybeYield(i, options, 'duplicates');
     const groupItems = duplicateGroups[i];
     const refs = groupItems.map(getItemRef);
-    const plan = buildMergePlan(groupItems.map(comparableFromItem));
+    const plan = buildMergePlan(groupItems.map((entry) => comparableFromItem(entry)));
     const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
     const pdfChange = duplicatePdfChange(groupItems);
     if (pdfChange) changes.push(pdfChange);
@@ -799,7 +817,8 @@ const healthApi = {
   isDuplicateMergeCandidate,
   arxivIdFromDoiUrl,
   parseCitationKey,
-  attachmentFingerprint
+  attachmentFingerprint,
+  comparableFromItem
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = healthApi;

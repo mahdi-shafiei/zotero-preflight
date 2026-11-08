@@ -98,7 +98,8 @@ var PaperReconciler = {
     'sanitizeFieldText',
     'normalizeComparisonText',
     'pdfTextFingerprint',
-    'rawHashFingerprint'
+    'rawHashFingerprint',
+    'comparableFromItem'
   ],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
 
