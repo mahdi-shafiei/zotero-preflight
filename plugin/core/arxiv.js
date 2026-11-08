@@ -7,6 +7,7 @@ const core = typeof require === 'function'
 const {
   mergeNonBlank,
   safeResolve,
+  sanitizeFieldText,
   fetchJsonWithRetry,
   fetchTextWithRetry,
   extractPreprintContext,
@@ -39,16 +40,12 @@ function mergeArxivMetadata(current, incoming) {
   return mergeNonBlank(current, incoming);
 }
 
+// CDATA unwrapping stays here because it is an XML transport concern. Everything after it --
+// tag stripping, entity decoding, whitespace collapsing -- is core/common.js's
+// sanitizeFieldText, so this module no longer carries a second entity table. Delegating also
+// gains tag stripping, which an arXiv title or summary carrying publisher markup kept before.
 function compactXmlText(text = '') {
-  return text
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
+  return sanitizeFieldText(`${text}`.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'));
 }
 
 function firstTagText(xml, tagName) {

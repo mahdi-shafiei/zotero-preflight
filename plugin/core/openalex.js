@@ -2,7 +2,7 @@
 const common = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./common')
   : root.PaperReconcilerCore;
-const { fetchJsonWithRetry } = common;
+const { fetchJsonWithRetry, sanitizeFieldText } = common;
 
 function normalizeOpenAlexDoi(doiUrl = '') {
   return (doiUrl || '')
@@ -97,8 +97,13 @@ function hydrateFromOpenAlexWork(work = {}) {
   return out;
 }
 
+// Zotero stores whatever the translator imported, publisher markup included -- 10 of 100
+// sampled Europe PMC titles carry raw HTML. The gate below demands exact equality, and the
+// non-alphanumeric collapse here does not remove a tag so much as leave its letters behind
+// ("<i>X</i>" -> "i x i"), so the correct work was rejected and the item reported as having
+// no OpenAlex match. Only items with no DOI were affected: the DOI filter returns first.
 function normalizeComparableTitle(title = '') {
-  return `${title}`
+  return sanitizeFieldText(title)
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9]+/g, ' ')
@@ -167,7 +172,10 @@ async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fet
     return metadata;
   }
 
-  const title = `${itemMetadata.title || ''}`.trim();
+  // Sanitized for the query as well as for the comparison: the raw title is what OpenAlex's
+  // own matcher is asked about, so cleaning only the comparison key would still send it "<i>"
+  // and the gate might never see the right candidate to match.
+  const title = sanitizeFieldText(itemMetadata.title);
   if (!title) return null;
   const year = extractYear(itemMetadata.year || itemMetadata.date || '');
   const filters = year ? `&filter=publication_year:${encodeURIComponent(year)}` : '';

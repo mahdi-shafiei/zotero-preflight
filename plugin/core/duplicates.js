@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./common')
   : root.PaperReconcilerCore;
-const { isBlank } = core;
+const { isBlank, sanitizeFieldText } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // Ported from the maintainer's earlier DOI pipeline: "under 3 content words a title is not
@@ -11,17 +11,31 @@ const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract
 // overlap bands are deliberately not ported: scoring here is exact equality between two
 // library items, so overlap matching would loosen it and manufacture false merges.
 const MIN_DISCRIMINATING_TITLE_WORDS = 3;
+// The same reasoning applied to the abstract weight, which carries as much weight as a DOI.
+// Found by a guard test once markup stopped masking it: two items sharing a 32-character
+// abstract and a title-year bucket scored 12 and merged. The 80 is this repository's existing
+// recorded belief about when an abstract is a reliable identity signal -- it gated the
+// `abstract:` bucket key in core/health.js and now gates the weight too, so one number carries
+// the belief instead of the bucket key enforcing it and the score ignoring it.
+const MIN_DISCRIMINATING_ABSTRACT_LENGTH = 80;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 const MERGE_UPDATE_FIELDS = Object.freeze(['title', 'DOI', 'url', 'abstractNote', 'date', 'extra']);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
+// Sanitizing comes first: this reduces every non-alphanumeric character to a space, so a tag
+// left in place does not disappear, it contributes its letters ("<i>X</i>" -> "i x i") and the
+// item stops matching its own unmarked twin. Feeds fingerprintItem, i.e. the similarity score.
 function normalizeText(text) {
-  return (text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return sanitizeFieldText(text).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function isDiscriminatingTitle(normalizedTitle = '') {
   if (!normalizedTitle) return false;
   return normalizedTitle.split(' ').filter(Boolean).length >= MIN_DISCRIMINATING_TITLE_WORDS;
+}
+
+function isDiscriminatingAbstract(normalizedAbstract = '') {
+  return normalizedAbstract.length >= MIN_DISCRIMINATING_ABSTRACT_LENGTH;
 }
 
 function fingerprintItem(item) {
@@ -61,7 +75,9 @@ function similarityScore(a, b, weights = WEIGHTS) {
     score += normalizedWeights.title;
   }
   if (a.year && b.year && a.year === b.year) score += normalizedWeights.year;
-  if (a.abstract && b.abstract && a.abstract === b.abstract) score += normalizedWeights.abstract;
+  if (a.abstract && b.abstract && a.abstract === b.abstract && isDiscriminatingAbstract(a.abstract)) {
+    score += normalizedWeights.abstract;
+  }
   return score;
 }
 
@@ -145,7 +161,9 @@ const duplicatesApi = {
   WEIGHTS,
   DEFAULT_DUPLICATE_THRESHOLD,
   MIN_DISCRIMINATING_TITLE_WORDS,
+  MIN_DISCRIMINATING_ABSTRACT_LENGTH,
   isDiscriminatingTitle,
+  isDiscriminatingAbstract,
   MERGE_UPDATE_FIELDS,
   normalizeText,
   fingerprintItem,

@@ -1,9 +1,12 @@
 ((root) => {
 const duplicatesCore = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('./duplicates')
+  ? { ...require('./common'), ...require('./duplicates') }
   : root.PaperReconcilerCore;
 
 const {
+  isBlank,
+  sanitizeFieldText,
+  isDiscriminatingAbstract,
   groupDuplicates,
   buildMergePlan,
   itemRef,
@@ -60,18 +63,20 @@ const DEFAULT_YIELD_EVERY = 10;
 const DEFAULT_MAX_DUPLICATE_BUCKET_SIZE = 500;
 const DEFAULT_MAX_ISSUES = 5000;
 const DEFAULT_MAX_ACTIONS = 5000;
-const ABSTRACT_INDEX_MIN_LENGTH = 80;
-
-function isBlank(value) {
-  return value === undefined || value === null || `${value}`.trim() === '';
-}
 
 function cleanString(value) {
   return `${value ?? ''}`.replace(/\s+/g, ' ').trim();
 }
 
+// A separate implementation from core/duplicates.js's normalizeText and deliberately so: that
+// one keeps existing spacing per character and feeds the similarity score, this one collapses
+// runs and feeds duplicateBucketKeys -- which decides which pairs are compared at all -- plus
+// the citation-key and PDF-text-fingerprint paths. Sanitizing both is what fixes markup
+// matching; sanitizing only one leaves the abstract bucket key markup-sensitive and nothing
+// changes. Note the two length thresholds downstream (MIN_DISCRIMINATING_ABSTRACT_LENGTH,
+// PDF_TEXT_FINGERPRINT_MIN_LENGTH) measure the result, so stripping shortens what they see.
 function normalizeText(value = '') {
-  return `${value}`
+  return sanitizeFieldText(value)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -446,7 +451,7 @@ function duplicateBucketKeys(item) {
   if (comparable.arxivId) keys.push(`arxiv:${comparable.arxivId}`);
   if (comparable.title && comparable.year) keys.push(`title-year:${normalizeText(comparable.title)}:${comparable.year}`);
   const normalizedAbstract = normalizeText(comparable.abstractNote);
-  if (normalizedAbstract.length >= ABSTRACT_INDEX_MIN_LENGTH) {
+  if (isDiscriminatingAbstract(normalizedAbstract)) {
     keys.push(`abstract:${normalizedAbstract.length}:${hashText(normalizedAbstract)}`);
   }
   return [...new Set(keys)];

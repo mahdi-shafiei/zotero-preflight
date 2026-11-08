@@ -82,7 +82,10 @@ var PaperReconciler = {
     'startDisposableE2E',
     'updateItemsFromOpenAlex'
   ],
-  requiredCoreMembers: ['createHealthScan', 'fetchOpenAlexMetadataForItem', 'itemRef', 'itemRefKey'],
+  // sanitizeFieldText is listed because core/health.js and core/arxiv.js destructure it from
+  // the namespace at load time: were it absent, every comparison key and every Atom field
+  // would throw on first use, which is the failure shape this check exists to catch early.
+  requiredCoreMembers: ['createHealthScan', 'fetchOpenAlexMetadataForItem', 'itemRef', 'itemRefKey', 'sanitizeFieldText'],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
 
   // Every defect here that survived into review was a contract asserted on only one side: module
