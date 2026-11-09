@@ -78,10 +78,10 @@ const SUPPLEMENTARY = [
   ['Supporting Information for Flux shifts', ''],
   ['Data Supplement', ''],
   ['Appendix A. Supplementary data', ''],
-  ['Flux shifts in green algae', '10.1/x.s001'],
-  ['Flux shifts in green algae', '10.1/x.s1'],
-  ['Flux shifts in green algae', '10.1/x-suppl'],
-  ['Flux shifts in green algae', '10.1/x/mm1']
+  ['Flux shifts in green algae', '10.1021/acs.jcim.6c00286.s001'],
+  ['Flux shifts in green algae', '10.1371/journal.pone.0123456.s002'],
+  ['Flux shifts in green algae', '10.7554/elife.12345.sa1'],
+  ['Flux shifts in green algae', '10.1109/tpami.2026.3726307/mm1']
 ];
 
 test('a supplementary record is recognised by its title as well as its DOI', () => {
@@ -117,7 +117,7 @@ test('both commands refuse a correction notice and a supplementary record', () =
     isRegularItem: () => true,
     isTopLevelItem: () => true
   });
-  for (const [title, doi] of [['Erratum: Flux shifts in green algae', ''], ['Supporting information', ''], ['Flux shifts', '10.1/x.s001']]) {
+  for (const [title, doi] of [['Erratum: Flux shifts in green algae', ''], ['Supporting information', ''], ['Flux shifts', '10.1021/acs.jcim.6c00286.s001']]) {
     assert.equal(isDuplicateMergeCandidate(live(title, doi)), false, `scan must refuse: ${title}`);
     assert.equal(isComparableZoteroItem(live(title, doi)), false, `standalone must refuse: ${title}`);
   }

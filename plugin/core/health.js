@@ -67,7 +67,33 @@ const CORRECTION_LABEL_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:errat(
 const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:correction|retraction|retracted|withdrawn|addend(?:um|a))\s*(?::|\bto\b|\bregarding\b|\bnotice\b|$)/i;
 // "ACS deposits <doi>.s001 for supporting information and IEEE deposits <doi>/mm1 for
 // video. They inherit the article's title but carry no authors."
-const SUPPLEMENTARY_DOI_RX = /(?:\.s\d+|\/mm\d+|[-/]suppl(?:ement(?:ary)?)?\d*)$/i;
+// A supplementary DOI suffix is a PUBLISHER convention, so each one is anchored to the registrant
+// prefix that uses it. A suffix-only rule cannot work: ACS deposits 10.1021/....s001 for supporting
+// information and 10.1198/tech.2004.s749 is a real Technometrics ARTICLE whose own identifier ends
+// the same way, three digits and all, so digit count cannot separate them and the unanchored rule
+// held a real article out of duplicate candidacy with no finding to explain it.
+//
+// Widening .s\d{3,} to .s\d+ earlier enlarged that class rather than fixing it, and the corpus
+// check that reported zero false positives did not catch it, because records carrying such DOIs are
+// rare in a type:article sample. The cost of anchoring is the mirror image: a genuine supplementary
+// record from a publisher not listed here is no longer caught by its DOI. The title route below is
+// publisher-agnostic and catches those, and the direction of the remaining error is a merge that
+// gets proposed for review rather than one silently withheld.
+const SUPPLEMENTARY_DOI_PATTERNS = Object.freeze([
+  /^10\.1021\/.+\.s\d{3}$/i,            // ACS supporting information
+  /^10\.1109\/.+\/mm\d+$/i,             // IEEE multimedia deposit
+  /^10\.7554\/elife\.\d+(?:\.\d+)?\.sa\d+$/i, // eLife decision letter / sub-article
+  /^10\.1371\/.+\.s\d{3}$/i             // PLOS supporting information
+]);
+// figshare was in this list and came out of it on measurement. 10.6084/m9.figshare.* is a
+// REPOSITORY prefix, not a supplementary suffix convention: of three such records it newly caught
+// in a 1,000-DOI sample, one was a supporting file ("File S1. Centroid protein sequences.") and two
+// were standalone datasets a user may well want de-duplicated. The other four entries each encode a
+// documented per-publisher suffix; a repository prefix encodes nothing about the record's role.
+
+function hasSupplementaryDoi(doi) {
+  return SUPPLEMENTARY_DOI_PATTERNS.some((pattern) => pattern.test(doi));
+}
 // The DOI convention covers only some publishers, so the title has to be read as well -- this
 // recogniser previously looked at the DOI alone, and caught 2 of 8 real shapes because of it. The
 // noun after "supplementary" is what distinguishes the record from the research: "supplementary
@@ -150,7 +176,7 @@ function isCorrectionNotice(item = {}) {
 }
 
 function isSupplementaryRecord(item = {}) {
-  if (SUPPLEMENTARY_DOI_RX.test(normalizeDoi(getField(item, 'DOI') || item.DOI || ''))) return true;
+  if (hasSupplementaryDoi(normalizeDoi(getField(item, 'DOI') || item.DOI || ''))) return true;
   return SUPPLEMENTARY_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
 }
 
