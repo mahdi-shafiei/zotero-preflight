@@ -58,7 +58,7 @@ test('a terminal status returns null on the first attempt, without retrying', as
 
 // A rate limit or a server error is not an absence, and saying so is the whole point.
 test('a transient status is retried and then reported as unavailable', async () => {
-  for (const status of [429, 500, 502, 503, 504]) {
+  for (const status of [408, 425, 500, 502, 503, 504]) {
     const fetcher = countingFetch(status);
     await assert.rejects(
       () => fetchJsonWithRetry('https://api.openalex.org/works', { fetchImpl: fetcher.impl, retries: 3, baseDelayMs: 1 }),
@@ -72,6 +72,38 @@ test('a transient status is retried and then reported as unavailable', async () 
     );
     assert.equal(fetcher.attempts, 3, `HTTP ${status} should use every attempt`);
   }
+});
+
+// A 429 is unavailability that retrying makes worse: measured against
+// export.arxiv.org on 2026-11-08, the throttle answers with a 14-byte HTML body, from the CDN
+// rather than the API, and carries NO Retry-After -- so there is nothing to wait for and no stated
+// time to wait. The plugin issues these requests one at a time (the OpenAlex updater awaits each
+// item in turn, and the arXiv enrichment defaults to concurrency 1), so it cannot be breaching a
+// per-second allowance on its own; a 429 reports a budget that a 50ms backoff does not restore.
+// Across a library-sized scan the retries are what hold the throttle open.
+//
+// It is NOT terminal in the sense a 404 is. Returning null here would re-create exactly the defect
+// an earlier change fixed: the user would be told their library needs nothing.
+test('a rate limit is reported as unavailable on the first attempt, without retrying', async () => {
+  const fetcher = countingFetch(429);
+  await assert.rejects(
+    () => fetchJsonWithRetry('https://api.openalex.org/works', { fetchImpl: fetcher.impl, retries: 3, baseDelayMs: 1 }),
+    (error) => {
+      assert.equal(error.name, 'ServiceUnavailableError');
+      assert.match(error.message, /unavailable/i);
+      assert.match(error.message, /429/);
+      return true;
+    }
+  );
+  assert.equal(fetcher.attempts, 1, 'a rate limit must not be retried');
+});
+
+test('a rate limit is not reported as an absence', async () => {
+  const fetcher = countingFetch(429);
+  const outcome = await fetchTextWithRetry('https://export.arxiv.org/api/query', { fetchImpl: fetcher.impl, retries: 3, baseDelayMs: 1 })
+    .then((value) => ({ value }), (error) => ({ error }));
+  assert.ok(outcome.error, 'a rate limit must not resolve at all, least of all to null');
+  assert.equal(outcome.error.name, 'ServiceUnavailableError');
 });
 
 test('a network failure is reported as unavailable too', async () => {

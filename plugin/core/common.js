@@ -370,10 +370,19 @@ async function withTimeout(operation, timeoutMs) {
   }
 }
 
-// Statuses worth another attempt: a rate limit, a timeout, and the server-side failures. Anything
-// else that is not ok is an answer -- a 404 will not become a 200 -- so it is returned as absence
-// on the first attempt instead of burning the rest of them.
-const TRANSIENT_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+// Statuses worth another attempt: a timeout and the server-side failures. Anything else that is
+// not ok is an answer -- a 404 will not become a 200 -- so it is returned as absence on the first
+// attempt instead of burning the rest of them.
+const TRANSIENT_HTTP_STATUSES = new Set([408, 425, 500, 502, 503, 504]);
+
+// A rate limit is in neither class. It is unavailability, so it must not read as absence; but it
+// is the one unavailability that retrying makes worse rather than better. Measured against
+// export.arxiv.org on 2026-11-08: the throttle answers from the CDN with a 14-byte HTML body and
+// NO Retry-After, so there is nothing to wait for and no stated time to wait. The plugin issues
+// these requests one at a time, so it is not breaching a per-second allowance on its own -- a 429
+// reports a budget that a 50ms backoff does not restore, and across a library-sized scan the
+// retries are what hold the throttle open.
+const RATE_LIMITED_HTTP_STATUS = 429;
 
 /** The service could not be reached or would not answer; the record's absence is not established. */
 class ServiceUnavailableError extends Error {
@@ -398,7 +407,7 @@ function requestHost(url) {
  * user their library needed nothing. A transient failure now throws
  * ServiceUnavailableError once the attempts are spent, which the OpenAlex updater already catches
  * and turns into a "lookup failed" row in the preview; a terminal status still returns null,
- * because that genuinely is an absence.
+ * because that genuinely is an absence. A rate limit throws without retrying at all.
  *
  * @param {string} url
  * @param {(res: object) => Promise<unknown>} readBody
@@ -412,12 +421,19 @@ async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 
     try {
       const res = await withTimeout((signal) => fetchImpl(url, signal ? { signal } : undefined), timeoutMs);
       if (res.ok) return await withTimeout(() => readBody(res), timeoutMs);
+      if (res.status === RATE_LIMITED_HTTP_STATUS) {
+        throw new ServiceUnavailableError(
+          `${requestHost(url)} unavailable: HTTP ${RATE_LIMITED_HTTP_STATUS}, rate limited, not retried`
+        );
+      }
       // Only a status we can read establishes absence. A response that reports failure without
       // one cannot be classified, so it is retried and then reported as unavailable -- the same
       // treatment as a network error, and the conservative direction.
       if (Number.isFinite(res.status) && !TRANSIENT_HTTP_STATUSES.has(res.status)) return null;
       lastFailure = Number.isFinite(res.status) ? `HTTP ${res.status}` : 'response not ok';
     } catch (error) {
+      // The rate-limit verdict above is final; it must not be swallowed into another attempt.
+      if (error instanceof ServiceUnavailableError) throw error;
       // A network failure or an unreadable body is worth another attempt, and is unavailability
       // rather than absence if the attempts run out.
       lastFailure = error?.message ? `${error.message}` : 'request failed';
