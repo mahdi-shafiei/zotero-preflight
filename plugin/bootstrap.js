@@ -453,9 +453,17 @@ var PaperReconciler = {
     });
   },
 
+  // The second argument is `global`, and it is not optional for a plugin. Zotero's Prefs.get does
+  // `pref = global ? pref : ZOTERO_CONFIG.PREF_BRANCH + pref` with PREF_BRANCH 'extensions.zotero.'
+  // (xpcom/prefs.js:250, resource/config.mjs:17), so passing a full key without it resolved every
+  // read to 'extensions.zotero.extensions.paperReconciler.<key>' -- which nothing writes. The
+  // defaults in plugin/prefs.js live at the full key, because Zotero.Plugins.setDefaultPrefs loads
+  // it against Services.prefs.getDefaultBranch("") (plugins.js:508), and every input in
+  // preferences.xhtml binds the full key too. Measured in Zotero 10 before the fix: with the pane's
+  // key set to 42 and the prefixed one to 77, the plugin read 77.
   getPref(key, fallback) {
     try {
-      const value = Zotero.Prefs?.get?.(`extensions.paperReconciler.${key}`);
+      const value = Zotero.Prefs?.get?.(`extensions.paperReconciler.${key}`, true);
       return value === undefined || value === null || value === '' ? fallback : value;
     } catch (_error) {
       return fallback;

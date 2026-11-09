@@ -83,13 +83,21 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
         }
       },
       getMainWindow: () => mockWindow,
+      // Faithful to Zotero's own Prefs.get: it prefixes ZOTERO_CONFIG.PREF_BRANCH --
+      // 'extensions.zotero.' -- unless the caller passes global:true
+      // (chrome/content/zotero/xpcom/prefs.js:250, resource/config.mjs:17). The previous fake was
+      // a plain lookup on the unprefixed string, which modelled every call as though it passed
+      // global:true. That is why nothing here could see that the plugin was reading a key no part
+      // of Zotero ever writes: Zotero.Plugins.setDefaultPrefs loads a plugin's prefs.js against
+      // getDefaultBranch("") (plugins.js:508), so prefs.js and preferences.xhtml both live at the
+      // full 'extensions.paperReconciler.*' key.
       Prefs: {
-        get(key) {
+        get(key, global) {
           return {
             'extensions.paperReconciler.duplicateThreshold': 12,
             'extensions.paperReconciler.requestTimeoutMs': 8000,
             'extensions.paperReconciler.showReplacementMetadata': true
-          }[key];
+          }[global ? key : `extensions.zotero.${key}`];
         }
       },
       DB: { executeTransaction: async (fn) => fn() },
@@ -1692,4 +1700,124 @@ test('a wiring failure does not stop startup or menu registration', async () => 
     context.menuCalls.some((call) => call[0] === 'register'),
     'menus must still register when the wiring check fails'
   );
+});
+
+// Every setting in the preferences pane was inert, and getPref always returned its hard-coded
+// fallback, because the plugin read a key nothing writes.
+//
+// Zotero's Prefs.get and Prefs.set both do this (chrome/content/zotero/xpcom/prefs.js:250 and
+// :292, with ZOTERO_CONFIG.PREF_BRANCH = 'extensions.zotero.' at resource/config.mjs:17):
+//
+//     pref = global ? pref : ZOTERO_CONFIG.PREF_BRANCH + pref;
+//
+// The plugin passed a full 'extensions.paperReconciler.<key>' and no global flag, so every read
+// resolved to 'extensions.zotero.extensions.paperReconciler.<key>'. Meanwhile plugin/prefs.js
+// declares its defaults at the full key -- Zotero.Plugins.setDefaultPrefs loads a plugin's
+// prefs.js against Services.prefs.getDefaultBranch("") (plugins.js:508), the ROOT branch -- and
+// every input in preferences.xhtml binds the same full key.
+//
+// Measured in Zotero 10 on a disposable profile with both candidates set:
+//
+//     extensions.paperReconciler.duplicateThreshold                   = 42   <- pane, prefs.js
+//     extensions.zotero.extensions.paperReconciler.duplicateThreshold = 77
+//     the plugin read                                                   77
+//
+// Nothing caught it because the test fake was a plain lookup on the unprefixed string, modelling
+// every call as though it passed global:true. The fake is faithful now, which is what lets these
+// assertions mean anything.
+
+function contextWithPrefs(stored) {
+  const context = makeBootstrapContext();
+  context.Zotero.Prefs = {
+    get(key, global) {
+      return stored[global ? key : `extensions.zotero.${key}`];
+    }
+  };
+  runScript(context, 'plugin/bootstrap.js');
+  return context.PaperReconciler;
+}
+
+const PANE_KEY = 'extensions.paperReconciler.duplicateThreshold';
+const WRONG_KEY = 'extensions.zotero.extensions.paperReconciler.duplicateThreshold';
+
+test('a preference is read from the key the pane writes and prefs.js declares', () => {
+  const plugin = contextWithPrefs({ [PANE_KEY]: 42 });
+  assert.equal(plugin.getNumericPref('duplicateThreshold', 10), 42);
+});
+
+// The defect, pinned from the other side: a value sitting under the branch-prefixed key is not
+// this plugin's preference and must not be read as one.
+test('CONTROL: a value under the branch-prefixed key is not read', () => {
+  const plugin = contextWithPrefs({ [WRONG_KEY]: 77 });
+  assert.equal(plugin.getNumericPref('duplicateThreshold', 10), 10, 'that key belongs to nobody');
+});
+
+test('CONTROL: with both set, the one the pane writes wins', () => {
+  const plugin = contextWithPrefs({ [PANE_KEY]: 42, [WRONG_KEY]: 77 });
+  assert.equal(plugin.getNumericPref('duplicateThreshold', 10), 42);
+});
+
+test('CONTROL: an unset preference still falls back', () => {
+  const plugin = contextWithPrefs({});
+  assert.equal(plugin.getNumericPref('duplicateThreshold', 10), 10);
+  assert.equal(plugin.getBooleanPref('showReplacementMetadata', false), false);
+  assert.equal(plugin.getPref('openAlexMailto', ''), '');
+});
+
+test('booleans and strings come through the same branch', () => {
+  const plugin = contextWithPrefs({
+    'extensions.paperReconciler.showReplacementMetadata': true,
+    'extensions.paperReconciler.scanScopeDefault': 'library'
+  });
+  assert.equal(plugin.getBooleanPref('showReplacementMetadata', false), true);
+  assert.equal(plugin.getPref('scanScopeDefault', 'selection'), 'library');
+});
+
+// The whole option set the scan runs on, so a future reader can see which preferences actually
+// reach it rather than inferring it from the pane.
+test('every preference readHealthOptions names reaches the scan', () => {
+  const stored = {
+    'extensions.paperReconciler.duplicateThreshold': 11,
+    'extensions.paperReconciler.maxDuplicateBucketSize': 12,
+    'extensions.paperReconciler.weightDoi': 13,
+    'extensions.paperReconciler.weightArxivId': 14,
+    'extensions.paperReconciler.weightTitle': 15,
+    'extensions.paperReconciler.weightYear': 16,
+    'extensions.paperReconciler.weightAbstract': 17,
+    'extensions.paperReconciler.requestTimeoutMs': 18,
+    'extensions.paperReconciler.attachmentTextTimeoutMs': 19,
+    'extensions.paperReconciler.scanBatchSize': 20,
+    'extensions.paperReconciler.scanYieldEvery': 21,
+    'extensions.paperReconciler.maxPreviewIssues': 22,
+    'extensions.paperReconciler.maxPreviewActions': 23,
+    'extensions.paperReconciler.showReplacementMetadata': true
+  };
+  const options = contextWithPrefs(stored).readHealthOptions();
+
+  assert.equal(options.duplicateThreshold, 11);
+  assert.equal(options.maxDuplicateBucketSize, 12);
+  // Built inside the vm realm, so deepStrictEqual would reject it on prototype identity alone;
+  // spreading it into this realm is what makes the comparison about the contents.
+  assert.deepEqual({ ...options.duplicateWeights }, { doi: 13, arxivId: 14, title: 15, year: 16, abstract: 17 });
+  assert.equal(options.requestTimeoutMs, 18);
+  assert.equal(options.attachmentTextTimeoutMs, 19);
+  assert.equal(options.batchSize, 20);
+  assert.equal(options.yieldEvery, 21);
+  assert.equal(options.maxIssues, 22);
+  assert.equal(options.maxActions, 23);
+  assert.equal(options.showReplacements, true);
+});
+
+test('CONTROL: a Zotero without Prefs at all still yields the fallbacks', () => {
+  const context = makeBootstrapContext();
+  delete context.Zotero.Prefs;
+  runScript(context, 'plugin/bootstrap.js');
+  assert.equal(context.PaperReconciler.getNumericPref('duplicateThreshold', 10), 10);
+});
+
+test('CONTROL: a Prefs.get that throws yields the fallback rather than breaking the scan', () => {
+  const context = makeBootstrapContext();
+  context.Zotero.Prefs = { get() { throw new Error('pref service unavailable'); } };
+  runScript(context, 'plugin/bootstrap.js');
+  assert.equal(context.PaperReconciler.getNumericPref('duplicateThreshold', 10), 10);
 });
