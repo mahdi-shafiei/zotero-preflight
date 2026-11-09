@@ -107,6 +107,7 @@ var PaperReconciler = {
     'duplicatePdfChange',
     'enrichMetadataFromResolvers',
     'extractArxivId',
+    'extractDoi',
     'extractPreprintContext',
     'extractYear',
     'fetchJsonWithRetry',

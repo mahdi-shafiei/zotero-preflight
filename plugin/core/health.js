@@ -1,10 +1,11 @@
 ((root) => {
 const duplicatesCore = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./duplicates') }
+  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints') }
   : root.PaperReconcilerCore;
 
 const {
   isBlank,
+  extractDoi,
   normalizeComparisonText,
   hashText,
   isDiscriminatingAbstract,
@@ -93,6 +94,33 @@ const SUPPLEMENTARY_DOI_PATTERNS = Object.freeze([
 
 function hasSupplementaryDoi(doi) {
   return SUPPLEMENTARY_DOI_PATTERNS.some((pattern) => pattern.test(doi));
+}
+
+// The same conventions read backwards. A supplementary suffix is minted ON the article's own
+// identifier, so the parent is the identifier with the suffix removed -- which turns a record that
+// was merely excluded from merge candidacy into one that names the article it belongs to. Those
+// records "inherit the article's title but carry no authors", so without this a library that
+// imported supporting information holds dead entries.
+const SUPPLEMENTARY_PARENT_PATTERNS = Object.freeze([
+  /^(10\.1021\/.+)\.s\d{3}$/i,
+  /^(10\.1371\/.+)\.s\d{3}$/i,
+  /^(10\.1109\/.+)\/mm\d+$/i,
+  /^(10\.7554\/elife\.\d+(?:\.\d+)?)\.sa\d+$/i
+]);
+
+/**
+ * The DOI of the article a supplementary record belongs to.
+ *
+ * @param {unknown} doi a DOI, raw or normalized
+ * @returns {string|null} the parent DOI, or null when this is not a supplementary identifier
+ */
+function supplementaryParentDoi(doi) {
+  const normalized = normalizeDoi(doi || '');
+  for (const pattern of SUPPLEMENTARY_PARENT_PATTERNS) {
+    const match = normalized.match(pattern);
+    if (match) return match[1];
+  }
+  return null;
 }
 // The DOI convention covers only some publishers, so the title has to be read as well -- this
 // recogniser previously looked at the DOI alone, and caught 2 of 8 real shapes because of it. The
@@ -394,6 +422,21 @@ function normalizeScope(scope, items) {
   };
 }
 
+/**
+ * A DOI the item already carries somewhere other than its DOI field.
+ *
+ * @param {object} item
+ * @returns {{ doi: string, source: string }|null}
+ */
+function recoverableDoi(item = {}) {
+  for (const source of ['url', 'extra']) {
+    const value = getField(item, source) || item[source] || '';
+    const found = extractDoi(`${value}`);
+    if (found && validDoi(normalizeDoi(found))) return { doi: normalizeDoi(found), source };
+  }
+  return null;
+}
+
 async function addMetadataIssues(items, issues, actions, options = {}) {
   const doiGroups = new Map();
   const regularItems = items.filter(isRegularItemSnapshot);
@@ -406,11 +449,25 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
     const normalizedDoi = normalizeDoi(rawDoi);
 
     if (isBlank(rawDoi) && expectsDoi(item)) {
-      const actionID = `metadata-missing-doi-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'missing DOI' }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Missing DOI', 'The item has no DOI.', { field: 'DOI' }, [actionID]));
+      // The item may already carry its DOI in the url or in extra, where a translator left it.
+      // core/preprints.js could always extract it; nothing asked. An identifier taken from the
+      // item's own URL is authoritative, so it is proposed without a corroborating lookup -- only
+      // a title-searched result can silently return the wrong paper. The action is risk "review"
+      // all the same, because it writes a field, and the preview is where the user sees it.
+      const recovered = recoverableDoi(item);
+      if (recovered) {
+        const actionID = `metadata-recover-doi-${refKey}`;
+        actions.push(makeAction(actionID, 'metadata', 'review', 'Fill DOI from the item', [ref], [
+          { kind: 'setFields', itemRef: ref, fields: { DOI: recovered.doi }, overwrite: false }
+        ]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'DOI can be recovered', `The item has no DOI, but one appears in its ${recovered.source}.`, { field: 'DOI', recovered: recovered.doi, source: recovered.source }, [actionID]));
+      } else {
+        const actionID = `metadata-missing-doi-${refKey}`;
+        actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
+          { kind: 'reportOnly', itemRef: ref, reason: 'missing DOI' }
+        ]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Missing DOI', 'The item has no DOI.', { field: 'DOI' }, [actionID]));
+      }
     } else if (normalizedDoi !== cleanString(rawDoi).toLowerCase() && validDoi(normalizedDoi)) {
       const actionID = `metadata-normalize-doi-${refKey}`;
       actions.push(makeAction(actionID, 'metadata', 'safe', 'Normalize DOI', [ref], [
@@ -468,12 +525,36 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
       issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Correction notice', 'The title marks this as a correction, erratum, retraction or addendum. It shares its title with the article it corrects, so it is held out of duplicate merging.', { title: getField(item, 'title') || item.title || '' }, [actionID]));
     }
 
+    // Detected and held out of merge candidacy is where this used to end, which leaves the record
+    // dead: it inherits the article's title and carries no authors. Naming the parent is what makes
+    // it recoverable, so the one finding carries the parent DOI whenever the suffix convention that
+    // identified the record also says what it was minted on. Reported rather than rewritten --
+    // changing this record's DOI to its parent's would make two records claim one article, and
+    // which of the two to keep is not a decision to make for the user.
     if (isSupplementaryRecord(item)) {
+      const parentDoi = supplementaryParentDoi(normalizedDoi);
       const actionID = `metadata-supplementary-record-${refKey}`;
       actions.push(makeAction(actionID, 'metadata', 'safe', 'Report supplementary record', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'supplementary record; excluded from duplicate merging' }
+        {
+          kind: 'reportOnly',
+          itemRef: ref,
+          reason: parentDoi
+            ? `supplementary record of ${parentDoi}; excluded from duplicate merging`
+            : 'supplementary record; excluded from duplicate merging'
+        }
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Supplementary record', 'The DOI is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.', { DOI: rawDoi }, [actionID]));
+      issues.push(makeIssue(
+        `issue-${actionID}`,
+        'metadata',
+        'info',
+        [ref],
+        'Supplementary record',
+        parentDoi
+          ? `This is a supporting-information or media deposit of ${parentDoi}. It inherits that article's title, so it is held out of duplicate merging.`
+          : 'This is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.',
+        parentDoi ? { DOI: rawDoi, parentDOI: parentDoi } : { DOI: rawDoi },
+        [actionID]
+      ));
     }
 
     const extra = getExtra(item);
@@ -924,6 +1005,7 @@ const healthApi = {
   comparableFromItem,
   duplicateBucketKeys,
   duplicatePdfChange,
+  supplementaryParentDoi,
   getField,
   isPdf,
   attachmentRef
