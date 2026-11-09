@@ -6,6 +6,7 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
 const {
   isBlank,
   extractDoi,
+  sanitizeFieldText,
   normalizeComparisonText,
   hashText,
   isDiscriminatingAbstract,
@@ -335,7 +336,7 @@ function summarize(issues, actions, { truncated = false, totalIssues = issues.le
   return summary;
 }
 
-function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions } = {}) {
+function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions, records = null } = {}) {
   const normalizedScope = {
     kind: scope.kind || 'selection',
     libraryID: scope.libraryID ?? null,
@@ -349,6 +350,16 @@ function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], 
     actions
   };
   if (truncated) plan.truncated = true;
+  // A Map rather than a plain object: the keys are arbitrary strings from the database, and this
+  // never crosses the chrome window boundary -- the dialog reads the model, which is built here
+  // and carries only strings.
+  //
+  // Duck-typed, not `instanceof Map`. A Map built in one realm fails `instanceof` in another, and
+  // this plugin crosses realms routinely: every module is loaded by loadSubScript into the
+  // plugin's sandbox, and the node tests run bootstrap.js in a vm. `instanceof` would have made
+  // the labels silently absent -- the preview falling back to database keys, which is the defect
+  // this map exists to fix, reappearing only where the realms differ.
+  if (isRecordMap(records) && records.size) plan.records = records;
   if (validate) validateRepairPlan(plan);
   return plan;
 }
@@ -383,6 +394,76 @@ function assertRefHasKey(ref, where) {
   if (!ref || typeof ref !== 'object' || !ref.key) {
     throw new Error(`repair plan ${where} requires a key on every item reference`);
   }
+}
+
+/**
+ * What identifies a record to a person, as opposed to what addresses it in the database.
+ *
+ * `itemRef` is `{key, libraryID}` and nothing else, because that is all an applier needs. The
+ * preview inherited it and showed the user `1:AAAAAAAA`, which is not a record they can recognise
+ * -- and the row it appeared in was sometimes an offer to move that record to the trash. The title
+ * is sanitized because a publisher's markup travels in it; see sanitizeFieldText.
+ *
+ * @param {object} item a Zotero item, an attachment, or a scan snapshot of either
+ * @returns {{title: string, year: string, itemType: string}}
+ */
+function itemLabel(item = {}) {
+  const year = getField(item, 'year')
+    || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0]
+    || '';
+  return {
+    title: sanitizeFieldText(cleanString(getField(item, 'title') || item.title || '')),
+    year: cleanString(year),
+    itemType: cleanString(item.itemType || getField(item, 'itemType') || '')
+  };
+}
+
+// Every ref the plan names anywhere, so the preview cannot be handed a row it has no label for.
+// It reads the same REF_FIELDS / REF_LIST_FIELDS the validator does, for the same reason: a ref
+// arriving under a key one of these lists forgot would silently come back as a bare database key.
+// See createRepairPlan on why this is not `instanceof Map`.
+function isRecordMap(value) {
+  return Boolean(value) && typeof value.get === 'function' && typeof value.size === 'number';
+}
+
+function planRefKeys(plan = {}) {
+  const keys = new Set();
+  const add = (ref) => { if (ref?.key) keys.add(itemRefKey(ref)); };
+  for (const action of plan.actions || []) {
+    for (const ref of action.itemRefs || []) add(ref);
+    for (const change of action.changes || []) {
+      for (const field of REF_FIELDS) add(change[field]);
+      for (const field of REF_LIST_FIELDS) for (const ref of change[field] || []) add(ref);
+    }
+  }
+  for (const issue of plan.issues || []) for (const ref of issue.itemRefs || []) add(ref);
+  return keys;
+}
+
+/**
+ * Labels for the records a plan mentions, keyed by itemRefKey.
+ *
+ * Restricted to what the plan names rather than to everything scanned, because a library-sized
+ * selection would otherwise carry thousands of labels no preview row would ever read.
+ *
+ * @param {object[]} items the items the plan was built from; their `attachments` are indexed too
+ * @param {object} plan the built repair plan
+ * @returns {Map<string, {title: string, year: string, itemType: string}>}
+ */
+function planRecordsFromItems(items = [], plan = {}) {
+  const wanted = planRefKeys(plan);
+  const records = new Map();
+  const consider = (candidate, fallbackLibraryID = null) => {
+    if (!candidate?.key) return;
+    const key = itemRefKey({ key: candidate.key, libraryID: candidate.libraryID ?? fallbackLibraryID });
+    if (!wanted.has(key) || records.has(key)) return;
+    records.set(key, itemLabel(candidate));
+  };
+  for (const item of items || []) {
+    consider(item);
+    for (const attachment of item?.attachments || []) consider(attachment, item.libraryID ?? null);
+  }
+  return records;
 }
 
 function validateRepairPlan(plan) {
@@ -983,12 +1064,16 @@ async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
     actions,
     truncated: collector.stats.truncated,
     totalIssues: collector.stats.totalIssues,
-    totalActions: collector.stats.totalActions
+    totalActions: collector.stats.totalActions,
+    records: planRecordsFromItems(items, { issues, actions })
   });
 }
 
 const healthApi = {
   ALLOWED_ACTION_KINDS,
+  isRecordMap,
+  itemLabel,
+  planRecordsFromItems,
   createRepairPlan,
   validateRepairPlan,
   createHealthScan,

@@ -19,7 +19,7 @@ const {
   fetchOpenAlexMetadataForItem,
   METADATA_UPDATE_FIELDS
 } = core;
-const { createRepairPlan, validateRepairPlan, getField } = health;
+const { createRepairPlan, planRecordsFromItems, validateRepairPlan, getField } = health;
 const { sameValue, extractYear, itemRef, itemRefKey, saveInsideTransaction } = core;
 
 
@@ -227,7 +227,8 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
       itemCount: items.length
     },
     issues,
-    actions
+    actions,
+    records: planRecordsFromItems(items, { issues, actions })
   });
   validateRepairPlan(plan);
   return plan;

@@ -26,11 +26,30 @@
           header.setAttribute('class', 'paper-reconciler-category');
           list.appendChild(header);
           for (const action of group.actions || []) {
+            // One row used to be one checkbox whose label read
+            //   [review] Merge duplicate records (1:AAAAAAAA, 1:BBBBBBBB) - mergeDuplicateItems
+            // which told the user two database keys and the name of a mechanism. A row is now a
+            // box: the checkbox carries the decision, the lines under it carry what the decision
+            // does. The checkbox keeps data-action-id, so selectAll/selectNone/accept are
+            // unchanged -- they query `checkbox[data-action-id]` wherever it sits.
+            const box = document.createXULElement('vbox');
+            box.setAttribute('style', 'margin-bottom: 0.6em;');
+
             const row = document.createXULElement('checkbox');
-            row.setAttribute('label', `[${action.risk}] ${action.label} (${action.refSummary}) - ${action.changeSummary}`);
+            row.setAttribute('label', `[${action.risk}] ${action.label}`);
             row.setAttribute('data-action-id', action.id);
             row.checked = selected.has(action.id);
-            list.appendChild(row);
+            box.appendChild(row);
+
+            this.addDetail(box, action.refSummary);
+            this.addDetail(box, action.changeSummary);
+            for (const finding of action.findings || []) {
+              const why = [finding.title, finding.detail].filter(Boolean).join(' - ');
+              if (why) this.addDetail(box, `why: ${why}`);
+              if (finding.evidenceSummary) this.addDetail(box, finding.evidenceSummary);
+            }
+
+            list.appendChild(box);
           }
         }
         if (this.io.model?.truncated) {
@@ -38,6 +57,16 @@
           warning.setAttribute('value', `Only the first visible actions are shown. Hidden actions: ${this.io.model.hiddenActionCount || 0}`);
           warning.hidden = false;
         }
+      },
+
+      // A XUL description wraps its text content, which a checkbox label does not -- and these
+      // lines are titles, field values and sentences, so they need to wrap rather than be cropped.
+      addDetail(box, text) {
+        if (!text) return;
+        const line = document.createXULElement('description');
+        line.setAttribute('style', 'margin: 0 0 0 2.2em; opacity: 0.85;');
+        line.textContent = text;
+        box.appendChild(line);
       },
 
       selectDefault() {

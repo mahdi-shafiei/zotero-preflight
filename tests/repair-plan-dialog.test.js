@@ -54,7 +54,12 @@ test('createRepairPlanDialogModel groups actions and preselects only safe non-re
   assert.equal(model.groups[0].actions[1].selectedByDefault, false);
   assert.equal(model.groups[1].actions[0].selectedByDefault, false);
   assert.equal(model.groups[0].actions[0].refSummary, '1:A');
-  assert.match(model.groups[0].actions[0].changeSummary, /setFields/);
+  // This asserted /setFields/ -- the change's KIND, which is what the preview showed the user
+  // instead of what it was about to write. See tests/preview-content.test.js for the full set.
+  assert.equal(model.groups[0].actions[0].changeSummary, 'set DOI to "10.1000/a"');
+  assert.equal(model.groups[0].actions[1].changeSummary, 'replace title with "Better title"');
+  assert.equal(model.groups[1].actions[0].changeSummary, 'duplicate DOI');
+  assert.equal(model.groups[1].actions[0].refSummary, '1:A; 1:B', 'no records on this plan, so keys');
 });
 
 test('selectDefaultActionIDs returns safe repair actions without report-only actions', () => {

@@ -1,8 +1,8 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('../core/duplicates')
+  ? { ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { itemRefKey } = core;
+const { itemRefKey, isRecordMap } = core;
 
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
@@ -16,20 +16,133 @@ function isReportOnlyAction(action = {}) {
   return changes.length > 0 && changes.every((change) => change.kind === 'reportOnly');
 }
 
-function changeSummary(action = {}) {
-  const kinds = [...new Set((action.changes || []).map((change) => change.kind).filter(Boolean))];
-  return kinds.length ? kinds.join(', ') : 'No changes';
+// A record the user can recognise, falling back to the database key when the plan carries no
+// label for it -- which is better than an empty row, and is what every row showed before.
+function recordLabel(ref, records) {
+  const key = itemRefKey(ref);
+  const label = records?.get?.(key);
+  if (!label?.title) return key;
+  return label.year ? `"${label.title}" (${label.year})` : `"${label.title}"`;
 }
 
-function actionView(action = {}) {
+const quoteList = (values) => (values || []).map((value) => `"${value}"`).join(', ');
+
+// `overwrite` is the difference between filling a blank and discarding what the user had, and it
+// was invisible: both rendered as the word `setFields`.
+function fieldWrites(fields, overwrite = false) {
+  return Object.entries(fields || {})
+    .map(([field, value]) => (overwrite ? `replace ${field} with "${value}"` : `set ${field} to "${value}"`))
+    .join(', ');
+}
+
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/**
+ * What one change will do, in the words of its own payload.
+ *
+ * The preview used to show the change's KIND -- `setFields`, `mergeDuplicateItems` -- which named
+ * the mechanism and withheld everything the user needed to consent to it. Every value below was
+ * already on the change and already thrown away.
+ *
+ * An unrecognised kind returns its name rather than throwing or rendering `undefined`: two of the
+ * eleven allowed kinds are emitted by no planner today, and a preview that breaks on a new one
+ * would be worse than the names it replaces.
+ *
+ * @param {object} change one entry of an action's `changes`
+ * @param {Map<string, object>|null} records labels from the plan, keyed by itemRefKey
+ * @returns {string}
+ */
+function changeDescription(change = {}, records = null) {
+  const label = (ref) => recordLabel(ref, records);
+  switch (change.kind) {
+    case 'setFields':
+      return fieldWrites(change.fields, change.overwrite) || change.kind;
+    case 'setCreators': {
+      const count = (change.creators || []).length;
+      return change.overwrite
+        ? `replace creators with ${plural(count, 'name')}`
+        : `set ${plural(count, 'creator')}`;
+    }
+    case 'mergeDuplicateItems': {
+      const parts = [
+        `keep ${label(change.survivor)}`,
+        `trash ${(change.mergeFrom || []).map(label).join(', ') || '(none)'}`
+      ];
+      const updates = fieldWrites(change.updates);
+      if (updates) parts.push(updates);
+      return parts.join('; ');
+    }
+    case 'mergeAttachmentMetadata':
+      return `keep attachment ${label(change.keep)}; trash ${(change.trash || []).map(label).join(', ') || '(none)'}`;
+    case 'addTags':
+      return `add tags: ${quoteList(change.tags)}`;
+    case 'removeTags':
+      return `remove tags: ${quoteList(change.tags)}`;
+    case 'appendExtraLine':
+      return `append to Extra: "${change.line}"`;
+    case 'addToReviewCollection':
+      return `add to collection "${change.collectionName}"`;
+    case 'reportOnly':
+      return `${change.reason || 'reported only'}`;
+    default:
+      return change.kind || '';
+  }
+}
+
+function changeSummary(action = {}, records = null) {
+  const parts = (action.changes || [])
+    .map((change) => changeDescription(change, records))
+    .filter(Boolean);
+  return parts.length ? parts.join('; ') : 'No changes';
+}
+
+// An issue's evidence is the measured detail behind the finding -- the current and normalized
+// DOI, the recovered identifier and where it was found, the parent of a supplementary record.
+// An object value is stringified rather than rendered as [object Object].
+function evidenceSummary(evidence) {
+  if (!evidence || typeof evidence !== 'object') return '';
+  return Object.entries(evidence)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => {
+      if (Array.isArray(value)) return `${key}: ${value.join(', ')}`;
+      return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}`;
+    })
+    .join('; ');
+}
+
+function findingView(issue = {}) {
+  return {
+    id: issue.id,
+    severity: issue.severity || 'info',
+    title: issue.title || '',
+    detail: issue.detail || '',
+    evidenceSummary: evidenceSummary(issue.evidence)
+  };
+}
+
+// The scan builds a finding for every action it proposes, with a title, a human detail and the
+// evidence behind it -- and the model returned no issues at all, so none of it was ever shown.
+function findingsByActionID(plan = {}) {
+  const byAction = new Map();
+  for (const issue of plan.issues || []) {
+    for (const actionID of issue.actionIDs || []) {
+      if (!byAction.has(actionID)) byAction.set(actionID, []);
+      byAction.get(actionID).push(findingView(issue));
+    }
+  }
+  return byAction;
+}
+
+function actionView(action = {}, { records = null, findings = [] } = {}) {
   return {
     id: action.id,
     category: action.category || 'other',
     risk: action.risk || 'review',
     label: action.label || action.id,
     itemRefs: action.itemRefs || [],
-    refSummary: (action.itemRefs || []).map(itemRefKey).join(', ') || '(none)',
-    changeSummary: changeSummary(action),
+    refSummary: (action.itemRefs || []).map((ref) => recordLabel(ref, records)).join('; ') || '(none)',
+    changeSummary: changeSummary(action, records),
+    findings,
     selectedByDefault: action.risk === 'safe' && !isReportOnlyAction(action),
     reportOnly: isReportOnlyAction(action)
   };
@@ -40,9 +153,14 @@ function createRepairPlanDialogModel(plan = {}, options = {}) {
   const groups = [];
   const groupByCategory = new Map();
   const visibleActions = (plan.actions || []).slice(0, maxActions);
+  // Duck-typed rather than `instanceof Map`: a Map built in another realm -- a sub-script's
+  // sandbox, a vm in the tests -- fails `instanceof` here, and the labels would go silently
+  // missing while every row fell back to a database key.
+  const records = isRecordMap(plan.records) ? plan.records : null;
+  const findings = findingsByActionID(plan);
 
   for (const action of visibleActions) {
-    const view = actionView(action);
+    const view = actionView(action, { records, findings: findings.get(action.id) || [] });
     if (!groupByCategory.has(view.category)) {
       const group = { category: view.category, actions: [] };
       groupByCategory.set(view.category, group);
@@ -102,6 +220,7 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
 }
 
 const api = {
+  changeDescription,
   createRepairPlanDialogModel,
   selectDefaultActionIDs,
   normalizeDialogSelection,

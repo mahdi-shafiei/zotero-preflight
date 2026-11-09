@@ -413,6 +413,54 @@ test('each item gets its own registry answer, whatever order the lookups finish 
 // The product rule, at the one place it was broken. The enrichment resolved registry metadata and
 // wrote it to the live item with setField before any preview existed; the merge then saved the
 // survivor, and a Zotero save commits every dirty field, not only the planned updates.
+// previewRepairPlan is the preview whenever the chrome dialog cannot open -- a broken XUL, a
+// missing window service, a throw -- so it is a real preview and not a fallback nobody sees. It
+// named the action and the items' database keys and nothing else.
+// It builds the text from the dialog's own model, so the two cannot drift apart -- which means
+// startup must have loaded that module. It is in requiredModuleMethods, so a missing one fails
+// startup rather than becoming a silent no-op here.
+test('the text preview says what will be written, to which record, and why', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const plan = {
+    id: 'plan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1 },
+    records: new Map([['1:AAAAAAAA', { title: 'Flux shifts in green algae', year: '2026' }]]),
+    issues: [{
+      id: 'i-1',
+      itemRefs: [{ key: 'AAAAAAAA', libraryID: 1 }],
+      title: 'DOI can be recovered',
+      detail: 'The item has no DOI, but one appears in its url.',
+      evidence: { source: 'url' },
+      actionIDs: ['a-1']
+    }],
+    actions: [{
+      id: 'a-1',
+      category: 'metadata',
+      risk: 'review',
+      label: 'Fill DOI from the item',
+      itemRefs: [{ key: 'AAAAAAAA', libraryID: 1 }],
+      changes: [{ kind: 'setFields', itemRef: { key: 'AAAAAAAA', libraryID: 1 }, fields: { DOI: '10.1038/s41586-025-08628-5' } }]
+    }]
+  };
+
+  const text = context.PaperReconciler.previewRepairPlan(plan);
+  assert.match(text, /Flux shifts in green algae/, 'the record, not its key');
+  assert.match(text, /set DOI to "10\.1038\/s41586-025-08628-5"/, 'the field and the value');
+  assert.match(text, /why: The item has no DOI, but one appears in its url\./, 'the finding behind it');
+  assert.ok(!/setFields/.test(text), 'the change KIND is not what a person needs to read');
+});
+
+test('CONTROL: the text preview still says so when there is nothing to do', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  assert.equal(context.PaperReconciler.previewRepairPlan({ actions: [] }), 'No repair actions found.');
+});
+
 test('the reconcile command writes nothing to an item before the preview', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');

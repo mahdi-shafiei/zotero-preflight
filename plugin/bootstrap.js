@@ -77,7 +77,9 @@ var PaperReconciler = {
     'enrichArxivMetadata',
     'findDuplicateGroups',
     'openProgressDialog',
+    'createRepairPlanDialogModel',
     'openRepairPlanDialog',
+    'mergePreviewLabels',
     'previewMergePlans',
     'runBoundedTasks',
     'startDisposableE2E',
@@ -123,7 +125,9 @@ var PaperReconciler = {
     'isDiscriminatingAbstract',
     'isDuplicateMergeCandidate',
     'isPdf',
+    'isRecordMap',
     'itemIdentity',
+    'itemLabel',
     'itemRef',
     'itemRefKey',
     'maybeYield',
@@ -132,6 +136,7 @@ var PaperReconciler = {
     'normalizeComparisonText',
     'normalizeDoi',
     'pdfTextFingerprint',
+    'planRecordsFromItems',
     'rawHashFingerprint',
     'safeResolve',
     'sameValue',
@@ -363,12 +368,20 @@ var PaperReconciler = {
     return Services.prompt.confirm(null, 'Paper Reconciler', message);
   },
 
+  // The preview whenever the dialog cannot open, so it carries what the dialog carries. It named
+  // the action and the items' database keys and stopped there -- not the field, not the value, not
+  // which record a merge would move to the trash. Built from the same model, so the two cannot
+  // drift apart.
   previewRepairPlan(plan) {
     if (!plan?.actions?.length) return 'No repair actions found.';
+    const model = this.createRepairPlanDialogModel(plan, { maxActions: 50 });
+    const views = (model.groups || []).flatMap((group) => group.actions || []);
     const visibleActions = plan.actions.slice(0, 50);
-    const lines = visibleActions.map((action, index) => {
-      const refs = (action.itemRefs || []).map(this.PaperReconcilerCore.itemRefKey).join(', ') || '(none)';
-      return `${index + 1}. [${action.risk}] ${action.label} (${refs})`;
+    const lines = views.map((view, index) => {
+      const finding = view.findings?.[0];
+      const parts = [`${index + 1}. [${view.risk}] ${view.label}`, `   ${view.refSummary}`, `   ${view.changeSummary}`];
+      if (finding?.detail) parts.push(`   why: ${finding.detail}`);
+      return parts.join('\n');
     });
     if (plan.actions.length > visibleActions.length) {
       lines.push(`${plan.actions.length - visibleActions.length} more actions not shown.`);
@@ -376,7 +389,7 @@ var PaperReconciler = {
     if (plan.summary?.truncated || plan.truncated) {
       lines.push('Scan results were truncated. Narrow the scope or raise the scan limits in preferences.');
     }
-    return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}\n\n${lines.join('\n')}`;
+    return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}\n\n${lines.join('\n\n')}`;
   },
 
   confirmRepairPlanPreview(plan) {
@@ -556,7 +569,7 @@ var PaperReconciler = {
     );
     const groups = this.findDuplicateGroups(items, { ...this.readHealthOptions(), enrichment });
     const plans = this.buildMergePlans(groups);
-    const preview = this.previewMergePlans(plans);
+    const preview = this.previewMergePlans(plans, this.mergePreviewLabels(items));
     const accepted = this.confirmMergePreview(preview);
 
     Zotero.debug(`Paper Reconciler found ${groups.length} potential duplicate groups`);

@@ -6,7 +6,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey } = core;
-const { createRepairPlan, comparableFromItem, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
+const { createRepairPlan, planRecordsFromItems, itemLabel, comparableFromItem, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -74,14 +74,34 @@ root.buildMergePlans = function buildMergePlans(groups) {
   });
 };
 
-root.previewMergePlans = function previewMergePlans(plans) {
+// `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
+// rather than `1:AAAAAAAA`. The record being moved to the trash is the one that most needs saying,
+// and the field values being written were summarised as a list of field NAMES.
+root.previewMergePlans = function previewMergePlans(plans, labels = null) {
   if (!plans.length) return 'No duplicate groups found.';
+  const name = (ref) => {
+    const key = itemRefKey(ref);
+    const label = labels?.get?.(key);
+    if (!label?.title) return key;
+    return label.year ? `"${label.title}" (${label.year})` : `"${label.title}"`;
+  };
   const lines = plans.map((plan, idx) => {
-    const survivor = itemRefKey(plan.survivor);
-    const mergeFrom = (plan.mergeFrom || []).map(itemRefKey).join(', ') || '(none)';
-    return `${idx + 1}. Keep ${survivor}; move ${mergeFrom} to trash; updates: ${Object.keys(plan.updates).join(', ') || '(none)'}`;
+    const mergeFrom = (plan.mergeFrom || []).map(name).join(', ') || '(none)';
+    const updates = Object.entries(plan.updates || {})
+      .map(([field, value]) => `${field} = "${value}"`)
+      .join(', ') || '(none)';
+    return `${idx + 1}. Keep ${name(plan.survivor)}\n   Move to trash: ${mergeFrom}\n   Writes: ${updates}`;
   });
-  return `Paper Reconciler merge preview\n\n${lines.join('\n')}`;
+  return `Paper Reconciler merge preview\n\n${lines.join('\n\n')}`;
+};
+
+// The labels previewMergePlans wants, for a set of live items.
+root.mergePreviewLabels = function mergePreviewLabels(items = []) {
+  const labels = new Map();
+  for (const item of items) {
+    if (item?.key) labels.set(itemRefKey(itemRef(item)), itemLabel(item));
+  }
+  return labels;
 };
 
 
@@ -128,7 +148,9 @@ async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThre
       itemCount: scope.itemCount ?? items.length
     },
     issues,
-    actions
+    actions,
+    // Without these the preview names the record it is about to trash by its database key.
+    records: planRecordsFromItems(items, { issues, actions })
   });
 }
 
@@ -138,6 +160,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = {
   zoteroItemToComparable,
   findDuplicateGroups: root.findDuplicateGroups,
   buildMergePlans: root.buildMergePlans,
+  previewMergePlans: root.previewMergePlans,
+  mergePreviewLabels: root.mergePreviewLabels,
   createDuplicateRepairPlan
 };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
