@@ -60,6 +60,14 @@ const prefs = [
   // dropped into <profile>/extensions but leaves it inactive until a human
   // enables it. Without this the plugin never runs and the driver cannot work.
   'user_pref("extensions.autoDisableScopes", 0);',
+  // Zotero bundles the LibreOffice connector and installs it from initIntegration() on startup.
+  // A disposable profile has no extensions.zoteroOpenOfficeIntegration.lastAttemptedVersion, so
+  // word-processor-plugin-installer.mjs reads every run as "a new version since the last attempt",
+  // which sets failSilently=false and puts an "Installation Failed" dialog on whatever display
+  // this is launched against. Worse, it is not confined to the disposable profile: unopkg writes
+  // to the user's own ~/.config/libreoffice, and runs in quick succession contend for its lock.
+  // None of it exercises this plugin.
+  'user_pref("extensions.zoteroOpenOfficeIntegration.skipInstallation", true);',
 ];
 fs.writeFileSync(path.join(profile, 'user.js'), `${prefs.join('\n')}\n`);
 NODE
