@@ -532,7 +532,18 @@ var PaperReconciler = {
     const hydrated = new Array(items.length);
     await this.runBoundedTasks(
       items.map((item, index) => ({ item, index })),
-      async ({ item, index }) => { hydrated[index] = await this.enrichArxivMetadata(item); },
+      async ({ item, index }) => {
+        // A failed lookup must not remove the item from duplicate detection. runBoundedTasks
+        // catches a worker error, so a throw here would leave the slot undefined and the item
+        // would be filtered out silently -- and before this was bounded, Promise.all would have
+        // failed the whole command instead. The unenriched item is what both should have done.
+        try {
+          hydrated[index] = await this.enrichArxivMetadata(item);
+        } catch (error) {
+          Zotero.debug(`Paper Reconciler arXiv enrichment failed for ${item?.key}: ${error?.message || error}`);
+          hydrated[index] = item;
+        }
+      },
       { concurrency: this.getNumericPref('arxivConcurrency', 1) }
     );
     const groups = this.findDuplicateGroups(hydrated, this.readHealthOptions());

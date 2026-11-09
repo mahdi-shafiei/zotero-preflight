@@ -337,6 +337,38 @@ test('the arXiv enrichment runs one request at a time, not all at once', async (
   assert.equal(order.length, items.length, 'every selected item is still enriched');
 });
 
+// Bounding the enrichment made a failure silent: runBoundedTasks catches a worker error, so a
+// throw left the slot undefined and the item was filtered out of duplicate detection without a
+// word. Before it was bounded, Promise.all would have failed the whole command instead. Neither is
+// right -- an item whose lookup failed should still be compared, just unenriched.
+test('an item whose arXiv lookup fails is still compared, unenriched', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const items = [{ key: 'OK1', libraryID: 1 }, { key: 'BAD', libraryID: 1 }, { key: 'OK2', libraryID: 1 }];
+  let seen = null;
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
+  context.PaperReconciler.enrichArxivMetadata = async (item) => {
+    if (item.key === 'BAD') throw new Error('api.arxiv.org unavailable after 3 attempts: HTTP 429');
+    return { ...item, enriched: true };
+  };
+  context.PaperReconciler.findDuplicateGroups = (hydrated) => { seen = hydrated; return []; };
+  context.PaperReconciler.buildMergePlans = () => [];
+  context.PaperReconciler.previewMergePlans = () => 'preview';
+  context.PaperReconciler.confirmMergePreview = () => false;
+
+  await context.PaperReconciler.onReconcileSelectedItems();
+
+  const received = [...seen];
+  assert.equal(received.length, 3, 'no item is dropped');
+  assert.deepEqual(received.map((item) => item.key), ['OK1', 'BAD', 'OK2']);
+  assert.equal(received[1].enriched, undefined, 'the failed one is passed through unenriched');
+  assert.equal(received[0].enriched, true);
+  assert.equal(received[2].enriched, true);
+});
+
 test('the enriched items keep the order of the selection', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');

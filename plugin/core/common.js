@@ -370,17 +370,63 @@ async function withTimeout(operation, timeoutMs) {
   }
 }
 
+// Statuses worth another attempt: a rate limit, a timeout, and the server-side failures. Anything
+// else that is not ok is an answer -- a 404 will not become a 200 -- so it is returned as absence
+// on the first attempt instead of burning the rest of them.
+const TRANSIENT_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+/** The service could not be reached or would not answer; the record's absence is not established. */
+class ServiceUnavailableError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ServiceUnavailableError';
+  }
+}
+
+// The host only. A query string here can carry the user's mailto, and an error message travels
+// into a preview row and the debug log.
+function requestHost(url) {
+  const match = `${url}`.match(/^[a-z]+:\/\/([^/?#]+)/i);
+  return match ? match[1] : 'the service';
+}
+
+/**
+ * Fetch a body, retrying what is worth retrying, and distinguishing absence from unavailability.
+ *
+ * This returned null for every non-ok response, so an offline, rate-limited or erroring service
+ * was indistinguishable from one that answered and had nothing -- and the caller then told the
+ * user their library needed nothing. A transient failure now throws
+ * ServiceUnavailableError once the attempts are spent, which the OpenAlex updater already catches
+ * and turns into a "lookup failed" row in the preview; a terminal status still returns null,
+ * because that genuinely is an absence.
+ *
+ * @param {string} url
+ * @param {(res: object) => Promise<unknown>} readBody
+ * @param {object} [options]
+ * @returns {Promise<unknown|null>} the body, or null when the service answered that there is none
+ * @throws {ServiceUnavailableError} when the service could not be reached or would not answer
+ */
 async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 2, baseDelayMs = 100, timeoutMs = 10000 } = {}) {
+  let lastFailure = 'no response';
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
       const res = await withTimeout((signal) => fetchImpl(url, signal ? { signal } : undefined), timeoutMs);
       if (res.ok) return await withTimeout(() => readBody(res), timeoutMs);
-    } catch {
-      // Retry transient network/body parsing failures, then fall through to null.
+      // Only a status we can read establishes absence. A response that reports failure without
+      // one cannot be classified, so it is retried and then reported as unavailable -- the same
+      // treatment as a network error, and the conservative direction.
+      if (Number.isFinite(res.status) && !TRANSIENT_HTTP_STATUSES.has(res.status)) return null;
+      lastFailure = Number.isFinite(res.status) ? `HTTP ${res.status}` : 'response not ok';
+    } catch (error) {
+      // A network failure or an unreadable body is worth another attempt, and is unavailability
+      // rather than absence if the attempts run out.
+      lastFailure = error?.message ? `${error.message}` : 'request failed';
     }
     if (attempt < retries - 1) await sleep(baseDelayMs * (attempt + 1));
   }
-  return null;
+  throw new ServiceUnavailableError(
+    `${requestHost(url)} unavailable after ${retries} attempt${retries === 1 ? '' : 's'}: ${lastFailure}`
+  );
 }
 
 async function fetchJsonWithRetry(url, options = {}) {
@@ -391,7 +437,7 @@ async function fetchTextWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.text(), options);
 }
 
-const commonApi = { isBlank, itemIdentity, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
+const commonApi = { isBlank, itemIdentity, ServiceUnavailableError, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = commonApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

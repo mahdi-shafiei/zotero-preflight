@@ -18,13 +18,34 @@ test('fetchJsonWithRetry retries until success', async () => {
   assert.equal(n, 3);
 });
 
-test('fetchJsonWithRetry returns null after retries exhausted', async () => {
+// This asserted null for an exhausted HTTP 500, which is a conflation: a
+// server that will not answer is not a record that is not there, and returning the same value for
+// both is what let the updater tell the user their library needs nothing while OpenAlex was down.
+// A transient status now reports unavailability once the attempts are spent.
+test('fetchJsonWithRetry reports unavailability after retries are exhausted', async () => {
+  await assert.rejects(
+    () => fetchJsonWithRetry('http://x', {
+      fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+      retries: 2,
+      baseDelayMs: 0
+    }),
+    (error) => {
+      assert.equal(error.name, 'ServiceUnavailableError');
+      assert.match(error.message, /HTTP 500/);
+      return true;
+    }
+  );
+});
+
+test('fetchJsonWithRetry returns null for a status that will not change', async () => {
+  let attempts = 0;
   const data = await fetchJsonWithRetry('http://x', {
-    fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }),
-    retries: 2,
+    fetchImpl: async () => { attempts += 1; return { ok: false, status: 404, json: async () => ({}) }; },
+    retries: 3,
     baseDelayMs: 0
   });
   assert.equal(data, null);
+  assert.equal(attempts, 1, 'a 404 is an answer, so it is not retried');
 });
 
 test('fetchJsonWithRetry retries thrown network failures', async () => {
