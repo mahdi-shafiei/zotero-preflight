@@ -159,7 +159,10 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
   const store = new Map();
 
   class FakeZoteroItem {
-    constructor() {
+    // Zotero.Item takes the item type; dropping it made these fakes report no type, and a
+    // merge then refuses to carry any field that only some types have.
+    constructor(itemType) {
+      this.itemType = itemType;
       this.key = `GLOBAL${idCounter + 1}`;
       this.libraryID = 1;
       this.fields = {};
@@ -292,7 +295,10 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
   let inTransaction = false;
 
   class FakeZoteroItem {
-    constructor() {
+    // Zotero.Item takes the item type; dropping it made these fakes report no type, and a
+    // merge then refuses to carry any field that only some types have.
+    constructor(itemType) {
+      this.itemType = itemType;
       this.key = `DUP${idCounter + 1}`;
       this.libraryID = 1;
       this.fields = {};
@@ -396,7 +402,10 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
   const store = new Map();
 
   class FakeZoteroItem {
-    constructor() {
+    // Zotero.Item takes the item type; dropping it made these fakes report no type, and a
+    // merge then refuses to carry any field that only some types have.
+    constructor(itemType) {
+      this.itemType = itemType;
       this.key = `NOUNDO${idCounter + 1}`;
       this.libraryID = 1;
       this.fields = {};
@@ -452,7 +461,10 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
   let counter = 0;
 
   class FakeZoteroItem {
-    constructor() {
+    // Zotero.Item takes the item type; dropping it made these fakes report no type, and a
+    // merge then refuses to carry any field that only some types have.
+    constructor(itemType) {
+      this.itemType = itemType;
       this.key = `${idPrefix}${counter + 1}`;
       this.libraryID = 1;
       this.fields = {};

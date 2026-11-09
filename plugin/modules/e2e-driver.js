@@ -104,20 +104,63 @@ async function seedDisposableDuplicatePair(rootContext) {
   const Zotero = getZotero(rootContext);
   if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
   const libraryID = Zotero.Libraries?.userLibraryID || 1;
+  // Same title, year and DOI, so duplicate scoring groups them without depending on a particular
+  // threshold. ASYMMETRIC in everything else, which the pair was not: two identical items made the
+  // merge plan's `updates` empty, so this leg applied a merge that wrote nothing and the host never
+  // exercised a single carried field. The venue fields are the ones that matter here -- they are
+  // the first a merge can write that not every item type has, and a setField Zotero refuses would
+  // throw inside the merge transaction, which no unit test can catch.
+  //
+  // The fuller record is the one that survives, so the venue sits on the survivor-to-be and the
+  // fields it lacks sit on the other.
+  const SURVIVOR_FIELDS = {
+    title: 'Paper Reconciler Disposable E2E Duplicate',
+    date: '2026',
+    DOI: '10.5555/paper-reconciler-e2e-duplicate',
+    publicationTitle: 'Paper Reconciler E2E Journal',
+    volume: '7',
+    issue: '2',
+    pages: '101-109'
+  };
+  const DONOR_FIELDS = {
+    title: 'Paper Reconciler Disposable E2E Duplicate',
+    date: '2026',
+    DOI: '10.5555/paper-reconciler-e2e-duplicate',
+    abstractNote: 'First line.\n\nSecond line, after a blank one.',
+    url: 'https://example.org/paper-reconciler-e2e',
+    extra: 'Citation Key: e2e2026duplicate\nPMID: 99999999'
+  };
   const seeded = [];
-  // Same title, year, journal and DOI, so duplicate scoring groups them without depending on
-  // a particular threshold.
-  for (let index = 0; index < 2; index += 1) {
+  for (const fields of [SURVIVOR_FIELDS, DONOR_FIELDS]) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = libraryID;
-    item.setField('title', 'Paper Reconciler Disposable E2E Duplicate');
-    item.setField('date', '2026');
-    item.setField('publicationTitle', 'Paper Reconciler E2E Journal');
-    item.setField('DOI', '10.5555/paper-reconciler-e2e-duplicate');
+    for (const [field, value] of Object.entries(fields)) item.setField(field, value);
     await item.saveTx();
     seeded.push(item);
   }
   return seeded;
+}
+
+// What the merge was supposed to carry, read back off the survivor in the host rather than from
+// the plan. The plan saying it would write a field and Zotero accepting that write are two
+// different claims, and only the second one matters here.
+const CARRIED_FIELDS = Object.freeze(['abstractNote', 'url', 'extra']);
+const KEPT_FIELDS = Object.freeze(['publicationTitle', 'volume', 'issue', 'pages']);
+
+function readMergeOutcome(plan, duplicatesByRef) {
+  const change = (plan.actions || [])
+    .flatMap((action) => action.changes || [])
+    .find((entry) => entry.kind === 'mergeDuplicateItems');
+  if (!change) return { planned: false };
+  const survivor = duplicatesByRef.get(itemRefKey(change.survivor));
+  const read = (field) => `${survivor?.getField?.(field) ?? ''}`;
+  return {
+    planned: true,
+    survivorKey: change.survivor?.key || null,
+    plannedUpdates: Object.keys(change.updates || {}).sort(),
+    carried: Object.fromEntries(CARRIED_FIELDS.map((field) => [field, read(field)])),
+    kept: Object.fromEntries(KEPT_FIELDS.map((field) => [field, read(field)]))
+  };
 }
 
 // Reads back what the Edit menu would show. Fluent formats lazily, so resolving the message is
@@ -220,11 +263,20 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     runtime: makeApplyRuntime(rootContext, duplicatesByRef)
   });
   const duplicatesUndo = readUndoEntry(rootContext);
+  const mergeOutcome = readMergeOutcome(duplicatePlan, duplicatesByRef);
 
   const metadataOk = summary.failed === 0 && summary.applied === selectedActionIDs.length;
+  // The merge must also have DONE something: every field the plan said it would carry has to be
+  // readable on the survivor afterwards, and every field the survivor brought has to still be
+  // there. An applied merge that wrote nothing is what this leg used to assert.
+  const mergeCarriedOk = mergeOutcome.planned
+    && mergeOutcome.plannedUpdates.length > 0
+    && CARRIED_FIELDS.every((field) => mergeOutcome.carried[field])
+    && KEPT_FIELDS.every((field) => mergeOutcome.kept[field]);
   const duplicatesOk = duplicateActionIDs.length > 0
     && duplicateSummary.failed === 0
-    && duplicateSummary.applied === duplicateActionIDs.length;
+    && duplicateSummary.applied === duplicateActionIDs.length
+    && mergeCarriedOk;
   // Only assert where the host can produce an undo entry, so a build with undo disabled does not
   // fail the leg -- but where it can, both entries must carry the right action AND a label that
   // actually resolved. Checking the action alone would record an unresolved label and still pass,
@@ -249,7 +301,9 @@ async function runDisposableE2E(rootContext = root, options = {}) {
       seededItems: duplicateItems.length,
       plannedActions: duplicatePlan.actions.length,
       selectedActionIDs: duplicateActionIDs,
-      summary: duplicateSummary
+      summary: duplicateSummary,
+      merge: mergeOutcome,
+      mergeCarriedOk
     },
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
