@@ -132,6 +132,7 @@ var PaperReconciler = {
     'itemRefKey',
     'maybeYield',
     'mergeAttachmentMetadata',
+    'mergeGroupEntry',
     'mergeNonBlank',
     'normalizeComparisonText',
     'normalizeDoi',

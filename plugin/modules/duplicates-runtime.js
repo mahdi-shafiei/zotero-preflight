@@ -252,7 +252,7 @@ root.applyMergePlans = applyMergePlans;
 root.UNDO_ACTION_MERGE_DUPLICATES = UNDO_ACTION_MERGE_DUPLICATES;
 // getPdfContentFingerprint is exported for one reason: it has to agree with the fingerprint
 // core/health.js previewed, and an agreement nothing asserts is how the two came apart.
-if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, getPdfContentFingerprint, UNDO_ACTION_MERGE_DUPLICATES };
+if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, assertSafeUpdateFields, getPdfContentFingerprint, UNDO_ACTION_MERGE_DUPLICATES };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
 // bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's

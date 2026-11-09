@@ -15,6 +15,7 @@ const {
   rawHashFingerprint,
   groupDuplicates,
   buildMergePlan,
+  MERGE_UPDATE_FIELDS,
   itemRef,
   itemRefKey
 } = duplicatesCore;
@@ -697,6 +698,45 @@ function comparableFromItem(item, { extractArxivId } = {}) {
   };
 }
 
+/**
+ * The fields a merge may carry, plus what decides which record keeps them.
+ *
+ * `comparableFromItem` is the similarity projection -- title, DOI, year, arxivId, abstractNote --
+ * and it was also what `buildMergePlan` was handed. So a merge could only ever carry the three
+ * fields those two sets have in common, and the venue, volume, issue, pages, date, url and extra
+ * of the record being trashed were simply dropped. This is the projection that feeds the planner.
+ *
+ * `isPreprint` is carried here rather than recomputed in core/duplicates.js because the knowledge
+ * of what marks a preprint already lives in this file, and it is more than the item type: a
+ * journalArticle whose url points at arXiv is one in practice.
+ *
+ * @param {object} item a Zotero item or a scan snapshot of one
+ * @returns {object} itemType, isPreprint, and every field in MERGE_UPDATE_FIELDS
+ */
+function mergeableFromItem(item = {}) {
+  const projected = {
+    key: item.key,
+    libraryID: item.libraryID ?? null,
+    itemType: cleanString(item.itemType || getField(item, 'itemType') || ''),
+    isPreprint: item.itemType === 'preprint' || hasPreprintMarker(item)
+  };
+  for (const field of MERGE_UPDATE_FIELDS) {
+    // Verbatim, NOT through cleanString: that collapses every run of whitespace including
+    // newlines, and Extra is a line-per-fact field -- Zotero's own "Citation Key:" and "PMID:"
+    // lines live there -- while an abstract has paragraphs. These values are carried into the
+    // user's library unchanged, so flattening them here would be silent data loss in the one
+    // place that writes. Nothing compares them, so there is nothing to normalize for.
+    projected[field] = `${getField(item, field) || item[field] || ''}`;
+  }
+  return projected;
+}
+
+// The group entries buildMergePlan needs: what makes two records comparable, and what a merge may
+// carry between them. They were the same projection, which is why a merge carried almost nothing.
+function mergeGroupEntry(item, { extractArxivId } = {}) {
+  return { ...comparableFromItem(item, { extractArxivId }), ...mergeableFromItem(item) };
+}
+
 function duplicateBucketKeys(item) {
   const comparable = comparableFromItem(item);
   const keys = [];
@@ -754,7 +794,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     await maybeYield(i, options, 'duplicates');
     const groupItems = duplicateGroups[i];
     const refs = groupItems.map(itemRef);
-    const plan = buildMergePlan(groupItems.map((entry) => comparableFromItem(entry)));
+    const plan = buildMergePlan(groupItems.map((entry) => mergeGroupEntry(entry)));
     const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
     const pdfChange = duplicatePdfChange(groupItems);
     if (pdfChange) changes.push(pdfChange);
@@ -1073,6 +1113,8 @@ const healthApi = {
   ALLOWED_ACTION_KINDS,
   isRecordMap,
   itemLabel,
+  mergeableFromItem,
+  mergeGroupEntry,
   planRecordsFromItems,
   createRepairPlan,
   validateRepairPlan,

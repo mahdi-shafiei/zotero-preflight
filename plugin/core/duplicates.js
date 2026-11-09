@@ -23,8 +23,19 @@ const MIN_DISCRIMINATING_ABSTRACT_LENGTH = 80;
 const CONTINUA_MIN_TITLE_LENGTH = 6;
 const CONTINUA_MIN_ABSTRACT_LENGTH = 12;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
-const MERGE_UPDATE_FIELDS = Object.freeze(['title', 'DOI', 'url', 'abstractNote', 'date', 'extra']);
+// Carried onto the survivor whatever the two item types are, because every regular type has them.
+// These three are also the only fields a merge has ever actually carried: the group entries are
+// comparables, and a comparable holds title, DOI, year, arxivId and abstractNote -- so `url`,
+// `date` and `extra` sat in this allowlist from the beginning and could never be populated.
+const MERGE_UPDATE_ALWAYS_FIELDS = Object.freeze(['title', 'DOI', 'abstractNote']);
+// Carried only between records of the SAME item type. A non-blank value read off the donor proves
+// the field exists for the donor's type, and equal types then prove it exists for the survivor's --
+// so the plugin needs none of Zotero's field tables, and the preview cannot offer a write that
+// setField would refuse inside the merge transaction. `publicationTitle` on a book is the case.
+const MERGE_UPDATE_SAME_TYPE_FIELDS = Object.freeze(['url', 'date', 'extra', 'publicationTitle', 'volume', 'issue', 'pages']);
+const MERGE_UPDATE_FIELDS = Object.freeze([...MERGE_UPDATE_ALWAYS_FIELDS, ...MERGE_UPDATE_SAME_TYPE_FIELDS]);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
+const MERGE_UPDATE_SAME_TYPE_FIELD_SET = new Set(MERGE_UPDATE_SAME_TYPE_FIELDS);
 // Below this, extracted PDF text is too short to identify a file, and the stored content hash is
 // used instead. It lives here rather than beside either caller because the planner in
 // core/health.js and the applier in modules/duplicates-runtime.js must agree on it: the planner
@@ -219,20 +230,63 @@ function validateMergeGroup(group) {
   if (new Set(refs).size !== refs.length) throw new Error('buildMergePlan requires distinct items');
 }
 
+// What a wrong survivor costs, in order. The record kept is the one the user is left with and the
+// others go to the trash, so this is the most consequential decision the plugin makes -- and it was
+// `const [survivor] = group`, which is to say Zotero's selection order.
+function survivorRank(entry = {}) {
+  return {
+    // A published record beats a preprint of it: the published one is the citable record, and the
+    // preprint's identifiers are carried onto it rather than lost.
+    published: entry.isPreprint ? 0 : 1,
+    // An identifier cannot be reconstructed from the record that is missing it.
+    identified: isBlank(entry.DOI) ? 0 : 1,
+    // `updates` fills blanks only, so the fullest record needs least carried onto it and loses
+    // least that cannot be carried at all.
+    filled: MERGE_UPDATE_FIELDS.reduce((count, field) => (isBlank(entry[field]) ? count : count + 1), 0)
+  };
+}
+
+function bySurvivorPreference(a, b) {
+  const left = survivorRank(a);
+  const right = survivorRank(b);
+  return (right.published - left.published)
+    || (right.identified - left.identified)
+    || (right.filled - left.filled)
+    // Not a quality criterion: it is what makes the answer stable. Two equally good records must
+    // not swap survivors because the user happened to click them in the other order.
+    || itemRefKey(itemRef(a)).localeCompare(itemRefKey(itemRef(b)));
+}
+
+function mergeUpdates(survivor, donors) {
+  const updates = {};
+  for (const donor of donors) {
+    const sameType = Boolean(survivor.itemType) && survivor.itemType === donor.itemType;
+    for (const field of MERGE_UPDATE_FIELDS) {
+      if (!isBlank(survivor[field]) || !isBlank(updates[field]) || isBlank(donor[field])) continue;
+      if (MERGE_UPDATE_SAME_TYPE_FIELD_SET.has(field) && !sameType) continue;
+      updates[field] = donor[field];
+    }
+  }
+  return updates;
+}
+
+/**
+ * Which record of a duplicate group to keep, and what to carry onto it.
+ *
+ * The group is ordered here rather than taken as given: it arrives in Zotero's selection order,
+ * by way of `groupDuplicates` seeding each component at its lowest input index, and that decided
+ * both which record went to the trash and which donor's value won a field.
+ *
+ * @param {object[]} group entries carrying the comparable and mergeable projections of each item
+ * @returns {{survivor: object, mergeFrom: object[], updates: object}}
+ */
 function buildMergePlan(group) {
   if (!Array.isArray(group) || group.length === 0) {
     throw new Error('buildMergePlan requires at least one item');
   }
   validateMergeGroup(group);
-  const [survivor, ...others] = group;
-  const updates = {};
-  for (const other of others) {
-    for (const [k, v] of Object.entries(other)) {
-      if (!MERGE_UPDATE_FIELD_SET.has(k)) continue;
-      if (isBlank(survivor[k]) && !isBlank(v) && isBlank(updates[k])) updates[k] = v;
-    }
-  }
-  return { survivor: itemRef(survivor), mergeFrom: others.map(itemRef), updates };
+  const [survivor, ...donors] = [...group].sort(bySurvivorPreference);
+  return { survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates: mergeUpdates(survivor, donors) };
 }
 
 function applyMergePlan(items, plan) {
@@ -254,6 +308,8 @@ const duplicatesApi = {
   isDiscriminatingTitle,
   isDiscriminatingAbstract,
   MERGE_UPDATE_FIELDS,
+  MERGE_UPDATE_ALWAYS_FIELDS,
+  MERGE_UPDATE_SAME_TYPE_FIELDS,
   PDF_TEXT_FINGERPRINT_MIN_LENGTH,
   pdfTextFingerprint,
   rawHashFingerprint,

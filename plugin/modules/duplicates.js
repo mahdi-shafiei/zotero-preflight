@@ -6,7 +6,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey } = core;
-const { createRepairPlan, planRecordsFromItems, itemLabel, comparableFromItem, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
+const { createRepairPlan, planRecordsFromItems, itemLabel, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -57,7 +57,9 @@ function zoteroItemToComparable(item, extractArxivId, enriched = null) {
  * @returns {object[][]} groups of the original items
  */
 root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
-  const enrichment = options.enrichment instanceof Map ? options.enrichment : null;
+  // Duck-typed, not `instanceof Map`: a Map built in another realm fails instanceof, and the
+  // enrichment would go silently missing rather than loudly. See createRepairPlan.
+  const enrichment = isRecordMap(options.enrichment) ? options.enrichment : null;
   const comparables = items
     .filter(isComparableZoteroItem)
     .map((item) => zoteroItemToComparable(item, root.extractArxivId, enrichment?.get(itemRefKey(itemRef(item))) || null));
@@ -67,11 +69,13 @@ root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
   }).map((group) => group.map((entry) => entry.raw));
 };
 
+// mergeGroupEntry, not zoteroItemToComparable: the planner needs the fields a merge may carry, and
+// a comparable holds only the ones that decide similarity. Passing the comparable is what left the
+// venue, volume, issue, pages, date, url and extra of the trashed record on the floor.
+//
+// Still no enrichment here, deliberately: what a merge writes comes from the library's own fields.
 root.buildMergePlans = function buildMergePlans(groups) {
-  return groups.map((group) => {
-    const comparables = group.map((item) => zoteroItemToComparable(item, root.extractArxivId));
-    return buildMergePlan(comparables);
-  });
+  return groups.map((group) => buildMergePlan(group.map((item) => mergeGroupEntry(item, { extractArxivId: root.extractArxivId }))));
 };
 
 // `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
