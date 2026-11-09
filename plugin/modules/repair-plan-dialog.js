@@ -202,6 +202,10 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
     plan,
     model,
     selectedActionIDs: selectDefaultActionIDs(model),
+    // Filled only by the dialog's Dismiss button. Unticking a row and pressing Apply must NOT
+    // mean "declined" -- applying one safe fix would otherwise silently dismiss every other
+    // finding in the plan -- so a decline needs its own, explicit action.
+    dismissedActionIDs: [],
     accepted: false
   };
   io.wrappedJSObject = io;
@@ -216,7 +220,10 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
   });
   if (!opened?.window) return null;
   if (!io.accepted) return null;
-  return normalizeDialogSelection(plan, io.selectedActionIDs);
+  return {
+    selected: normalizeDialogSelection(plan, io.selectedActionIDs),
+    dismissed: normalizeDialogSelection(plan, io.dismissedActionIDs)
+  };
 }
 
 const api = {

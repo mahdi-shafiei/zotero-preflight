@@ -17,6 +17,7 @@ var PaperReconciler = {
     'core/duplicates.js',
     'core/metadata.js',
     'core/health.js',
+    'core/declined.js',
     'modules/arxiv.js',
     'modules/duplicates.js',
     'modules/duplicates-runtime.js',
@@ -25,6 +26,7 @@ var PaperReconciler = {
     'modules/openalex-update.js',
     'modules/progress-dialog.js',
     'modules/repair-plan-dialog.js',
+    'modules/declined-store.js',
     'modules/e2e-driver.js'
   ],
   menuIDs: [],
@@ -78,6 +80,8 @@ var PaperReconciler = {
     'findDuplicateGroups',
     'openProgressDialog',
     'createRepairPlanDialogModel',
+    'readDeclinedKeys',
+    'recordDeclinedKeys',
     'openRepairPlanDialog',
     'mergePreviewLabels',
     'previewMergePlans',
@@ -106,7 +110,9 @@ var PaperReconciler = {
     'comparableFromItem',
     'createHealthScan',
     'createRepairPlan',
+    'declinedKeysFor',
     'duplicatePdfChange',
+    'filterDeclinedFromPlan',
     'enrichMetadataFromResolvers',
     'extractArxivId',
     'extractDoi',
@@ -420,8 +426,10 @@ var PaperReconciler = {
     return accepted ? actions.map((action) => action.id) : [];
   },
 
+  // Returns { selected, dismissed }. Dismissals only ever come from the dialog's own button --
+  // the prompt fallback has no way to express one, and unticking a row is not a decline.
   async selectRepairActions(plan) {
-    if (!plan?.actions?.length) return [];
+    if (!plan?.actions?.length) return { selected: [], dismissed: [] };
     if (typeof this.openRepairPlanDialog === 'function') {
       try {
         const selected = await this.openRepairPlanDialog(plan, {
@@ -432,12 +440,43 @@ var PaperReconciler = {
             Zotero
           }
         });
-        if (Array.isArray(selected)) return selected;
+        if (selected && Array.isArray(selected.selected)) {
+          return { selected: selected.selected, dismissed: selected.dismissed || [] };
+        }
       } catch (error) {
         Zotero.debug(`Paper Reconciler repair dialog failed; falling back to prompt: ${error}`);
       }
     }
-    return this.confirmRepairPlanPreview(plan);
+    return { selected: this.confirmRepairPlanPreview(plan), dismissed: [] };
+  },
+
+  // Read once per command, before the preview is built, so a finding the user has declined is
+  // never shown again. Any failure reading the store yields an empty set, so a scan that cannot
+  // read it shows everything rather than hiding anything; see modules/declined-store.js.
+  async withoutDeclinedFindings(plan) {
+    try {
+      const declined = await this.readDeclinedKeys(this);
+      return this.PaperReconcilerCore.filterDeclinedFromPlan(plan, declined);
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not read the declined store: ${error?.message || error}`);
+      return plan;
+    }
+  },
+
+  // Called after the repairs the user chose have already been applied, so a failure here is
+  // logged and not thrown: losing a dismissal is a smaller harm than failing a command that
+  // succeeded.
+  async rememberDismissed(plan, dismissedActionIDs) {
+    if (!dismissedActionIDs?.length) return 0;
+    try {
+      const keys = this.PaperReconcilerCore.declinedKeysFor(plan, dismissedActionIDs);
+      const added = await this.recordDeclinedKeys(this, keys);
+      Zotero.debug(`Paper Reconciler remembered ${added} dismissed finding${added === 1 ? '' : 's'}`);
+      return added;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not record dismissals: ${error?.message || error}`);
+      return 0;
+    }
   },
 
   startDisposableE2EIfRequested() {
@@ -644,7 +683,8 @@ var PaperReconciler = {
       return;
     }
     progress?.finish('OpenAlex preview ready.');
-    const selectedActionIDs = await this.selectRepairActions(plan);
+    const { selected: selectedActionIDs, dismissed } = await this.selectRepairActions(plan);
+    await this.rememberDismissed(plan, dismissed);
     if (!selectedActionIDs.length) {
       progress?.finish('No OpenAlex repair actions selected.');
       return;
@@ -760,12 +800,14 @@ var PaperReconciler = {
   },
 
   async runHealthScanForSnapshots({ snapshots, itemByRef, scope }) {
-    const plan = await this.PaperReconcilerCore.createHealthScan({
+    const scanned = await this.PaperReconcilerCore.createHealthScan({
       items: snapshots,
       scope,
       options: this.readHealthOptions()
     });
-    const selectedActionIDs = await this.selectRepairActions(plan);
+    const plan = await this.withoutDeclinedFindings(scanned);
+    const { selected: selectedActionIDs, dismissed } = await this.selectRepairActions(plan);
+    await this.rememberDismissed(plan, dismissed);
     if (!selectedActionIDs.length) return null;
     const summary = await this.applyRepairPlan({
       plan,

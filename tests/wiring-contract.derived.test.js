@@ -71,9 +71,23 @@ test('every load-time destructured name is in requiredCoreMembers', () => {
 
 // Every required name must actually resolve on the merged namespace, or the check it drives would
 // report a failure on a healthy startup.
+// The core modules are read from bootstrap's own load list rather than repeated here. A
+// hand-copied list is the drift this file exists to catch, and it drifted the moment a new core
+// module was added: `declined.js` resolved nowhere while every other check passed.
+function declaredCoreModules() {
+  const source = fs.readFileSync(path.join(PLUGIN_DIR, 'bootstrap.js'), 'utf8');
+  return [...source.matchAll(/'core\/([a-zA-Z-]+)\.js'/g)].map((match) => match[1]);
+}
+
+test('CONTROL: the core module list is read from bootstrap and is not empty', () => {
+  const modules = declaredCoreModules();
+  assert.ok(modules.includes('common'), JSON.stringify(modules));
+  assert.ok(modules.length >= 7, `expected the whole load list, got ${modules.length}`);
+});
+
 test('every required member resolves on the merged core namespace', () => {
   const namespace = {};
-  for (const module of ['common', 'preprints', 'openalex', 'arxiv', 'duplicates', 'metadata', 'health']) {
+  for (const module of declaredCoreModules()) {
     Object.assign(namespace, require(path.join(PLUGIN_DIR, 'core', `${module}.js`)));
   }
   const unresolved = [...declaredRequiredCoreMembers()].filter((name) => namespace[name] === undefined);

@@ -185,3 +185,33 @@ test('cancel returns nothing accepted', () => {
   assert.equal(io.accepted, false);
   assert.deepEqual(closes, [true]);
 });
+
+// The decline affordance. Unticking a row and pressing Apply must not mean "declined", so the
+// decline has a button of its own; these pin that the two buttons report different things.
+test('the dismiss button reports the unticked rows, and selects nothing', () => {
+  const document = fakeDocument();
+  const io = { plan: plan(), model: createRepairPlanDialogModel(plan()), selectedActionIDs: ['fill-doi'], dismissedActionIDs: [], accepted: false };
+  const { dialog, closes } = runDialogScript(document, io);
+
+  const checkboxes = flatten(document.getElementById('actions')).filter((node) => node.tag === 'checkbox');
+  document.querySelectorAll = () => checkboxes;
+
+  dialog.dismiss();
+
+  assert.deepEqual([...io.selectedActionIDs], [], 'dismissing applies nothing');
+  assert.deepEqual([...io.dismissedActionIDs], ['merge-1'], 'only the row left unticked');
+  assert.equal(io.accepted, true);
+  assert.deepEqual(closes, [true]);
+});
+
+test('CONTROL: accept still reports a selection and dismisses nothing', () => {
+  const document = fakeDocument();
+  const io = { plan: plan(), model: createRepairPlanDialogModel(plan()), selectedActionIDs: ['fill-doi'], dismissedActionIDs: [], accepted: false };
+  const { dialog } = runDialogScript(document, io);
+  document.querySelectorAll = () => flatten(document.getElementById('actions')).filter((node) => node.tag === 'checkbox');
+
+  dialog.accept();
+
+  assert.deepEqual([...io.selectedActionIDs], ['fill-doi']);
+  assert.deepEqual([...io.dismissedActionIDs], [], 'applying is not declining');
+});

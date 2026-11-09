@@ -527,7 +527,7 @@ test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through pr
     calls.push(['fetcher', typeof runtime.fetchOpenAlexMetadataForItem]);
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
   context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
     await runtime.runTx(async () => calls.push(['tx']));
     return { applied: 1, skipped: 0, failed: 0, results: [] };
@@ -608,7 +608,7 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
     runtime.reportProgress({ item, status: 'updates', message: '1 metadata change available' });
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
   context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
 
   await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
@@ -646,7 +646,7 @@ test('onUpdateSelectedItemsFromOpenAlex still opens progress if the legacy updat
     runtime.reportProgress({ item, status: 'checking', message: 'Looking up OpenAlex metadata' });
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
   context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
 
   await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
@@ -702,7 +702,7 @@ test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before pro
   context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => plan;
   context.PaperReconciler.openRepairPlanDialog = async (receivedPlan) => {
     calls.push(['dialog', receivedPlan.id]);
-    return ['action-1'];
+    return { selected: ['action-1'], dismissed: [] };
   };
   context.PaperReconciler.confirmRepairPlanPreview = () => {
     throw new Error('prompt fallback must not run when dialog returns a selection');
@@ -743,7 +743,9 @@ test('selectRepairActions falls back to prompt selection when the dialog is unav
     return ['A1'];
   };
 
-  assert.deepEqual(await context.PaperReconciler.selectRepairActions(plan), ['A1']);
+  const fallback = await context.PaperReconciler.selectRepairActions(plan);
+  assert.deepEqual([...fallback.selected], ['A1']);
+  assert.deepEqual([...fallback.dismissed], [], 'the prompt fallback has no way to express a dismissal');
   assert.deepEqual(calls, [['dialog'], ['prompt']]);
 });
 
@@ -1051,7 +1053,7 @@ test('the repair-plan runtime can stage undo actions', async () => {
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
   context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => plan;
-  context.PaperReconciler.openRepairPlanDialog = async () => ['action-1'];
+  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
   context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
     await runtime.runTx(async () => {
       runtime.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 1 });
@@ -1487,7 +1489,7 @@ test('the apply runtime carries the yield settings', async () => {
     summary: { issueCount: 0, actionCount: 1, byCategory: {} },
     actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'x', itemRefs: [], changes: [] }]
   });
-  context.PaperReconciler.selectRepairActions = async () => ['a1'];
+  context.PaperReconciler.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
   context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
     seen = runtime;
     return { applied: 1, skipped: 0, failed: 0 };
@@ -1820,4 +1822,115 @@ test('CONTROL: a Prefs.get that throws yields the fallback rather than breaking 
   context.Zotero.Prefs = { get() { throw new Error('pref service unavailable'); } };
   runScript(context, 'plugin/bootstrap.js');
   assert.equal(context.PaperReconciler.getNumericPref('duplicateThreshold', 10), 10);
+});
+
+// ------------------------------------------------------- declined findings, end to end
+
+// The promise the declined-findings store makes is about the SECOND scan, so these drive the command twice against a
+// store that persists between the two.
+function contextWithDeclinedStore(files = {}) {
+  const context = makeBootstrapContext();
+  context.IOUtils = {
+    async readUTF8(path) {
+      if (!(path in files)) { const e = new Error('missing'); e.name = 'NotFoundError'; throw e; }
+      return files[path];
+    },
+    async writeUTF8(path, text) { files[path] = text; },
+    async makeDirectory() {}
+  };
+  context.Zotero.DataDirectory = { dir: '/data' };
+  runScript(context, 'plugin/bootstrap.js');
+  return { context, files };
+}
+
+const DECLINABLE_ACTION = {
+  id: 'metadata-recover-doi-1:AAAAAAAA',
+  category: 'metadata',
+  risk: 'review',
+  label: 'Fill DOI from the item',
+  itemRefs: [{ key: 'AAAAAAAA', libraryID: 1 }],
+  changes: [{ kind: 'setFields', itemRef: { key: 'AAAAAAAA', libraryID: 1 }, fields: { DOI: '10.1/x' } }]
+};
+
+function scannedPlan() {
+  return {
+    id: 'health-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [{ id: 'issue-1', category: 'metadata', itemRefs: DECLINABLE_ACTION.itemRefs, title: 'DOI can be recovered', detail: '', evidence: {}, actionIDs: [DECLINABLE_ACTION.id] }],
+    actions: [DECLINABLE_ACTION]
+  };
+}
+
+test('dismissing a finding records it, and the next scan does not offer it', async () => {
+  const { context, files } = contextWithDeclinedStore();
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const shown = [];
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
+  context.PaperReconciler.openRepairPlanDialog = async (plan) => {
+    shown.push(plan.actions.map((action) => action.id));
+    return { selected: [], dismissed: [DECLINABLE_ACTION.id] };
+  };
+  context.PaperReconciler.applyRepairPlan = async () => { throw new Error('nothing was selected'); };
+
+  const first = await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  assert.equal(first, null, 'dismissing applies nothing');
+  assert.equal(Object.keys(files).length, 1, 'the dismissal was written');
+
+  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  assert.deepEqual([...shown[0]], [DECLINABLE_ACTION.id], 'offered the first time');
+  // Not "offered an empty list the second time": with its only finding declined the plan has
+  // nothing in it, so selectRepairActions returns early and no dialog is opened at all.
+  assert.equal(shown.length, 1, 'the second scan had nothing to show, so it showed nothing');
+});
+
+// The whole reason the key is not the action id.
+test('a changed proposal about the same field is asked again', async () => {
+  const { context } = contextWithDeclinedStore();
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const shown = [];
+  let doi = '10.1/x';
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => {
+    const plan = scannedPlan();
+    plan.actions[0].changes[0].fields.DOI = doi;
+    return plan;
+  };
+  context.PaperReconciler.openRepairPlanDialog = async (plan) => {
+    shown.push(plan.actions.length);
+    return { selected: [], dismissed: plan.actions.map((action) => action.id) };
+  };
+
+  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  doi = '10.1/y';
+  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  assert.deepEqual(shown, [1, 1], 'a different value is a new question, not a silenced one');
+});
+
+// The failure direction that matters: a store that cannot be read must not hide findings.
+test('CONTROL: an unreadable store shows every finding rather than none', async () => {
+  const context = makeBootstrapContext();
+  context.IOUtils = { async readUTF8() { throw new Error('EACCES'); }, async writeUTF8() {}, async makeDirectory() {} };
+  context.Zotero.DataDirectory = { dir: '/data' };
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  let offered = null;
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
+  context.PaperReconciler.openRepairPlanDialog = async (plan) => { offered = plan.actions.length; return { selected: [], dismissed: [] }; };
+  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  assert.equal(offered, 1);
+});
+
+test('CONTROL: applying without dismissing records nothing', async () => {
+  const { context, files } = contextWithDeclinedStore();
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
+  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: [DECLINABLE_ACTION.id], dismissed: [] });
+  context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
+
+  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  assert.deepEqual(Object.keys(files), [], 'unticking is not declining, and neither is applying');
 });

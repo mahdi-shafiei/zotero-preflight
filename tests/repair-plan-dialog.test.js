@@ -95,5 +95,7 @@ test('openRepairPlanDialog opens the chrome dialog and returns normalized accept
     'chrome,modal,centerscreen,resizable=yes,width=900,height=620',
     'plan-1'
   ]]);
-  assert.deepEqual(selected, ['review-1']);
+  // The dialog now reports both decisions: what to apply, and what the Dismiss button declined.
+  assert.deepEqual(selected.selected, ['review-1']);
+  assert.deepEqual(selected.dismissed, []);
 });
