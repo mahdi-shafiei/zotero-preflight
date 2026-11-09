@@ -31,12 +31,15 @@ test('fetchArxivMetadata queries arXiv Atom API and maps response shape', async 
   });
 
   assert.equal(requestedUrl, 'https://export.arxiv.org/api/query?id_list=2401.12345&max_results=1');
-  assert.deepEqual(data, {
-    title: 'Sample Paper',
-    creators: ['Ada Lovelace', 'Alan Turing'],
-    abstractNote: 'Summary text',
-    arxivId: '2401.12345'
-  });
+  assert.equal(data.title, 'Sample Paper');
+  assert.deepEqual(data.creators, ['Ada Lovelace', 'Alan Turing']);
+  assert.equal(data.abstractNote, 'Summary text');
+  assert.equal(data.arxivId, '2401.12345');
+  // This was a deepEqual over the whole object, so adding a field to the parser broke it even
+  // though every property it cared about was unchanged -- the repo's own rule about comparing
+  // properties rather than whole objects. The feed here carries no arxiv:doi, and the empty
+  // string is the parser saying so; see tests/arxiv-published-doi.test.js.
+  assert.equal(data.DOI, '', 'a feed without arxiv:doi reports no DOI');
 });
 
 test('fetchCrossrefMetadata maps Crossref works message response shape', async () => {

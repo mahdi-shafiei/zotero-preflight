@@ -10,6 +10,7 @@ const {
   sanitizeFieldText,
   fetchJsonWithRetry,
   fetchTextWithRetry,
+  extractDoi,
   extractPreprintContext,
   fetchPreprintMetadata,
   fetchOpenAlexMetadata
@@ -48,6 +49,35 @@ function compactXmlText(text = '') {
   return sanitizeFieldText(`${text}`.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'));
 }
 
+// arXiv's Atom extension namespace, declared on the feed root as xmlns:arxiv. Looked up by
+// namespace rather than by the `arxiv:` prefix wherever the DOM allows it, since a prefix is the
+// document's choice and the namespace is not.
+const ARXIV_ATOM_NS = 'http://arxiv.org/schemas/atom';
+
+/**
+ * The DOI the author registered for the published version of a preprint.
+ *
+ * Read through extractDoi rather than taken as given. arXiv's API manual contradicts itself about
+ * the shape -- its section 5.2 table calls this "a url for the resolved DOI" while its own example
+ * in 3.3.2.4 is a bare identifier, and the record measured on 2026-11-09 is bare and mixed-case --
+ * so the value is matched for a DOI inside whatever arrives and lowercased to the form every
+ * reader of it compares. A field holding "to appear", or holding nothing, yields ''.
+ *
+ * The field is author-supplied and often absent: of three records measured, only one carried it,
+ * and the one that did not was a paper published at CVPR. **Absence here is not evidence that
+ * there is no published version**, and nothing may report it as such -- that is the
+ * absence-versus-unavailability trap one level in.
+ *
+ * `arxiv:journal_ref` is deliberately not read. "Phys.Rev.D76:013009,2007" is a citation string,
+ * not a venue name, so there is no field to map it to and nothing would consume it.
+ *
+ * @param {string} text the raw element text, or ''
+ * @returns {string} a normalized DOI, or '' when the field is absent or holds no DOI
+ */
+function publishedDoiFromAtom(text = '') {
+  return extractDoi(compactXmlText(text)) || '';
+}
+
 function firstTagText(xml, tagName) {
   const match = xml.match(new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i'));
   return match ? compactXmlText(match[1]) : '';
@@ -59,10 +89,22 @@ function parseArxivAtomWithDom(xml, arxivId) {
   const entry = doc.getElementsByTagName('entry')[0];
   if (!entry) return null;
   const text = (tagName) => compactXmlText(entry.getElementsByTagName(tagName)[0]?.textContent || '');
+  // By namespace where the DOM supports it, falling back to the qualified name: the `arxiv:`
+  // prefix is the document's choice, the namespace is not.
+  const nsText = (localName, qualifiedName) => {
+    const byNS = entry.getElementsByTagNameNS?.(ARXIV_ATOM_NS, localName)?.[0];
+    return (byNS || entry.getElementsByTagName(qualifiedName)[0])?.textContent || '';
+  };
   const creators = Array.from(entry.getElementsByTagName('author'))
     .map((author) => compactXmlText(author.getElementsByTagName('name')[0]?.textContent || ''))
     .filter(Boolean);
-  return { title: text('title'), creators, abstractNote: text('summary'), arxivId };
+  return {
+    title: text('title'),
+    creators,
+    abstractNote: text('summary'),
+    arxivId,
+    DOI: publishedDoiFromAtom(nsText('doi', 'arxiv:doi'))
+  };
 }
 
 function parseArxivAtomWithRegex(xml, arxivId) {
@@ -75,7 +117,8 @@ function parseArxivAtomWithRegex(xml, arxivId) {
     title: firstTagText(entry, 'title'),
     creators,
     abstractNote: firstTagText(entry, 'summary'),
-    arxivId
+    arxivId,
+    DOI: publishedDoiFromAtom(firstTagText(entry, 'arxiv:doi'))
   };
 }
 
