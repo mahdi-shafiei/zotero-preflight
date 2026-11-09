@@ -52,10 +52,27 @@ const DOI_EXPECTED_TYPES = Object.freeze(new Set([
 ]));
 // "Correction notices share their title with the original article." They would otherwise
 // be merge candidates on title and year alone.
-const CORRECTION_TITLE_RX = /^\s*(?:correction|erratum|retraction|addendum)\b/i;
+// A correction notice announces itself in its title, but the vocabulary splits in two and the
+// split is what keeps real articles out. "Erratum", "corrigendum" and "expression of concern" are
+// only ever notice labels, so a leading occurrence is enough. "Correction", "retraction",
+// "retracted", "withdrawn" and "addendum" are also ordinary English, and the previous pattern
+// flagged "Correction of refractive error in children" because of it -- so those require the
+// separator that marks the title as being ABOUT another work: a colon, "to", "regarding", "notice",
+// or nothing at all when the word is the whole title.
+//
+// Coverage is generous on purpose. Excluding a record costs a merge that is not proposed, which a
+// user can still make by hand; failing to exclude one lets an erratum be merged into the article it
+// corrects, which destroys the distinction in a write.
+const CORRECTION_LABEL_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:errat(?:um|a)|corrigend(?:um|a)|expression\s+of\s+concern)\b/i;
+const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:correction|retraction|retracted|withdrawn|addend(?:um|a))\s*(?::|\bto\b|\bregarding\b|\bnotice\b|$)/i;
 // "ACS deposits <doi>.s001 for supporting information and IEEE deposits <doi>/mm1 for
 // video. They inherit the article's title but carry no authors."
-const SUPPLEMENTARY_DOI_RX = /(?:\.s\d{3,}|\/mm\d+)$/i;
+const SUPPLEMENTARY_DOI_RX = /(?:\.s\d+|\/mm\d+|[-/]suppl(?:ement(?:ary)?)?\d*)$/i;
+// The DOI convention covers only some publishers, so the title has to be read as well -- this
+// recogniser previously looked at the DOI alone, and caught 2 of 8 real shapes because of it. The
+// noun after "supplementary" is what distinguishes the record from the research: "supplementary
+// motor area" is a brain region and "supplementary cementitious materials" are concrete.
+const SUPPLEMENTARY_TITLE_RX = /^\s*(?:(?:appendix\s+\w+\.?\s*)?supplement(?:ary|al)?\s+(?:material|data|information|file|figure|table|note|method|appendix)|supporting\s+information|data\s+supplement)/i;
 // A doi.org arXiv URL, matched as a whole URL. Searching for "48550" alone also matches
 // innocent items: a PubMed id (24855027), a journal article id (S0021925819348550).
 const ARXIV_DOI_URL_RX = /^https?:\/\/(?:dx\.)?doi\.org\/10\.48550\/arxiv[./](.+)$/i;
@@ -128,11 +145,13 @@ function expectsDoi(item = {}) {
 }
 
 function isCorrectionNotice(item = {}) {
-  return CORRECTION_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
+  const title = `${getField(item, 'title') || item.title || ''}`;
+  return CORRECTION_LABEL_RX.test(title) || CORRECTION_REFERRING_RX.test(title);
 }
 
 function isSupplementaryRecord(item = {}) {
-  return SUPPLEMENTARY_DOI_RX.test(normalizeDoi(getField(item, 'DOI') || item.DOI || ''));
+  if (SUPPLEMENTARY_DOI_RX.test(normalizeDoi(getField(item, 'DOI') || item.DOI || ''))) return true;
+  return SUPPLEMENTARY_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
 }
 
 // Excluding either kind from merge candidacy fails toward NOT merging, so a false positive
