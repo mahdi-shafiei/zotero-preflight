@@ -49,11 +49,6 @@ function compactXmlText(text = '') {
   return sanitizeFieldText(`${text}`.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'));
 }
 
-// arXiv's Atom extension namespace, declared on the feed root as xmlns:arxiv. Looked up by
-// namespace rather than by the `arxiv:` prefix wherever the DOM allows it, since a prefix is the
-// document's choice and the namespace is not.
-const ARXIV_ATOM_NS = 'http://arxiv.org/schemas/atom';
-
 /**
  * The DOI the author registered for the published version of a preprint.
  *
@@ -83,31 +78,32 @@ function firstTagText(xml, tagName) {
   return match ? compactXmlText(match[1]) : '';
 }
 
-function parseArxivAtomWithDom(xml, arxivId) {
-  if (typeof DOMParser === 'undefined') return null;
-  const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  const entry = doc.getElementsByTagName('entry')[0];
-  if (!entry) return null;
-  const text = (tagName) => compactXmlText(entry.getElementsByTagName(tagName)[0]?.textContent || '');
-  // By namespace where the DOM supports it, falling back to the qualified name: the `arxiv:`
-  // prefix is the document's choice, the namespace is not.
-  const nsText = (localName, qualifiedName) => {
-    const byNS = entry.getElementsByTagNameNS?.(ARXIV_ATOM_NS, localName)?.[0];
-    return (byNS || entry.getElementsByTagName(qualifiedName)[0])?.textContent || '';
-  };
-  const creators = Array.from(entry.getElementsByTagName('author'))
-    .map((author) => compactXmlText(author.getElementsByTagName('name')[0]?.textContent || ''))
-    .filter(Boolean);
-  return {
-    title: text('title'),
-    creators,
-    abstractNote: text('summary'),
-    arxivId,
-    DOI: publishedDoiFromAtom(nsText('doi', 'arxiv:doi'))
-  };
-}
-
-function parseArxivAtomWithRegex(xml, arxivId) {
+/**
+ * The metadata of an arXiv Atom response, read from the single entry it carries.
+ *
+ * There were two implementations of this, chosen by host capability: a DOM one that returned null
+ * when `typeof DOMParser === 'undefined'`, and this one as its fallback. Node has no DOMParser and
+ * Zotero has one, so the test suite exercised only this path while the product ran only the other.
+ * **The tested implementation was never the shipped one**, and no gate in this repository could
+ * have noticed them diverging -- the same two-implementations-one-contract shape as the PDF
+ * fingerprint and the comparable builder, resolved the same way.
+ *
+ * Before the DOM path was removed, this one was checked against a THIRD reading of the same
+ * documents -- Python's namespace-aware xml.etree, which is neither implementation -- over the
+ * three responses fetched from export.arxiv.org on 2026-11-09: 0704.0001 (carries arxiv:doi and
+ * journal_ref), 1512.03385 (carries neither, and an `&amp;` inside its summary) and 2501.00001.
+ * Title, creators, abstractNote and DOI were identical on all three. Agreement with an independent
+ * parser says the document is read correctly; comparing the two implementations to each other
+ * could only ever have said they agree.
+ *
+ * Entity decoding, CDATA unwrapping and whitespace collapsing are compactXmlText's, which this is
+ * now solely responsible for calling; tests/arxiv-parser.test.js pins each.
+ *
+ * @param {string} xml the Atom response body
+ * @param {string} arxivId the identifier the response was requested for
+ * @returns {object|null} the parsed metadata, or null when the response carries no entry
+ */
+function parseArxivAtomMetadata(xml, arxivId) {
   const entry = xml.match(/<entry\b[^>]*>([\s\S]*?)<\/entry>/i)?.[1];
   if (!entry) return null;
   const creators = Array.from(entry.matchAll(/<author\b[^>]*>([\s\S]*?)<\/author>/gi))
@@ -120,10 +116,6 @@ function parseArxivAtomWithRegex(xml, arxivId) {
     arxivId,
     DOI: publishedDoiFromAtom(firstTagText(entry, 'arxiv:doi'))
   };
-}
-
-function parseArxivAtomMetadata(xml, arxivId) {
-  return parseArxivAtomWithDom(xml, arxivId) || parseArxivAtomWithRegex(xml, arxivId);
 }
 
 async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {

@@ -61,14 +61,20 @@ test('each of these concerns has exactly one implementation', () => {
     ['itemRef', 'core/duplicates.js'],
     ['itemRefKey', 'core/duplicates.js'],
     ['saveInsideTransaction', 'core/common.js'],
-    ['duplicatePdfChange', 'core/health.js']
+    ['duplicatePdfChange', 'core/health.js'],
+    // A fifth, and the one with the sharpest tell: the arXiv Atom parse had two implementations
+    // chosen by host capability -- a DOM one guarded by `typeof DOMParser === 'undefined'` and a
+    // regex one as its fallback. Node has no DOMParser and Zotero does, so the suite exercised
+    // only the fallback while the product ran only the DOM path. The tested implementation was
+    // never the shipped one, and nothing could have noticed them diverging.
+    ['parseArxivAtomMetadata', 'core/arxiv.js']
   ]) {
     assert.deepEqual(definitionsOf(name), [owner], `${name} must be defined once, in ${owner}`);
   }
 });
 
 test('the names those concerns were also hiding under are gone', () => {
-  for (const name of ['getItemRef', 'refKey', 'saveItem', 'duplicatePdfEvidence']) {
+  for (const name of ['getItemRef', 'refKey', 'saveItem', 'duplicatePdfEvidence', 'parseArxivAtomWithDom', 'parseArxivAtomWithRegex']) {
     assert.deepEqual(definitionsOf(name), [], `${name} should have been consolidated away`);
   }
 });
