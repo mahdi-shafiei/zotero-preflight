@@ -38,9 +38,17 @@ esac
 
 version="$(node -p "require('./package.json').version")"
 xpi="dist/paper-reconciler-${version}.xpi"
-if [[ ! -f "$xpi" ]]; then
-  bash scripts/package-xpi.sh >/dev/null
-fi
+# Always rebuild. This was `if [[ ! -f "$xpi" ]]`, so any run that followed an earlier build
+# installed whatever was built last -- the leg exercised an artefact that need not contain the
+# source under test, and still exited 0. Measured on 2026-11-09: with a marker line added to
+# plugin/core/arxiv.js and no prior `npm run package:xpi`, the XPI this script installed contained
+# zero occurrences of it. Every run before this was honest only because `npm run package:xpi`
+# happened to precede it, which is an ordering habit rather than a property of the script.
+#
+# The gate's corpus here is the packaged artefact, so the artefact has to be built from the tree
+# the run is about. Rebuilding also keeps the .sha256 and update.json that package-xpi.sh writes in
+# step with it, which is what verify-xpi.sh checks.
+bash scripts/package-xpi.sh >/dev/null
 
 mkdir -p "$ZOTERO_PROFILE/extensions" "$zotero_data_dir"
 cp "$xpi" "$ZOTERO_PROFILE/extensions/paper-reconciler@example.com.xpi"
