@@ -134,6 +134,7 @@ var PaperReconciler = {
     'mergeAttachmentMetadata',
     'mergeGroupEntry',
     'mergeNonBlank',
+    'normalizeComparableTitle',
     'normalizeComparisonText',
     'normalizeDoi',
     'pdfTextFingerprint',

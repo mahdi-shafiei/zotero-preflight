@@ -17,6 +17,7 @@ const health = typeof require === 'function'
 const {
   buildMetadataUpdatePlan,
   fetchOpenAlexMetadataForItem,
+  normalizeComparableTitle,
   METADATA_UPDATE_FIELDS
 } = core;
 const { createRepairPlan, planRecordsFromItems, validateRepairPlan, getField } = health;
@@ -95,6 +96,63 @@ function skippedResult(item, index, reason) {
 
 
 
+// "arXiv" in a venue field is not a venue, it is the absence of one, written there by whatever
+// imported the preprint. Matched on the leading token so "arXiv e-prints" and "arxiv.org" are
+// caught while a journal whose name merely mentions arXiv later is not.
+const PLACEHOLDER_VENUE_RX = /^arxiv\b/i;
+
+/**
+ * Whether OpenAlex's value for a field may replace what the library already holds.
+ *
+ * One rule for every field -- fill when blank, or replace everything under showReplacements --
+ * could not reach the two cases that matter: a title an importer truncated, and a venue still
+ * reading "arXiv" after the article was published. Neither field is blank, so neither was ever
+ * offered. Turning showReplacements on reached both and also accepted a SHORTER title and FEWER
+ * authors, which is how a curated record gets worse.
+ *
+ * So the rules are per field, each named for the failure it prevents (after the cited
+ * pipeline's emit.py). A field with no rule of its own keeps fill-when-missing, which is the
+ * conservative default it already had.
+ *
+ * @param {string} field
+ * @param {unknown} currentValue what the library holds
+ * @param {unknown} incomingValue what OpenAlex says
+ * @returns {boolean} whether to offer the replacement; filling a blank is decided by the caller
+ */
+function replacesExistingValue(field, currentValue, incomingValue) {
+  const held = `${currentValue ?? ''}`.trim();
+  const incoming = `${incomingValue ?? ''}`.trim();
+  if (field === 'title') {
+    // Corroborated and not shorter. Containment is the corroboration: OpenAlex restoring a
+    // subtitle the importer dropped reads as the stored title plus more. A longer title that does
+    // not contain the stored one is a different work, and a shorter one is the truncation
+    // arriving from the other side.
+    const heldKey = normalizeComparableTitle(held);
+    const incomingKey = normalizeComparableTitle(incoming);
+    return Boolean(heldKey) && incomingKey.includes(heldKey) && incoming.length >= held.length;
+  }
+  if (field === 'publicationTitle') return PLACEHOLDER_VENUE_RX.test(held);
+  // year (carried by date), volume, issue, pages, abstract and everything else: missing only.
+  return false;
+}
+
+/**
+ * Whether OpenAlex's author list may replace the item's.
+ *
+ * "Longer" rather than "the item has none", which it subsumes: the case this is for is a record
+ * imported as "He et al." against a list of four. Equal length is not an improvement, and shorter
+ * is the truncation arriving from the other side.
+ *
+ * @param {unknown[]} currentCreators
+ * @param {unknown[]} incomingCreators
+ * @returns {boolean}
+ */
+function acceptsIncomingCreators(currentCreators = [], incomingCreators = []) {
+  const incoming = Array.isArray(incomingCreators) ? incomingCreators : [];
+  const held = Array.isArray(currentCreators) ? currentCreators : [];
+  return incoming.length > held.length;
+}
+
 function buildPreviewFieldChanges(current = {}, incoming = {}, { showReplacements = false } = {}) {
   const fields = {};
   let risk = 'safe';
@@ -102,15 +160,25 @@ function buildPreviewFieldChanges(current = {}, incoming = {}, { showReplacement
     const value = incoming[field];
     if (value === undefined || value === null || `${value}`.trim() === '') continue;
     if (sameValue(current[field], value)) continue;
-    if (`${current[field] ?? ''}`.trim() && !showReplacements) continue;
-    if (`${current[field] ?? ''}`.trim()) risk = 'review';
+    const held = `${current[field] ?? ''}`.trim();
+    if (held && !showReplacements && !replacesExistingValue(field, held, value)) continue;
+    if (held) risk = 'review';
     fields[field] = `${value}`.trim();
   }
   return { fields, risk };
 }
 
+// The item's creator ENTRIES, not the author names creatorName can extract from them. setCreators
+// overwrites the whole list, so what matters for both the "longer" comparison and the risk flag is
+// how many entries would be lost. An item whose creators are all editors yields no author names at
+// all, and counting names would have read it as having none -- making an overwrite of those
+// editors look like filling a blank, at risk safe.
+function currentCreators(item) {
+  return typeof item?.getCreators === 'function' ? item.getCreators() : [];
+}
+
 function hasCurrentCreators(item) {
-  return typeof item.getCreators === 'function' && item.getCreators().length > 0;
+  return currentCreators(item).length > 0;
 }
 
 function reportOnlyAction(id, category, severity, item, title, detail, reason) {
@@ -177,7 +245,8 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
       }
 
       const incomingCreators = Array.isArray(incoming.creators) ? incoming.creators : [];
-      if (incomingCreators.length && (!hasCurrentCreators(item) || showReplacements)) {
+      // "Longer" rather than "the item has none"; showReplacements still widens it to anything.
+      if (incomingCreators.length && (acceptsIncomingCreators(currentCreators(item), incomingCreators) || showReplacements)) {
         changes.push({ kind: 'setCreators', itemRef: ref, creators: incomingCreators, overwrite: true });
       }
 
@@ -290,6 +359,8 @@ async function updateItemsFromOpenAlex(items = [], runtime = {}) {
 }
 
 const api = {
+  buildPreviewFieldChanges,
+  acceptsIncomingCreators,
   zoteroItemToMetadata,
   isMetadataUpdateCandidate,
   applyOpenAlexUpdatePlan,
