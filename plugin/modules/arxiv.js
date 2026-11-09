@@ -4,7 +4,7 @@ const core = typeof require === 'function'
   && module.exports
   ? { ...require('../core/common'), ...require('../core/arxiv') }
   : root.PaperReconcilerCore;
-const { isBlank, extractArxivId, enrichMetadataFromResolvers } = core;
+const { extractArxivId, enrichMetadataFromResolvers } = core;
 
 function zoteroItemToMetadata(item) {
   return {
@@ -16,21 +16,31 @@ function zoteroItemToMetadata(item) {
   };
 }
 
-function applyMetadataToItem(item, metadata) {
-  for (const [field, value] of Object.entries(metadata)) {
-    if (field === 'creators' || field === 'arxivId') continue;
-    if (!isBlank(value)) item.setField(field, value);
-  }
-}
-
 root.extractArxivId = function extractArxivIdFromItem(item) {
   return extractArxivId({ url: item.getField('url') || '', extra: item.getField('extra') || '' });
 };
 
-root.enrichArxivMetadata = async function enrichArxivMetadata(item) {
-  const enriched = await enrichMetadataFromResolvers(zoteroItemToMetadata(item));
-  applyMetadataToItem(item, enriched);
-  return item;
+/**
+ * What the registries say about an item, for comparison only.
+ *
+ * This used to write every resolved field onto the live item with setField, before any preview
+ * existed. Reconcile Duplicates previews `plan.updates`; applyMergePlans then saves the survivor,
+ * and a Zotero save commits every dirty field on the item rather than only the planned ones -- so
+ * registry-derived title, DOI, year and abstract reached the user's library behind a preview that
+ * never mentioned them, past the `assertSafeUpdateFields` gate that covers `plan.updates`.
+ * Declining the merge did not undo it either: the item stayed dirty in Zotero's object cache.
+ *
+ * The enrichment exists to improve duplicate DETECTION, so it now returns the metadata and writes
+ * nothing. findDuplicateGroups takes it as a separate input and folds it into the comparable; the
+ * merge plan still derives its updates from the library's own fields. The one way a registry value
+ * reaches an item is the health scan's previewed DOI recovery.
+ *
+ * @param {object} item a live Zotero item, read but never modified
+ * @param {object} [resolvers] fetchArxiv / fetchCrossref / fetchOpenAlex overrides
+ * @returns {Promise<object>} the item's own metadata with registry values filling its blanks
+ */
+root.enrichArxivMetadata = async function enrichArxivMetadata(item, resolvers) {
+  return enrichMetadataFromResolvers(zoteroItemToMetadata(item), resolvers);
 };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
 // bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off

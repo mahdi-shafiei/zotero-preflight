@@ -340,62 +340,111 @@ test('the arXiv enrichment runs one request at a time, not all at once', async (
 // Bounding the enrichment made a failure silent: runBoundedTasks catches a worker error, so a
 // throw left the slot undefined and the item was filtered out of duplicate detection without a
 // word. Before it was bounded, Promise.all would have failed the whole command instead. Neither is
-// right -- an item whose lookup failed should still be compared, just unenriched.
+// right -- an item whose lookup failed should still be compared, on the library's own fields.
 test('an item whose arXiv lookup fails is still compared, unenriched', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
   const items = [{ key: 'OK1', libraryID: 1 }, { key: 'BAD', libraryID: 1 }, { key: 'OK2', libraryID: 1 }];
-  let seen = null;
+  let seenItems = null;
+  let seenEnrichment = null;
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
   context.PaperReconciler.enrichArxivMetadata = async (item) => {
-    if (item.key === 'BAD') throw new Error('api.arxiv.org unavailable after 3 attempts: HTTP 429');
-    return { ...item, enriched: true };
+    if (item.key === 'BAD') throw new Error('api.arxiv.org unavailable: HTTP 429, rate limited, not retried');
+    return { DOI: `10.1/${item.key}` };
   };
-  context.PaperReconciler.findDuplicateGroups = (hydrated) => { seen = hydrated; return []; };
+  context.PaperReconciler.findDuplicateGroups = (received, options) => {
+    seenItems = received;
+    seenEnrichment = options?.enrichment;
+    return [];
+  };
   context.PaperReconciler.buildMergePlans = () => [];
   context.PaperReconciler.previewMergePlans = () => 'preview';
   context.PaperReconciler.confirmMergePreview = () => false;
 
   await context.PaperReconciler.onReconcileSelectedItems();
 
-  const received = [...seen];
-  assert.equal(received.length, 3, 'no item is dropped');
-  assert.deepEqual(received.map((item) => item.key), ['OK1', 'BAD', 'OK2']);
-  assert.equal(received[1].enriched, undefined, 'the failed one is passed through unenriched');
-  assert.equal(received[0].enriched, true);
-  assert.equal(received[2].enriched, true);
+  assert.deepEqual([...seenItems].map((item) => item.key), ['OK1', 'BAD', 'OK2'], 'no item is dropped');
+  assert.deepEqual([...seenEnrichment.keys()].sort(), ['1:OK1', '1:OK2'], 'only the lookups that answered');
+  assert.equal(seenEnrichment.has('1:BAD'), false, 'a failed lookup contributes nothing, and says nothing');
 });
 
-test('the enriched items keep the order of the selection', async () => {
+// The enrichment used to be an array built by position, so a worker that collected results as
+// they finished rather than by index would have attached one item's registry answer to another.
+// Keying by item reference is what removes the hazard; this pins that the keys really are per
+// item, by resolving in the reverse of the order the items arrive in.
+test('each item gets its own registry answer, whatever order the lookups finish in', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
   const items = Array.from({ length: 6 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
-  let seen = null;
+  let seenItems = null;
+  let seenEnrichment = null;
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  // Resolve in reverse order of arrival, so an implementation that collected results as they
-  // finished rather than by position would be caught.
   context.PaperReconciler.enrichArxivMetadata = async (item) => {
     const index = Number(item.key.slice(1));
     await new Promise((resolve) => setTimeout(resolve, (6 - index) * 2));
-    return { ...item, enriched: true };
+    return { DOI: `10.1/${item.key}` };
   };
-  context.PaperReconciler.findDuplicateGroups = (hydrated) => { seen = hydrated; return []; };
+  context.PaperReconciler.findDuplicateGroups = (received, options) => {
+    seenItems = received;
+    seenEnrichment = options?.enrichment;
+    return [];
+  };
   context.PaperReconciler.buildMergePlans = () => [];
   context.PaperReconciler.previewMergePlans = () => 'preview';
   context.PaperReconciler.confirmMergePreview = () => false;
 
   await context.PaperReconciler.onReconcileSelectedItems();
 
-  // `seen` is an Array from the sandbox realm, so deepStrictEqual would reject it on prototype
-  // identity alone; spreading it into this realm is what makes the comparison about the contents.
-  assert.deepEqual([...seen].map((item) => item.key), items.map((item) => item.key));
-  assert.ok([...seen].every((item) => item.enriched));
+  // `seenItems` is an Array from the sandbox realm, so deepStrictEqual would reject it on
+  // prototype identity alone; spreading it into this realm is what makes the comparison about
+  // the contents.
+  assert.deepEqual([...seenItems].map((item) => item.key), items.map((item) => item.key));
+  for (const item of items) {
+    assert.equal(seenEnrichment.get(`1:${item.key}`)?.DOI, `10.1/${item.key}`, `${item.key} kept its own answer`);
+  }
+});
+
+// The product rule, at the one place it was broken. The enrichment resolved registry metadata and
+// wrote it to the live item with setField before any preview existed; the merge then saved the
+// survivor, and a Zotero save commits every dirty field, not only the planned updates.
+test('the reconcile command writes nothing to an item before the preview', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const writes = [];
+  const items = [{
+    key: 'A',
+    libraryID: 1,
+    getField: () => '',
+    setField: (field, value) => writes.push(['setField', field, value]),
+    save: async () => writes.push(['save']),
+    saveTx: async () => writes.push(['saveTx'])
+  }];
+
+  // The real enrichment runs here rather than a stub, which is the point -- and with no url, no
+  // extra and no DOI it has no identifier to resolve, so it reaches no network. The guard proves
+  // that rather than assuming it, so this test cannot quietly become one that needs a connection.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('this test must not reach the network'); };
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
+  context.PaperReconciler.buildMergePlans = () => [];
+  context.PaperReconciler.previewMergePlans = () => 'preview';
+  context.PaperReconciler.confirmMergePreview = () => false;
+
+  try {
+    await context.PaperReconciler.onReconcileSelectedItems();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(writes, [], `nothing may be written before the preview, saw ${JSON.stringify(writes)}`);
 });
 
 test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through preview pipeline', async () => {

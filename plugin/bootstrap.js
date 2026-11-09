@@ -130,6 +130,7 @@ var PaperReconciler = {
     'mergeAttachmentMetadata',
     'mergeNonBlank',
     'normalizeComparisonText',
+    'normalizeDoi',
     'pdfTextFingerprint',
     'rawHashFingerprint',
     'safeResolve',
@@ -530,24 +531,30 @@ var PaperReconciler = {
     // by nothing. The 3-second inter-request delay arXiv also recommends is NOT implemented: that
     // guidance addresses bulk harvesting, and applying it here would make a 20-item selection take
     // a minute. The concurrency follows the scanBatchSize precedent and is a preference.
-    const hydrated = new Array(items.length);
+    //
+    // What comes back is keyed metadata the comparison reads, not a mutated item: the enrichment
+    // used to setField its answers onto the live items, so registry values -- including a title
+    // that replaced a curated one -- were written when the merge saved the survivor, behind a
+    // preview that listed only the merge plan's own updates.
+    const enrichment = new Map();
     await this.runBoundedTasks(
       items.map((item, index) => ({ item, index })),
-      async ({ item, index }) => {
-        // A failed lookup must not remove the item from duplicate detection. runBoundedTasks
-        // catches a worker error, so a throw here would leave the slot undefined and the item
-        // would be filtered out silently -- and before this was bounded, Promise.all would have
-        // failed the whole command instead. The unenriched item is what both should have done.
+      async ({ item }) => {
+        // A failed lookup must not remove the item from duplicate detection, and it does not:
+        // the item is compared on the library's own fields, which is what every item without an
+        // arXiv identifier is compared on anyway. Before this was bounded, Promise.all failed the
+        // whole command; while it was bounded and returned items, a throw left an undefined slot
+        // and the item was filtered out silently.
         try {
-          hydrated[index] = await this.enrichArxivMetadata(item);
+          const metadata = await this.enrichArxivMetadata(item);
+          if (metadata) enrichment.set(this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), metadata);
         } catch (error) {
           Zotero.debug(`Paper Reconciler arXiv enrichment failed for ${item?.key}: ${error?.message || error}`);
-          hydrated[index] = item;
         }
       },
       { concurrency: this.getNumericPref('arxivConcurrency', 1) }
     );
-    const groups = this.findDuplicateGroups(hydrated, this.readHealthOptions());
+    const groups = this.findDuplicateGroups(items, { ...this.readHealthOptions(), enrichment });
     const plans = this.buildMergePlans(groups);
     const preview = this.previewMergePlans(plans);
     const accepted = this.confirmMergePreview(preview);

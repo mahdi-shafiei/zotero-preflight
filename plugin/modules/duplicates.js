@@ -1,12 +1,12 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('../core/duplicates')
+  ? { ...require('../core/common'), ...require('../core/duplicates') }
   : root.PaperReconcilerCore;
 const health = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
   : root.PaperReconcilerCore;
-const { groupDuplicates, buildMergePlan, itemRefKey } = core;
-const { createRepairPlan, comparableFromItem, isDuplicateMergeCandidate, duplicatePdfChange } = health;
+const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey } = core;
+const { createRepairPlan, comparableFromItem, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -17,17 +17,50 @@ function isComparableZoteroItem(item) {
   return isDuplicateMergeCandidate(item);
 }
 
+// The comparable's own fields, which is the whole surface a registry answer may touch. Anything
+// else the resolvers return -- url, extra, creators -- is not compared, so folding it in would be
+// carrying data with no reader.
+const ENRICHABLE_COMPARABLE_FIELDS = Object.freeze(['title', 'DOI', 'year', 'arxivId', 'abstractNote']);
+
+// The registry fills blanks and never overrules the library: a value the user curated is the one
+// they meant, and this is a detection aid rather than a correction. normalizeDoi is applied here
+// because comparableFromItem applies it to the library's DOI, and two differently-normalized DOIs
+// do not compare equal.
+function withEnrichment(comparable, enriched) {
+  if (!enriched) return comparable;
+  const filled = {};
+  for (const field of ENRICHABLE_COMPARABLE_FIELDS) {
+    if (!isBlank(comparable[field]) || isBlank(enriched[field])) continue;
+    filled[field] = field === 'DOI' ? normalizeDoi(enriched[field]) : `${enriched[field]}`.trim();
+  }
+  return { ...comparable, ...filled };
+}
+
 // core/health.js owns the builder; this adds the back-reference the merge plan needs to return
 // the original items. It was a second implementation, and it compared a raw DOI field and a
 // possibly-empty year, so this command and the health scan disagreed about the same pair.
-function zoteroItemToComparable(item, extractArxivId) {
-  return { ...comparableFromItem(item, { extractArxivId }), raw: item };
+function zoteroItemToComparable(item, extractArxivId, enriched = null) {
+  return { ...withEnrichment(comparableFromItem(item, { extractArxivId }), enriched), raw: item };
 }
 
+/**
+ * Group the selected items into duplicate candidates.
+ *
+ * `options.enrichment` is a Map from itemRefKey to the metadata the registries returned for that
+ * item. It reaches the comparison and nothing else: the arXiv enrichment used to
+ * setField its answers onto the live items instead, which put registry values into the library
+ * behind a preview that listed only the merge plan's own updates. buildMergePlans deliberately
+ * does not take it, so what a merge writes still comes from the library.
+ *
+ * @param {object[]} items live Zotero items
+ * @param {object} [options] duplicateThreshold / duplicateWeights / enrichment
+ * @returns {object[][]} groups of the original items
+ */
 root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
+  const enrichment = options.enrichment instanceof Map ? options.enrichment : null;
   const comparables = items
     .filter(isComparableZoteroItem)
-    .map((item) => zoteroItemToComparable(item, root.extractArxivId));
+    .map((item) => zoteroItemToComparable(item, root.extractArxivId, enrichment?.get(itemRefKey(itemRef(item))) || null));
   return groupDuplicates(comparables, {
     threshold: options.duplicateThreshold ?? options.threshold,
     weights: options.duplicateWeights ?? options.weights
@@ -103,6 +136,8 @@ root.createDuplicateRepairPlan = createDuplicateRepairPlan;
 if (typeof module !== 'undefined' && module.exports) module.exports = {
   isComparableZoteroItem,
   zoteroItemToComparable,
+  findDuplicateGroups: root.findDuplicateGroups,
+  buildMergePlans: root.buildMergePlans,
   createDuplicateRepairPlan
 };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
