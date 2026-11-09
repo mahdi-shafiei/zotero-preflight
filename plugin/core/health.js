@@ -200,6 +200,124 @@ function expectsDoi(item = {}) {
   return itemType ? DOI_EXPECTED_TYPES.has(itemType) : true;
 }
 
+// Twelve item types carry an ISBN field, measured from Zotero's own schema
+// (resource/schema/global/schema.json, version 44): audioRecording, book, bookSection,
+// computerProgram, conferencePaper, dictionaryEntry, encyclopediaArticle, map, report, standard,
+// thesis, videoRecording. Carrying the field is not the same as normally having a value, exactly
+// as with DOI, where 37 types carry the field and this plugin expects one on nine. A thesis or a
+// report rarely has an ISBN, so reporting its absence would be noise in a preview a human reads.
+const ISBN_EXPECTED_TYPES = Object.freeze(new Set([
+  'book', 'bookSection', 'encyclopediaArticle', 'dictionaryEntry'
+]));
+
+// Ported from Zotero.Utilities.cleanISBN
+// (chrome/content/zotero/xpcom/translate/modules/utilities/utilities.js:435), so this plugin and
+// the host agree about what an ISBN is -- the same reason the tag allowlist in core/common.js was
+// taken from Zotero's utilities_internal.js. Ported rather than called because core/ holds no host
+// references and is tested outside Zotero.
+const ISBN_DASHES_RX = /[\x2D\xAD\u2010-\u2015\u2043\u2212]+/g;
+const ISBN_CANDIDATE_RX = /\b(?:97[89]\s*(?:\d\s*){9}\d|(?:\d\s*){9}[\dX])\b/g;
+
+function isbnChecksumHolds(isbn) {
+  if (isbn.length === 10) {
+    let sum = 0;
+    for (let i = 0; i < 9; i += 1) sum += isbn[i] * (10 - i);
+    sum += isbn[9] === 'X' ? 10 : isbn[9] * 1;
+    return sum % 11 === 0;
+  }
+  let sum = 0;
+  for (let i = 0; i < 12; i += 2) sum += isbn[i] * 1;
+  for (let i = 1; i < 12; i += 2) sum += isbn[i] * 3;
+  sum += isbn[12] * 1;
+  return sum % 10 === 0;
+}
+
+/**
+ * The first valid ISBN in a string, normalized, or ''.
+ *
+ * One function serves as both norm_isbn and first_isbn because of the detail the host's
+ * implementation gets right: when a candidate's checksum fails, the scan resumes at index + 1
+ * rather than past the whole match, so a valid ISBN overlapping an invalid one is still found.
+ *
+ * @param {string} value an ISBN, or free text containing one
+ * @returns {string} the ISBN with dashes and spaces removed, or '' when none validates
+ */
+function firstIsbn(value = '') {
+  const text = `${value ?? ''}`.toUpperCase().replace(ISBN_DASHES_RX, '');
+  const pattern = new RegExp(ISBN_CANDIDATE_RX.source, 'g');
+  let match = pattern.exec(text);
+  while (match) {
+    const isbn = match[0].replace(/\s+/g, '');
+    if (isbnChecksumHolds(isbn)) return isbn;
+    pattern.lastIndex = match.index + 1;
+    match = pattern.exec(text);
+  }
+  return '';
+}
+
+/**
+ * The item's own ISBN, normalized, or '' when it does not validate.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function normalizeIsbn(value = '') {
+  return firstIsbn(value);
+}
+
+function expectsIsbn(item = {}) {
+  // Fails CLOSED, unlike expectsDoi: a missing DOI is worth reporting on anything, but guessing
+  // that an unrecognised type should carry an ISBN is a guess about a type we know nothing about.
+  return ISBN_EXPECTED_TYPES.has(cleanString(item.itemType || ''));
+}
+
+// A scraped page title carries the site's name after a separator. The hazard is a legitimate
+// title that contains one -- "Deep learning - a review" -- so a trailing segment is removed only
+// when the item's OWN url corroborates it as a site name. That is evidence the item already
+// carries, rather than a list of publisher names to maintain and to be wrong about.
+const TITLE_SEPARATOR_RX = /\s+[-|\u2013\u2014]\s+/;
+const TITLE_SEPARATOR_RX_TRAILING = /\s+[-|\u2013\u2014]\s*$/;
+// Below three letters a token matches almost any host by accident.
+const MEANINGFUL_TOKEN_LENGTH = 3;
+
+function hostLetters(url = '') {
+  const host = `${url ?? ''}`.match(/^[a-z]+:\/\/([^/?#]+)/i)?.[1] || '';
+  return host.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function segmentCorroboratedByHost(segment, letters) {
+  const tokens = `${segment}`.toLowerCase().match(/[a-z0-9]+/g) || [];
+  const meaningful = tokens.filter((token) => token.length >= MEANINGFUL_TOKEN_LENGTH);
+  if (!meaningful.length) return false;
+  return meaningful.every((token) => letters.includes(token));
+}
+
+/**
+ * A page title with the site name the scraper appended removed.
+ *
+ * Applied up to three times, because a title can carry more than one.
+ *
+ * @param {string} title
+ * @param {string} [url] the item's own url, which is what corroborates a segment as a site name
+ * @returns {string}
+ */
+function cleanPageTitle(title = '', url = '') {
+  let cleaned = `${title ?? ''}`;
+  const letters = hostLetters(url);
+  if (!letters) return cleaned;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const parts = cleaned.split(TITLE_SEPARATOR_RX);
+    if (parts.length < 2) break;
+    const tail = parts[parts.length - 1];
+    if (!segmentCorroboratedByHost(tail, letters)) break;
+    const kept = cleaned.slice(0, cleaned.length - tail.length).replace(TITLE_SEPARATOR_RX_TRAILING, '');
+    // Never strip the whole title: a page whose title IS the site name keeps it.
+    if (!kept.trim()) break;
+    cleaned = kept;
+  }
+  return cleaned;
+}
+
 function isCorrectionNotice(item = {}) {
   const title = `${getField(item, 'title') || item.title || ''}`;
   return CORRECTION_LABEL_RX.test(title) || CORRECTION_REFERRING_RX.test(title);
@@ -567,6 +685,42 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
     if (!isBlank(normalizedDoi) && validDoi(normalizedDoi)) {
       if (!doiGroups.has(normalizedDoi)) doiGroups.set(normalizedDoi, []);
       doiGroups.get(normalizedDoi).push(ref);
+    }
+
+    // An ISBN the item holds should be a valid one, whatever the type: if the field has a value,
+    // its checksum either holds or the value is wrong. Reported rather than repaired -- a failed
+    // checksum says the ISBN is wrong, not what the right one would be.
+    const rawIsbn = getField(item, 'ISBN') || item.ISBN || '';
+    if (!isBlank(rawIsbn) && !normalizeIsbn(rawIsbn)) {
+      const actionID = `metadata-invalid-isbn-${refKey}`;
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report invalid ISBN', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: `invalid ISBN: ${rawIsbn}` }
+      ]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Malformed ISBN', 'The ISBN does not pass its check digit.', { ISBN: rawIsbn }, [actionID]));
+    } else if (isBlank(rawIsbn) && expectsIsbn(item)) {
+      // The same shape as the DOI recovery: the item may already carry its ISBN in extra or in
+      // the url, where an importer left it. Only on the types that normally have one.
+      const recovered = firstIsbn(`${getField(item, 'extra') || item.extra || ''}\n${getField(item, 'url') || item.url || ''}`);
+      if (recovered) {
+        const actionID = `metadata-recover-isbn-${refKey}`;
+        actions.push(makeAction(actionID, 'metadata', 'review', 'Fill ISBN from the item', [ref], [
+          { kind: 'setFields', itemRef: ref, fields: { ISBN: recovered }, overwrite: false }
+        ]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'ISBN can be recovered', 'The item has no ISBN, but one appears in its own fields.', { field: 'ISBN', recovered }, [actionID]));
+      }
+    }
+
+    // A title scraped from a publisher page carries the site's name after a separator. Only
+    // stripped where the item's own url corroborates the trailing segment as a site name, so a
+    // title that merely contains a dash is left alone; see cleanPageTitle.
+    const storedTitle = getField(item, 'title') || item.title || '';
+    const cleanedTitle = cleanPageTitle(storedTitle, getField(item, 'url') || item.url || '');
+    if (cleanedTitle && cleanedTitle !== storedTitle) {
+      const actionID = `metadata-page-title-${refKey}`;
+      actions.push(makeAction(actionID, 'metadata', 'review', 'Strip the site name from the title', [ref], [
+        { kind: 'setFields', itemRef: ref, fields: { title: cleanedTitle }, overwrite: true }
+      ]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Title carries a site name', 'The title ends with the name of the site it was saved from.', { current: storedTitle, cleaned: cleanedTitle }, [actionID]));
     }
 
     for (const [field, title] of [['title', 'Missing title'], ['date', 'Missing date'], ['publicationTitle', 'Missing venue']]) {
@@ -1123,6 +1277,10 @@ const healthApi = {
   maybeYield,
   normalizeDoi,
   expectsDoi,
+  expectsIsbn,
+  firstIsbn,
+  normalizeIsbn,
+  cleanPageTitle,
   isCorrectionNotice,
   isSupplementaryRecord,
   isDuplicateMergeCandidate,
