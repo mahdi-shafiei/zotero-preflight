@@ -302,6 +302,70 @@ test('onReconcileSelectedItems applies accepted merge plans transactionally', as
   ]);
 });
 
+// Reconcile Duplicates fired one arXiv request per selected item through Promise.all, all at
+// once and with no limit, while runBoundedTasks sat in modules/health-runtime.js tested and called
+// by nothing. arXiv's API terms ask for a single connection at a time, so a large selection burst
+// the service, which rate-limits -- and a rate-limited lookup reads back as "no metadata" because
+// an unreachable registry is reported as an absence.
+test('the arXiv enrichment runs one request at a time, not all at once', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const items = Array.from({ length: 12 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
+  let inFlight = 0;
+  let peak = 0;
+  const order = [];
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
+  context.PaperReconciler.enrichArxivMetadata = async (item) => {
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    inFlight -= 1;
+    order.push(item.key);
+    return item;
+  };
+  context.PaperReconciler.findDuplicateGroups = () => [];
+  context.PaperReconciler.buildMergePlans = () => [];
+  context.PaperReconciler.previewMergePlans = () => 'preview';
+  context.PaperReconciler.confirmMergePreview = () => false;
+
+  await context.PaperReconciler.onReconcileSelectedItems();
+
+  assert.equal(peak, 1, `at most one arXiv request in flight, saw ${peak}`);
+  assert.equal(order.length, items.length, 'every selected item is still enriched');
+});
+
+test('the enriched items keep the order of the selection', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const items = Array.from({ length: 6 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
+  let seen = null;
+
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
+  // Resolve in reverse order of arrival, so an implementation that collected results as they
+  // finished rather than by position would be caught.
+  context.PaperReconciler.enrichArxivMetadata = async (item) => {
+    const index = Number(item.key.slice(1));
+    await new Promise((resolve) => setTimeout(resolve, (6 - index) * 2));
+    return { ...item, enriched: true };
+  };
+  context.PaperReconciler.findDuplicateGroups = (hydrated) => { seen = hydrated; return []; };
+  context.PaperReconciler.buildMergePlans = () => [];
+  context.PaperReconciler.previewMergePlans = () => 'preview';
+  context.PaperReconciler.confirmMergePreview = () => false;
+
+  await context.PaperReconciler.onReconcileSelectedItems();
+
+  // `seen` is an Array from the sandbox realm, so deepStrictEqual would reject it on prototype
+  // identity alone; spreading it into this realm is what makes the comparison about the contents.
+  assert.deepEqual([...seen].map((item) => item.key), items.map((item) => item.key));
+  assert.ok([...seen].every((item) => item.enriched));
+});
+
 test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through preview pipeline', async () => {
   const context = makeBootstrapContext();
   const alerts = [];

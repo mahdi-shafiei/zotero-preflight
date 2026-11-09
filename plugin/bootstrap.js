@@ -79,6 +79,7 @@ var PaperReconciler = {
     'openProgressDialog',
     'openRepairPlanDialog',
     'previewMergePlans',
+    'runBoundedTasks',
     'startDisposableE2E',
     'updateItemsFromOpenAlex'
   ],
@@ -521,7 +522,19 @@ var PaperReconciler = {
       return;
     }
 
-    const hydrated = await Promise.all(items.map((item) => this.enrichArxivMetadata(item)));
+    // One arXiv request at a time. Promise.all fired one per selected item simultaneously, with
+    // no limit, which bursts a service whose API terms ask for a single connection at a time --
+    // and a rate-limited lookup reads back as "no metadata" rather than as a failure, so the user
+    // is told their library needs nothing. runBoundedTasks already existed, tested, and was called
+    // by nothing. The 3-second inter-request delay arXiv also recommends is NOT implemented: that
+    // guidance addresses bulk harvesting, and applying it here would make a 20-item selection take
+    // a minute. The concurrency follows the scanBatchSize precedent and is a preference.
+    const hydrated = new Array(items.length);
+    await this.runBoundedTasks(
+      items.map((item, index) => ({ item, index })),
+      async ({ item, index }) => { hydrated[index] = await this.enrichArxivMetadata(item); },
+      { concurrency: this.getNumericPref('arxivConcurrency', 1) }
+    );
     const groups = this.findDuplicateGroups(hydrated, this.readHealthOptions());
     const plans = this.buildMergePlans(groups);
     const preview = this.previewMergePlans(plans);
