@@ -83,9 +83,22 @@ NODE
 timeout_seconds="${ZOTERO_E2E_TIMEOUT:-45}"
 log_path="${ZOTERO_E2E_LOG:-$ZOTERO_PROFILE/paper-reconciler-zotero-e2e.log}"
 result_path="${PAPER_RECONCILER_E2E_RESULT:-$ZOTERO_PROFILE/paper-reconciler-zotero-e2e-result.json}"
+# Headless whenever Xvfb is available. This was gated on `-z "${DISPLAY:-}"`, so on any machine
+# with a desktop -- which is every machine a person runs this on -- a disposable-profile Zotero
+# opened real windows on their display for the length of the run: measured at 7 windows on :1
+# during one 30-second smoke. Nothing in either leg looks at a rendered window; they read the
+# debug log and the result file, so the display was only ever a side effect, and one that steals
+# focus and can surface a first-run dialog over whatever the person is doing.
+#
+# xvfb-run defaults to `-screen 0 1280x1024x24` on this distribution, which is depth enough for
+# Gecko, so no server arguments are passed.
 runner=("$ZOTERO_BIN")
-if [[ -z "${DISPLAY:-}" ]] && command -v xvfb-run >/dev/null 2>&1; then
+if command -v xvfb-run >/dev/null 2>&1; then
   runner=(xvfb-run -a "$ZOTERO_BIN")
+else
+  # Said out loud rather than silently inherited: without Xvfb the run still works, on whatever
+  # display it has, and the person should know a window is about to appear.
+  echo "xvfb-run not found; Zotero will run on ${DISPLAY:-the current display}" >&2
 fi
 
 export PAPER_RECONCILER_E2E=1
