@@ -75,7 +75,10 @@ const item = (key, itemType, fields = {}) => {
     attachments: fields.attachments || [],
     tags: [],
     getField: (field) => values[field] ?? '',
-    getCreators: () => [{ lastName: 'Zeng', firstName: 'Ailing', creatorType: 'author' }],
+    // Overridable, because every fixture here shared one creator and the title route made creator agreement
+    // a route to a group: a test about anything else has to be able to withhold it, or it
+    // measures the title route instead of its own subject.
+    getCreators: () => fields.creators || [{ lastName: 'Zeng', firstName: 'Ailing', creatorType: 'author' }],
     isRegularItem: () => true,
     isTopLevelItem: () => true
   };
@@ -269,19 +272,37 @@ test('CONTROL: a singleton selection still produces no actions', async () => {
   assert.deepEqual(p.issues, []);
 });
 
-// The boundary worth knowing about. core/duplicates.js scores doi 10, arxivId 9, title 6, year 2,
-// abstract 10 against a threshold of 10, so a pair agreeing on title and year alone scores 8 and is
-// never grouped -- while Zotero's own view flags exactly that. The classifier is therefore only ever
-// consulted about groups this plugin detects: those sharing a DOI, an arXiv id, or an abstract.
-// Measured: of the 2,545 sets Zotero flags in the maintainer's library, 981 are reachable by DOI or ISBN
-// agreement; the rest are title-matched and invisible here.
+// The boundary worth knowing about, and it has MOVED. core/duplicates.js scores doi 10, arxivId 9,
+// title 6, year 2, abstract 10 against a threshold of 10, so a pair agreeing on title and year
+// alone scores 8 and is still never grouped by the score. The title route added a second way to be adjacent
+// that is not a score at all: an equal discriminating title plus one creator agreeing on last name
+// and first initial, vetoed by a conflicting pair of PUBLISHED identifiers. So the classifier is
+// now consulted about title-matched groups too -- which is what it was built for, since of the
+// 2,545 sets Zotero flags only 981 agree on an identifier.
+//
+// `item()` in this file gives every record the same creator, so every fixture here is
+// creator-matched by accident. This test is about title and year ALONE, so it has to withhold the
+// creator agreement to go on measuring what its name says.
 test('CONTROL: a pair agreeing only on title and year is not grouped, so no class is assigned', async () => {
   const p = await plan([
-    item('AAAAAAAA', 'preprint', {}),
-    item('BBBBBBBB', 'journalArticle', { publicationTitle: 'J. Comput. Phys.' })
+    item('AAAAAAAA', 'preprint', { creators: [{ lastName: 'Zeng', firstName: 'Ailing' }] }),
+    item('BBBBBBBB', 'journalArticle', {
+      publicationTitle: 'J. Comput. Phys.',
+      creators: [{ lastName: 'Okafor', firstName: 'Ngozi' }]
+    })
   ]);
   assert.deepEqual(p.actions, []);
   assert.deepEqual(p.issues, []);
+});
+
+// And the other side of that boundary, so this file records the change rather than only the gap.
+test('a title-matched pair whose creators agree now reaches the classifier', async () => {
+  const p = await plan([
+    item('AAAAAAAA', 'preprint', { DOI: '', abstractNote: '' }),
+    item('BBBBBBBB', 'journalArticle', { DOI: '', abstractNote: '', publicationTitle: 'J. Comput. Phys.' })
+  ]);
+  assert.ok(p.actions.length > 0, 'the group formed on title and a shared creator');
+  assert.ok(p.issues.length > 0, 'and the classifier said something about it');
 });
 
 // The arXiv enrichment exists because detection needs it: bootstrap resolves an arXiv id per
@@ -290,9 +311,12 @@ test('CONTROL: a pair agreeing only on title and year is not grouped, so no clas
 // never forwarded one, so routing the Reconcile Duplicates command through the plan would have
 // silently dropped the enrichment and found fewer duplicates than the command did before.
 test('the enrichment map reaches detection through the plan builder', async () => {
-  const bare = (key, itemType) => item(key, itemType, { DOI: '', abstractNote: '' });
-  const a = bare('AAAAAAAA', 'preprint');
-  const b = bare('BBBBBBBB', 'preprint');
+  // Distinct creators, because this test's subject is the enrichment and the title route would
+  // otherwise group the pair before the enrichment was consulted at all -- which would leave the
+  // assertion below passing for a reason that has nothing to do with what it checks.
+  const bare = (key, itemType, creators) => item(key, itemType, { DOI: '', abstractNote: '', creators });
+  const a = bare('AAAAAAAA', 'preprint', [{ lastName: 'Zeng', firstName: 'Ailing' }]);
+  const b = bare('BBBBBBBB', 'preprint', [{ lastName: 'Okafor', firstName: 'Ngozi' }]);
 
   // Title and year alone score 8 against a threshold of 10, so these do not group unaided.
   const unaided = await plan([a, b]);

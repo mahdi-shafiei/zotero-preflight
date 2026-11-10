@@ -10,6 +10,7 @@ const {
   normalizeComparisonText,
   hashText,
   isDiscriminatingAbstract,
+  isDiscriminatingTitle,
   PDF_TEXT_FINGERPRINT_MIN_LENGTH,
   pdfTextFingerprint,
   rawHashFingerprint,
@@ -1105,8 +1106,25 @@ function comparableFromItem(item, { extractArxivId } = {}) {
     DOI: normalizeDoi(getField(item, 'DOI') || item.DOI || ''),
     year: getField(item, 'year') || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || '',
     arxivId: typeof extractArxivId === 'function' ? extractArxivId(item) || '' : item.arxivId || '',
-    abstractNote: getField(item, 'abstractNote') || item.abstractNote || item.abstract || ''
+    abstractNote: getField(item, 'abstractNote') || item.abstractNote || item.abstract || '',
+    // Read by core/duplicates.js's title route and by nothing else. A shared creator is the
+    // evidence that makes an equal title safe to group on, and an ISBN conflict is what keeps two
+    // editions of one work two records. Duck-typed exactly as hasInventor above reads them, so a
+    // live item and a scan snapshot both answer.
+    ISBN: normalizeIsbn(getField(item, 'ISBN') || item.ISBN || ''),
+    creators: itemCreators(item)
   };
+}
+
+/**
+ * An item's creators, from a live item or from a snapshot of one.
+ *
+ * @param {object} item
+ * @returns {object[]} the host's own creator records, never undefined
+ */
+function itemCreators(item = {}) {
+  const creators = typeof item.getCreators === 'function' ? item.getCreators() : item.creators;
+  return Array.isArray(creators) ? creators : [];
 }
 
 /**
@@ -1163,6 +1181,17 @@ function duplicateBucketKeys(item) {
   // normalized value, as does the near-duplicate tag path.
   const normalizedTitle = normalizeComparisonText(comparable.title);
   if (normalizedTitle && comparable.year) keys.push(`title-year:${normalizedTitle}:${comparable.year}`);
+  // And the title on its own, because core/duplicates.js's title route does not require the years
+  // to match -- it tolerates one year either way and ignores the gap entirely when a preprint
+  // explains it. Keyed on the year as well, that route could never fire here for the class it was
+  // built for: a preprint and its publication are routinely more than a year apart, so the two
+  // records never landed in one bucket and the scan could not see the pair at all.
+  //
+  // Affordable because it is guarded by the discriminating-title floor, which is what keeps
+  // "preface" from collecting a bucket, and because the titles that repeat are few: measured on
+  // the library copy, 6,649 of 177,516 distinct normalized titles are held by more than one item
+  // and the largest such bucket holds 17, against a maxBucketSize of 500.
+  if (isDiscriminatingTitle(normalizedTitle)) keys.push(`title:${normalizedTitle}`);
   const normalizedAbstract = normalizeComparisonText(comparable.abstractNote);
   if (isDiscriminatingAbstract(normalizedAbstract)) {
     keys.push(`abstract:${normalizedAbstract.length}:${hashText(normalizedAbstract)}`);
@@ -1544,6 +1573,7 @@ const healthApi = {
   createHealthScan,
   findDuplicateCandidateGroups,
   maybeYield,
+  itemCreators,
   normalizeDoi,
   expectsDoi,
   expectsIsbn,

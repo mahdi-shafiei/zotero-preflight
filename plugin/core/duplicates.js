@@ -1,8 +1,8 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('./common')
+  ? { ...require('./common'), ...require('./preprints') }
   : root.PaperReconcilerCore;
-const { isBlank, normalizeComparisonText, hashText } = core;
+const { isBlank, normalizeComparisonText, hashText, isPreprintDoi } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // Ported from the maintainer's earlier DOI pipeline: "under 3 content words a title is not
@@ -114,8 +114,121 @@ function fingerprintItem(item) {
     doi: (item.DOI || '').toLowerCase().trim(),
     year: (item.year || '').toString().trim(),
     arxivId: (item.arxivId || '').toLowerCase().trim(),
-    abstract: normalizeComparisonText(item.abstractNote || item.abstract)
+    abstract: normalizeComparisonText(item.abstractNote || item.abstract),
+    // Read by the title route alone. An ISBN is kept only as a veto: two editions of one work
+    // share a title and an author and are two records, and their ISBNs are what say so. Case-
+    // folded here and deliberately NOT normalized here, exactly as `doi` above is not:
+    // core/health.js's comparableFromItem has already run the checksum-validating normalizer
+    // over it. A second one in this file collided with that by name -- which the shared-namespace
+    // collision contract caught, and which is the duplication that contract exists to prevent.
+    isbn: `${item.ISBN || item.isbn || ''}`.toUpperCase().trim(),
+    creators: creatorMatchKeys(item.creators)
   };
+}
+
+/**
+ * One creator reduced to what decides whether two records name the same person.
+ *
+ * Last name plus the first name's initial, which is the host's own rule. A one-field name -- an
+ * institution, `fieldMode` 1 -- has no first name to take an initial from, so it matches on the
+ * name alone rather than on a truncation of it.
+ *
+ * @param {object[]} creators as the host stores them, or a comparable's copy
+ * @returns {string[]} `lastname|i` keys, blanks dropped
+ */
+function creatorMatchKeys(creators = []) {
+  const keys = [];
+  for (const creator of creators || []) {
+    const last = normalizeComparisonText(creator?.lastName ?? creator?.last ?? '');
+    if (!last) continue;
+    const initial = Number(creator?.fieldMode) === 1
+      ? ''
+      : normalizeComparisonText(creator?.firstName ?? creator?.first ?? '').charAt(0);
+    keys.push(`${last}|${initial}`);
+  }
+  return keys;
+}
+
+/**
+ * Do two records name at least one person in common?
+ *
+ * One match is the whole test, because author lists are reordered, truncated to `et al` and
+ * entered by hand. Two empty lists do NOT agree: the rule is that a shared creator is the
+ * EVIDENCE a title match rests on, and absent creators are the absence of it. Zotero is
+ * permissive here and groups a pair neither side of which has creators -- 33 pairs on the
+ * measured library -- and this is deliberately stricter, because a title on its own is what an audit
+ * measured merging records that were not duplicates.
+ *
+ * @param {string[]} a keys from creatorMatchKeys
+ * @param {string[]} b keys from creatorMatchKeys
+ * @returns {boolean}
+ */
+function creatorsAgree(a = [], b = []) {
+  if (!a?.length || !b?.length) return false;
+  const left = new Set(a);
+  return (b || []).some((key) => left.has(key));
+}
+
+/**
+ * Do these two records carry identifiers that say they are DIFFERENT publications?
+ *
+ * A differing pair of DOIs is the host's largest rejection class and it is measurably the wrong
+ * test on its own: of 3,771 equal-title pairs rejected for it, 2,916 are a preprint beside its
+ * published version and only 646 are two published DOIs. A preprint and its published record are
+ * SUPPOSED to carry different DOIs -- that is the class core/duplicate-classes.js exists to
+ * repair -- so a conflict counts only when neither DOI came from a preprint registrar.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @returns {boolean} true when the pair must not be grouped on circumstantial evidence
+ */
+function conflictsOnPublishedIdentifier(a = {}, b = {}) {
+  if (a.isbn && b.isbn && a.isbn !== b.isbn) return true;
+  if (!a.doi || !b.doi || a.doi === b.doi) return false;
+  return !isPreprintDoi(a.doi) && !isPreprintDoi(b.doi);
+}
+
+/**
+ * Are the two years far enough apart to say this is not one record?
+ *
+ * More than one year, which is the host's tolerance, EXCEPT where a preprint explains the gap:
+ * 227 of the measured preprint-beside-published pairs are more than a year apart, because that is
+ * what a preprint-to-publication delay looks like.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @returns {boolean}
+ */
+function yearsTooFarApart(a = {}, b = {}) {
+  const left = Number.parseInt(a.year, 10);
+  const right = Number.parseInt(b.year, 10);
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return false;
+  if (Math.abs(left - right) <= 1) return false;
+  return !isPreprintDoi(a.doi || '') && !isPreprintDoi(b.doi || '');
+}
+
+/**
+ * The title route: equal discriminating title, one agreeing creator, and no contradiction.
+ *
+ * This is NOT a weight, and that is the point. The score is additive with no rejection step, so
+ * buying reach with weight buys false merges with it -- an earlier measurement found a title-year bucket scoring
+ * 12 and merging records that were not duplicates. Zotero's own detector is not a score either:
+ * it matches on one signal and vetoes on contradictions, and this is that shape with the DOI and
+ * year vetoes corrected for preprints.
+ *
+ * Measured on the library copy: this groups 6,028 pairs, of which 5,451 are mixed-type and so
+ * only ever REPORTED by the classifier, leaving 577 the classifier would call mergeable.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @returns {boolean}
+ */
+function isTitleAndCreatorMatch(a = {}, b = {}) {
+  if (!a.title || !b.title || a.title !== b.title) return false;
+  if (!isDiscriminatingTitle(a.title)) return false;
+  if (!creatorsAgree(a.creators, b.creators)) return false;
+  if (conflictsOnPublishedIdentifier(a, b)) return false;
+  return !yearsTooFarApart(a, b);
 }
 
 /**
@@ -182,7 +295,12 @@ function buildAdjacency(fingerprints, threshold, weights = WEIGHTS) {
   const neighbors = Array.from({ length: fingerprints.length }, () => new Set());
   for (let i = 0; i < fingerprints.length; i++) {
     for (let j = i + 1; j < fingerprints.length; j++) {
-      if (similarityScore(fingerprints[i].fp, fingerprints[j].fp, weights) >= threshold) {
+      const left = fingerprints[i].fp;
+      const right = fingerprints[j].fp;
+      // The score and the threshold are untouched. The title route is a second way to be
+      // adjacent, not an addition to the score, so no existing grouping changes and the
+      // threshold stays at its calibrated value.
+      if (similarityScore(left, right, weights) >= threshold || isTitleAndCreatorMatch(left, right)) {
         neighbors[i].add(j);
         neighbors[j].add(i);
       }
@@ -314,6 +432,11 @@ const duplicatesApi = {
   pdfTextFingerprint,
   rawHashFingerprint,
   fingerprintItem,
+  creatorMatchKeys,
+  creatorsAgree,
+  conflictsOnPublishedIdentifier,
+  yearsTooFarApart,
+  isTitleAndCreatorMatch,
   normalizeWeights,
   normalizeDuplicateOptions,
   similarityScore,

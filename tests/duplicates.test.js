@@ -16,8 +16,18 @@ test('normalizeComparisonText lowercases and strips punctuation', () => {
 });
 
 test('fingerprintItem normalizes all comparable fields', () => {
-  const fp = fingerprintItem({ title: 'Hello, World', DOI: ' 10.1/ABC ', year: '2024', arxivId: '2401.1', abstractNote: '  Same abstract. ' });
-  assert.deepEqual(fp, { title: 'hello world', doi: '10.1/abc', year: '2024', arxivId: '2401.1', abstract: 'same abstract' });
+  const fp = fingerprintItem({
+    title: 'Hello, World', DOI: ' 10.1/ABC ', year: '2024', arxivId: '2401.1',
+    abstractNote: '  Same abstract. ', ISBN: ' 9780521431088 ',
+    creators: [{ lastName: 'Zeng', firstName: 'Ailing', fieldMode: 0 }]
+  });
+  assert.deepEqual(fp, {
+    title: 'hello world', doi: '10.1/abc', year: '2024', arxivId: '2401.1', abstract: 'same abstract',
+    // Case-folded and trimmed, like `doi` -- the checksum-validating ISBN normalizer runs in
+    // core/health.js's comparableFromItem, so the fingerprint must not claim to do it twice.
+    isbn: '9780521431088',
+    creators: ['zeng|a']
+  });
 });
 
 test('similarityScore heavily weights DOI and arXiv match', () => {

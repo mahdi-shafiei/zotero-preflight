@@ -55,18 +55,34 @@ test('inline markup in an abstract groups with its unmarked twin', () => {
 });
 
 // The guard on the fix itself. Stripping markup makes two titles compare equal that did not
-// before, so it must not become a new route to a merge: title (6) plus year (2) is 8, under
-// the default threshold of 10, and no amount of markup cleaning may change that.
+// before, so it must not become a new route to a merge on its own.
+//
+// `item()` above gives every record the same creator, and the title route made an equal discriminating title
+// plus one agreeing creator a route to a group. These two tests are about MARKUP, so they now
+// withhold the creator agreement: otherwise they measure the title route and say nothing about
+// markup, which is what they are for. The arithmetic they used to rest on -- title (6) plus year
+// (2) is 8, under the threshold of 10 -- still holds and is still the only thing markup can
+// affect, since the title route is not a score.
+const OTHER_AUTHOR = [{ lastName: 'Okafor', firstName: 'Ngozi' }];
+
 test('stripping title markup does not by itself manufacture a merge', () => {
   const marked = item({ key: 'I', title: 'Flux shifts in <i>Chlamydomonas reinhardtii</i> under N limitation' });
-  const clean = item({ key: 'J', title: 'Flux shifts in Chlamydomonas reinhardtii under N limitation' });
+  const clean = item({ key: 'J', title: 'Flux shifts in Chlamydomonas reinhardtii under N limitation', creators: OTHER_AUTHOR });
   assert.equal(groupCount(marked, clean), 0);
 });
 
 test('CONTROL: identical unmarked titles and years do not group either', () => {
   const first = item({ key: 'K', title: 'Flux shifts in Chlamydomonas reinhardtii under N limitation' });
-  const second = item({ key: 'L', title: 'Flux shifts in Chlamydomonas reinhardtii under N limitation' });
+  const second = item({ key: 'L', title: 'Flux shifts in Chlamydomonas reinhardtii under N limitation', creators: OTHER_AUTHOR });
   assert.equal(groupCount(first, second), 0);
+});
+
+// And what markup-stripping DOES reach now, so the pair above is not read as the whole story: the
+// same two titles with a creator in common are a group, by the title route rather than the score.
+test('equal titles after markup stripping, with a creator in common, are a group', () => {
+  const marked = item({ key: 'I2', title: 'Flux shifts in <i>Chlamydomonas reinhardtii</i> under N limitation' });
+  const clean = item({ key: 'J2', title: 'Flux shifts in Chlamydomonas reinhardtii under N limitation' });
+  assert.equal(groupCount(marked, clean), 1);
 });
 
 // A DOI or an arXiv id already carried these pairs over the threshold before the change, so

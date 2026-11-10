@@ -137,6 +137,7 @@ var PaperReconciler = {
     'isBlank',
     'discardedFieldValues',
     'isDiscriminatingAbstract',
+    'isDiscriminatingTitle',
     'isDuplicateMergeCandidate',
     'isPdf',
     'isTypeChangeSchema',
