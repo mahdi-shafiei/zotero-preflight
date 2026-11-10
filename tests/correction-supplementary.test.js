@@ -103,6 +103,34 @@ test('a research article about something supplementary is not a supplementary re
   }
 });
 
+// Springer writes "Retraction Note to:" and the pattern accepted only "notice", so four real
+// retraction notices in the measured corpus fell through -- a near-miss rather than a missing
+// convention. These are corrections, so they belong here and not with the referring records.
+test('a retraction NOTE is a correction notice, as a retraction notice already was', () => {
+  for (const title of [
+    'Retraction Note: ILF-LSTM: enhanced loss function in LSTM',
+    'Retraction Note to: Engineering Bacillus licheniformis as a platform',
+    'Retraction note: low phytate soybean using CRISPR-cas 9',
+    'Correction note to: Flux shifts in green algae',
+    'Retraction notes: Flux shifts in green algae'
+  ]) {
+    assert.equal(isCorrectionNotice(item(title)), true, `must flag the notice: ${title}`);
+  }
+});
+
+// The guard the separator exists for: "note" must mark the title as being ABOUT another work, so a
+// real article opening with the word is untouched. Measured: two such titles in the corpus.
+test('CONTROL: an article whose title merely contains "note" is not a correction notice', () => {
+  for (const title of [
+    'Note on the John Transform for Object Classification',
+    'Notes on the geometry of metabolic networks',
+    'A note on retraction rates in the life sciences',
+    'Noteworthy retractions of 2025'
+  ]) {
+    assert.equal(isCorrectionNotice(item(title)), false, `must not flag the article: ${title}`);
+  }
+});
+
 test('CONTROL: an ordinary article with an ordinary DOI is not supplementary', () => {
   assert.equal(isSupplementaryRecord(item('Flux shifts in green algae', '10.1038/s41586-025-08628-5')), false);
   assert.equal(isSupplementaryRecord(item('Flux shifts in green algae', '')), false);

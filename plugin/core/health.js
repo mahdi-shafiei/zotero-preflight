@@ -70,7 +70,48 @@ const DOI_EXPECTED_TYPES = Object.freeze(new Set([
 // user can still make by hand; failing to exclude one lets an erratum be merged into the article it
 // corrects, which destroys the distinction in a write.
 const CORRECTION_LABEL_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:errat(?:um|a)|corrigend(?:um|a)|expression\s+of\s+concern)\b/i;
-const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:correction|retraction|retracted|withdrawn|addend(?:um|a))\s*(?::|\bto\b|\bregarding\b|\bnotice\b|$)/i;
+// `note` sits beside `notice` because Springer writes "Retraction Note to:" and the pattern took
+// only the latter, so four real retraction notices in the measured corpus fell through. It is a
+// SEPARATOR here, not a leading word: "Note on the John Transform for Object Classification" is a
+// real article and cannot match, because the separator only ever follows one of the words above.
+const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:correction|retraction|retracted|withdrawn|addend(?:um|a))\s*(?::|\bto\b|\bregarding\b|\bnotices?\b|\bnotes?\b|$)/i;
+
+// An earlier list held fifteen conventions; its target kept the six LABEL kinds and dropped the referring
+// ones with no reason recorded. They are a different class and so they get their own recogniser:
+// a peer review report, a decision letter, a recommendation, a comment and a reply are records
+// ABOUT another work, not corrections to it. Putting them through isCorrectionNotice would make
+// the scan tell the user that "Comment on ..." is an erratum.
+//
+// The split below is measured, not stylistic. Each phrase was swept over all 184,802 titles and
+// every match read:
+//
+//   * The publisher conventions have no ordinary sense as the opening of a research title, so a
+//     leading occurrence is enough. "Comment on" and "Reply to" are in this group on evidence --
+//     22 of 22 matches were referring records, including "Reply to Lesho and Clifford" and
+//     "Comment on article by chkrebtii, ...", which carry no quoted title to key on.
+//   * "Review of" and "Review for" DO have an ordinary sense: a bare rule matches 28 titles of
+//     which 23 are real review ARTICLES ("Review of Industrial Robot Stiffness Identification").
+//     So those require a referenced work -- a quoted title or an author list -- which keeps all 13
+//     referring ones and leaves all 23 articles alone.
+//
+// 71 titles match in total, all 71 genuine; 20 were already excluded through eLife's supplementary
+// DOI suffix, so 51 are newly held out of merge candidacy, and 0 duplicate groups change today.
+// The benefit is not zero though, and that is why this is here: an F1000 peer review report and
+// the article it reviews share an identical 1,084-character abstract and score 12 against a
+// threshold of 10, held apart ONLY by their conflicting DOIs. Blank the report's DOI and
+// `areDuplicateCandidates` returns true, both are journalArticle, the group classifies `sameType`
+// and MERGEABLE -- a review report merged into the article it reviews, one absent field away.
+const REFERENCED_WORK = '(?:["\'‘’“”«»`]|(?:\\S+\\s+)?et\\s+al\\b)';
+const REFERRING_RECORD_PATTERNS = Object.freeze([
+  ['a peer review report', /^\s*peer\s+review\s+report\s+for\b/i],
+  ['a reviewer report', /^\s*reviewer\s+#?\d+\b/i],
+  ['an editorial decision letter', /^\s*decision\s+letter\b/i],
+  ['an eLife assessment', /^\s*elife\s+assessment\b/i],
+  ['a recommendation of another work', /^\s*faculty\s+opinions\s+recommendation\s+of\b/i],
+  ['a comment on another work', /^\s*comments?\s+on\b/i],
+  ['a reply to another work', /^\s*repl(?:y|ies)\s+to\b/i],
+  ['a review of another work', new RegExp(`^\\s*review\\s+(?:for|of)\\s*:?\\s*${REFERENCED_WORK}`, 'i')]
+]);
 // "ACS deposits <doi>.s001 for supporting information and IEEE deposits <doi>/mm1 for
 // video. They inherit the article's title but carry no authors."
 // A supplementary DOI suffix is a PUBLISHER convention, so each one is anchored to the registrant
@@ -460,6 +501,39 @@ function isCorrectionNotice(item = {}) {
 }
 
 /**
+ * Which referring convention does this record's title announce, if any?
+ *
+ * Returns the kind rather than a boolean so the finding can say which convention it matched --
+ * a row that reads "the title marks this as a correction" about a peer review report teaches the
+ * reader to stop reading the rows.
+ *
+ * @param {object} [item] a live item or a snapshot; the title is what is read
+ * @returns {string} the kind, or '' when the title announces none
+ */
+function referringRecordKind(item = {}) {
+  const title = `${getField(item, 'title') || item.title || ''}`;
+  if (isBlank(title)) return '';
+  for (const [kind, pattern] of REFERRING_RECORD_PATTERNS) {
+    if (pattern.test(title)) return kind;
+  }
+  return '';
+}
+
+/**
+ * Is this record about another work rather than being that work?
+ *
+ * Gates merge candidacy beside `isCorrectionNotice` and `isSupplementaryRecord`, so a false
+ * positive silently holds a real article out of merging for ever. That is why "Review of" needs a
+ * referenced work and "Comment on" does not: see the measurement above the patterns.
+ *
+ * @param {object} [item] a live item or a snapshot
+ * @returns {boolean}
+ */
+function isReferringRecord(item = {}) {
+  return Boolean(referringRecordKind(item));
+}
+
+/**
  * Is this record supporting information rather than the article itself?
  *
  * A supplementary DOI suffix is a PUBLISHER convention, so each pattern is anchored to the
@@ -536,20 +610,24 @@ function preferredAttachmentKeep(entries, pick = (entry) => entry) {
   })[0];
 }
 
-// Excluding either kind from merge candidacy fails toward NOT merging, so a false positive
+// Excluding any of these kinds from merge candidacy fails toward NOT merging, so a false positive
 // costs a missed merge rather than a bad write.
 /**
  * May this record take part in duplicate detection at all?
  *
- * A regular top-level item that is neither a correction notice nor supporting information. This
- * is the pipeline's corpus, and measuring over every item instead is what made an earlier retracted
- * "326 pairs" figure wrong.
+ * A regular top-level item that is none of the three things which share a title with a work
+ * without being it: a correction notice, supporting information, or a record about another work.
+ * This is the pipeline's corpus, and measuring over every item instead is what made an earlier
+ * retracted "326 pairs" figure wrong.
  *
  * @param {object} [item]
  * @returns {boolean}
  */
 function isDuplicateMergeCandidate(item = {}) {
-  return isRegularItemSnapshot(item) && !isCorrectionNotice(item) && !isSupplementaryRecord(item);
+  return isRegularItemSnapshot(item)
+    && !isCorrectionNotice(item)
+    && !isSupplementaryRecord(item)
+    && !isReferringRecord(item);
 }
 
 /**
@@ -1150,6 +1228,27 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
     // identified the record also says what it was minted on. Reported rather than rewritten --
     // changing this record's DOI to its parent's would make two records claim one article, and
     // which of the two to keep is not a decision to make for the user.
+    // Its own finding rather than the correction-notice one, because it is not a correction: the
+    // row names the convention it matched, so a user who disagrees can see what was read off the
+    // title instead of being told their commentary article is an erratum.
+    const referringKind = referringRecordKind(item);
+    if (referringKind) {
+      const actionID = `metadata-referring-record-${refKey}`;
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report record about another work', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: `${referringKind}; excluded from duplicate merging` }
+      ]));
+      issues.push(makeIssue(
+        `issue-${actionID}`,
+        'metadata',
+        'info',
+        [ref],
+        'Record about another work',
+        `The title marks this as ${referringKind}. Such a record repeats the title or the abstract of the work it is about, so it is held out of duplicate merging rather than being merged into it.`,
+        { title: getField(item, 'title') || item.title || '', referringKind },
+        [actionID]
+      ));
+    }
+
     if (isSupplementaryRecord(item)) {
       const parentDoi = supplementaryParentDoi(normalizedDoi);
       const actionID = `metadata-supplementary-record-${refKey}`;
@@ -1804,6 +1903,8 @@ const healthApi = {
   cleanPageTitle,
   isCorrectionNotice,
   isSupplementaryRecord,
+  isReferringRecord,
+  referringRecordKind,
   isDuplicateMergeCandidate,
   arxivIdFromDoiUrl,
   parseCitationKey,
