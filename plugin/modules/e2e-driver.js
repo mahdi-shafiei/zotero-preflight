@@ -235,6 +235,252 @@ async function readTitleCreatorOutcome(rootContext, items, createDuplicatePlan) 
   };
 }
 
+// The duplicate-set bound in the host. MAX_DUPLICATE_SET_SIZE is 10, so eleven is the first size a shared value cannot
+// explain -- and the group one record smaller comes back MERGEABLE from the same seed, through the
+// same route, which is what makes this leg's report meaningful rather than merely empty.
+//
+// Measured: 113 of this library's records carry one arXiv DOI and produced 112 tier-1 proposals
+// before the rule existed. Nothing in the host had ever grouped more than two seeded items.
+const SHARED_VALUE_RECORDS = 11;
+const SHARED_VALUE_DOI = '10.5555/paper-reconciler-e2e-shared-value';
+
+/**
+ * Seed one more record than a set of duplicates may hold, sharing a single DOI.
+ *
+ * Titles are distinct on purpose: if they matched, the title route would explain the group and the
+ * leg would no longer be about the shared value.
+ *
+ * @param {object} rootContext the plugin object, for its Zotero
+ * @returns {Promise<object[]>} the saved records
+ * @throws {Error} when the host has no Zotero.Item
+ */
+async function seedDisposableSharedValueGroup(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const libraryID = Zotero.Libraries?.userLibraryID || 1;
+  const seeded = [];
+  for (let n = 1; n <= SHARED_VALUE_RECORDS; n += 1) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = libraryID;
+    item.setField('title', `Paper Reconciler Disposable E2E Shared Value Record ${n}`);
+    item.setField('date', '2026');
+    item.setField('DOI', SHARED_VALUE_DOI);
+    await item.saveTx();
+    seeded.push(item);
+  }
+  return seeded;
+}
+
+/**
+ * Did the oversized group come back as a report, naming the value, with nothing proposed?
+ *
+ * Read-only, like the venue leg. `proposedActions` counts every action that is not report-only,
+ * because the rule's claim is that NOTHING is offered here -- not that no merge is.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object[]} items the seeded records
+ * @param {Function} createDuplicatePlan the plan builder
+ * @returns {Promise<object>}
+ */
+async function readSharedValueOutcome(rootContext, items, createDuplicatePlan) {
+  const plan = await createDuplicatePlan(items, {
+    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
+  });
+  const issue = (plan.issues || [])[0] || {};
+  const merges = (plan.actions || []).filter((action) => (action.changes || []).some((change) => change.kind === 'mergeDuplicateItems'));
+  return {
+    ran: true,
+    seededItems: items.length,
+    plannedActions: (plan.actions || []).length,
+    proposedActions: nonReportActionIDs(plan).length,
+    mergeProposed: merges.length > 0,
+    duplicateClass: `${issue.evidence?.duplicateClass ?? ''}`,
+    sharedKeyField: `${issue.evidence?.sharedKeyField ?? ''}`,
+    sharedKeyCount: issue.evidence?.sharedKeyCount ?? null,
+    detail: `${issue.detail ?? ''}`
+  };
+}
+
+// The abstract rule in the host. The pair reaches the threshold on an identical abstract alone while contradicting
+// on BOTH title and identifier -- the shape measured 27 times on the library, 24 of them false
+// merges. The abstract must clear the 80-character discriminating floor: below it the route is not
+// taken at all and the leg would be measuring nothing. Measured normalized length: 120.
+const CONTRADICTION_ABSTRACT = 'A boilerplate abstract, long enough to be discriminating, reused '
+  + 'verbatim on two records that are not the same work at all.';
+const CONTRADICTION_TITLES = Object.freeze([
+  'Paper Reconciler Disposable E2E Shared Abstract Left Record',
+  'Paper Reconciler Disposable E2E Shared Abstract Right Record'
+]);
+const CONTRADICTION_DOIS = Object.freeze([
+  '10.5555/paper-reconciler-e2e-abstract-left',
+  '10.5555/paper-reconciler-e2e-abstract-right'
+]);
+
+/**
+ * Seed the pair that must be withheld, plus the control that must still group.
+ *
+ * The third record is the positive control and it is not optional: a leg asserting only that
+ * nothing was proposed would pass just as happily on a pipeline that had stopped finding anything.
+ * It shares the left record's title and DOI -- so it groups by the DOI route, never by the abstract
+ * the pair is being judged on.
+ *
+ * @param {object} rootContext the plugin object, for its Zotero
+ * @returns {Promise<object[]>} the left record, the right record, then the control
+ * @throws {Error} when the host has no Zotero.Item
+ */
+async function seedDisposableContradictingGroup(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const libraryID = Zotero.Libraries?.userLibraryID || 1;
+  const SIDES = [
+    { title: CONTRADICTION_TITLES[0], date: '2026', DOI: CONTRADICTION_DOIS[0], abstractNote: CONTRADICTION_ABSTRACT },
+    { title: CONTRADICTION_TITLES[1], date: '2026', DOI: CONTRADICTION_DOIS[1], abstractNote: CONTRADICTION_ABSTRACT },
+    { title: CONTRADICTION_TITLES[0], date: '2026', DOI: CONTRADICTION_DOIS[0], volume: '4' }
+  ];
+  const seeded = [];
+  for (const fields of SIDES) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = libraryID;
+    for (const [field, value] of Object.entries(fields)) item.setField(field, value);
+    await item.saveTx();
+    seeded.push(item);
+  }
+  return seeded;
+}
+
+/**
+ * Was the contradicting record withheld while the control pair still merged?
+ *
+ * Reports which keys the merge covers rather than a count, so a leg that merged the wrong two
+ * records cannot pass on the right total.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object[]} items the three seeded records
+ * @param {Function} createDuplicatePlan the plan builder
+ * @returns {Promise<object>}
+ */
+async function readContradictionOutcome(rootContext, items, createDuplicatePlan) {
+  const withheldKey = items[1]?.key;
+  const plan = await createDuplicatePlan(items, {
+    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
+  });
+  const merges = (plan.actions || []).filter((action) => (action.changes || []).some((change) => change.kind === 'mergeDuplicateItems'));
+  const mergedKeys = [...new Set(merges.flatMap((action) => (action.itemRefs || []).map((ref) => ref.key)))];
+  const everyActionKey = new Set((plan.actions || []).flatMap((action) => (action.itemRefs || []).map((ref) => ref.key)));
+  return {
+    ran: true,
+    seededItems: items.length,
+    plannedActions: (plan.actions || []).length,
+    mergesProposed: merges.length,
+    mergedKeys,
+    withheldKey: `${withheldKey ?? ''}`,
+    withheldKeyAppears: everyActionKey.has(withheldKey)
+  };
+}
+
+// Preprint linkage, in the host, in one seed. The preprint carries openRxiv's 10.64898 prefix and NO
+// venue and no locator, so its own DOI is the only thing that can make it read as a preprint;
+// measured, an unrecognised prefix means the pair does not group at all, because both sides then
+// read as published and their conflicting DOIs veto the title route.
+//
+// They group on title and an agreeing creator -- the title route -- since their DOIs necessarily
+// differ: a preprint and its published version are SUPPOSED to carry different identifiers.
+const LINKAGE_TITLE = 'Paper Reconciler Disposable E2E Preprint Beside Its Published Version';
+const LINKAGE_AUTHOR = { firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' };
+const LINKAGE_PREPRINT_DOI = '10.64898/paper-reconciler-e2e-openrxiv';
+const LINKAGE_PUBLISHED_DOI = '10.5555/paper-reconciler-e2e-published-version';
+
+/**
+ * Seed a preprint on openRxiv's prefix beside the journal article it became.
+ *
+ * @param {object} rootContext the plugin object, for its Zotero
+ * @returns {Promise<object[]>} the preprint, then the published record
+ * @throws {Error} when the host has no Zotero.Item or no setCreators
+ */
+async function seedDisposablePreprintBesidePublished(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const libraryID = Zotero.Libraries?.userLibraryID || 1;
+  const SIDES = [
+    ['preprint', { title: LINKAGE_TITLE, date: '2026', DOI: LINKAGE_PREPRINT_DOI, url: 'https://example.org/paper-reconciler-e2e-openrxiv' }],
+    ['journalArticle', { title: LINKAGE_TITLE, date: '2026', DOI: LINKAGE_PUBLISHED_DOI, publicationTitle: 'Paper Reconciler E2E Journal', volume: '9' }]
+  ];
+  const seeded = [];
+  for (const [itemType, fields] of SIDES) {
+    const item = new Zotero.Item(itemType);
+    item.libraryID = libraryID;
+    for (const [field, value] of Object.entries(fields)) item.setField(field, value);
+    if (typeof item.setCreators !== 'function') throw new Error('Zotero.Item#setCreators is unavailable');
+    item.setCreators([LINKAGE_AUTHOR]);
+    await item.saveTx();
+    seeded.push(item);
+  }
+  return seeded;
+}
+
+/**
+ * Run the real supplier over the live pair, and plan the group with and without its answer.
+ *
+ * The registry itself is stubbed -- the e2e must not reach the network -- but everything between
+ * the answer and the classifier's verdict is the shipped path: the collector keys the set, the
+ * classifier re-keys it, and the tier decides whether a repair is offered. Both plans are built
+ * here so the control travels with the result rather than in a separate run.
+ *
+ * @param {object} rootContext the plugin object, for collectDuplicateEnrichment and runBoundedTasks
+ * @param {object[]} items the seeded pair
+ * @param {Function} createDuplicatePlan the plan builder
+ * @returns {Promise<object>}
+ * @throws {Error} when the host cannot supply the collector or the bounded runner
+ */
+async function readPublishedLinkageOutcome(rootContext, items, createDuplicatePlan) {
+  const collect = rootContext.collectDuplicateEnrichment;
+  const runTasks = rootContext.runBoundedTasks;
+  // Not fail-open. Both names are in bootstrap's requiredModuleMethods, so a host that can run
+  // this file has them -- and a leg that forgives a missing supplier cannot report one missing.
+  if (typeof collect !== 'function') throw new Error('collectDuplicateEnrichment is unavailable');
+  if (typeof runTasks !== 'function') throw new Error('runBoundedTasks is unavailable');
+
+  const { confirmedPublishedDois } = await collect.call(rootContext, items, {
+    // What arXiv's `arxiv:doi` or OpenAlex would answer for the preprint, handed over in the
+    // awkward form a registry really uses -- a doi.org URL, mixed case -- so the keying on both
+    // sides of the handover is exercised rather than assumed.
+    enrich: async (item) => (`${item.getField('DOI') || ''}`.startsWith('10.64898/')
+      ? { publishedDoi: `https://doi.org/${LINKAGE_PUBLISHED_DOI.toUpperCase()}` }
+      : null),
+    runTasks: (tasks, worker, options) => runTasks.call(rootContext, tasks, worker, options),
+    concurrency: 1
+  });
+
+  const scope = { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length };
+  const read = async (options) => {
+    const plan = await createDuplicatePlan(items, { scope, ...options });
+    const issue = (plan.issues || [])[0] || null;
+    const corrections = (plan.actions || []).filter((action) => (action.changes || []).some((change) => change.kind === 'setItemType'));
+    return {
+      plannedActions: (plan.actions || []).length,
+      duplicateClass: issue ? `${issue.evidence?.duplicateClass ?? ''}` : null,
+      evidenceTier: issue ? issue.evidence?.evidenceTier ?? null : null,
+      typeCorrectionProposed: corrections.length > 0
+    };
+  };
+
+  // Without the host's schema a justified correction is REPORTED rather than proposed -- a fail-closed
+  // rule, because there is no honest way to say which fields the change would clear. Recorded so
+  // the caller asserts against the path the host is actually on, as the conversion leg does.
+  const itemTypeSchema = typeof rootContext.itemTypeSchema === 'function' ? rootContext.itemTypeSchema() : null;
+  const supplied = await read({ confirmedPublishedDois, itemTypeSchema });
+  const unsupplied = await read({ itemTypeSchema });
+  return {
+    ran: true,
+    seededItems: items.length,
+    schemaAvailable: Boolean(itemTypeSchema),
+    confirmedCount: confirmedPublishedDois.size,
+    ...supplied,
+    unsuppliedTier: unsupplied.evidenceTier,
+    unsuppliedTypeCorrectionProposed: unsupplied.typeCorrectionProposed
+  };
+}
+
 // A preprint that has since appeared in a journal. Every field here is one a Zotero `preprint`
 // actually has -- which is the point of seeding it in the host: a fake item can be given a
 // publicationTitle, and a real preprint cannot hold one, so only this leg can tell the difference.
@@ -575,8 +821,47 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && titleCreatorOutcome.creatorKeys.includes('firstName')
     && titleCreatorOutcome.creatorKeys.includes('fieldMode');
 
+  // Eleven real records held together by one DOI. Read-only, and not fail-open -- the whole
+  // claim is that the host does NOT propose anything here, so a leg that could skip itself would
+  // be indistinguishable from the rule not firing.
+  const sharedValueItems = await seedDisposableSharedValueGroup(rootContext);
+  const sharedValueOutcome = await readSharedValueOutcome(rootContext, sharedValueItems, createDuplicatePlan);
+  const sharedValueOk = sharedValueOutcome.duplicateClass === 'dataDefect'
+    && sharedValueOutcome.mergeProposed === false
+    && sharedValueOutcome.proposedActions === 0
+    && sharedValueOutcome.sharedKeyField === 'DOI'
+    && sharedValueOutcome.sharedKeyCount === SHARED_VALUE_RECORDS;
+
+  // The pair that must be withheld, with the control that must still group travelling in the
+  // same seed. Asserting only the absence would pass on a pipeline that had stopped finding
+  // anything at all.
+  const contradictionItems = await seedDisposableContradictingGroup(rootContext);
+  const contradictionOutcome = await readContradictionOutcome(rootContext, contradictionItems, createDuplicatePlan);
+  const contradictionOk = contradictionOutcome.mergesProposed === 1
+    && contradictionOutcome.withheldKeyAppears === false
+    && contradictionOutcome.mergedKeys.length === 2
+    && contradictionOutcome.mergedKeys.includes(contradictionItems[0]?.key)
+    && contradictionOutcome.mergedKeys.includes(contradictionItems[2]?.key);
+
+  // The linkage supplier run over live items, and openRxiv's prefix carrying the group. The
+  // registry answer is stubbed inside the collector call -- the e2e must not reach the network --
+  // but the keying, the classifier and the tier are the shipped path.
+  const linkageItems = await seedDisposablePreprintBesidePublished(rootContext);
+  const linkageOutcome = await readPublishedLinkageOutcome(rootContext, linkageItems, createDuplicatePlan);
+  const linkageOk = linkageOutcome.duplicateClass === 'preprintAndPublished'
+    && linkageOutcome.confirmedCount === 1
+    && linkageOutcome.evidenceTier === 2
+    // With the host's schema the repair is offered; without it the scan reports instead, and asserting
+    // that path too is why this is a condition rather than a skip.
+    && linkageOutcome.typeCorrectionProposed === linkageOutcome.schemaAvailable
+    // The control, in the same leg: without the supplier's answer the identical group is tier 3
+    // and offers nothing, which is what every one of these groups did before the linkage supplier.
+    && linkageOutcome.unsuppliedTier === 3
+    && linkageOutcome.unsuppliedTypeCorrectionProposed === false;
+
   const result = {
-    ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk,
+    ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
+      && sharedValueOk && contradictionOk && linkageOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -599,6 +884,9 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     },
     venue: { outcome: venueOutcome, venueOk },
     titleCreator: { outcome: titleCreatorOutcome, titleCreatorOk },
+    sharedValue: { outcome: sharedValueOutcome, sharedValueOk },
+    contradiction: { outcome: contradictionOutcome, contradictionOk },
+    publishedLinkage: { outcome: linkageOutcome, linkageOk },
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
@@ -645,6 +933,13 @@ const api = {
   runDisposableE2E,
   seedDisposableTitleCreatorPair,
   readTitleCreatorOutcome,
+  seedDisposableSharedValueGroup,
+  readSharedValueOutcome,
+  seedDisposableContradictingGroup,
+  readContradictionOutcome,
+  seedDisposablePreprintBesidePublished,
+  readPublishedLinkageOutcome,
+  SHARED_VALUE_RECORDS,
   startDisposableE2E
 };
 

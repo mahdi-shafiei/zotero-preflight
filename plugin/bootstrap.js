@@ -79,6 +79,7 @@ var PaperReconciler = {
     'applyMergePlans',
     'applyRepairPlan',
     'buildMergePlans',
+    'collectDuplicateEnrichment',
     'createOpenAlexUpdateRepairPlan',
     'enrichArxivMetadata',
     'findDuplicateGroups',
@@ -694,7 +695,7 @@ var PaperReconciler = {
     // used to setField its answers onto the live items, so registry values -- including a title
     // that replaced a curated one -- were written when the merge saved the survivor, behind a
     // preview that listed only the merge plan's own updates.
-    const enrichment = new Map();
+    //
     // Tier 2's supplier. `confirmedPublishedDois` holds the published DOIs a registry tied
     // to a preprint -- arXiv's own `arxiv:doi`, or OpenAlex, which groups a preprint and its
     // published version as one work. The classifier proposes a conversion ONLY for a DOI in this
@@ -706,28 +707,17 @@ var PaperReconciler = {
     // of these groups is generally ALREADY holding the published DOI -- neither core nor Zotero
     // groups a pair whose DOIs conflict -- so there is no blank to fill. No extra request is spent
     // on it either; it is read off the lookup this loop already makes.
-    const confirmedPublishedDois = new Set();
-    await this.runBoundedTasks(
-      items.map((item, index) => ({ item, index })),
-      async ({ item }) => {
-        // A failed lookup must not remove the item from duplicate detection, and it does not:
-        // the item is compared on the library's own fields, which is what every item without an
-        // arXiv identifier is compared on anyway. Before this was bounded, Promise.all failed the
-        // whole command; while it was bounded and returned items, a throw left an undefined slot
-        // and the item was filtered out silently.
-        try {
-          const metadata = await this.enrichArxivMetadata(item);
-          if (!metadata) return;
-          enrichment.set(this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), metadata);
-          // Absence is not a denial: no answer leaves the set alone, and the group is reported
-          // rather than recorded as having no published version (`core/arxiv.js:62`).
-          if (metadata.publishedDoi) confirmedPublishedDois.add(metadata.publishedDoi);
-        } catch (error) {
-          Zotero.debug(`Paper Reconciler arXiv enrichment failed for ${item?.key}: ${error?.message || error}`);
-        }
-      },
-      { concurrency: this.getNumericPref('arxivConcurrency', 1) }
-    );
+    //
+    // The loop itself is modules/arxiv.js's, so the e2e driver can run the same supplier over live
+    // items -- it was inline here, where neither the driver nor a unit test could reach it.
+    const { enrichment, confirmedPublishedDois } = await this.collectDuplicateEnrichment(items, {
+      enrich: (item) => this.enrichArxivMetadata(item),
+      runTasks: (tasks, worker, options) => this.runBoundedTasks(tasks, worker, options),
+      concurrency: this.getNumericPref('arxivConcurrency', 1),
+      onError: (item, error) => Zotero.debug(
+        `Paper Reconciler arXiv enrichment failed for ${item?.key}: ${error?.message || error}`
+      )
+    });
     // This command used to build merge plans directly and confirm them with a one-line text
     // prompt, which is why it had no action a decline could be keyed on: it never built a
     // plan. It now goes through the same plan, preview and apply pipeline as the health scan and

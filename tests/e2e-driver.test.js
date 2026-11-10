@@ -106,6 +106,11 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
+    // The three legs added for the identifier veto, the openRxiv prefix and the DOI-set cap need the supplier and a bounded runner. The
+    // driver's contract widening again, as with the duplicate-merge collaborators above -- no
+    // assertion below is relaxed for it.
+    collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+    runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
@@ -124,7 +129,9 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     writeTextFile: async (filePath, text) => writes.push([filePath, JSON.parse(text)])
   });
 
-  assert.equal(result.ok, true);
+  // Names the leg that failed rather than reporting false !== true: the driver runs nine legs now,
+  // and a bare boolean sends the next reader hunting through all of them.
+  assert.equal(result.ok, true, failingLegs(result));
   assert.equal(result.seededItems, 1);
   assert.equal(result.plannedActions, 1);
   assert.equal(result.summary.applied, 1);
@@ -233,6 +240,8 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
       createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
       applyRepairPlan: healthRuntime.applyRepairPlan,
       createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
+      collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+      runBoundedTasks: serialBoundedRunner,
       applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
       UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES
     }, {
@@ -363,6 +372,8 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
+    collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+    runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
     // Both action ids are required now that the leg gates both entries, not just the merge.
@@ -440,6 +451,8 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
+    collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+    runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
@@ -524,6 +537,8 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
+    collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+    runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     UNDO_ACTION_REPAIR_METADATA: healthRuntime.UNDO_ACTION_REPAIR_METADATA,
@@ -660,6 +675,8 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
+    collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+    runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
     // What bootstrap supplies in the product: the venue read with the mapping, and the name of
     // the field the type holds it in.
@@ -778,4 +795,195 @@ test('the seeded pair carries no identifier, so only the title route can group i
   }
   assert.equal(seeded[0].getField('title'), seeded[1].getField('title'), 'the titles must be equal');
   assert.notEqual(seeded[0].getField('volume'), seeded[1].getField('volume'), 'and asymmetric otherwise, so a merge has something to carry');
+});
+
+// Four changes, (1) to (4) below, that the earlier host leg did not reach. Each one's host-only content
+// is different, and only the first three are shapes a seed can establish:
+//
+//   (1)  eleven real records sharing one DOI. A unit test fakes the grouping; the host has to
+//        actually union eleven items into one group and come back with a REPORT, because the same
+//        group one record smaller comes back mergeable. Measured here: at 11 the class is
+//        dataDefect with 0 merges, at 10 it is sameType with 1.
+//   (2)  a pair whose only route above the threshold is a shared abstract, contradicting on title
+//        and identifier. The host has to withhold it -- and a leg that only asserts "nothing was
+//        proposed" would pass on a dead pipeline, so the seed carries a third record that MUST
+//        group, as the control.
+//   (3)  openRxiv's 10.64898 prefix. Measured: without the prefix the preprint-beside-published
+//        pair does not group AT ALL -- both sides read as published, their DOIs conflict, and
+//        neither is a preprint DOI, so the title route is vetoed. The prefix is what makes the
+//        pair visible, not merely what labels it.
+//   (4)  the published-DOI supplier. Its loop was inline in bootstrap's command handler, where no
+//        test of any kind could reach it; modules/arxiv.js owns it now, so this leg runs the real
+//        collector over live items with a stubbed registry answer.
+
+const {
+  seedDisposableSharedValueGroup,
+  readSharedValueOutcome,
+  seedDisposableContradictingGroup,
+  readContradictionOutcome,
+  seedDisposablePreprintBesidePublished,
+  readPublishedLinkageOutcome,
+  SHARED_VALUE_RECORDS
+} = require('../plugin/modules/e2e-driver');
+
+const arxivModuleForLegs = require('../plugin/modules/arxiv');
+
+// Which legs of a run said no, with what they measured. A result.ok of false is otherwise an
+// assertion failure with nothing in it.
+function failingLegs(result) {
+  const legs = {
+    metadata: result.summary?.failed === 0,
+    duplicates: result.duplicates?.mergeCarriedOk,
+    conversion: result.preprintConversion?.conversionOk,
+    venue: result.venue?.venueOk,
+    titleCreator: result.titleCreator?.titleCreatorOk,
+    sharedValue: result.sharedValue?.sharedValueOk,
+    contradiction: result.contradiction?.contradictionOk,
+    publishedLinkage: result.publishedLinkage?.linkageOk
+  };
+  const failed = Object.keys(legs).filter((name) => !legs[name]);
+  return `legs that failed: ${failed.join(', ') || 'none'}\n${JSON.stringify({
+    sharedValue: result.sharedValue,
+    contradiction: result.contradiction,
+    publishedLinkage: result.publishedLinkage
+  }, null, 2)}`;
+}
+const { makeBootstrapContext, withItemTypeSchema, runScript } = require('./helpers/bootstrap-context');
+// The shape runBoundedTasks has. The host hands the driver the real one; this stands in for it so
+// the collector is still exercised through its own contract rather than bypassed.
+const serialBoundedRunner = async (tasks, worker) => { for (const task of tasks) await worker(task); };
+
+// The host answers itemTypeSchema() from Zotero's own ItemTypes/ItemFields, and without it a type
+// correction is REPORTED rather than proposed -- the fail-closed type-change rule, not a defect. So the leg
+// is given the same schema the rest of the suite uses, through bootstrap's real adapter, or it
+// would measure the absent schema instead of the absent linkage.
+async function linkageHost() {
+  const context = withItemTypeSchema(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  const schema = context.PaperReconciler.itemTypeSchema();
+  assert.ok(schema, 'the schema is the leg\'s input, so a host that cannot answer is a broken fixture');
+  return {
+    collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
+    runBoundedTasks: serialBoundedRunner,
+    itemTypeSchema: () => schema
+  };
+}
+
+// A fake that answers getField the way a live item does, including the derived `year`.
+class SeedableItem {
+  constructor(itemType) { this.itemType = itemType; this.fields = {}; this.creators = []; this.key = `K${SeedableItem.next += 1}`; }
+  setField(field, value) { this.fields[field] = value; }
+  getField(field) { return field === 'year' ? `${this.fields.date || ''}`.slice(0, 4) : (this.fields[field] || ''); }
+  setCreators(creators) { this.creators = toInternalCreators(creators); }
+  getCreators() { return this.creators; }
+  getAttachments() { return []; }
+  isRegularItem() { return true; }
+  isTopLevelItem() { return true; }
+  async saveTx() { return this; }
+}
+SeedableItem.next = 0;
+
+const seedHost = () => ({ Zotero: { Item: SeedableItem, Libraries: { userLibraryID: 1 }, debug() {} } });
+
+test('the shared-value leg seeds one more record than a duplicate set may hold', async () => {
+  const seeded = await seedDisposableSharedValueGroup(seedHost());
+
+  assert.equal(seeded.length, SHARED_VALUE_RECORDS);
+  assert.equal(SHARED_VALUE_RECORDS, 11, 'MAX_DUPLICATE_SET_SIZE is 10, so 11 is the first size over it');
+  const dois = new Set(seeded.map((item) => item.getField('DOI')));
+  assert.equal(dois.size, 1, 'one shared value is the whole point; two would group as two sets');
+  const titles = new Set(seeded.map((item) => item.getField('title')));
+  assert.equal(titles.size, SHARED_VALUE_RECORDS, 'and nothing else may be shared, or the title route explains the group');
+});
+
+test('eleven records sharing one DOI are reported as a data defect, and nothing is proposed', async () => {
+  const seeded = await seedDisposableSharedValueGroup(seedHost());
+  const outcome = await readSharedValueOutcome({}, seeded, duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.duplicateClass, 'dataDefect');
+  assert.equal(outcome.mergeProposed, false, 'the one outcome that must never happen here');
+  assert.equal(outcome.proposedActions, 0, 'a report is all there is: no merge, no type correction');
+  assert.equal(outcome.sharedKeyField, 'DOI');
+  assert.equal(outcome.sharedKeyCount, SHARED_VALUE_RECORDS, 'the row has to say how many carry it');
+  assert.match(outcome.detail, /is carried by 11 records/, 'and name the count in the words the user reads');
+});
+
+// The control that makes the assertion above mean something: one record fewer is the same seed,
+// the same route and the same classifier -- and it comes back MERGEABLE. So the report is the size
+// rule firing, not the pipeline failing to find anything.
+test('CONTROL: ten of the same records are a mergeable duplicate set', async () => {
+  const seeded = await seedDisposableSharedValueGroup(seedHost());
+  const outcome = await readSharedValueOutcome({}, seeded.slice(0, 10), duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.duplicateClass, 'sameType');
+  assert.equal(outcome.mergeProposed, true);
+});
+
+test('the contradiction leg seeds a withheld pair and a control that must group', async () => {
+  const seeded = await seedDisposableContradictingGroup(seedHost());
+
+  assert.equal(seeded.length, 3);
+  const [left, right, control] = seeded;
+  assert.equal(left.getField('abstractNote'), right.getField('abstractNote'), 'the abstract is the pair\'s only route above the threshold');
+  assert.ok(left.getField('abstractNote').length >= 80, 'and it must clear the discriminating floor, or the route is not taken at all');
+  assert.notEqual(left.getField('title'), right.getField('title'), 'contradiction one: the titles');
+  assert.notEqual(left.getField('DOI'), right.getField('DOI'), 'contradiction two: the identifiers');
+  assert.equal(control.getField('title'), left.getField('title'), 'the control groups with the left record');
+  assert.equal(control.getField('DOI'), left.getField('DOI'));
+  assert.notEqual(control.getField('abstractNote'), left.getField('abstractNote'), 'and not via the abstract, which is the route under test');
+});
+
+test('a pair contradicting on title and identifier is withheld while the control still groups', async () => {
+  const seeded = await seedDisposableContradictingGroup(seedHost());
+  const outcome = await readContradictionOutcome({}, seeded, duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.mergesProposed, 1, 'exactly one: the control pair, and not the contradicting one');
+  assert.deepEqual(
+    outcome.mergedKeys.slice().sort(),
+    [seeded[0].key, seeded[2].key].sort(),
+    'the left record and the control, never the right one'
+  );
+  assert.equal(outcome.withheldKeyAppears, false, 'the withheld record must not appear in any action at all');
+});
+
+test('the published-linkage leg seeds a preprint on openRxiv\'s prefix beside its published version', async () => {
+  const seeded = await seedDisposablePreprintBesidePublished(seedHost());
+
+  assert.equal(seeded.length, 2);
+  const [preprint, published] = seeded;
+  assert.equal(preprint.itemType, 'preprint');
+  assert.match(preprint.getField('DOI'), /^10\.64898\//, 'openRxiv\'s prefix, now a recognised preprint prefix');
+  for (const field of ['publicationTitle', 'proceedingsTitle', 'conferenceName', 'volume', 'issue', 'pages']) {
+    assert.equal(preprint.getField(field), '', `a ${field} would make the preprint read as published instead`);
+  }
+  assert.equal(published.itemType, 'journalArticle');
+  assert.ok(published.getField('publicationTitle'), 'the published side needs a venue to read as published');
+  assert.equal(preprint.getField('title'), published.getField('title'), 'they group on title and a creator, not on an identifier');
+  assert.deepEqual(preprint.getCreators(), published.getCreators());
+});
+
+test('the supplier\'s answer is what turns the group from a report into an offered repair', async () => {
+  const seeded = await seedDisposablePreprintBesidePublished(seedHost());
+  const outcome = await readPublishedLinkageOutcome(await linkageHost(), seeded, duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.duplicateClass, 'preprintAndPublished');
+  assert.equal(outcome.confirmedCount, 1, 'the collector read the published DOI off the registry answer');
+  assert.equal(outcome.evidenceTier, 2, 'LINKAGE: a registry tied the preprint to the published record');
+  assert.equal(outcome.schemaAvailable, true, 'the fixture supplies one, so the strong path is the one measured');
+  assert.equal(outcome.typeCorrectionProposed, true);
+  // And the control, in the same leg: the identical group with nothing supplied.
+  assert.equal(outcome.unsuppliedTier, 3, 'INFERRED without the supplier');
+  assert.equal(outcome.unsuppliedTypeCorrectionProposed, false, 'so nothing is proposed, which is what the published-DOI supplier fixed');
+});
+
+// The prefix change's control, held here rather than in the host so the e2e run stays short: an unrecognised
+// prefix does not merely lose the label, it loses the GROUP.
+test('CONTROL: without a recognised preprint prefix the same pair does not group at all', async () => {
+  const seeded = await seedDisposablePreprintBesidePublished(seedHost());
+  seeded[0].setField('DOI', '10.99999/not-a-registrars-prefix');
+  const outcome = await readPublishedLinkageOutcome(await linkageHost(), seeded, duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.plannedActions, 0, 'the two published-looking records conflict on DOI, so the title route is vetoed');
+  assert.equal(outcome.duplicateClass, null);
 });
