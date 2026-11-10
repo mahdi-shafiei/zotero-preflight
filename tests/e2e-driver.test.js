@@ -11,6 +11,18 @@ const {
   runDisposableE2E,
   startDisposableE2E
 } = require('../plugin/modules/e2e-driver');
+// Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
+// API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
+// (xpcom/data/creators.js:28) and the internal form carries `creatorTypeID`, not `creatorType`
+// (`getCreatorsJSON` is the JSON view). These fakes echoed the JSON straight back, so no fake item
+// in this file ever carried a `fieldMode` -- and the title-and-creator leg, which reads one off a
+// live item, found that out the moment it was added.
+function toInternalCreators(creators = []) {
+  return (creators || []).map((creator) => (creator?.name !== undefined
+    ? { firstName: '', lastName: creator.name, fieldMode: 1, creatorTypeID: 1 }
+    : { firstName: creator?.firstName ?? '', lastName: creator?.lastName ?? '', fieldMode: 0, creatorTypeID: 1 }));
+}
+
 
 test('assertDisposableE2EPaths requires an explicitly disposable profile and nested data dir', () => {
   assert.throws(
@@ -58,7 +70,7 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     }
 
     setCreators(creators) {
-      this.creators = creators;
+      this.creators = toInternalCreators(creators);
     }
 
     isRegularItem() {
@@ -182,7 +194,7 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
     }
 
     setCreators(creators) {
-      this.creators = creators;
+      this.creators = toInternalCreators(creators);
     }
 
     isRegularItem() {
@@ -308,7 +320,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
     getField(field) { return this.fields[field] || ''; }
     setField(field, value) { this.fields[field] = value; }
     getCreators() { return this.creators; }
-    setCreators(creators) { this.creators = creators; }
+    setCreators(creators) { this.creators = toInternalCreators(creators); }
     getTags() { return []; }
     addTag() {}
     isRegularItem() { return true; }
@@ -414,7 +426,7 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
     getField(field) { return this.fields[field] || ''; }
     setField(field, value) { this.fields[field] = value; }
     getCreators() { return this.creators; }
-    setCreators(creators) { this.creators = creators; }
+    setCreators(creators) { this.creators = toInternalCreators(creators); }
     getTags() { return []; }
     addTag() {}
     isRegularItem() { return true; }
@@ -473,7 +485,7 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
     getField(field) { return this.fields[field] || ''; }
     setField(field, value) { this.fields[field] = value; }
     getCreators() { return this.creators; }
-    setCreators(creators) { this.creators = creators; }
+    setCreators(creators) { this.creators = toInternalCreators(creators); }
     getTags() { return []; }
     addTag() {}
     isRegularItem() { return true; }
@@ -618,7 +630,7 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
 
     setField(field, value) { this.fields[field] = value; }
     getCreators() { return this.creators; }
-    setCreators(creators) { this.creators = creators; }
+    setCreators(creators) { this.creators = toInternalCreators(creators); }
     getTags() { return []; }
     getCollections() { return []; }
     addTag() {}
@@ -690,4 +702,80 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
   assert.equal(result.venue.outcome.provenanceReported, true);
   assert.equal(result.venue.outcome.markerFound, 'url');
   assert.equal(result.venue.venueOk, true);
+});
+
+// The leg exists because a review measured that neither host leg reaches the title route:
+// the duplicates leg seeds two items with the SAME DOI, so the group forms on the DOI route and the
+// titles and creators are never load-bearing. These tests cover the leg's own helpers; what only
+// the host can establish is the setCreators -> getCreators round trip, which is the leg's point.
+
+const { seedDisposableTitleCreatorPair, readTitleCreatorOutcome } = require('../plugin/modules/e2e-driver');
+
+// Shaped like a LIVE item: the internal creator form, with fieldMode and creatorTypeID rather than
+// creatorType. Getting this wrong is what the six fakes above did until this leg was added.
+const liveLike = (key, fields, creators) => ({
+  key,
+  libraryID: 1,
+  itemType: 'journalArticle',
+  getField: (f) => ({ title: 'Paper Reconciler Disposable E2E Title And Creator Pair', date: '2026', year: '2026', ...fields }[f] ?? ''),
+  getCreators: () => creators,
+  getAttachments: () => [],
+  isRegularItem: () => true,
+  isTopLevelItem: () => true
+});
+
+const ADA = [{ firstName: 'Ada', lastName: 'Lovelace', fieldMode: 0, creatorTypeID: 1 }];
+
+test('the title-and-creator leg reports the creator shape a live item returns', async () => {
+  const outcome = await readTitleCreatorOutcome({}, [
+    liveLike('A', { volume: '3' }, ADA),
+    liveLike('B', { url: 'https://example.org/x' }, ADA)
+  ], duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.mergeProposed, true, 'the pair must group on title and creator alone');
+  assert.equal(outcome.lastName, 'Lovelace');
+  assert.equal(outcome.firstInitial, 'A');
+  assert.equal(outcome.fieldMode, 0, 'a two-part personal name, which is where the initial comes from');
+  for (const key of ['lastName', 'firstName', 'fieldMode']) {
+    assert.ok(outcome.creatorKeys.includes(key), `getCreators() must expose ${key}: ${JSON.stringify(outcome.creatorKeys)}`);
+  }
+});
+
+// The control that proves the route: the SAME pair with no creator in common does not group, so the
+// merge above cannot have come from the title alone or from some other signal.
+test('CONTROL: the same pair with no creator in common does not group at all', async () => {
+  const outcome = await readTitleCreatorOutcome({}, [
+    liveLike('A', { volume: '3' }, ADA),
+    liveLike('B', { url: 'https://example.org/x' }, [{ firstName: 'Ngozi', lastName: 'Okafor', fieldMode: 0, creatorTypeID: 1 }])
+  ], duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.mergeProposed, false);
+  assert.equal(outcome.plannedActions, 0);
+});
+
+// And that the pair carries no identifier, so the DOI route cannot be what grouped them -- the
+// defect a review found in the existing leg.
+test('the seeded pair carries no identifier, so only the title route can group it', async () => {
+  const saved = [];
+  class FakeItem {
+    constructor(itemType) { this.itemType = itemType; this.fields = {}; this.creators = []; }
+    setField(field, value) { this.fields[field] = value; }
+    getField(field) { return this.fields[field] || ''; }
+    setCreators(creators) { this.creators = toInternalCreators(creators); }
+    getCreators() { return this.creators; }
+    async saveTx() { saved.push(this); }
+  }
+  const seeded = await seedDisposableTitleCreatorPair({
+    Zotero: { Item: FakeItem, Libraries: { userLibraryID: 1 }, debug() {} }
+  });
+
+  assert.equal(seeded.length, 2);
+  for (const item of seeded) {
+    assert.equal(item.getField('DOI'), '', 'a DOI would group the pair on the DOI route instead');
+    assert.equal(item.getField('ISBN'), '');
+    assert.equal(item.getField('abstractNote'), '', 'a shared abstract would group it on the abstract route');
+    assert.equal(item.getCreators()[0].fieldMode, 0, 'setCreators was given API JSON and stored the internal form');
+  }
+  assert.equal(seeded[0].getField('title'), seeded[1].getField('title'), 'the titles must be equal');
+  assert.notEqual(seeded[0].getField('volume'), seeded[1].getField('volume'), 'and asymmetric otherwise, so a merge has something to carry');
 });

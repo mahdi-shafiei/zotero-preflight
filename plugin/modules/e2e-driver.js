@@ -141,6 +141,82 @@ async function seedDisposableDuplicatePair(rootContext) {
   return seeded;
 }
 
+// A pair that groups ONLY on title and an agreeing creator, with no identifier
+// anywhere -- the one shape no unit test can establish.
+//
+// Neither of the other host legs reaches that route: the duplicates leg seeds
+// two items carrying the same DOI, so the group forms on the DOI route and the titles and creators
+// are never load-bearing. Every creator in every unit test is a hand-written fake.
+//
+// What only the host can answer is the ROUND TRIP. `setCreators` is given API JSON here --
+// `{firstName, lastName, creatorType}` -- and Zotero stores it internally, where
+// `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']` and `getCreators()` returns
+// copies of those internal objects rather than the JSON form (`getCreatorsJSON` is that).
+// `creatorMatchKeys` reads `lastName`, `firstName` and `fieldMode` off whatever comes back. That
+// chain was verified by reading Zotero's source and never by running it.
+//
+// No DOI, no arXiv id, no shared abstract, and the same year -- so the score reaches 8 against a
+// threshold of 10 and the ONLY way these group is the title route. If creators stop reaching it,
+// this leg reports no group and the e2e fails, which is the whole point of adding it.
+const TITLE_CREATOR_TITLE = 'Paper Reconciler Disposable E2E Title And Creator Pair';
+const TITLE_CREATOR_AUTHOR = { firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' };
+
+async function seedDisposableTitleCreatorPair(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const libraryID = Zotero.Libraries?.userLibraryID || 1;
+  // Asymmetric in everything the pair does NOT group on, so a merge would have something to carry
+  // and so neither record is a copy of the other.
+  const SIDES = [
+    { title: TITLE_CREATOR_TITLE, date: '2026', publicationTitle: 'Paper Reconciler E2E Journal', volume: '3' },
+    { title: TITLE_CREATOR_TITLE, date: '2026', url: 'https://example.org/paper-reconciler-e2e-title-creator' }
+  ];
+  const seeded = [];
+  for (const fields of SIDES) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = libraryID;
+    for (const [field, value] of Object.entries(fields)) item.setField(field, value);
+    if (typeof item.setCreators !== 'function') throw new Error('Zotero.Item#setCreators is unavailable');
+    item.setCreators([TITLE_CREATOR_AUTHOR]);
+    await item.saveTx();
+    seeded.push(item);
+  }
+  return seeded;
+}
+
+/**
+ * Did the pair group, and in the shape the title route needs?
+ *
+ * Reads what a LIVE item's getCreators() returns, so the result file records the field names rather
+ * than this leg asserting them from memory. Writes nothing: the seed and the plan are the test, as
+ * in the venue leg.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object[]} items the seeded pair
+ * @param {Function} createDuplicatePlan the plan builder
+ * @returns {Promise<object>}
+ */
+async function readTitleCreatorOutcome(rootContext, items, createDuplicatePlan) {
+  const creatorKeys = [...new Set(items.flatMap((item) => (
+    typeof item.getCreators === 'function' ? item.getCreators().flatMap((creator) => Object.keys(creator)) : []
+  )))].sort();
+  const firstCreator = typeof items[0]?.getCreators === 'function' ? items[0].getCreators()[0] : null;
+  const plan = await createDuplicatePlan(items, {
+    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
+  });
+  const merges = plan.actions.filter((action) => action.changes.some((change) => change.kind === 'mergeDuplicateItems'));
+  return {
+    ran: true,
+    seededItems: items.length,
+    creatorKeys,
+    lastName: `${firstCreator?.lastName ?? ''}`,
+    firstInitial: `${firstCreator?.firstName ?? ''}`.charAt(0),
+    fieldMode: firstCreator?.fieldMode ?? null,
+    plannedActions: plan.actions.length,
+    mergeProposed: merges.length > 0
+  };
+}
+
 // A preprint that has since appeared in a journal. Every field here is one a Zotero `preprint`
 // actually has -- which is the point of seeding it in the host: a fake item can be given a
 // publicationTitle, and a real preprint cannot hold one, so only this leg can tell the difference.
@@ -453,8 +529,24 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && venueOutcome.markerFound === 'url'
     && venueOutcome.provenanceVenueField === 'proceedingsTitle');
 
+  // The title-and-creator leg. Read-only, like the venue one: the seed and the plan are the test.
+  // Deliberately NOT fail-open -- everything it needs (Zotero.Item, setCreators,
+  // createDuplicateRepairPlan) is present in any host that can run the rest of this file, and a
+  // leg that forgives a missing route cannot report the route missing.
+  const titleCreatorItems = await seedDisposableTitleCreatorPair(rootContext);
+  const titleCreatorOutcome = await readTitleCreatorOutcome(rootContext, titleCreatorItems, createDuplicatePlan);
+  const titleCreatorOk = titleCreatorOutcome.mergeProposed
+    && titleCreatorOutcome.lastName === TITLE_CREATOR_AUTHOR.lastName
+    && titleCreatorOutcome.firstInitial === TITLE_CREATOR_AUTHOR.firstName.charAt(0)
+    // fieldMode 0 is a two-part personal name, which is what creatorMatchKeys takes an initial
+    // from. A host that returned the API JSON form instead would have no fieldMode at all.
+    && titleCreatorOutcome.fieldMode === 0
+    && titleCreatorOutcome.creatorKeys.includes('lastName')
+    && titleCreatorOutcome.creatorKeys.includes('firstName')
+    && titleCreatorOutcome.creatorKeys.includes('fieldMode');
+
   const result = {
-    ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk,
+    ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -476,6 +568,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
       conversionOk
     },
     venue: { outcome: venueOutcome, venueOk },
+    titleCreator: { outcome: titleCreatorOutcome, titleCreatorOk },
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
@@ -509,6 +602,8 @@ function startDisposableE2E(rootContext = root, options = {}) {
 const api = {
   assertDisposableE2EPaths,
   runDisposableE2E,
+  seedDisposableTitleCreatorPair,
+  readTitleCreatorOutcome,
   startDisposableE2E
 };
 
