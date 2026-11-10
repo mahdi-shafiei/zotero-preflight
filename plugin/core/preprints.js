@@ -18,10 +18,22 @@ const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
 //   * scielopreprints -- 10.1590 covers SciELO's journals too, so the preprint server's own host is
 //     the only safe signal.
 // And medrxiv shares 10.1101 with bioRxiv (both are Cold Spring Harbor), so the prefix sits on
-// bioRxiv alone and the host is what tells them apart.
+// bioRxiv alone and the host is what tells them apart. 10.64898 is the same case one generation on:
+// it is openRxiv's prefix (Crossref member 54368, the operator bioRxiv and medRxiv moved to), and
+// 60 sampled works under it are all `posted-content`/`preprint` with institution bioRxiv (46) or
+// medRxiv (14). It therefore sits on bioRxiv beside 10.1101, by the same convention.
+//
+// This prefix was left unsettled rather than guessed, and the checking is why four other
+// candidates are NOT here. Each was nominated by this library's own itemType counts and refused by
+// its registry: 10.1364 is Optica Publishing Group, whose prefix carries Optics Express as well as
+// the `opticaopen.*` preprints, so the prefix cannot say which (and one record here uses it);
+// 10.25934 is Vivli, resourceType `Data Request`; 10.25949 is Macquarie University, a thesis
+// repository; 10.57844 is the Astera Institute, `Other`/`Article`, though 124 of its 137 records
+// here are TYPED preprint -- the Connector guessing, which is exactly the signal a measurement showed cannot
+// be trusted. Four of five nominations were wrong, which is why the rule is to ask the registrar.
 const PREPRINT_SOURCES = Object.freeze({
   arxiv: { doiBacked: false, hosts: ['arxiv.org', 'arxiv:'], doiPrefixes: ['10.48550'] },
-  biorxiv: { doiBacked: true, hosts: ['biorxiv.org'], doiPrefixes: ['10.1101'] },
+  biorxiv: { doiBacked: true, hosts: ['biorxiv.org'], doiPrefixes: ['10.1101', '10.64898'] },
   medrxiv: { doiBacked: true, hosts: ['medrxiv.org'], doiPrefixes: [] },
   chemrxiv: { doiBacked: true, hosts: ['chemrxiv.org'], doiPrefixes: ['10.26434'] },
   osf: { doiBacked: false, hosts: ['osf.io'], doiPrefixes: ['10.31234', '10.31235', '10.31223', '10.31219'] },
