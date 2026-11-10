@@ -973,7 +973,8 @@ var PaperReconciler = {
       url: this.safeGetField(item, 'url'),
       DOI: this.safeGetField(item, 'DOI'),
       date: this.safeGetField(item, 'date'),
-      publicationTitle: this.safeGetField(item, 'publicationTitle'),
+      publicationTitle: this.safeGetVenue(item),
+      venueField: this.venueFieldFor(item),
       abstractNote: this.safeGetField(item, 'abstractNote'),
       extra: this.safeGetField(item, 'extra'),
       tags: this.safeGetTags(item),
@@ -1066,6 +1067,36 @@ var PaperReconciler = {
     try {
       return typeof item.getField === 'function' ? item.getField(field) || '' : item[field] || '';
     } catch (_error) {
+      return '';
+    }
+  },
+
+  // Zotero's getField base-maps only when asked for it: without the third argument it looks up
+  // the bare `publicationTitle` id and returns '' when the item's type does not hold that exact
+  // field (xpcom/data/item.js:272-287). Measured against schema version 44, that is 37 of 40 item
+  // types -- ten of which DO have a venue, under another name (proceedingsTitle, bookTitle,
+  // websiteTitle, programTitle, ...). So the scan was reading '' for a conferencePaper that has a
+  // venue and reporting it missing. Ask for the mapping.
+  safeGetVenue(item) {
+    try {
+      if (typeof item.getField !== 'function') return item.publicationTitle || '';
+      return item.getField('publicationTitle', false, true) || '';
+    } catch (_error) {
+      return '';
+    }
+  },
+
+  // The name this item's type gives its venue, or '' for a type that has none -- 27 of the 40.
+  // This is what stops the scan asking a book, a patent or a thesis for a journal name, and it
+  // keeps Zotero's type table in Zotero rather than copying it into the core.
+  venueFieldFor(item) {
+    try {
+      const itemFields = Zotero.ItemFields;
+      if (!itemFields?.getFieldIDFromTypeAndBase || !itemFields?.getName) return '';
+      const fieldID = itemFields.getFieldIDFromTypeAndBase(item.itemTypeID, 'publicationTitle');
+      return fieldID ? itemFields.getName(fieldID) || '' : '';
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler venue field lookup failed for ${item?.key}: ${error}`);
       return '';
     }
   },

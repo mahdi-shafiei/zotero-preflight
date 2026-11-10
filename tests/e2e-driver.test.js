@@ -579,3 +579,115 @@ test('runDisposableE2E gates the metadata undo entry as well as the merge one', 
   assert.equal(result.ok, false, 'the metadata entry must be gated, not merely reported');
   assert.equal(result.undo.duplicates.action, duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES);
 });
+
+// Section AD. The venue leg fails OPEN when the driver was loaded without bootstrap's snapshot
+// builder, so the branch that actually asserts something needs its own cover: without this, every
+// driver test above passes on the skip and the leg could be broken in the real run unnoticed.
+test('runDisposableE2E checks the venue a type holds under its own name', async () => {
+  const health = require('../plugin/core/health');
+  const openAlexUpdate = require('../plugin/modules/openalex-update');
+  const healthRuntime = require('../plugin/modules/health-runtime');
+  const duplicatesModule = require('../plugin/modules/duplicates');
+  const duplicatesRuntime = require('../plugin/modules/duplicates-runtime');
+  let idCounter = 0;
+  const store = new Map();
+  const writes = [];
+  let inTransaction = false;
+
+  // Models the one behaviour that matters: a venue held under another name answers only when the
+  // base mapping is requested, which is Zotero's getField(field, unformatted, includeBaseMapped).
+  const VENUE_FIELD_BY_TYPE = { conferencePaper: 'proceedingsTitle', journalArticle: 'publicationTitle' };
+
+  class FakeZoteroItem {
+    constructor(itemType) {
+      this.itemType = itemType;
+      this.key = `V${idCounter + 1}`;
+      this.libraryID = 1;
+      this.fields = {};
+      this.creators = [];
+    }
+
+    get venueField() { return VENUE_FIELD_BY_TYPE[this.itemType] || ''; }
+
+    getField(field, _unformatted, includeBaseMapped) {
+      if (field === 'publicationTitle' && this.venueField && this.venueField !== 'publicationTitle') {
+        return includeBaseMapped ? (this.fields[this.venueField] || '') : '';
+      }
+      return this.fields[field] || '';
+    }
+
+    setField(field, value) { this.fields[field] = value; }
+    getCreators() { return this.creators; }
+    setCreators(creators) { this.creators = creators; }
+    getTags() { return []; }
+    getCollections() { return []; }
+    addTag() {}
+    isRegularItem() { return true; }
+    isTopLevelItem() { return true; }
+    getAttachments() { return []; }
+    async saveTx() { idCounter += 1; this.id = idCounter; store.set(this.key, this); }
+    async save() {}
+  }
+
+  const Zotero = {
+    Item: FakeZoteroItem,
+    Libraries: { userLibraryID: 1 },
+    Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
+    DB: {
+      inTransaction: () => inTransaction,
+      async executeTransaction(fn) {
+        inTransaction = true;
+        try { return await fn(); } finally { inTransaction = false; }
+      }
+    },
+    debug() {}
+  };
+
+  const result = await runDisposableE2E({
+    PaperReconcilerCore: health,
+    createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
+    applyRepairPlan: healthRuntime.applyRepairPlan,
+    createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
+    applyMergePlans: duplicatesRuntime.applyMergePlans,
+    // What bootstrap supplies in the product: the venue read with the mapping, and the name of
+    // the field the type holds it in.
+    zoteroItemToHealthSnapshot: async (item) => ({
+      key: item.key,
+      libraryID: item.libraryID,
+      itemType: item.itemType,
+      deleted: false,
+      title: item.getField('title'),
+      url: item.getField('url'),
+      DOI: item.getField('DOI'),
+      date: item.getField('date'),
+      publicationTitle: item.getField('publicationTitle', false, true),
+      venueField: item.venueField,
+      extra: '',
+      tags: [],
+      collections: [],
+      attachments: [],
+      isRegularItem: () => true,
+      isTopLevelItem: () => true,
+      getField: (field) => item.getField(field, false, true),
+      getCreators: () => [],
+      getTags: () => [],
+      getCollections: () => []
+    }),
+    Zotero
+  }, {
+    env: {
+      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.venue',
+      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.venue/zotero-data',
+      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.venue/result.json'
+    },
+    writeTextFile: async (filePath, text) => writes.push([filePath, JSON.parse(text)])
+  });
+
+  assert.equal(result.venue.outcome.ran, true, 'the leg must actually run, not skip');
+  assert.equal(result.venue.outcome.venue, 'Paper Reconciler E2E Proceedings');
+  assert.equal(result.venue.outcome.venueField, 'proceedingsTitle');
+  assert.equal(result.venue.outcome.reportedMissingVenue, false, 'the venue is there, under its own name');
+  assert.equal(result.venue.outcome.provenanceReported, true);
+  assert.equal(result.venue.outcome.markerFound, 'url');
+  assert.equal(result.venue.venueOk, true);
+});

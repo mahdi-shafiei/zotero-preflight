@@ -2078,3 +2078,93 @@ test('the health apply runtime can resolve an item type to the id Zotero wants',
   });
   assert.equal(seen.resolveItemTypeID('journalArticle'), 11);
 });
+
+// --------------------------------------------------------------- the venue a type actually has
+//
+// Section AD, the leftover. The scan asked "is the venue blank" through an unmapped
+// `publicationTitle` read, which returns '' for 37 of Zotero 10's 40 item types -- ten of which
+// hold a venue under another name. Both schema questions are the host's to answer, so both are
+// asserted here: the value read with base mapping, and the name the type gives the field.
+
+function withVenueFields(context) {
+  // Faithful to the two calls safeGetVenue and venueFieldFor make. Ids are field names.
+  const venueByType = { 11: 'publicationTitle', 32: 'proceedingsTitle', 2: '' };
+  context.Zotero.ItemFields = {
+    ...context.Zotero.ItemFields,
+    getName: (fieldID) => fieldID,
+    getFieldIDFromTypeAndBase: (itemTypeID, base) => (
+      base === 'publicationTitle' ? (venueByType[itemTypeID] || false) : false
+    )
+  };
+  return context;
+}
+
+// getField(field, unformatted, includeBaseMapped) -- the third argument is the whole point.
+function venueItem({ itemTypeID, venue, venueFieldName }) {
+  return {
+    key: 'A',
+    libraryID: 1,
+    itemTypeID,
+    itemType: itemTypeID === 32 ? 'conferencePaper' : 'journalArticle',
+    getField: (field, _unformatted, includeBaseMapped) => {
+      if (field !== 'publicationTitle') return '';
+      if (venueFieldName === 'publicationTitle') return venue;
+      // A type whose venue lives elsewhere answers only when the mapping is requested.
+      return includeBaseMapped ? venue : '';
+    },
+    getAttachments: () => []
+  };
+}
+
+test('a venue held under another field name reaches the snapshot', async () => {
+  const context = withVenueFields(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
+  assert.equal(context.PaperReconciler.safeGetVenue(item), 'Proceedings of Everything');
+  assert.equal(context.PaperReconciler.venueFieldFor(item), 'proceedingsTitle');
+
+  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  assert.equal(snapshot.publicationTitle, 'Proceedings of Everything');
+  assert.equal(snapshot.venueField, 'proceedingsTitle');
+});
+
+// CONTROL: the unmapped read is what used to happen, and it returns nothing for this item. If
+// this assertion ever passes with a value, the fixture has stopped modelling Zotero's getField.
+test('CONTROL: the same item reads blank without the base mapping', () => {
+  const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
+  assert.equal(item.getField('publicationTitle'), '');
+});
+
+test('a type whose venue is literally publicationTitle is unaffected', async () => {
+  const context = withVenueFields(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = venueItem({ itemTypeID: 11, venue: 'Nature', venueFieldName: 'publicationTitle' });
+  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  assert.equal(snapshot.publicationTitle, 'Nature');
+  assert.equal(snapshot.venueField, 'publicationTitle');
+});
+
+test('a type with no venue field says so, rather than saying nothing', async () => {
+  const context = withVenueFields(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { key: 'A', libraryID: 1, itemTypeID: 2, itemType: 'book', getField: () => '', getAttachments: () => [] };
+  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  assert.equal(snapshot.venueField, '', 'the empty string is the answer "this type has no venue"');
+});
+
+// Fail closed, the same way the item-type schema does: a host that cannot answer leaves the
+// question unasked rather than producing the false positives this replaced.
+test('CONTROL: a host that cannot answer leaves venueField empty', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
+  assert.equal(context.PaperReconciler.venueFieldFor(item), '');
+});

@@ -458,13 +458,57 @@ function extractExtraLine(extra = '', label = '') {
   return match ? match[1].trim() : '';
 }
 
+const PREPRINT_SERVER_RX = /\b(arxiv|biorxiv|medrxiv|chemrxiv|techrxiv|research\s+square|authorea|hal|zenodo|osf|ssrn)\b/i;
+
+/**
+ * Which field carries preprint provenance, or '' for none.
+ *
+ * The fields are read one at a time rather than joined. Joining them matched the regex once over
+ * `extra + ' ' + url + ' ' + DOI`, so a two-word marker could match ACROSS the boundary between
+ * two fields -- a url ending "research" beside an extra beginning "square" read as a Research
+ * Square deposit. Nothing in a library can mean that, and naming the field is also the evidence a
+ * reader needs: "the url still points at arXiv" is actionable where "there is a marker somewhere"
+ * is not.
+ *
+ * The url is checked first because it is the least ambiguous, then the DOI, then the free-text
+ * extra.
+ *
+ * @param {object} item
+ * @returns {string} 'url', 'DOI', 'extra', or ''
+ */
+function preprintMarkerSource(item = {}) {
+  const candidates = [
+    ['url', getField(item, 'url') || item.url || ''],
+    ['DOI', getField(item, 'DOI') || item.DOI || ''],
+    ['extra', getExtra(item)]
+  ];
+  for (const [field, value] of candidates) {
+    if (PREPRINT_SERVER_RX.test(`${value || ''}`)) return field;
+  }
+  return '';
+}
+
 function hasPreprintMarker(item = {}) {
-  const haystack = [
-    getExtra(item),
-    getField(item, 'url') || item.url || '',
-    getField(item, 'DOI') || item.DOI || ''
-  ].join(' ');
-  return /\b(arxiv|biorxiv|medrxiv|chemrxiv|techrxiv|research\s+square|authorea|hal|zenodo|osf|ssrn)\b/i.test(haystack);
+  return preprintMarkerSource(item) !== '';
+}
+
+/**
+ * The name of the venue field this item's TYPE actually has, when the host has said.
+ *
+ * Measured against schema version 44: of 40 item types only 3 hold a literal `publicationTitle`
+ * (journalArticle, magazineArticle, newspaperArticle); 10 hold it under another name
+ * (proceedingsTitle, bookTitle, websiteTitle, ...); and 27 have no venue field at all. So "is the
+ * venue blank" is a question about the type, and the type table belongs to Zotero rather than
+ * here -- bootstrap puts the answer on the snapshot.
+ *
+ * `null` means the caller did not say, and a venue question is then not asked at all. Guessing
+ * would produce exactly the two false positives this replaced.
+ *
+ * @param {object} item
+ * @returns {string|null} the field name, '' for a type with no venue, or null when unstated
+ */
+function venueFieldName(item = {}) {
+  return typeof item.venueField === 'string' ? item.venueField : null;
 }
 
 function nearTagKey(tag = '') {
@@ -840,7 +884,8 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
       issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Title carries a site name', 'The title ends with the name of the site it was saved from.', { current: storedTitle, cleaned: cleanedTitle }, [actionID]));
     }
 
-    for (const [field, title] of [['title', 'Missing title'], ['date', 'Missing date'], ['publicationTitle', 'Missing venue']]) {
+    // Every item type has a title and a date. A venue is not like them, so it is asked separately.
+    for (const [field, title] of [['title', 'Missing title'], ['date', 'Missing date']]) {
       if (isBlank(getField(item, field) || item[field])) {
         const actionID = `metadata-${field}-${refKey}`;
         actions.push(makeAction(actionID, 'metadata', 'safe', `Report ${title.toLowerCase()}`, [ref], [
@@ -848,6 +893,20 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
         ]));
         issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], title, `${field} is blank.`, { field }, [actionID]));
       }
+    }
+
+    // The venue, asked only of a type that has one and named as that type names it. This was in
+    // the loop above, keyed on `publicationTitle` for every item type, which reported a missing
+    // venue on a conferencePaper holding a proceedingsTitle and on the 27 types that have no
+    // venue field at all -- a book, a patent, a thesis. Both are noise in a preview a human has
+    // to read, and noise is what teaches a reader to skip the rows that matter.
+    const venueField = venueFieldName(item);
+    if (venueField && isBlank(getField(item, 'publicationTitle') || item.publicationTitle)) {
+      const actionID = `metadata-venue-${refKey}`;
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing venue', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: `${venueField} is blank` }
+      ]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Missing venue', `${venueField} is blank.`, { field: venueField }, [actionID]));
     }
 
     const arxivFromDoiUrl = arxivIdFromDoiUrl(getField(item, 'url') || item.url || '');
@@ -920,18 +979,31 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
       issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'OpenAlex mismatch', 'The stored OpenAlex DOI does not match the item DOI.', { DOI: rawDoi, openAlexDoi }, [actionID]));
     }
 
-    if (hasPreprintMarker(item) && !isBlank(rawDoi) && !isBlank(getField(item, 'publicationTitle') || item.publicationTitle)) {
-      const actionID = `metadata-preprint-published-${refKey}`;
-      // Report-only, and deliberately still so. The gate includes publicationTitle, which a
-      // Zotero `preprint` HAS NO FIELD FOR -- getField returns '' for a field absent from the
-      // type (xpcom/data/item.js:286) -- so this finding only ever fires on an item that is
-      // already some other type. It is not the preprint-to-journalArticle conversion's trigger
-      // and must not be mistaken for one; that conversion lives in the OpenAlex updater, where
-      // published-venue evidence can actually exist.
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report preprint-to-published candidate', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'preprint marker appears on an item with published venue metadata' }
+    // PROVENANCE, not identity -- which is the whole correction here. This was called
+    // "Preprint-to-published candidate" and gated on a `publicationTitle` the item holds, so it
+    // could never fire on a `preprint` (that type has no such field, and getField returns '' for
+    // a field absent from the type -- xpcom/data/item.js:286) and could only read a venue on 3 of
+    // Zotero's 40 item types. Its name promised the preprint case and its gate delivered a
+    // different one.
+    //
+    // What it can honestly report is the other case, and it is a real one: a record that IS
+    // published -- it has a DOI and a venue -- while a field still points at a preprint server,
+    // so the url a reader follows, or the DOI a citation resolves, may be the preprint rather
+    // than the published version. A real `preprint` item is excluded here and handled where the
+    // evidence exists: the OpenAlex updater's type conversion.
+    const itemTypeName = `${item.itemType || getField(item, 'itemType') || ''}`;
+    const venue = getField(item, 'publicationTitle') || item.publicationTitle || '';
+    const markerFound = preprintMarkerSource(item);
+    if (markerFound && itemTypeName !== 'preprint' && !isBlank(rawDoi) && !isBlank(venue)) {
+      const actionID = `metadata-preprint-provenance-${refKey}`;
+      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report preprint provenance on a published record', [ref], [
+        { kind: 'reportOnly', itemRef: ref, reason: `${markerFound} points at a preprint server on a record with a DOI and a venue` }
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Preprint-to-published candidate', 'The item has preprint evidence and published-record metadata; review whether it should be reconciled with a published version.', { extra }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref],
+        'Published record with preprint provenance',
+        `This record has a DOI and a venue, and its ${markerFound} still points at a preprint server. Check that it describes the published version rather than the deposit.`,
+        { markerFound, venue, venueField: venueFieldName(item) ?? '', DOI: rawDoi },
+        [actionID]));
     }
   }
 
@@ -1388,6 +1460,9 @@ async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
 
 const healthApi = {
   ALLOWED_ACTION_KINDS,
+  preprintMarkerSource,
+  hasPreprintMarker,
+  venueFieldName,
   isRecordMap,
   itemLabel,
   mergeableFromItem,

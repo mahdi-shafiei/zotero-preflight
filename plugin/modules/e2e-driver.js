@@ -202,6 +202,56 @@ function readConversionOutcome(plan, item) {
   };
 }
 
+// A published conference paper that still points at its arXiv deposit. The venue sits in
+// `proceedingsTitle`, which is the point: `publicationTitle` is base-mapped to it, so an unmapped
+// read returns '' and the scan used to report this record as having no venue while also being
+// unable to see it as published. Only the host can say whether the mapped read works.
+const CONFERENCE_SEED_FIELDS = Object.freeze({
+  title: 'Paper Reconciler Disposable E2E Conference Paper',
+  date: '2026',
+  DOI: '10.5555/paper-reconciler-e2e-conference',
+  proceedingsTitle: 'Paper Reconciler E2E Proceedings',
+  url: 'https://arxiv.org/abs/2601.00002'
+});
+
+async function seedDisposableConferencePaper(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const item = new Zotero.Item('conferencePaper');
+  item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+  for (const [field, value] of Object.entries(CONFERENCE_SEED_FIELDS)) item.setField(field, value);
+  await item.saveTx();
+  return item;
+}
+
+// Runs the real snapshot builder and the real scan over that item, then reads what each decided.
+// Three claims are checked here and nowhere else: that the base-mapped read reaches the venue,
+// that the host names the field `proceedingsTitle`, and that the two reworked findings behave on
+// an item whose type Zotero -- not a fixture -- describes.
+async function readVenueOutcome(rootContext, item) {
+  const snapshotFor = rootContext.zoteroItemToHealthSnapshot;
+  const createScan = rootContext.PaperReconcilerCore?.createHealthScan;
+  if (typeof snapshotFor !== 'function' || typeof createScan !== 'function') {
+    return { ran: false, reason: 'snapshot builder or health scan unavailable' };
+  }
+  const snapshot = await snapshotFor.call(rootContext, item, new Map(), {});
+  const scanned = await createScan({
+    items: [snapshot],
+    scope: { kind: 'selection', libraryID: snapshot.libraryID, itemCount: 1 }
+  });
+  const titles = (scanned.issues || []).map((issue) => `${issue.title}`);
+  const provenance = (scanned.issues || []).find((issue) => issue.title === 'Published record with preprint provenance');
+  return {
+    ran: true,
+    venue: `${snapshot.publicationTitle ?? ''}`,
+    venueField: `${snapshot.venueField ?? ''}`,
+    reportedMissingVenue: titles.includes('Missing venue'),
+    provenanceReported: Boolean(provenance),
+    markerFound: provenance ? `${provenance.evidence?.markerFound ?? ''}` : '',
+    provenanceVenueField: provenance ? `${provenance.evidence?.venueField ?? ''}` : ''
+  };
+}
+
 // What the merge was supposed to carry, read back off the survivor in the host rather than from
 // the plan. The plan saying it would write a field and Zotero accepting that write are two
 // different claims, and only the second one matters here.
@@ -387,8 +437,24 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     || (undoEntryMatches(metadataUndo, expectedRepairAction)
       && undoEntryMatches(duplicatesUndo, expectedMergeAction));
 
+  // The venue leg. It writes nothing: the seed, the snapshot and the scan are the whole test,
+  // because what was wrong was a READ.
+  const conferencePaper = await seedDisposableConferencePaper(rootContext);
+  const venueOutcome = await readVenueOutcome(rootContext, conferencePaper);
+  // Fail open when the driver was loaded without bootstrap's snapshot builder or the core scan,
+  // the way the undo and schema checks do for a host that cannot answer -- the real run always
+  // has both, and `ran` is recorded so a run that skipped this is visible in the result rather
+  // than reading as a pass.
+  const venueOk = !venueOutcome.ran || (venueOutcome.ran
+    && venueOutcome.venue === CONFERENCE_SEED_FIELDS.proceedingsTitle
+    && venueOutcome.venueField === 'proceedingsTitle'
+    && venueOutcome.reportedMissingVenue === false
+    && venueOutcome.provenanceReported
+    && venueOutcome.markerFound === 'url'
+    && venueOutcome.provenanceVenueField === 'proceedingsTitle');
+
   const result = {
-    ok: metadataOk && duplicatesOk && undoOk && conversionOk,
+    ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -409,6 +475,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
       outcome: conversion,
       conversionOk
     },
+    venue: { outcome: venueOutcome, venueOk },
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
