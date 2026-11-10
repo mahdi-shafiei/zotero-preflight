@@ -91,6 +91,60 @@ function filterDeclinedFromPlan(plan = {}, declined) {
 }
 
 /**
+ * The plan split into what is still on offer and what the user has already declined.
+ *
+ * `filterDeclinedFromPlan` removes the declined findings and that is all a scan needed while a
+ * dismissal was one-way. Showing them back to the user needs the other half as well, so this
+ * returns both from one pass over the same keys.
+ *
+ * The dismissed half is rendered from the LIVE plan, which is why nothing extra has to be
+ * persisted and no existing declined file needs migrating: declinedKey hashes the action's
+ * changes, so a decline only suppresses a finding while the same proposal recurs. The findings
+ * worth restoring are exactly the ones this scan would re-propose.
+ *
+ * @param {object} plan a built repair plan
+ * @param {Set<string>} declined keys from declinedKey
+ * @returns {{plan: object, dismissed: object}} the live plan, and a plan-shaped view of the rest
+ */
+function partitionDeclinedFromPlan(plan = {}, declined) {
+  const keys = asKeySet(declined);
+  const empty = { issues: [], actions: [], summary: { issueCount: 0, actionCount: 0 } };
+  if (!keys.size) return { plan, dismissed: { ...plan, ...empty } };
+
+  const live = [];
+  const gone = [];
+  for (const action of plan.actions || []) {
+    (keys.has(declinedKey(action)) ? gone : live).push(action);
+  }
+
+  // An issue may explain several actions, and they can fall on either side. Each half keeps the
+  // ids that belong to it, and an issue left explaining nothing is dropped from that half.
+  const sideIssues = (kept) => {
+    const ids = new Set(kept.map((action) => action.id));
+    return (plan.issues || [])
+      .map((issue) => ({ ...issue, actionIDs: (issue.actionIDs || []).filter((id) => ids.has(id)) }))
+      .filter((issue) => (issue.actionIDs || []).length > 0);
+  };
+
+  const liveIssues = sideIssues(live);
+  const goneIssues = sideIssues(gone);
+  return {
+    plan: {
+      ...plan,
+      issues: liveIssues,
+      actions: live,
+      summary: { ...(plan.summary || {}), issueCount: liveIssues.length, actionCount: live.length }
+    },
+    dismissed: {
+      ...plan,
+      issues: goneIssues,
+      actions: gone,
+      summary: { ...(plan.summary || {}), issueCount: goneIssues.length, actionCount: gone.length }
+    }
+  };
+}
+
+/**
  * The keys to store, for the action ids the dialog reported as dismissed.
  *
  * @param {object} plan the plan the ids came from
@@ -102,7 +156,7 @@ function declinedKeysFor(plan = {}, actionIDs = []) {
   return (plan.actions || []).filter((action) => wanted.has(action.id)).map(declinedKey);
 }
 
-const declinedApi = { declinedKey, filterDeclinedFromPlan, declinedKeysFor };
+const declinedApi = { declinedKey, filterDeclinedFromPlan, partitionDeclinedFromPlan, declinedKeysFor };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = declinedApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

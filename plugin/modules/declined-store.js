@@ -127,7 +127,66 @@ async function recordDeclinedKeys(host, keys = []) {
   return added;
 }
 
-const declinedStoreApi = { declinedStorePath, readDeclinedKeys, recordDeclinedKeys };
+/**
+ * Forget declined keys, so the findings they suppress are offered again.
+ *
+ * The counterpart to recordDeclinedKeys, and the reason this module's own comment no longer has to
+ * say that hand-editing the file is the only way back.
+ *
+ * Returns how many keys the store no longer holds that it did before. The asymmetry the rest of
+ * this module is built on points the other way here: a failed write must report NOTHING forgotten,
+ * because the caller tells the user the finding has been restored, and saying so when the store
+ * still suppresses it is the version of being wrong that cannot be noticed.
+ *
+ * @param {object} host
+ * @param {string[]} keys
+ * @returns {Promise<number>} how many were removed
+ */
+async function forgetDeclinedKeys(host, keys = []) {
+  const wanted = new Set((keys || []).filter((key) => typeof key === 'string' && key));
+  if (!wanted.size) return 0;
+
+  const path = declinedStorePath(host);
+  const io = hostIOUtils(host);
+  if (!path || typeof io?.writeUTF8 !== 'function' || typeof io?.readUTF8 !== 'function') {
+    debug(host, 'nowhere to write, so the dismissal is still remembered');
+    return 0;
+  }
+
+  let previous = {};
+  try {
+    previous = JSON.parse(await io.readUTF8(path))?.declined || {};
+  } catch (error) {
+    // No file, or an unreadable one, means nothing is declined -- so there is nothing to forget,
+    // and reporting a removal would be a lie about state this function never saw.
+    if (error?.name !== 'NotFoundError') debug(host, `ignoring a store that did not parse: ${error?.message || error}`);
+    return 0;
+  }
+  if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return 0;
+
+  const declined = {};
+  let removed = 0;
+  for (const [key, when] of Object.entries(previous)) {
+    if (wanted.has(key)) {
+      removed += 1;
+      continue;
+    }
+    // The date a surviving key was first declined is carried through untouched: re-writing the
+    // file is not a new decline for the keys that stay.
+    declined[key] = when;
+  }
+  if (!removed) return 0;
+
+  try {
+    await io.writeUTF8(path, `${JSON.stringify({ version: STORE_VERSION, declined }, null, 2)}\n`);
+  } catch (error) {
+    debug(host, `could not write ${path}: ${error?.message || error}`);
+    return 0;
+  }
+  return removed;
+}
+
+const declinedStoreApi = { declinedStorePath, readDeclinedKeys, recordDeclinedKeys, forgetDeclinedKeys };
 
 Object.assign(root, declinedStoreApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = declinedStoreApi;
