@@ -318,6 +318,78 @@ function cleanPageTitle(title = '', url = '') {
   return cleaned;
 }
 
+// The hosts that mint a patent number into a URL. Anchored the way the supplementary-DOI
+// suffixes are anchored to their registrants: a bare "US 10,000,000" in prose is not matched,
+// because the cost of a false positive is writing someone else's patent number into a record.
+const PATENT_URL_HOSTS = Object.freeze([
+  'patents.google.com', 'worldwide.espacenet.com', 'register.epo.org',
+  'patents.uspto.gov', 'ppubs.uspto.gov', 'patentimages.storage.googleapis.com'
+]);
+// Country code, number, optional kind code. At least six digits: a US grant is seven or eight, an
+// application eleven, an EP publication seven, so anything shorter is not one of these.
+const PATENT_NUMBER_RX = /\b([A-Z]{2})[\s-]?((?:\d[\s,]?){6,})([A-Z]\d?)?\b/;
+// A labelled line in Extra, rather than free text, for the same reason the url is anchored.
+const PATENT_EXTRA_LINE_RX = /^[ \t]*(?:patent|publication)\s*(?:number|no\.?)\s*[:=]\s*(.+)$/im;
+
+function normalizePatentNumber(value = '') {
+  const match = `${value ?? ''}`.toUpperCase().match(PATENT_NUMBER_RX);
+  if (!match) return '';
+  const digits = match[2].replace(/[\s,]/g, '');
+  if (digits.length < 6) return '';
+  return `${match[1]}${digits}${match[3] || ''}`;
+}
+
+/**
+ * The patent number the item already carries somewhere other than its own field.
+ *
+ * The url first, being the less ambiguous of the two: a patent site's URL names exactly one
+ * patent, where Extra is free text a person has typed.
+ *
+ * @param {object} item a Zotero item or a scan snapshot
+ * @returns {string} a normalized patent number, or ''
+ */
+function patentNumberFrom(item = {}) {
+  const url = `${getField(item, 'url') || item.url || ''}`;
+  const host = url.match(/^[a-z]+:\/\/([^/?#]+)/i)?.[1]?.toLowerCase() || '';
+  if (PATENT_URL_HOSTS.includes(host)) {
+    const fromUrl = normalizePatentNumber(decodeURIComponent(url.slice(url.indexOf(host) + host.length)));
+    if (fromUrl) return fromUrl;
+  }
+  const labelled = `${getExtra(item)}`.match(PATENT_EXTRA_LINE_RX)?.[1];
+  return labelled ? normalizePatentNumber(labelled) : '';
+}
+
+// The fields that identify a patent. `place` and `legalStatus` are deliberately absent: both are
+// missing on every one of the 58 items measured, neither identifies the patent, and a gap every
+// record shares teaches the reader to skip the row. `abstractNote` is absent because a missing
+// abstract is already reported for every item type.
+const PATENT_IDENTIFYING_FIELDS = Object.freeze(['patentNumber', 'assignee', 'issuingAuthority', 'filingDate']);
+
+function hasInventor(item = {}) {
+  const creators = typeof item.getCreators === 'function' ? item.getCreators() : (item.creators || []);
+  return (creators || []).some((creator) => creator?.creatorType === 'inventor');
+}
+
+/**
+ * Which of a patent's identifying fields it does not have.
+ *
+ * Returns [] for anything that is not a patent, so the caller does not have to ask twice.
+ *
+ * @param {object} item
+ * @returns {string[]} in a fixed order, so the finding reads the same way every scan
+ */
+function missingPatentFields(item = {}) {
+  if (cleanString(item.itemType || getField(item, 'itemType')) !== 'patent') return [];
+  const missing = [];
+  if (isBlank(getField(item, 'patentNumber') || item.patentNumber)) missing.push('patentNumber');
+  if (!hasInventor(item)) missing.push('inventor');
+  for (const field of PATENT_IDENTIFYING_FIELDS) {
+    if (field === 'patentNumber') continue;
+    if (isBlank(getField(item, field) || item[field])) missing.push(field);
+  }
+  return missing;
+}
+
 function isCorrectionNotice(item = {}) {
   const title = `${getField(item, 'title') || item.title || ''}`;
   return CORRECTION_LABEL_RX.test(title) || CORRECTION_REFERRING_RX.test(title);
@@ -707,6 +779,34 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
           { kind: 'setFields', itemRef: ref, fields: { ISBN: recovered }, overwrite: false }
         ]));
         issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'ISBN can be recovered', 'The item has no ISBN, but one appears in its own fields.', { field: 'ISBN', recovered }, [actionID]));
+      }
+    }
+
+    // A patent is the one type this plugin's hygiene ignored entirely, while the library holds 58
+    // of them. The number can often be recovered from the item itself; the rest cannot be, because
+    // patent metadata needs a source this plugin has no key for -- api.uspto.gov answers 401
+    // unauthenticated -- so the remaining gaps are reported rather than repaired.
+    if (cleanString(item.itemType || '') === 'patent') {
+      const storedNumber = getField(item, 'patentNumber') || item.patentNumber || '';
+      const recoveredNumber = isBlank(storedNumber) ? patentNumberFrom(item) : '';
+      if (recoveredNumber) {
+        const actionID = `metadata-recover-patent-number-${refKey}`;
+        actions.push(makeAction(actionID, 'metadata', 'review', 'Fill patent number from the item', [ref], [
+          { kind: 'setFields', itemRef: ref, fields: { patentNumber: recoveredNumber }, overwrite: false }
+        ]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Patent number can be recovered', 'The patent has no number, but one appears in its own fields.', { field: 'patentNumber', recovered: recoveredNumber }, [actionID]));
+      }
+
+      // ONE finding per item rather than one per field. 53 of the 58 items measured are missing
+      // six fields each, which would be over three hundred rows -- the noise the DOI type gate
+      // exists to avoid. A number that is recoverable is reported as the fill above, not as a gap.
+      const missing = missingPatentFields(item).filter((field) => !(field === 'patentNumber' && recoveredNumber));
+      if (missing.length) {
+        const actionID = `metadata-patent-incomplete-${refKey}`;
+        actions.push(makeAction(actionID, 'metadata', 'safe', 'Report incomplete patent record', [ref], [
+          { kind: 'reportOnly', itemRef: ref, reason: `patent is missing ${missing.join(', ')}` }
+        ]));
+        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Incomplete patent record', `The patent record is missing ${missing.join(', ')}.`, { missing }, [actionID]));
       }
     }
 
@@ -1278,6 +1378,8 @@ const healthApi = {
   normalizeDoi,
   expectsDoi,
   expectsIsbn,
+  patentNumberFrom,
+  missingPatentFields,
   firstIsbn,
   normalizeIsbn,
   cleanPageTitle,
