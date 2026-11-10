@@ -1,0 +1,211 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  EVIDENCE_TIERS,
+  recordVerdict,
+  classifyDuplicateGroup
+} = require('../plugin/core/duplicate-classes');
+
+// Measured on the maintainer's library: 2,540 of the 2,545 duplicate sets Zotero flags span more than
+// one item type, and Zotero's merge pane refuses every one of them
+// (`pane.item.duplicates.onlySameItemType`). Detection, display and selection are all type-blind --
+// only merging is not -- so these sets are shown to the user and cannot be acted on.
+//
+// This module says what a group IS. It does not decide what to write: the TIER it reports is what
+// the plan builder gates a write on, which is the requirement that an authority settle a
+// question the registries can answer rather than a heuristic guessing it.
+//
+//   tier 1 REGISTRAR  the record's own DOI prefix was minted by a preprint server's registrar.
+//                     That is the registrar stating what the identifier is, not an inference.
+//   tier 2 LINKAGE    a registry confirms preprint X was published as Y (arXiv's `arxiv:doi`,
+//                     Crossref, OpenAlex). Needs a lookup, so it is supplied, never assumed.
+//   tier 3 INFERRED   read off the record's other fields. Enough to report, never enough to write.
+//
+// Absence is never promotion: no linkage means unknown, not "unpublished"
+// (`core/arxiv.js:62` -- "Absence here is not evidence that there is no published version").
+
+const item = (itemType, fields = {}) => ({ key: fields.key || 'K', libraryID: 1, itemType, ...fields });
+
+// ------------------------------------------------------------------ one record at a time
+
+test('a registrar DOI prefix is tier 1, whatever the declared type says', () => {
+  const verdict = recordVerdict(item('conferencePaper', { DOI: '10.48550/arXiv.2206.14858' }));
+  assert.equal(verdict.says, 'preprint');
+  assert.equal(verdict.tier, EVIDENCE_TIERS.REGISTRAR);
+  assert.match(verdict.why.join(' '), /registrar/i);
+});
+
+// The distinction the audit forced. Library-wide, 3,654 records typed journalArticle or
+// conferencePaper carry a preprint-registrar DOI -- but 2,017 of them also carry a real venue,
+// volume or pages. Those are published papers holding the arXiv DOI the user captured: the TYPE is
+// right and the DOI is the preprint's, which is the opposite repair. Only the 1,637 with no
+// published evidence are mis-typing candidates.
+test('CONTROL: a registrar DOI plus a real venue is a published paper, not a mis-typed one', () => {
+  const verdict = recordVerdict(item('conferencePaper', {
+    DOI: '10.48550/arXiv.2206.14858',
+    proceedingsTitle: 'Advances in Neural Information Processing Systems',
+    pages: '1-12'
+  }));
+  assert.equal(verdict.says, 'published');
+  assert.notEqual(verdict.says, 'preprint');
+});
+
+// The Connector's signature, visible in the data: it writes publicationTitle "arXiv" on a record it
+// also types journalArticle. A server name is not a journal.
+test('a venue that names a preprint server is not a venue', () => {
+  const verdict = recordVerdict(item('journalArticle', {
+    DOI: '10.48550/arXiv.1703.03864',
+    publicationTitle: 'arXiv'
+  }));
+  assert.equal(verdict.says, 'preprint');
+  assert.equal(verdict.tier, EVIDENCE_TIERS.REGISTRAR);
+});
+
+test('a code-host url with no paper evidence is software, at tier 3', () => {
+  const verdict = recordVerdict(item('computerProgram', { url: 'https://github.com/acme/thing' }));
+  assert.equal(verdict.says, 'software');
+  assert.equal(verdict.tier, EVIDENCE_TIERS.INFERRED);
+});
+
+// The trap the measurement surfaced before any code was written: Zenodo is a general-purpose
+// repository and this library's computerProgram records carry 10.5281 DOIs. Reading that prefix as
+// preprint evidence would turn "never merge" into "fix the type and merge".
+test('CONTROL: a Zenodo DOI does not make a software record a preprint', () => {
+  const verdict = recordVerdict(item('computerProgram', {
+    DOI: '10.5281/zenodo.21703792',
+    url: 'https://github.com/acme/thing'
+  }));
+  assert.equal(verdict.says, 'software');
+});
+
+test('a record with nothing to go on says so rather than guessing', () => {
+  const verdict = recordVerdict(item('document', {}));
+  assert.equal(verdict.says, 'unknown');
+  assert.equal(verdict.tier, EVIDENCE_TIERS.NONE);
+});
+
+test('a preprint-typed record carrying preprint evidence needs no correction', () => {
+  const verdict = recordVerdict(item('preprint', { DOI: '10.48550/arXiv.2206.14858' }));
+  assert.equal(verdict.says, 'preprint');
+  assert.equal(verdict.contradicted, false);
+});
+
+test('a conferencePaper that is really a preprint is marked contradicted', () => {
+  const verdict = recordVerdict(item('conferencePaper', { DOI: '10.48550/arXiv.2206.14858' }));
+  assert.equal(verdict.contradicted, true);
+});
+
+// ------------------------------------------------------------------ the group
+
+test('a same-type group is left exactly as it was', () => {
+  const group = classifyDuplicateGroup([
+    item('journalArticle', { key: 'A', DOI: '10.1038/x', publicationTitle: 'Nature' }),
+    item('journalArticle', { key: 'B', DOI: '10.1038/x', publicationTitle: 'Nature' })
+  ]);
+  assert.equal(group.kind, 'sameType');
+  assert.equal(group.mergeable, true);
+  assert.deepEqual(group.typeChanges, []);
+});
+
+// 1,137 conferencePaper and 500 journalArticle records in this library are preprints wearing
+// another type. Fixing the type is a tier-1 proposal; the merge follows on the next scan, once the
+// group is same-type, because applyAction saves the touched items AFTER running every change
+// (health-runtime.js:212) and a merge in the same action would see an unsaved type.
+test('a mis-typed member yields a type correction and no merge', () => {
+  const group = classifyDuplicateGroup([
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2205.13504' }),
+    item('conferencePaper', { key: 'B', DOI: '10.48550/arXiv.2205.13504' })
+  ]);
+  assert.equal(group.kind, 'wrongType');
+  assert.equal(group.mergeable, false, 'the merge is a separate action on a later scan');
+  assert.equal(group.typeChanges.length, 1);
+  assert.deepEqual(
+    { from: group.typeChanges[0].fromType, to: group.typeChanges[0].toType, tier: group.typeChanges[0].tier },
+    { from: 'conferencePaper', to: 'preprint', tier: EVIDENCE_TIERS.REGISTRAR }
+  );
+});
+
+test('a preprint beside a genuinely published version is reported, not converted, without linkage', () => {
+  const group = classifyDuplicateGroup([
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2009.04544' }),
+    item('journalArticle', { key: 'B', DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'Journal of Computational Physics' })
+  ]);
+  assert.equal(group.kind, 'preprintAndPublished');
+  assert.equal(group.mergeable, false);
+  assert.deepEqual(group.typeChanges, [], 'a conversion here needs tier 2, which nobody supplied');
+  assert.equal(group.tier, EVIDENCE_TIERS.INFERRED);
+});
+
+test('with the linkage confirmed, the same group offers the conversion at tier 2', () => {
+  const group = classifyDuplicateGroup([
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2009.04544' }),
+    item('journalArticle', { key: 'B', DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'Journal of Computational Physics' })
+  ], { confirmedPublishedDois: new Set(['10.1016/j.jcp.2022.111722']) });
+
+  assert.equal(group.kind, 'preprintAndPublished');
+  assert.equal(group.tier, EVIDENCE_TIERS.LINKAGE);
+  assert.equal(group.typeChanges.length, 1);
+  assert.deepEqual(
+    { from: group.typeChanges[0].fromType, to: group.typeChanges[0].toType },
+    { from: 'preprint', to: 'journalArticle' }
+  );
+});
+
+// Class C, 405 sets. The code is a distinct artifact of the same work, so no amount of evidence
+// makes this a merge -- and a software member vetoes the whole group, because merging the set would
+// take the software with it.
+test('a software member makes the whole group unmergeable, and proposes no type change', () => {
+  const group = classifyDuplicateGroup([
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2304.04662' }),
+    item('journalArticle', { key: 'B', DOI: '10.1088/2632-2153/acdb30', publicationTitle: 'Machine Learning: Science and Technology' }),
+    item('computerProgram', { key: 'C', url: 'https://github.com/acme/selformer' })
+  ], { confirmedPublishedDois: new Set(['10.1088/2632-2153/acdb30']) });
+
+  assert.equal(group.kind, 'distinctArtifact');
+  assert.equal(group.mergeable, false);
+  assert.deepEqual(group.typeChanges, [], 'not even a confirmed linkage converts anything here');
+});
+
+test('CONTROL: a group nothing can be said about is unclassified, not forced into a class', () => {
+  const group = classifyDuplicateGroup([
+    item('document', { key: 'A' }),
+    item('webpage', { key: 'B' })
+  ]);
+  assert.equal(group.kind, 'unclassified');
+  assert.equal(group.mergeable, false);
+  assert.deepEqual(group.typeChanges, []);
+});
+
+test('every member is reported with its own verdict, so a preview can explain itself', () => {
+  const group = classifyDuplicateGroup([
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2205.13504' }),
+    item('conferencePaper', { key: 'B', DOI: '10.48550/arXiv.2205.13504' })
+  ]);
+  assert.equal(group.members.length, 2);
+  for (const member of group.members) {
+    assert.equal(typeof member.declaredType, 'string');
+    assert.equal(typeof member.says, 'string');
+    assert.ok(Array.isArray(member.why));
+  }
+});
+
+test('CONTROL: an empty or single-member group is never a finding', () => {
+  for (const members of [[], [item('journalArticle', {})]]) {
+    const group = classifyDuplicateGroup(members);
+    assert.equal(group.kind, 'sameType');
+    assert.deepEqual(group.typeChanges, []);
+  }
+});
+
+// A conversion must never target the type the record already has, which would write nothing and
+// preview a change that is not one.
+test('CONTROL: no type change is proposed that targets the declared type', () => {
+  const group = classifyDuplicateGroup([
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.1' }),
+    item('preprint', { key: 'B', DOI: '10.48550/arXiv.1' })
+  ]);
+  for (const change of group.typeChanges) {
+    assert.notEqual(change.fromType, change.toType);
+  }
+});

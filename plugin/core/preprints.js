@@ -1,18 +1,40 @@
 ((root) => {
 const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
 
+// Each server carries the host fragments that identify it and the DOI prefixes its registrar mints.
+//
+// The DOI prefixes are the addition. Detection used to read the url and `extra` only, with a
+// single prefix test for ChemRxiv, which left a record invisible whenever the Zotero Connector
+// captured a type and a venue but no preprint url -- measured on the maintainer's library as 325 records
+// typed conferencePaper or journalArticle that are really preprints.
+//
+// `hosts` ORDER IS THE ORIGINAL CASCADE'S ORDER and must stay that way: it is what decides between
+// two servers when a url mentions both.
+//
+// Two sources deliberately carry NO prefix:
+//   * zenodo -- 10.5281 is a general-purpose repository prefix. This library's own computerProgram
+//     records carry Zenodo DOIs, so treating the prefix as preprint evidence would relabel genuine
+//     software as a mis-typed preprint. Host detection only, as before.
+//   * scielopreprints -- 10.1590 covers SciELO's journals too, so the preprint server's own host is
+//     the only safe signal.
+// And medrxiv shares 10.1101 with bioRxiv (both are Cold Spring Harbor), so the prefix sits on
+// bioRxiv alone and the host is what tells them apart.
 const PREPRINT_SOURCES = Object.freeze({
-  arxiv: { doiBacked: false },
-  biorxiv: { doiBacked: true },
-  medrxiv: { doiBacked: true },
-  chemrxiv: { doiBacked: true },
-  osf: { doiBacked: false },
-  ssrn: { doiBacked: false },
-  techrxiv: { doiBacked: true },
-  researchsquare: { doiBacked: true },
-  authorea: { doiBacked: true },
-  hal: { doiBacked: false },
-  zenodo: { doiBacked: true }
+  arxiv: { doiBacked: false, hosts: ['arxiv.org', 'arxiv:'], doiPrefixes: ['10.48550'] },
+  biorxiv: { doiBacked: true, hosts: ['biorxiv.org'], doiPrefixes: ['10.1101'] },
+  medrxiv: { doiBacked: true, hosts: ['medrxiv.org'], doiPrefixes: [] },
+  chemrxiv: { doiBacked: true, hosts: ['chemrxiv.org'], doiPrefixes: ['10.26434'] },
+  osf: { doiBacked: false, hosts: ['osf.io'], doiPrefixes: ['10.31234', '10.31235', '10.31223', '10.31219'] },
+  techrxiv: { doiBacked: true, hosts: ['techrxiv.org'], doiPrefixes: ['10.36227'] },
+  researchsquare: { doiBacked: true, hosts: ['researchsquare.com'], doiPrefixes: ['10.21203'] },
+  authorea: { doiBacked: true, hosts: ['authorea.com'], doiPrefixes: ['10.22541'] },
+  hal: { doiBacked: false, hosts: ['hal.science'], doiPrefixes: [] },
+  zenodo: { doiBacked: true, hosts: ['zenodo.org'], doiPrefixes: [] },
+  ssrn: { doiBacked: false, hosts: ['ssrn.com'], doiPrefixes: ['10.2139'] },
+  preprintsorg: { doiBacked: true, hosts: ['preprints.org'], doiPrefixes: ['10.20944'] },
+  qeios: { doiBacked: true, hosts: ['qeios.com'], doiPrefixes: ['10.32388'] },
+  peerj: { doiBacked: true, hosts: ['peerj.com/preprints'], doiPrefixes: ['10.7287'] },
+  scielopreprints: { doiBacked: true, hosts: ['preprints.scielo.org'], doiPrefixes: [] }
 });
 
 function normalizePreprintDoi(doi) {
@@ -21,20 +43,58 @@ function normalizePreprintDoi(doi) {
 }
 function extractDoi(text = '') { const m = text.match(DOI_RX); return normalizePreprintDoi(m?.[1] || null); }
 
-function detectPreprintSource({ url = '', extra = '' } = {}) {
-  const u = `${url} ${extra}`.toLowerCase();
-  if (u.includes('arxiv.org') || u.includes('arxiv:')) return 'arxiv';
-  if (u.includes('biorxiv.org')) return 'biorxiv';
-  if (u.includes('medrxiv.org')) return 'medrxiv';
-  if (u.includes('chemrxiv.org') || (extractDoi(extra || '') || '').startsWith('10.26434/chemrxiv')) return 'chemrxiv';
-  if (u.includes('osf.io')) return 'osf';
-  if (u.includes('techrxiv.org')) return 'techrxiv';
-  if (u.includes('researchsquare.com')) return 'researchsquare';
-  if (u.includes('authorea.com')) return 'authorea';
-  if (u.includes('hal.science')) return 'hal';
-  if (u.includes('zenodo.org')) return 'zenodo';
-  if (u.includes('ssrn.com') || u.includes('papers.ssrn.com')) return 'ssrn';
+/**
+ * The server whose registrar minted this DOI, where one prefix belongs to one server.
+ *
+ * @param {string} value a DOI, or any text containing one
+ * @returns {string|null} a key of PREPRINT_SOURCES, or null
+ */
+function preprintSourceFromDoi(value = '') {
+  const doi = extractDoi(`${value ?? ''}`);
+  if (!doi) return null;
+  for (const [name, entry] of Object.entries(PREPRINT_SOURCES)) {
+    for (const prefix of entry.doiPrefixes || []) {
+      if (doi.startsWith(`${prefix}/`)) return name;
+    }
+  }
   return null;
+}
+
+/**
+ * Whether a DOI was minted by a preprint server's registrar.
+ *
+ * The question the duplicate classifier asks: a record typed journalArticle whose DOI is
+ * 10.48550/arXiv… is a preprint wearing the wrong type, whatever its other fields claim.
+ *
+ * @param {string} value a DOI, or any text containing one
+ * @returns {boolean}
+ */
+function isPreprintDoi(value = '') {
+  return preprintSourceFromDoi(value) !== null;
+}
+
+/**
+ * Which preprint server a record came from, by url, then by DOI.
+ *
+ * A url is a stronger statement than a prefix -- it names the server that served the record, while
+ * a prefix only names who registered the identifier -- so hosts are tried first and in their
+ * original order.
+ *
+ * @param {object} [input] url, extra and doi; any may be absent
+ * @returns {string|null}
+ */
+function detectPreprintSource({ url = '', extra = '', doi = '' } = {}) {
+  const u = `${url} ${extra}`.toLowerCase();
+  for (const [name, entry] of Object.entries(PREPRINT_SOURCES)) {
+    if ((entry.hosts || []).some((host) => u.includes(host))) return name;
+  }
+  // Only a DOI the caller passed EXPLICITLY. Extracting one out of url/extra here would silently
+  // widen the existing consumer: core/arxiv.js:143 calls this with {url, extra} alone, so a record
+  // carrying a preprint DOI in `extra` and no preprint url would start resolving as a preprint and
+  // reach fetchCrossref, enriching records the enrichment never touched before. That is the
+  // "widens what a repair touches" half of this repository's product rule, and a blast-radius
+  // sweep is what caught it. The duplicate classifier passes `doi` on purpose.
+  return preprintSourceFromDoi(doi);
 }
 
 function extractPreprintContext({ url = '', extra = '' } = {}, { extractArxivId } = {}) {
@@ -49,7 +109,7 @@ async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}
   return null;
 }
 
-const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, isPreprintDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

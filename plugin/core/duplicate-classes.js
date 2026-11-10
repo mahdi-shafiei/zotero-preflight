@@ -1,0 +1,217 @@
+((root) => {
+const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates') }
+  : root.PaperReconcilerCore;
+const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef } = core;
+
+// What a flagged duplicate group IS, so a caller can tell the three repairs apart.
+//
+// Measured on a 184,922-item library: Zotero flags 2,545 duplicate sets and 2,540 of them
+// span more than one item type. Its detection, display and selection are all type-blind
+// (`xpcom/duplicates.js:283`, `getSearchObject` inserting `findAll(true)`,
+// `collectionViewItemTree.js:1892` selecting via `findAllInSet`) while its merge pane refuses a
+// mixed-type set outright (`pane.item.duplicates.onlySameItemType`). So the user is shown these
+// sets and has no way to act on them, and a plugin that merges them blindly would be wrong for a
+// sixth of them.
+//
+// THIS MODULE DECIDES NOTHING ABOUT WRITES. It reports a class and an evidence TIER, and the plan
+// builder gates proposals on the tier. That split exists because where a registry can
+// answer a question, a heuristic must not pretend to.
+
+const EVIDENCE_TIERS = Object.freeze({
+  // The record's own DOI prefix was minted by a preprint server's registrar. Not an inference: it
+  // is the registrar's statement about the identifier. Corroborated in this library -- of 51,927
+  // items with a 10.48550 DOI, 95% also carry an arxiv.org url.
+  REGISTRAR: 1,
+  // A registry states that preprint X was published as Y: arXiv's `arxiv:doi`
+  // (`core/arxiv.js:72`), Crossref's relation, OpenAlex. Requires a lookup, so it is always
+  // SUPPLIED by the caller and never assumed here.
+  LINKAGE: 2,
+  // Read off the record's other fields. Enough to report a finding, never enough to write one.
+  INFERRED: 3,
+  // Nothing to go on.
+  NONE: 0
+});
+
+const CODE_HOST_RX = /(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|sourceforge\.net|huggingface\.co)/i;
+// A server name in a venue field is not a journal. The Zotero Connector writes publicationTitle
+// "arXiv" onto records it also types journalArticle, and 123 of this library's journalArticle
+// records are preprints for exactly that reason.
+const SERVER_AS_VENUE_RX = /^(arxiv|biorxiv|medrxiv|chemrxiv|techrxiv|research\s*square|ssrn|osf|preprints?(\.org)?|authorea|zenodo|qeios|peerj\s*preprints)\b/i;
+const PAPER_TYPES = Object.freeze(['journalArticle', 'conferencePaper']);
+const VENUE_FIELDS = Object.freeze(['publicationTitle', 'proceedingsTitle', 'conferenceName']);
+const LOCATOR_FIELDS = Object.freeze(['volume', 'issue', 'pages']);
+
+function field(item = {}, name) {
+  try {
+    if (typeof item.getField === 'function') {
+      const value = item.getField(name);
+      if (!isBlank(value)) return `${value}`;
+    }
+  } catch (_error) { /* a stub that throws is the same as one that has nothing */ }
+  const direct = item[name] ?? item.fields?.[name];
+  return isBlank(direct) ? '' : `${direct}`;
+}
+
+function venueText(item) {
+  for (const name of VENUE_FIELDS) {
+    const value = field(item, name).trim();
+    if (value && !SERVER_AS_VENUE_RX.test(value)) return value;
+  }
+  return '';
+}
+
+/**
+ * What a single record is, judged against its own fields, with the tier of that judgement.
+ *
+ * `contradicted` is the question the type repair turns on: does the declared type disagree with
+ * what the record's own evidence says it is.
+ *
+ * @param {object} item a Zotero item or a health snapshot
+ * @returns {{says: string, tier: number, contradicted: boolean, declaredType: string, why: string[]}}
+ */
+function recordVerdict(item = {}) {
+  const declaredType = `${item.itemType || field(item, 'itemType') || ''}`;
+  const doi = field(item, 'DOI').trim();
+  const url = field(item, 'url');
+  const why = [];
+
+  const registrar = isPreprintDoi(doi) ? preprintSourceFromDoi(doi) : null;
+  const venue = venueText(item);
+  const locator = LOCATOR_FIELDS.some((name) => !isBlank(field(item, name)));
+  const codeHost = CODE_HOST_RX.test(url);
+
+  // Published evidence first, because it is what distinguishes the 2,017 records that merely CARRY
+  // a preprint DOI from the 1,637 that are mis-typed. A venue or a locator is the publisher's own
+  // statement that this is the published record, and it outranks the identifier the user captured.
+  // The DOI travels on the verdict so the group classifier can match it against a registry's
+  // confirmed linkage without re-reading the item or, worse, searching the `why` strings.
+  const normalizedDoi = doi.toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '');
+
+  if (venue || locator) {
+    if (venue) why.push(`venue "${venue}"`);
+    if (locator) why.push('volume, issue or pages');
+    return { says: 'published', tier: EVIDENCE_TIERS.INFERRED, contradicted: !PAPER_TYPES.includes(declaredType), declaredType, doi: normalizedDoi, why };
+  }
+
+  if (registrar) {
+    why.push(`DOI prefix is ${registrar}'s registrar`);
+    return { says: 'preprint', tier: EVIDENCE_TIERS.REGISTRAR, contradicted: declaredType !== 'preprint', declaredType, doi: normalizedDoi, why };
+  }
+
+  if (codeHost) {
+    why.push('url is a code host, with no venue or locator');
+    return { says: 'software', tier: EVIDENCE_TIERS.INFERRED, contradicted: false, declaredType, doi: normalizedDoi, why };
+  }
+
+  // A DOI that is not a preprint registrar's is weak evidence of publication on its own -- it says
+  // somebody registered it, not who or what. Reported, never written on.
+  if (doi) {
+    why.push('a DOI from no preprint registrar');
+    return { says: 'published', tier: EVIDENCE_TIERS.INFERRED, contradicted: false, declaredType, doi: normalizedDoi, why };
+  }
+
+  return { says: 'unknown', tier: EVIDENCE_TIERS.NONE, contradicted: false, declaredType, doi: normalizedDoi, why };
+}
+
+function isKeySet(value) {
+  return Boolean(value) && typeof value.has === 'function' && typeof value.size === 'number';
+}
+
+function refOf(item) {
+  try { return itemRef(item || {}); } catch (_error) { return { key: item?.key, libraryID: item?.libraryID ?? null }; }
+}
+
+/**
+ * The class of a flagged duplicate group, and the type corrections it would take to make it
+ * mergeable.
+ *
+ * Returns `typeChanges` only where the evidence reaches the tier that justifies a write:
+ *   * a member whose declared type is contradicted at tier 1 -> correct that member's type
+ *   * a preprint beside a published version -> convert the preprint, but ONLY when the caller has
+ *     confirmed the linkage (tier 2). Without it the group is reported and nothing is proposed,
+ *     because absence of a confirmation is not evidence of anything
+ *     (`core/arxiv.js:62`).
+ *
+ * `mergeable` is false for every class but `sameType`. That is deliberate and is not a limitation
+ * of the classifier: `applyAction` saves the items a change touched only AFTER running every change
+ * in the action (`modules/health-runtime.js:212`), so a merge sharing an action with a setItemType
+ * would be handed an item whose new type is still unsaved. The type repair is therefore its own
+ * action and the merge is offered on the next scan, once the group is same-type and Zotero itself
+ * would accept it.
+ *
+ * @param {object[]} items the group's members
+ * @param {object} [options] confirmedPublishedDois: a Set of DOIs a registry has tied to a preprint
+ * @returns {{kind: string, tier: number, mergeable: boolean, members: object[], typeChanges: object[]}}
+ */
+function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = {}) {
+  const members = (items || []).map((item, index) => ({
+    index,
+    ref: refOf(item),
+    ...recordVerdict(item)
+  }));
+
+  const result = (kind, tier, mergeable, typeChanges = []) => ({ kind, tier, mergeable, members, typeChanges });
+
+  if (members.length < 2) return result('sameType', EVIDENCE_TIERS.NONE, true);
+  const declaredTypes = new Set(members.map((m) => m.declaredType));
+  if (declaredTypes.size === 1) return result('sameType', EVIDENCE_TIERS.NONE, true);
+
+  // A software member vetoes the group before anything else is considered. The code is a distinct
+  // artifact of the same work, so merging the set would take the software with it -- 405 of this
+  // library's sets. No tier of evidence turns this into a merge, which is why the veto comes first.
+  if (members.some((m) => m.says === 'software')) {
+    return result('distinctArtifact', EVIDENCE_TIERS.INFERRED, false);
+  }
+
+  const contradicted = members.filter((m) => m.contradicted && m.tier === EVIDENCE_TIERS.REGISTRAR);
+  if (contradicted.length) {
+    return result('wrongType', EVIDENCE_TIERS.REGISTRAR, false, contradicted
+      .filter((m) => m.declaredType !== 'preprint')
+      .map((m) => ({
+        index: m.index,
+        ref: m.ref,
+        fromType: m.declaredType,
+        toType: 'preprint',
+        tier: EVIDENCE_TIERS.REGISTRAR,
+        why: m.why
+      })));
+  }
+
+  const preprints = members.filter((m) => m.declaredType === 'preprint');
+  const published = members.filter((m) => m.says === 'published' && PAPER_TYPES.includes(m.declaredType));
+  if (preprints.length && published.length) {
+    // The caller's set holds the published DOIs a registry tied to a preprint. Matched on the
+    // record's own normalized DOI -- never on the `why` text, which is prose for a human.
+    const confirmed = isKeySet(confirmedPublishedDois)
+      ? published.find((m) => m.doi && confirmedPublishedDois.has(m.doi))
+      : null;
+    // The linkage decides the tier, and the tier decides whether anything is proposed.
+    if (!confirmed) return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
+    return result('preprintAndPublished', EVIDENCE_TIERS.LINKAGE, false, preprints.map((m) => ({
+      index: m.index,
+      ref: m.ref,
+      fromType: 'preprint',
+      toType: confirmed.declaredType,
+      tier: EVIDENCE_TIERS.LINKAGE,
+      why: [`a registry ties this preprint to the published record`]
+    })));
+  }
+
+  return result('unclassified', EVIDENCE_TIERS.NONE, false);
+}
+
+const duplicateClassesApi = { EVIDENCE_TIERS, recordVerdict, classifyDuplicateGroup };
+
+if (typeof module !== 'undefined' && module.exports) module.exports = duplicateClassesApi;
+// Extend the shared namespace in place rather than rebuilding it. Ten files capture this
+// object once at load time, and a capture taken before a later core module loads would be
+// frozen forever if this replaced the object instead of mutating it.
+root.PaperReconcilerCore = root.PaperReconcilerCore || {};
+Object.assign(root.PaperReconcilerCore, duplicateClassesApi);
+// `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
+// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
+// globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
+// nothing read them and every command failed on first use while startup still succeeded.
+})(this);
