@@ -208,6 +208,58 @@ function yearsTooFarApart(a = {}, b = {}) {
 }
 
 /**
+ * Do these two records contradict each other twice over?
+ *
+ * An identical discriminating abstract is strong evidence, and it is the ONLY evidence behind a
+ * group whose score reaches the threshold on the abstract alone. One contradiction is not enough to
+ * overturn it, and measuring which one showed why: of the groups the pipeline forms on an abstract
+ * alone, 315 have differing titles while their identifiers agree -- and the abstract is right about
+ * every one of them, because catching the pair whose titles do NOT match exactly is the route's
+ * whole purpose ("Topological Kalman Filtering on Cell Complexes" beside "Kalman Filtering on Cell
+ * Complexes", a LaTeX-escaped title beside its twin). Vetoing on a DOI conflict alone is just as
+ * wrong: that fires on `X` beside `X.full`, on an article beside its own versioned DOI, and on a
+ * journal beside its own preprint at a repository this module does not recognise.
+ *
+ * Both together is a different matter. 27 groups contradict on title AND identifier, all 27 were
+ * read, and 24 are false merges: twelve unrelated conference papers sharing a boilerplate abstract,
+ * five different textbooks, an article grouped with its own peer-review reports, two editions of one
+ * book, five supplementary parts of one paper.
+ *
+ * A shared arXiv id overrides it. That is a statement that the two records are one work, and it
+ * outranks a difference of title; no pair on the measured library has the shape, so it is a
+ * correctness guard rather than a measured population.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @returns {boolean}
+ */
+function contradictsOnTitleAndIdentifier(a = {}, b = {}) {
+  if (a.arxivId && a.arxivId === b.arxivId) return false;
+  if (!isDiscriminatingTitle(a.title) || !isDiscriminatingTitle(b.title)) return false;
+  if (a.title === b.title) return false;
+  return conflictsOnPublishedIdentifier(a, b);
+}
+
+/**
+ * Is an identical abstract the only thing holding this pair above the threshold?
+ *
+ * Asked by subtracting the abstract's own weight from the score, so it follows the configured
+ * weights rather than assuming the defaults -- a library that weights the abstract below the
+ * threshold has no such route, and this must not pretend otherwise.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @param {number} score similarityScore for the pair
+ * @param {number} threshold the grouping threshold in force
+ * @param {object} weights the weights in force
+ * @returns {boolean}
+ */
+function restsOnTheAbstractAlone(a = {}, b = {}, score = 0, threshold = DEFAULT_DUPLICATE_THRESHOLD, weights = WEIGHTS) {
+  if (!a.abstract || a.abstract !== b.abstract || !isDiscriminatingAbstract(a.abstract)) return false;
+  return (score - normalizeWeights(weights).abstract) < threshold;
+}
+
+/**
  * The title route: equal discriminating title, one agreeing creator, and no contradiction.
  *
  * This is NOT a weight, and that is the point. The score is additive with no rejection step, so
@@ -291,16 +343,39 @@ function similarityScore(a, b, weights = WEIGHTS) {
   return score;
 }
 
+/**
+ * Are these two records a duplicate candidate?
+ *
+ * Three clauses, in the order they were added, and the score's own arithmetic is untouched by all
+ * of them -- the threshold stays at its calibrated value:
+ *
+ *   1. the score reaches the threshold, as it always did; EXCEPT that
+ *   2. a group resting on an identical abstract ALONE is withheld when the pair contradicts on
+ *      both its titles and its published identifiers; and
+ *   3. the title route groups a pair the score cannot see, on an agreeing creator.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @param {number} threshold
+ * @param {object} weights
+ * @returns {boolean}
+ */
+function areDuplicateCandidates(a, b, threshold = DEFAULT_DUPLICATE_THRESHOLD, weights = WEIGHTS) {
+  const score = similarityScore(a, b, weights);
+  if (score >= threshold) {
+    if (!restsOnTheAbstractAlone(a, b, score, threshold, weights)) return true;
+    return !contradictsOnTitleAndIdentifier(a, b);
+  }
+  return isTitleAndCreatorMatch(a, b);
+}
+
 function buildAdjacency(fingerprints, threshold, weights = WEIGHTS) {
   const neighbors = Array.from({ length: fingerprints.length }, () => new Set());
   for (let i = 0; i < fingerprints.length; i++) {
     for (let j = i + 1; j < fingerprints.length; j++) {
       const left = fingerprints[i].fp;
       const right = fingerprints[j].fp;
-      // The score and the threshold are untouched. The title route is a second way to be
-      // adjacent, not an addition to the score, so no existing grouping changes and the
-      // threshold stays at its calibrated value.
-      if (similarityScore(left, right, weights) >= threshold || isTitleAndCreatorMatch(left, right)) {
+      if (areDuplicateCandidates(left, right, threshold, weights)) {
         neighbors[i].add(j);
         neighbors[j].add(i);
       }
@@ -435,6 +510,9 @@ const duplicatesApi = {
   creatorMatchKeys,
   creatorsAgree,
   conflictsOnPublishedIdentifier,
+  contradictsOnTitleAndIdentifier,
+  restsOnTheAbstractAlone,
+  areDuplicateCandidates,
   yearsTooFarApart,
   isTitleAndCreatorMatch,
   normalizeWeights,
