@@ -142,6 +142,25 @@ async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
 }
 
 /**
+ * One stated DOI, as a published-DOI linkage or nothing.
+ *
+ * A DOI from no preprint registrar is a published DOI. Returned as `doiIdentityKey` -- the key the
+ * duplicate classifier matches a linkage ON -- and NOT as `normalizePreprintDoi`, which strips any
+ * trailing version: a published DOI ending in a version is a different registration from the same
+ * DOI without one, so stripping it would hand the classifier a key that matches nothing or, worse,
+ * the wrong record. The version-stripping form is still what the preprint-side checks below use,
+ * because an arXiv DOI really is versioned.
+ *
+ * @param {string} value a DOI as a registry stated it
+ * @returns {string} the linkage key, or '' when this is no published DOI
+ */
+function publishedDoiFrom(value) {
+  const raw = `${value || ''}`;
+  const doi = normalizePreprintDoi(raw) || '';
+  return !doi || isPreprintDoi(doi) ? '' : doiIdentityKey(raw);
+}
+
+/**
  * The DOI a registry says this preprint was published under, or ''.
  *
  * Tier 2 of the duplicate classifier's evidence (see core/duplicate-classes.js): a registry
@@ -168,25 +187,6 @@ async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
  * @param {object} [resolvers] fetchArxiv / fetchOpenAlex overrides
  * @returns {Promise<string>} a normalized published DOI, or ''
  */
-/**
- * One stated DOI, as a published-DOI linkage or nothing.
- *
- * A DOI from no preprint registrar is a published DOI. Returned as `doiIdentityKey` -- the key the
- * duplicate classifier matches a linkage ON -- and NOT as `normalizePreprintDoi`, which strips any
- * trailing version: a published DOI ending in a version is a different registration from the same
- * DOI without one, so stripping it would hand the classifier a key that matches nothing or, worse,
- * the wrong record. The version-stripping form is still what the preprint-side checks below use,
- * because an arXiv DOI really is versioned.
- *
- * @param {string} value a DOI as a registry stated it
- * @returns {string} the linkage key, or '' when this is no published DOI
- */
-function publishedDoiFrom(value) {
-  const raw = `${value || ''}`;
-  const doi = normalizePreprintDoi(raw) || '';
-  return !doi || isPreprintDoi(doi) ? '' : doiIdentityKey(raw);
-}
-
 async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
   const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
   const ownDoi = normalizePreprintDoi(`${base.DOI || ''}`) || '';

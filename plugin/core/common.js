@@ -319,19 +319,12 @@ function mergeAttachmentMetadata(target, source) {
 }
 
 /**
- * Save an item inside an open transaction, optionally recording what was saved.
+ * Save an item inside an already-open transaction.
  *
  * One function where there were three: two named saveInsideTransaction and one saveItem, differing
  * only in whether they tracked identities and how they named the item in the error. The merge
  * applier needs the identities, because its undo label counts what it actually wrote; the other
  * callers do not, so the set is optional rather than a reason for a second copy.
- *
- * @param {object} item a Zotero item with save()
- * @param {Set<string|object>} [savedItems] when given, receives this item's identity
- * @returns {Promise<void>}
- */
-/**
- * Save an item inside an already-open transaction.
  *
  * `saveOptions` is passed through to Zotero's own save, which takes `options = {}`
  * (xpcom/data/dataObject.js:1009). It is omitted entirely when there are none, so the call stays
