@@ -1053,6 +1053,10 @@ var PaperReconciler = {
       contentType: attachment.contentType || attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
       attachmentText,
       text: attachmentText,
+      // The supplementary recogniser reads `_suppN` and the media extensions off the filename, and
+      // without this the snapshot had none -- so those two signals would have been dead on a real
+      // library while passing against any fixture that set the field itself.
+      filename: this.safeGetAttachmentFilename(attachment),
       size: Number(attachment.attachmentSize ?? attachment.fileSize ?? attachment.size ?? 0),
       fields: {
         title: this.safeGetField(attachment, 'title'),
@@ -1062,6 +1066,19 @@ var PaperReconciler = {
       },
       tags: this.safeGetTags(attachment)
     };
+  },
+
+  // Zotero's attachmentFilename returns undefined for a non-attachment and '' when there is no
+  // stored path, which is every linked URL (xpcom/data/item.js:3601). For a linked file it ends in
+  // PathUtils.filename(), which throws on the relative paths some ancient libraries still carry --
+  // Zotero's own comment there says so -- hence the guard rather than a bare read.
+  safeGetAttachmentFilename(attachment) {
+    try {
+      const value = attachment?.attachmentFilename;
+      return typeof value === 'string' ? value : '';
+    } catch (_error) {
+      return '';
+    }
   },
 
   safeGetField(item, field) {

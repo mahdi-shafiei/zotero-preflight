@@ -17,7 +17,8 @@ const {
   buildMergePlan,
   MERGE_UPDATE_FIELDS,
   itemRef,
-  itemRefKey
+  itemRefKey,
+  getAttachmentField
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -399,6 +400,67 @@ function isCorrectionNotice(item = {}) {
 function isSupplementaryRecord(item = {}) {
   if (hasSupplementaryDoi(normalizeDoi(getField(item, 'DOI') || item.DOI || ''))) return true;
   return SUPPLEMENTARY_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
+}
+
+// SUPP_TITLE, for attachments. The attachment checks read content type and nothing else, so a
+// correctly filed paper carrying `article.pdf` and `article_supp1.pdf` was reported as having
+// "multiple PDFs that do not appear to be duplicates".
+//
+// Three signals, the ones measured on real attachments: a `_suppN` marker, the media and archive extensions, and a
+// leading "Supplementary"/"Supporting Information" phrase. The phrase check REUSES
+// SUPPLEMENTARY_TITLE_RX rather than restating it, because that regex's precision was paid for --
+// it requires the noun that separates the supplement from the research, so "Supplementary motor
+// area activation" stays a paper.
+//
+// A `_supp` with letters after it is not a marker: `data_support.pdf` must not match, which is why
+// the digits are followed by a boundary rather than left open.
+const SUPPLEMENTARY_FILENAME_RX = /_supp(?:lement(?:ary|al)?)?\d*(?:\b|_|\.)/i;
+const SUPPLEMENTARY_FILE_EXTENSION_RX = /\.(?:mp4|avi|mov|zip)$/i;
+
+/**
+ * Whether an attachment is supplementary material rather than the document itself.
+ *
+ * Reads the title through getAttachmentField, not health.js's getField: a snapshot keeps its
+ * attachment title under `fields` (bootstrap's zoteroAttachmentToHealthSnapshot) and getField only
+ * looks at the top level, so it would read every snapshot title as blank.
+ *
+ * @param {object} attachment a Zotero attachment or its snapshot
+ * @returns {boolean}
+ */
+function isSupplementaryAttachment(attachment = {}) {
+  const title = `${getAttachmentField(attachment, 'title') ?? ''}`;
+  if (SUPPLEMENTARY_TITLE_RX.test(title)) return true;
+
+  // Zotero's attachmentFilename is '' for a linked URL, which has no stored path
+  // (xpcom/data/item.js:3601), so the url carries the extension in that case.
+  const filename = `${attachment.filename ?? attachment.attachmentFilename ?? ''}`;
+  const url = `${getAttachmentField(attachment, 'url') ?? ''}`;
+
+  if (SUPPLEMENTARY_FILENAME_RX.test(filename) || SUPPLEMENTARY_FILENAME_RX.test(title)) return true;
+  for (const candidate of [filename, url]) {
+    // A query string or fragment sits after the extension in a url and would otherwise hide it.
+    if (SUPPLEMENTARY_FILE_EXTENSION_RX.test(`${candidate}`.split(/[?#]/)[0])) return true;
+  }
+  return false;
+}
+
+/**
+ * The attachment a merge should keep: never a supplement over the document, then the largest.
+ *
+ * Size alone is the wrong rule. A supplement is often the bigger file -- scanned figures, a
+ * combined appendix -- so picking by size can propose trashing the article and keeping its
+ * supplement. The merge is behind a preview either way; the preview should not be offering that.
+ *
+ * @param {Array} entries attachments, or wrappers around them
+ * @param {function} [pick] reads the attachment out of an entry
+ * @returns {*} the entry to keep
+ */
+function preferredAttachmentKeep(entries, pick = (entry) => entry) {
+  return [...entries].sort((a, b) => {
+    const supplementary = Number(isSupplementaryAttachment(pick(a))) - Number(isSupplementaryAttachment(pick(b)));
+    if (supplementary !== 0) return supplementary;
+    return attachmentSize(pick(b)) - attachmentSize(pick(a));
+  })[0];
 }
 
 // Excluding either kind from merge candidacy fails toward NOT merging, so a false positive
@@ -1192,7 +1254,7 @@ function duplicatePdfChange(items) {
   }
   const duplicateGroup = [...groups.values()].find((group) => group.length > 1);
   if (!duplicateGroup) return null;
-  const keep = [...duplicateGroup].sort((a, b) => attachmentSize(b.attachment) - attachmentSize(a.attachment))[0];
+  const keep = preferredAttachmentKeep(duplicateGroup, (entry) => entry.attachment);
   return {
     kind: 'mergeAttachmentMetadata',
     keep: attachmentRef(keep.attachment, keep.parent.libraryID ?? null),
@@ -1212,7 +1274,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
       actions.push(makeAction(actionID, 'attachments', 'safe', 'Report standalone PDF', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'standalone PDF attachment' }
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Standalone PDF', 'The PDF is not attached to a regular parent item.', { parentItemID: item.parentItemID }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Standalone PDF', 'The PDF is not attached to a regular parent item.', { parentItemID: item.parentItemID, supplementary: isSupplementaryAttachment(item) }, [actionID]));
     }
 
     const attachments = item.attachments || [];
@@ -1223,7 +1285,11 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
       actions.push(makeAction(actionID, 'attachments', 'safe', 'Report item without PDF', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'item has no PDF attachment' }
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'No PDF attachment', 'The item has no PDF attachment.', {}, [actionID]));
+      // An item holding only a dataset or a video is not the same as one holding nothing, and the
+      // content-type filter above never sees those files. This is where the extension signal earns
+      // its place: the report stands either way, but it says what is actually attached.
+      const supplementaryFiles = attachments.filter((attachment) => !isPdf(attachment) && isSupplementaryAttachment(attachment)).length;
+      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'No PDF attachment', 'The item has no PDF attachment.', { supplementaryFiles }, [actionID]));
     }
 
     const groups = new Map();
@@ -1258,7 +1324,7 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
 
     for (const group of groups.values()) {
       if (group.length < 2) continue;
-      const keep = [...group].sort((a, b) => attachmentSize(b) - attachmentSize(a))[0];
+      const keep = preferredAttachmentKeep(group);
       const refs = group.map((attachment) => attachmentRef(attachment, item.libraryID ?? null));
       const actionID = `attachments-duplicate-pdf-${itemRefKey(itemRef(item))}-${attachmentRef(keep, item.libraryID ?? null).key}`;
       actions.push(makeAction(actionID, 'attachments', 'review', 'Merge duplicate PDF attachments', refs, [
@@ -1271,13 +1337,17 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
       issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'warning', refs, 'Duplicate PDF attachments', 'Multiple PDFs have the same normalized content fingerprint.', { kept: keep.key }, [actionID]));
     }
 
-    if (pdfs.length > 1 && ![...groups.values()].some((group) => group.length > 1)) {
+    // Counted on the PDFs that are NOT supplements: an article beside its supplement is the
+    // expected shape of a filed paper, not a finding, and reporting it is noise on a clean library.
+    // The supplementary count travels in the evidence so a suppressed report is still explicable.
+    const supplementaryPdfs = pdfs.filter(isSupplementaryAttachment).length;
+    if (pdfs.length - supplementaryPdfs > 1 && ![...groups.values()].some((group) => group.length > 1)) {
       const ref = itemRef(item);
       const actionID = `attachments-multiple-pdfs-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'attachments', 'safe', 'Report multiple PDFs', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'multiple nonduplicate PDFs' }
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Multiple PDFs', 'The item has multiple PDFs that do not appear to be duplicates.', { count: pdfs.length }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Multiple PDFs', 'The item has multiple PDFs that do not appear to be duplicates.', { count: pdfs.length, supplementary: supplementaryPdfs }, [actionID]));
     }
   }
 }
@@ -1460,6 +1530,7 @@ async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
 
 const healthApi = {
   ALLOWED_ACTION_KINDS,
+  isSupplementaryAttachment,
   preprintMarkerSource,
   hasPreprintMarker,
   venueFieldName,
