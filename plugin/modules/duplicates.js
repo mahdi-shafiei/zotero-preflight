@@ -1,11 +1,13 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('../core/common'), ...require('../core/duplicates') }
+  ? { ...require('../core/common'), ...require('../core/duplicates'), ...require('../core/duplicate-classes'), ...require('../core/item-types') }
   : root.PaperReconcilerCore;
 const health = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
   : root.PaperReconcilerCore;
-const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey } = core;
+const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
+  classifyDuplicateGroup, EVIDENCE_TIERS, isTypeChangeSchema, typeChangeFieldPlan,
+  discardedFieldValues } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -110,7 +112,55 @@ root.mergePreviewLabels = function mergePreviewLabels(items = []) {
 
 
 
-async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights } = {}) {
+// What the class means for the user, in the words the preview shows.
+const CLASS_REPORT = Object.freeze({
+  distinctArtifact: {
+    title: 'Same work, different artifacts',
+    detail: 'These records describe one work in different forms -- the software or dataset is not a '
+      + 'duplicate of the paper -- so merging them would discard a distinct record. Dismiss this to '
+      + 'stop it being offered again.'
+  },
+  preprintAndPublished: {
+    title: 'Preprint beside a published version',
+    detail: 'One record looks like a preprint of the other. Converting the preprint would make the '
+      + 'two mergeable, but no registry has confirmed the link, so nothing is proposed here.'
+  },
+  wrongType: {
+    title: 'A record carries the wrong item type',
+    detail: 'One record\'s own identifier contradicts its item type, which is why Zotero will not '
+      + 'merge this group. Correcting the type is offered separately; the merge follows on the next '
+      + 'scan, once the group is of one type.'
+  },
+  unclassified: {
+    title: 'Duplicate records of different types',
+    detail: 'Zotero will not merge records of different item types, and nothing here says which '
+      + 'type is wrong. Reported so the group is visible rather than silently skipped.'
+  }
+});
+
+// The setItemType change, built for a correction the classifier justified.
+//
+// Returns null without a schema. That is a rule rather than caution: the preview is the user's
+// only consent step, and without the host's schema there is no honest way to say which fields the
+// change would clear -- so the repair is reported instead of proposed.
+function typeCorrectionChange(item, change, schema) {
+  if (!isTypeChangeSchema(schema)) return null;
+  const fieldPlan = typeChangeFieldPlan(change.fromType, change.toType, schema);
+  if (!fieldPlan) return null;
+  return {
+    kind: 'setItemType',
+    itemRef: change.ref,
+    fromType: change.fromType,
+    toType: change.toType,
+    dropped: fieldPlan.dropped,
+    remapped: fieldPlan.remapped,
+    discarding: discardedFieldValues(fieldPlan.dropped, (field) => {
+      try { return typeof item?.getField === 'function' ? item.getField(field) : item?.[field]; } catch (_e) { return ''; }
+    })
+  };
+}
+
+async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights, itemTypeSchema = null, confirmedPublishedDois = null } = {}) {
   const groups = root.findDuplicateGroups(items, {
     duplicateThreshold: duplicateThreshold ?? threshold,
     duplicateWeights: duplicateWeights ?? weights
@@ -119,29 +169,92 @@ async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThre
   const actions = [];
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index];
+    const classified = classifyDuplicateGroup(group, { confirmedPublishedDois });
     const plan = root.buildMergePlans([group])[0];
     const refs = [plan.survivor, ...(plan.mergeFrom || [])];
-    const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
-    const pdfChange = duplicatePdfChange(group);
-    if (pdfChange) changes.push(pdfChange);
     const actionID = `duplicates-${index + 1}`;
+    const evidence = {
+      refs: refs.map(itemRefKey),
+      duplicateClass: classified.kind,
+      evidenceTier: classified.tier
+    };
+
+    // A same-type group is the case this command always handled, and it is untouched.
+    if (classified.mergeable) {
+      const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
+      const pdfChange = duplicatePdfChange(group);
+      if (pdfChange) changes.push(pdfChange);
+      actions.push({
+        id: actionID,
+        category: 'duplicates',
+        risk: 'review',
+        label: 'Merge duplicate records',
+        itemRefs: refs,
+        changes
+      });
+      issues.push({
+        id: `issue-${actionID}`,
+        category: 'duplicates',
+        severity: 'warning',
+        itemRefs: refs,
+        title: 'Duplicate records',
+        detail: `Duplicate group with ${refs.length} records.`,
+        evidence,
+        actionIDs: [actionID]
+      });
+      continue;
+    }
+
+    // Otherwise: a type correction where the evidence justifies one, and never a merge in the same
+    // action as it -- applyAction saves a change's items only after every change has run
+    // (modules/health-runtime.js:212), so a merge beside a setItemType would see an unsaved type.
+    const corrections = [];
+    for (const change of classified.typeChanges || []) {
+      const item = group[change.index];
+      const built = typeCorrectionChange(item, change, itemTypeSchema);
+      if (built) corrections.push({ change, built, item });
+    }
+
+    const actionIDs = [];
+    for (let n = 0; n < corrections.length; n += 1) {
+      const { change, built } = corrections[n];
+      const correctionID = `${actionID}-type-${n + 1}`;
+      actionIDs.push(correctionID);
+      actions.push({
+        id: correctionID,
+        category: 'duplicates',
+        risk: 'review',
+        label: `Correct the item type of ${itemLabel(group[change.index]) || change.ref.key}`,
+        itemRefs: [change.ref],
+        changes: [built]
+      });
+    }
+
+    const report = CLASS_REPORT[classified.kind] || CLASS_REPORT.unclassified;
+    const reportID = `${actionID}-report`;
+    actionIDs.push(reportID);
     actions.push({
-      id: actionID,
+      id: reportID,
       category: 'duplicates',
-      risk: 'review',
-      label: 'Merge duplicate records',
+      risk: 'safe',
+      label: report.title,
       itemRefs: refs,
-      changes
+      changes: [{ kind: 'reportOnly', itemRef: plan.survivor, reason: report.title.toLowerCase() }]
     });
     issues.push({
       id: `issue-${actionID}`,
       category: 'duplicates',
-      severity: 'warning',
+      severity: 'info',
       itemRefs: refs,
-      title: 'Duplicate records',
-      detail: `Duplicate group with ${refs.length} records.`,
-      evidence: { refs: refs.map(itemRefKey) },
-      actionIDs: [actionID]
+      title: report.title,
+      detail: corrections.length
+        ? `${report.detail} ${corrections.map(({ change }) => `${change.ref.key}: ${change.fromType} -> ${change.toType}`).join('; ')}.`
+        : report.detail,
+      evidence: {
+        ...evidence,
+        members: (classified.members || []).map((m) => ({ key: m.ref?.key, declaredType: m.declaredType, fieldsSay: m.says, why: m.why }))
+      },
+      actionIDs
     });
   }
   return createRepairPlan({
