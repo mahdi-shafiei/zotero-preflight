@@ -676,23 +676,51 @@ var PaperReconciler = {
       },
       { concurrency: this.getNumericPref('arxivConcurrency', 1) }
     );
-    const groups = this.findDuplicateGroups(items, { ...this.readHealthOptions(), enrichment });
-    const plans = this.buildMergePlans(groups);
-    const preview = this.previewMergePlans(plans, this.mergePreviewLabels(items));
-    const accepted = this.confirmMergePreview(preview);
+    // This command used to build merge plans directly and confirm them with a one-line text
+    // prompt, which is why it had no action a decline could be keyed on: it never built a
+    // plan. It now goes through the same plan, preview and apply pipeline as the health scan and
+    // the OpenAlex update, so a duplicate group gets per-row selection, a change description, and
+    // a dismissal that persists -- and the classifier's verdict reaches the user, which matters
+    // because 405 of this library's unmergeable groups must never be merged at all.
+    //
+    // previewRepairPlan remains the preview whenever the dialog cannot open, so the text path is
+    // kept rather than dropped.
+    const scanned = await this.createDuplicateRepairPlan(items, {
+      ...this.readHealthOptions(),
+      enrichment,
+      itemTypeSchema: this.itemTypeSchema(),
+      scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
+    });
+    const plan = await this.withoutDeclinedFindings(scanned);
+    Zotero.debug(`Paper Reconciler duplicate plan: ${plan.actions?.length || 0} actions over ${items.length} items`);
+    if (!plan.actions?.length) {
+      Zotero.alert(null, 'Paper Reconciler', 'No duplicate groups found for the selected items.');
+      return;
+    }
 
-    Zotero.debug(`Paper Reconciler found ${groups.length} potential duplicate groups`);
-    Zotero.debug(`Paper Reconciler merge preview accepted: ${accepted}`);
-
-    if (!accepted || !plans.length) return;
+    const { selected: selectedActionIDs, dismissed } = await this.selectRepairActions(plan);
+    await this.rememberDismissed(plan, dismissed);
+    if (!selectedActionIDs.length) return;
 
     const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
-    await this.applyMergePlans(plans, {
-      getItemByRef: (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)),
-      getItemByID: (id) => Zotero.Items.get(id),
-      runTx: (fn) => this.runZoteroTransaction(fn),
-      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs)
+    const summary = await this.applyRepairPlan({
+      plan,
+      selectedActionIDs,
+      runtime: {
+        ...this.readApplyYieldOptions(),
+        getItemByRef: (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)),
+        resolveField: (item, field) => this.resolveZoteroField(item, field),
+        resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
+        runTx: (fn) => this.runZoteroTransaction(fn),
+        stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
+        applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
+          ...runtime,
+          getItemByID: (id) => Zotero.Items.get(id)
+        })
+      }
     });
+    Zotero.debug(`Paper Reconciler duplicate repairs: ${JSON.stringify(summary)}`);
+    Zotero.alert(null, 'Paper Reconciler', `Duplicate repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
   },
 
   async onUpdateSelectedItemsFromOpenAlex() {

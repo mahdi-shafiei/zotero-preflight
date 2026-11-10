@@ -106,8 +106,13 @@ test('onReconcileSelectedItems applies accepted merge plans transactionally', as
   context.PaperReconciler.enrichArxivMetadata = async (selected) => selected;
   context.PaperReconciler.findDuplicateGroups = () => [[item]];
   context.PaperReconciler.buildMergePlans = () => plans;
-  context.PaperReconciler.previewMergePlans = () => 'preview';
-  context.PaperReconciler.confirmMergePreview = () => true;
+  // The command now previews through the repair-plan dialog rather than a text confirm, so the
+  // gate is "the user selected these actions". What is asserted below is unchanged: the merge
+  // still reaches applyMergePlans with a runtime that resolves a ref and runs a transaction.
+  context.PaperReconciler.openRepairPlanDialog = async (plan) => ({
+    selected: plan.actions.map((action) => action.id),
+    dismissed: []
+  });
   context.PaperReconciler.applyMergePlans = async (receivedPlans, runtime) => {
     calls.push(['plans', receivedPlans]);
     calls.push(['lookup', runtime.getItemByRef({ key: 'A', libraryID: 1 })]);
@@ -116,11 +121,24 @@ test('onReconcileSelectedItems applies accepted merge plans transactionally', as
 
   await context.PaperReconciler.onReconcileSelectedItems();
 
-  assert.deepEqual(calls, [
-    ['plans', plans],
-    ['lookup', item],
-    ['tx']
-  ]);
+  // Compared element by element, and by SHAPE for the plans. applyRepairPlan builds the array it
+  // hands applyMergePlans inside the plugin's own realm, so comparing it against an array built
+  // here fails on prototype identity alone -- "same structure but not reference-equal" -- which
+  // says nothing about the behaviour. The one reference check that is meaningful is kept: the
+  // runtime must resolve the ref to the actual selected item, not to a copy of it.
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0][0], 'plans');
+  assert.deepEqual(
+    [...calls[0][1]].map((p) => ({
+      survivor: { ...p.survivor },
+      mergeFrom: [...p.mergeFrom].map((ref) => ({ ...ref })),
+      updates: { ...p.updates }
+    })),
+    [{ survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }]
+  );
+  assert.equal(calls[1][0], 'lookup');
+  assert.equal(calls[1][1], item, 'getItemByRef must return the selected item itself');
+  assert.deepEqual([...calls[2]], ['tx']);
 });
 
 // Reconcile Duplicates fired one arXiv request per selected item through Promise.all, all at
@@ -795,8 +813,10 @@ test('onReconcileSelectedItems hands applyMergePlans a runtime that can stage un
   context.PaperReconciler.enrichArxivMetadata = async (selected) => selected;
   context.PaperReconciler.findDuplicateGroups = () => [[item]];
   context.PaperReconciler.buildMergePlans = () => plans;
-  context.PaperReconciler.previewMergePlans = () => 'preview';
-  context.PaperReconciler.confirmMergePreview = () => true;
+  context.PaperReconciler.openRepairPlanDialog = async (plan) => ({
+    selected: plan.actions.map((action) => action.id),
+    dismissed: []
+  });
   context.PaperReconciler.applyMergePlans = async (_plans, runtime) => {
     await runtime.runTx(async () => {
       runtime.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 });
