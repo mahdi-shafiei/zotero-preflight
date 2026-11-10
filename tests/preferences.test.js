@@ -61,6 +61,22 @@ test('no preference is declared that nothing reads and nothing exposes', () => {
   assert.deepEqual(dead, [], `declared but neither read nor exposed: ${dead.join(', ')}`);
 });
 
+// The remaining direction, and the one a review found open: the three existing checks are subset
+// relations, and `no preference is declared that nothing reads and nothing exposes` is an OR -- so
+// a preference that is READ but absent from the pane satisfies every one of them. `arxivConcurrency`
+// did exactly that: declared, read by onReconcileSelectedItems, and settable nowhere a user looks,
+// while the comment justifying it said it "follows the scanBatchSize precedent" and scanBatchSize
+// has a control.
+//
+// With this, the three sets are EQUAL rather than nested: every preference is declared, read, and
+// settable. That is one invariant to remember instead of three subset rules, and it is the only
+// form that keeps a tunable discoverable -- the pane is the product's only surface for one.
+test('every declared preference is settable in the pane', () => {
+  const pane = panePrefs();
+  const hidden = [...declaredPrefs()].filter((key) => !pane.has(key));
+  assert.deepEqual(hidden, [], `declared and read but not settable by a user: ${hidden.join(', ')}`);
+});
+
 test('a preference the pane offers is one the code actually consults', () => {
   const reads = readPrefs();
   const inert = [...panePrefs()].filter((key) => !reads.has(key));
