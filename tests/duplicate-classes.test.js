@@ -209,3 +209,56 @@ test('CONTROL: no type change is proposed that targets the declared type', () =>
     assert.notEqual(change.fromType, change.toType);
   }
 });
+
+// ------------------------------------------------------------------ the match key
+
+// The linkage is matched by DOI, and the two sides of that comparison arrive from different
+// places: the item's DOI is whatever Zotero stored, and the set's members are whatever the
+// supplier handed over. Zotero stores a DOI in several forms -- bare, `doi:`-prefixed, or as a
+// doi.org URL, in any case -- and a registry answers in its own. So BOTH sides have to go through
+// one key function, or the set silently never matches and tier 2 reports instead of proposing,
+// which is the defect this work exists to fix. A mismatch here is invisible: it looks exactly
+// like "no registry knew".
+const linkedPair = (itemDoi, setDoi) => classifyDuplicateGroup([
+  item('preprint', { key: 'A', DOI: '10.48550/arXiv.2009.04544' }),
+  item('journalArticle', { key: 'B', DOI: itemDoi, publicationTitle: 'Journal of Computational Physics' })
+], { confirmedPublishedDois: new Set([setDoi]) });
+
+test('a linkage is matched whichever form either side stores the DOI in', () => {
+  const forms = [
+    ['10.1016/j.jcp.2022.111722', '10.1016/j.jcp.2022.111722'],
+    ['https://doi.org/10.1016/J.JCP.2022.111722', '10.1016/j.jcp.2022.111722'],
+    ['http://dx.doi.org/10.1016/j.jcp.2022.111722', '10.1016/j.jcp.2022.111722'],
+    ['doi:10.1016/j.jcp.2022.111722', '10.1016/j.jcp.2022.111722'],
+    ['10.1016/J.JCP.2022.111722', '10.1016/j.jcp.2022.111722'],
+    // And the other direction: a caller that hands over a registry's answer verbatim.
+    ['10.1016/j.jcp.2022.111722', 'https://doi.org/10.1016/j.jcp.2022.111722'],
+    ['10.1016/j.jcp.2022.111722', '10.1016/J.JCP.2022.111722'],
+    ['10.1016/j.jcp.2022.111722', '  10.1016/j.jcp.2022.111722  ']
+  ];
+  for (const [itemDoi, setDoi] of forms) {
+    const group = linkedPair(itemDoi, setDoi);
+    assert.equal(group.tier, EVIDENCE_TIERS.LINKAGE, `item ${itemDoi} / set ${setDoi}`);
+    assert.equal(group.typeChanges.length, 1, `item ${itemDoi} / set ${setDoi}`);
+  }
+});
+
+// The control the forgiving half needs: a key that matched everything would promote every
+// preprint-beside-published group to tier 2 and propose a conversion on no evidence at all.
+test('CONTROL: the key does not collapse DOIs that differ', () => {
+  const distinct = [
+    '10.1016/j.jcp.2022.111723',
+    '10.1016/j.jcp.2022.11172',
+    '10.1017/j.jcp.2022.111722',
+    // A version suffix is part of the identifier, not noise: core/health's normalizeDoi strips a
+    // bioRxiv-shaped version and deliberately keeps any other trailing vN
+    // (tests/ported-rules.test.js). Stripping it here would match two different registrations.
+    '10.1016/j.jcp.2022.111722v1',
+    ''
+  ];
+  for (const setDoi of distinct) {
+    const group = linkedPair('10.1016/j.jcp.2022.111722', setDoi);
+    assert.equal(group.tier, EVIDENCE_TIERS.INFERRED, setDoi || '(empty)');
+    assert.deepEqual(group.typeChanges, [], setDoi || '(empty)');
+  }
+});

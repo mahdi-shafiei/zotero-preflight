@@ -153,10 +153,13 @@ var PaperReconciler = {
     'mergeNonBlank',
     'normalizeComparableTitle',
     'normalizeComparisonText',
+    'normalizePreprintDoi',
+    'doiIdentityKey',
     'normalizeDoi',
     'pdfTextFingerprint',
     'preprintSourceFromDoi',
     'partitionDeclinedFromPlan',
+    'publishedDoiFromRegistries',
     'planRecordsFromItems',
     'rawHashFingerprint',
     'safeResolve',
@@ -691,6 +694,18 @@ var PaperReconciler = {
     // that replaced a curated one -- were written when the merge saved the survivor, behind a
     // preview that listed only the merge plan's own updates.
     const enrichment = new Map();
+    // Tier 2's supplier. `confirmedPublishedDois` holds the published DOIs a registry tied
+    // to a preprint -- arXiv's own `arxiv:doi`, or OpenAlex, which groups a preprint and its
+    // published version as one work. The classifier proposes a conversion ONLY for a DOI in this
+    // set, and nothing filled it, so every one of the preprint-beside-published groups reported
+    // instead of offering the repair.
+    //
+    // It travels beside the enrichment rather than inside it because the merged metadata cannot
+    // carry it: the enrichment fills blanks and never overrules the library, and a preprint in one
+    // of these groups is generally ALREADY holding the published DOI -- neither core nor Zotero
+    // groups a pair whose DOIs conflict -- so there is no blank to fill. No extra request is spent
+    // on it either; it is read off the lookup this loop already makes.
+    const confirmedPublishedDois = new Set();
     await this.runBoundedTasks(
       items.map((item, index) => ({ item, index })),
       async ({ item }) => {
@@ -701,7 +716,11 @@ var PaperReconciler = {
         // and the item was filtered out silently.
         try {
           const metadata = await this.enrichArxivMetadata(item);
-          if (metadata) enrichment.set(this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), metadata);
+          if (!metadata) return;
+          enrichment.set(this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), metadata);
+          // Absence is not a denial: no answer leaves the set alone, and the group is reported
+          // rather than recorded as having no published version (`core/arxiv.js:62`).
+          if (metadata.publishedDoi) confirmedPublishedDois.add(metadata.publishedDoi);
         } catch (error) {
           Zotero.debug(`Paper Reconciler arXiv enrichment failed for ${item?.key}: ${error?.message || error}`);
         }
@@ -720,6 +739,7 @@ var PaperReconciler = {
     const scanned = await this.createDuplicateRepairPlan(items, {
       ...this.readHealthOptions(),
       enrichment,
+      confirmedPublishedDois,
       itemTypeSchema: this.itemTypeSchema(),
       scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
     });

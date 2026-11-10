@@ -4,7 +4,25 @@ const common = typeof require === 'function' && typeof module !== 'undefined' &&
   : root.PaperReconcilerCore;
 const { fetchJsonWithRetry, sanitizeFieldText, normalizeComparisonText, withRequestHeaders } = common;
 
-function normalizeOpenAlexDoi(doiUrl = '') {
+/**
+ * One DOI reduced to the key two DOIs are compared ON.
+ *
+ * Both sides of a comparison have to pass through this, or the comparison is a coin toss: Zotero
+ * stores a DOI bare, `doi:`-prefixed or as a doi.org URL, in any case, and a registry answers in
+ * whichever form it likes. It was named for OpenAlex because that was its first caller; it is used
+ * by the preprint-linkage match in core/duplicate-classes.js too, where the item's own DOI is
+ * keyed with it as well.
+ *
+ * Deliberately the MINIMAL identity transform: it does not strip a trailing version or the `.pdf`
+ * and `/full` artifacts core/health.js's normalizeDoi does, because a version suffix is part of
+ * the identifier and the stronger function is not reachable here anyway -- core/health.js is
+ * loaded after both callers (bootstrap.js's script list), so destructuring it in either would be
+ * undefined at load time in Zotero while the Node tests stayed green.
+ *
+ * @param {string} doiUrl a DOI in any stored form
+ * @returns {string} the comparison key, or '' for no DOI
+ */
+function doiIdentityKey(doiUrl = '') {
   return (doiUrl || '')
     .replace(/^https?:\/\/(dx\.)?doi.org\//i, '')
     .replace(/^doi:/i, '')
@@ -124,7 +142,7 @@ function assignNonBlank(target, key, value) {
 
 function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
   const out = {};
-  const doi = normalizeOpenAlexDoi(work?.ids?.doi || work?.doi || '');
+  const doi = doiIdentityKey(work?.ids?.doi || work?.doi || '');
   const publicationDate = work.publication_date || (work.publication_year ? String(work.publication_year) : '');
   const pages = formatPages(work?.biblio || {});
   const abstractNote = reconstructAbstract(work?.abstract_inverted_index || {});
@@ -145,7 +163,7 @@ function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
 }
 
 function hydrateFromOpenAlexWork(work = {}) {
-  const doi = normalizeOpenAlexDoi(work?.ids?.doi || work?.doi || '');
+  const doi = doiIdentityKey(work?.ids?.doi || work?.doi || '');
   const out = {
     title: work.display_name || '',
     year: work.publication_year ? String(work.publication_year) : '',
@@ -276,7 +294,7 @@ async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey } = {}) {
 }
 
 async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, apiKey } = {}) {
-  const doi = normalizeOpenAlexDoi(itemMetadata.DOI || itemMetadata.doi || '');
+  const doi = doiIdentityKey(itemMetadata.DOI || itemMetadata.doi || '');
   if (doi) {
     const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
       const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
@@ -305,7 +323,7 @@ async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fet
 
 const openAlexApi = {
   extractYear,
-  normalizeOpenAlexDoi,
+  doiIdentityKey,
   reconstructAbstract,
   hydrateCreatorsFromAuthorships,
   hydrateZoteroCreatorsFromAuthorships,

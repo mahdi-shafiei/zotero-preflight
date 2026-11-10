@@ -74,6 +74,10 @@ test('enrichMetadataFromResolvers merges non-empty fields from arXiv and crossre
     DOI: '10.1000/test',
     extra: 'arXiv:2401.12345',
     abstractNote: 'Abstract',
-    year: '2025'
+    year: '2025',
+    // The registry-confirmed published DOI travels beside the merged fields rather than inside
+    // them, because mergeNonBlank would overwrite the item's own DOI with it. Empty here: arXiv
+    // returned no `arxiv:doi`, and an empty answer is "unknown", never "not published".
+    publishedDoi: ''
   });
 });

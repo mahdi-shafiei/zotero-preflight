@@ -13,7 +13,10 @@ const {
   extractDoi,
   extractPreprintContext,
   fetchPreprintMetadata,
-  fetchOpenAlexMetadata
+  fetchOpenAlexMetadata,
+  normalizePreprintDoi,
+  doiIdentityKey,
+  isPreprintDoi
 } = core;
 
 const ARXIV_ID_PART = '([a-z\\-]+\\/\\d{7}|\\d{4}\\.\\d{4,5})';
@@ -138,6 +141,78 @@ async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
   };
 }
 
+/**
+ * The DOI a registry says this preprint was published under, or ''.
+ *
+ * Tier 2 of the duplicate classifier's evidence (see core/duplicate-classes.js): a registry
+ * STATING that a preprint became a particular published record, as opposed to fields that merely
+ * look like it. Two sources, in order of what they are entitled to say:
+ *
+ *   arXiv    the entry's `arxiv:doi`, which is arXiv's own statement about its own deposit. Asked
+ *            first and trusted outright, and when it answers OpenAlex is not asked at all.
+ *   OpenAlex a work queried by the preprint's DOI comes back carrying the PUBLISHED doi, because
+ *            OpenAlex holds a preprint and its published version as one work.
+ *
+ * Three things it must never do, each with a test:
+ *
+ *   * Treat a preprint-registrar DOI as published. arXiv mints a DOI for every deposit, so
+ *     `arxiv:doi` can echo `10.48550/arXiv…` back -- that is "this is the preprint", not "this is
+ *     where it appeared". isPreprintDoi filters it, and the same filter catches OpenAlex returning
+ *     the DOI it was handed.
+ *   * Read an empty answer as a denial. `publishedDoiFromAtom`'s own note says absence here is not
+ *     evidence that there is no published version, so '' means unknown and nothing may cache it as
+ *     a negative.
+ *   * Cost a request for a record that is not a preprint. The whole selection runs through this.
+ *
+ * @param {object} base the item's own metadata: url, DOI, extra
+ * @param {object} [resolvers] fetchArxiv / fetchOpenAlex overrides
+ * @returns {Promise<string>} a normalized published DOI, or ''
+ */
+/**
+ * One stated DOI, as a published-DOI linkage or nothing.
+ *
+ * A DOI from no preprint registrar is a published DOI. Returned as `doiIdentityKey` -- the key the
+ * duplicate classifier matches a linkage ON -- and NOT as `normalizePreprintDoi`, which strips any
+ * trailing version: a published DOI ending in a version is a different registration from the same
+ * DOI without one, so stripping it would hand the classifier a key that matches nothing or, worse,
+ * the wrong record. The version-stripping form is still what the preprint-side checks below use,
+ * because an arXiv DOI really is versioned.
+ *
+ * @param {string} value a DOI as a registry stated it
+ * @returns {string} the linkage key, or '' when this is no published DOI
+ */
+function publishedDoiFrom(value) {
+  const raw = `${value || ''}`;
+  const doi = normalizePreprintDoi(raw) || '';
+  return !doi || isPreprintDoi(doi) ? '' : doiIdentityKey(raw);
+}
+
+async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
+  const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
+  const ownDoi = normalizePreprintDoi(`${base.DOI || ''}`) || '';
+  // No preprint context and no preprint DOI means there is nothing to ask about, and asking would
+  // spend a request per selected item to learn that.
+  if (!context?.source && !isPreprintDoi(ownDoi)) return '';
+
+  // arXiv is STATING where its own deposit was published, so its answer counts even when the item
+  // already carries that DOI -- which is the usual shape, because core (like Zotero) will not group
+  // a pair whose DOIs conflict, so a preprint sitting beside its published record is generally
+  // already holding the published DOI. Requiring the stated DOI to differ from the item's own made
+  // this yield nothing for exactly those groups.
+  if (context?.source === 'arxiv' && context.arxivId) {
+    const fromArxiv = publishedDoiFrom((await safeResolve(fetchArxiv, context.arxivId))?.DOI);
+    if (fromArxiv) return fromArxiv;
+  }
+
+  // OpenAlex is different in kind: it is handed a DOI, so a DOI coming back is not news by itself.
+  // It is worth asking only when what we would ask with is a PREPRINT's identifier, in which case
+  // a published DOI in the reply is the linkage. With a published DOI already in hand there is no
+  // preprint to link from, and asking would spend a request to learn nothing.
+  const queryDoi = isPreprintDoi(ownDoi) ? ownDoi : (isPreprintDoi(context?.doi || '') ? context.doi : '');
+  if (!queryDoi) return '';
+  return publishedDoiFrom((await safeResolve(fetchOpenAlex, queryDoi))?.DOI);
+}
+
 async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetadata, fetchCrossref = fetchCrossrefMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
   let merged = { ...base };
   const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
@@ -149,10 +224,28 @@ async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetada
   if (base.DOI && (!merged.title || !merged.year)) {
     merged = mergeArxivMetadata(merged, await safeResolve(fetchOpenAlex, base.DOI));
   }
+  // Beside the merged metadata rather than in it. This enrichment fills blanks and never overrules
+  // the library, so a preprint already carrying `10.48550/arXiv…` keeps it and a published DOI
+  // merged in here would be dropped -- in precisely the case the duplicate classifier needs it.
+  // The field is additive: the comparable builder reads a fixed list and ignores this one.
+  //
+  // arXiv has already been asked above, so its answer is reused rather than re-fetched, and
+  // OpenAlex is consulted only when arXiv had nothing to say.
+  // The preprint source's own answer, reused rather than re-requested -- and this covers a
+  // non-arXiv source too, whose answer came from Crossref above. It carried a second copy of the
+  // published-DOI rule, which had diverged: it also required the stated DOI to DIFFER from the
+  // item's own, which is the condition the split removed, because a preprint beside its published
+  // record generally already holds that DOI (neither core nor Zotero groups a pair whose DOIs
+  // conflict). The condition was dead as well as wrong -- the fallback below supplied the linkage
+  // anyway -- so the rule now lives in exactly one place.
+  merged.publishedDoi = publishedDoiFrom(preprintData?.DOI)
+    || await publishedDoiFromRegistries(base, { fetchArxiv: async () => preprintData, fetchOpenAlex });
   return merged;
 }
 
 const arxivApi = {
+  publishedDoiFrom,
+  publishedDoiFromRegistries,
   extractArxivId,
   buildArxivPdfUrl,
   mergeArxivMetadata,

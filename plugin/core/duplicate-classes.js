@@ -1,8 +1,8 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates') }
+  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex') }
   : root.PaperReconcilerCore;
-const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef } = core;
+const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey } = core;
 
 // What a flagged duplicate group IS, so a caller can tell the three repairs apart.
 //
@@ -85,8 +85,12 @@ function recordVerdict(item = {}) {
   // a preprint DOI from the 1,637 that are mis-typed. A venue or a locator is the publisher's own
   // statement that this is the published record, and it outranks the identifier the user captured.
   // The DOI travels on the verdict so the group classifier can match it against a registry's
-  // confirmed linkage without re-reading the item or, worse, searching the `why` strings.
-  const normalizedDoi = doi.toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '');
+  // confirmed linkage without re-reading the item or, worse, searching the `why` strings. It is
+  // keyed with the SAME function the supplied set is keyed with (core/openalex.js's
+  // doiIdentityKey): this had its own one-line normalizer, which did not strip the `doi:` prefix
+  // Zotero also stores, so such a record matched nothing and the group reported instead of
+  // proposing -- indistinguishable, from the outside, from no registry knowing.
+  const normalizedDoi = doiIdentityKey(doi);
 
   if (venue || locator) {
     if (venue) why.push(`venue "${venue}"`);
@@ -183,8 +187,14 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   if (preprints.length && published.length) {
     // The caller's set holds the published DOIs a registry tied to a preprint. Matched on the
     // record's own normalized DOI -- never on the `why` text, which is prose for a human.
-    const confirmed = isKeySet(confirmedPublishedDois)
-      ? published.find((m) => m.doi && confirmedPublishedDois.has(m.doi))
+    // Keyed here rather than trusting the caller's formatting: the set is the one half of this
+    // comparison that comes from outside the module, and a caller handing over a registry's
+    // answer verbatim -- a doi.org URL, mixed case -- must not silently match nothing.
+    const confirmedKeys = isKeySet(confirmedPublishedDois)
+      ? new Set([...confirmedPublishedDois].map((value) => doiIdentityKey(`${value || ''}`)).filter(Boolean))
+      : null;
+    const confirmed = confirmedKeys
+      ? published.find((m) => m.doi && confirmedKeys.has(m.doi))
       : null;
     // The linkage decides the tier, and the tier decides whether anything is proposed.
     if (!confirmed) return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
