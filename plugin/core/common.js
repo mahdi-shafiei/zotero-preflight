@@ -390,9 +390,10 @@ const RATE_LIMITED_HTTP_STATUS = 429;
 // a key unused for 90 days), or that OpenAlex's daily budget is spent. Not retried, for the same
 // reason a rate limit is not: another attempt with the same credentials gets the same answer.
 //
-// 402 is here because OpenAlex now bills for some calls; the sibling zotero-scihub-fetcher plugin
-// groups 401, 402, 403 and 429 for exactly this reason -- "the key is invalid or both the free and
-// prepaid budgets are spent. Further calls in this batch would fail the same way."
+// 402 is here because OpenAlex bills for some calls, so "payment required" is reachable with a
+// key that is valid and out of budget. It belongs with 401 and 403 for the reason above and not
+// because another plugin groups it the same way: a sibling plugin is where the status was worth
+// looking at, which is a lead, not the warrant.
 const UNAUTHORIZED_HTTP_STATUSES = Object.freeze(new Set([401, 402, 403]));
 
 /** The service could not be reached or would not answer; the record's absence is not established. */
