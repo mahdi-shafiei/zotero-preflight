@@ -7,23 +7,23 @@ const path = require('node:path');
 // tests/helpers/bootstrap-context.js so any suite can load the plugin the way Zotero does without
 // rebuilding it. Its own coverage, including the scope-split guard that used to open this file,
 // is in tests/bootstrap-context.helper.test.js.
-const { repoRoot, runScript, runSubScript, makeBootstrapContext } = require('./helpers/bootstrap-context');
-
-// Zotero 10 keeps the singular selection getters but makes them throw, naming the plural
-// replacement. Mirroring that here means a regression to a singular getter fails loudly
-// instead of quietly passing against a permissive mock.
-function makeZotero10Pane({ collections = [], libraryIDs = [], items = [] } = {}) {
-  const throwForSingular = (replacement) => () => {
-    throw new Error(`Singular selection getter removed in Zotero 10; use ${replacement}`);
-  };
-  return {
-    getSelectedItems: () => items,
-    getSelectedCollection: throwForSingular('getSelectedCollections'),
-    getSelectedLibraryID: throwForSingular('getSelectedLibraryIDs'),
-    getSelectedCollections: () => collections,
-    getSelectedLibraryIDs: () => libraryIDs
-  };
-}
+const {
+  repoRoot,
+  runScript,
+  runSubScript,
+  makeBootstrapContext,
+  makeZotero10Pane,
+  makeZotero10UndoContext,
+  makeNestingHostileDB,
+  wiringContext,
+  contextWithPrefs,
+  contextWithDeclinedStore,
+  DECLINABLE_ACTION,
+  scannedPlan,
+  withItemTypeSchema,
+  withVenueFields,
+  venueItem
+} = require('./helpers/bootstrap-context');
 
 test('bootstrap startup loads core and runtime modules without CommonJS globals', async () => {
   const context = makeBootstrapContext();
@@ -730,48 +730,6 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
   ]);
 });
 
-// Mirrors the Zotero 10 undo API closely enough that a missing in-transaction
-// guard fails loudly: the real Zotero.UndoHistory.stageAction() calls
-// Zotero.DB.requireTransaction(), which throws outside a transaction.
-function makeZotero10UndoContext() {
-  const context = makeBootstrapContext();
-  const undoCalls = [];
-  const localizationCalls = [];
-
-  context.Zotero.DB = {
-    _transactionID: null,
-    inTransaction() { return !!this._transactionID; },
-    requireTransaction() {
-      if (!this._transactionID) throw new Error('Not in transaction');
-      return this._transactionID;
-    },
-    async executeTransaction(fn) {
-      this._transactionID = 'tx';
-      try {
-        return await fn();
-      } finally {
-        this._transactionID = null;
-      }
-    }
-  };
-  context.Zotero.UndoHistory = {
-    stageAction(action, actionArgs) {
-      context.Zotero.DB.requireTransaction();
-      undoCalls.push([action, actionArgs]);
-    }
-  };
-  // bootstrap.js runs inside the vm context, so arrays it passes out carry that
-  // realm's Array.prototype; copy them here so strict assertions compare values.
-  context.Zotero.ftl = {
-    addResourceIds(resourceIds) { localizationCalls.push(['add', [...resourceIds]]); },
-    removeResourceIds(resourceIds) { localizationCalls.push(['remove', [...resourceIds]]); }
-  };
-
-  context.undoCalls = undoCalls;
-  context.localizationCalls = localizationCalls;
-  return context;
-}
-
 test('startup registers the plugin FTL with Zotero.ftl and shutdown removes it', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
@@ -1092,29 +1050,6 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
   assert.equal(snapshots[0].attachments[0].text, '');
 });
 
-// Zotero 10's executeTransaction spins on `while (this._transactionID)` and rejects with a
-// TimeoutError after options.waitTimeout || 30000 (xpcom/db.js:439-454). A nested call made
-// from inside the outer transaction's own callback therefore waits for a transaction that can
-// never release. This mock mirrors that rather than tolerating nesting, so the bug fails the
-// test instead of only showing up as a 30-second stall on a real library.
-function makeNestingHostileDB() {
-  let depth = 0;
-  return {
-    inTransaction: () => depth > 0,
-    executeTransaction: async (fn) => {
-      if (depth > 0) {
-        throw new Error('executeTransaction does not nest: the outer transaction can never release');
-      }
-      depth += 1;
-      try {
-        return await fn();
-      } finally {
-        depth -= 1;
-      }
-    }
-  };
-}
-
 test('runZoteroTransaction reuses an open transaction instead of nesting', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
@@ -1408,13 +1343,6 @@ test('no two core modules export the same name into the shared namespace', () =>
 // collaborator omitted from a runtime so `?.()` made it a silent no-op, a namespace capture
 // frozen before a later module loaded. A test can only check the wiring it was told to expect;
 // this fires in the product, on a user's machine, against wiring nobody expected to be wrong.
-function wiringContext() {
-  const context = makeBootstrapContext();
-  const debugLines = [];
-  context.Zotero.debug = (message) => debugLines.push(String(message));
-  return { context, debugLines };
-}
-
 test('startup reports nothing when every required collaborator is wired', async () => {
   const { context, debugLines } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
@@ -1541,17 +1469,6 @@ test('a wiring failure does not stop startup or menu registration', async () => 
 // every call as though it passed global:true. The fake is faithful now, which is what lets these
 // assertions mean anything.
 
-function contextWithPrefs(stored) {
-  const context = makeBootstrapContext();
-  context.Zotero.Prefs = {
-    get(key, global) {
-      return stored[global ? key : `extensions.zotero.${key}`];
-    }
-  };
-  runScript(context, 'plugin/bootstrap.js');
-  return context.PaperReconciler;
-}
-
 const PANE_KEY = 'extensions.paperReconciler.duplicateThreshold';
 const WRONG_KEY = 'extensions.zotero.extensions.paperReconciler.duplicateThreshold';
 
@@ -1639,42 +1556,6 @@ test('CONTROL: a Prefs.get that throws yields the fallback rather than breaking 
 
 // ------------------------------------------------------- declined findings, end to end
 
-// The promise the declined-findings store makes is about the SECOND scan, so these drive the command twice against a
-// store that persists between the two.
-function contextWithDeclinedStore(files = {}) {
-  const context = makeBootstrapContext();
-  context.IOUtils = {
-    async readUTF8(path) {
-      if (!(path in files)) { const e = new Error('missing'); e.name = 'NotFoundError'; throw e; }
-      return files[path];
-    },
-    async writeUTF8(path, text) { files[path] = text; },
-    async makeDirectory() {}
-  };
-  context.Zotero.DataDirectory = { dir: '/data' };
-  runScript(context, 'plugin/bootstrap.js');
-  return { context, files };
-}
-
-const DECLINABLE_ACTION = {
-  id: 'metadata-recover-doi-1:AAAAAAAA',
-  category: 'metadata',
-  risk: 'review',
-  label: 'Fill DOI from the item',
-  itemRefs: [{ key: 'AAAAAAAA', libraryID: 1 }],
-  changes: [{ kind: 'setFields', itemRef: { key: 'AAAAAAAA', libraryID: 1 }, fields: { DOI: '10.1/x' } }]
-};
-
-function scannedPlan() {
-  return {
-    id: 'health-1',
-    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
-    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
-    issues: [{ id: 'issue-1', category: 'metadata', itemRefs: DECLINABLE_ACTION.itemRefs, title: 'DOI can be recovered', detail: '', evidence: {}, actionIDs: [DECLINABLE_ACTION.id] }],
-    actions: [DECLINABLE_ACTION]
-  };
-}
-
 test('dismissing a finding records it, and the next scan does not offer it', async () => {
   const { context, files } = contextWithDeclinedStore();
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
@@ -1755,50 +1636,6 @@ test('CONTROL: applying without dismissing records nothing', async () => {
 // asserted here: a schema that is never built makes the feature dead in the product while every
 // unit test passes, and a schema built from a host that cannot answer would preview a consequence
 // nobody measured.
-
-// Mirrors Zotero's own semantics rather than tabulating answers: ids both ways, getName for the
-// reverse lookup, and the base-field rule from itemFields.js:306 and :273. Field lists quoted
-// from resource/schema/global/schema.json version 44.
-function withItemTypeSchema(context) {
-  const descriptors = {
-    preprint: [
-      ['title'], ['abstractNote'], ['genre', 'type'], ['repository', 'publisher'],
-      ['archiveID', 'number'], ['place'], ['date'], ['series'], ['seriesNumber'], ['DOI'],
-      ['url'], ['extra']
-    ],
-    journalArticle: [
-      ['title'], ['abstractNote'], ['publicationTitle'], ['publisher'], ['place'], ['date'],
-      ['volume'], ['issue'], ['pages'], ['series'], ['DOI'], ['url'], ['extra']
-    ]
-  };
-  const typeIDs = { preprint: 38, journalArticle: 11 };
-  const fieldsOf = (typeID) => {
-    const name = Object.keys(typeIDs).find((key) => typeIDs[key] === typeID);
-    return descriptors[name] || [];
-  };
-  const baseFields = new Set(
-    Object.values(descriptors).flatMap((list) => list.map(([, base]) => base).filter(Boolean))
-  );
-  context.Zotero.ItemTypes = { getID: (name) => typeIDs[name] || null };
-  context.Zotero.ItemFields = {
-    // Ids are the field names here; getName is identity, which is all the adapter asks of it.
-    getID: (field) => field,
-    getName: (fieldID) => fieldID,
-    getItemTypeFields: (typeID) => fieldsOf(typeID).map(([field]) => field),
-    getBaseIDFromTypeAndField: (typeID, field) => {
-      const list = fieldsOf(typeID);
-      if (baseFields.has(field) && list.some(([name]) => name === field)) return field;
-      return list.find(([name]) => name === field)?.[1] || false;
-    },
-    getFieldIDFromTypeAndBase: (typeID, base) => {
-      const list = fieldsOf(typeID);
-      const mapped = list.find(([, declared]) => declared === base);
-      if (mapped) return mapped[0];
-      return list.some(([name]) => name === base) ? base : false;
-    }
-  };
-  return context;
-}
 
 test('bootstrap builds an item-type schema that computes the conversion from the host', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
@@ -1898,36 +1735,6 @@ test('the health apply runtime can resolve an item type to the id Zotero wants',
 // `publicationTitle` read, which returns '' for 37 of Zotero 10's 40 item types -- ten of which
 // hold a venue under another name. Both schema questions are the host's to answer, so both are
 // asserted here: the value read with base mapping, and the name the type gives the field.
-
-function withVenueFields(context) {
-  // Faithful to the two calls safeGetVenue and venueFieldFor make. Ids are field names.
-  const venueByType = { 11: 'publicationTitle', 32: 'proceedingsTitle', 2: '' };
-  context.Zotero.ItemFields = {
-    ...context.Zotero.ItemFields,
-    getName: (fieldID) => fieldID,
-    getFieldIDFromTypeAndBase: (itemTypeID, base) => (
-      base === 'publicationTitle' ? (venueByType[itemTypeID] || false) : false
-    )
-  };
-  return context;
-}
-
-// getField(field, unformatted, includeBaseMapped) -- the third argument is the whole point.
-function venueItem({ itemTypeID, venue, venueFieldName }) {
-  return {
-    key: 'A',
-    libraryID: 1,
-    itemTypeID,
-    itemType: itemTypeID === 32 ? 'conferencePaper' : 'journalArticle',
-    getField: (field, _unformatted, includeBaseMapped) => {
-      if (field !== 'publicationTitle') return '';
-      if (venueFieldName === 'publicationTitle') return venue;
-      // A type whose venue lives elsewhere answers only when the mapping is requested.
-      return includeBaseMapped ? venue : '';
-    },
-    getAttachments: () => []
-  };
-}
 
 test('a venue held under another field name reaches the snapshot', async () => {
   const context = withVenueFields(makeBootstrapContext());

@@ -171,4 +171,235 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
   return context;
 }
 
-module.exports = { repoRoot, runScript, runSubScript, makeBootstrapContext };
+// ------------------------------------------------------------------ host fakes and fixtures
+//
+// Moved out of tests/bootstrap.runtime.test.js unchanged, for the reason the harness above was:
+// they model the Zotero host, so any suite that drives the plugin wants them, and none of them
+// was reachable while they sat inside one suite.
+
+// Zotero 10 keeps the singular selection getters but makes them throw, naming the plural
+// replacement. Mirroring that here means a regression to a singular getter fails loudly
+// instead of quietly passing against a permissive mock.
+function makeZotero10Pane({ collections = [], libraryIDs = [], items = [] } = {}) {
+  const throwForSingular = (replacement) => () => {
+    throw new Error(`Singular selection getter removed in Zotero 10; use ${replacement}`);
+  };
+  return {
+    getSelectedItems: () => items,
+    getSelectedCollection: throwForSingular('getSelectedCollections'),
+    getSelectedLibraryID: throwForSingular('getSelectedLibraryIDs'),
+    getSelectedCollections: () => collections,
+    getSelectedLibraryIDs: () => libraryIDs
+  };
+}
+
+// Mirrors the Zotero 10 undo API closely enough that a missing in-transaction
+// guard fails loudly: the real Zotero.UndoHistory.stageAction() calls
+// Zotero.DB.requireTransaction(), which throws outside a transaction.
+function makeZotero10UndoContext() {
+  const context = makeBootstrapContext();
+  const undoCalls = [];
+  const localizationCalls = [];
+
+  context.Zotero.DB = {
+    _transactionID: null,
+    inTransaction() { return !!this._transactionID; },
+    requireTransaction() {
+      if (!this._transactionID) throw new Error('Not in transaction');
+      return this._transactionID;
+    },
+    async executeTransaction(fn) {
+      this._transactionID = 'tx';
+      try {
+        return await fn();
+      } finally {
+        this._transactionID = null;
+      }
+    }
+  };
+  context.Zotero.UndoHistory = {
+    stageAction(action, actionArgs) {
+      context.Zotero.DB.requireTransaction();
+      undoCalls.push([action, actionArgs]);
+    }
+  };
+  // bootstrap.js runs inside the vm context, so arrays it passes out carry that
+  // realm's Array.prototype; copy them here so strict assertions compare values.
+  context.Zotero.ftl = {
+    addResourceIds(resourceIds) { localizationCalls.push(['add', [...resourceIds]]); },
+    removeResourceIds(resourceIds) { localizationCalls.push(['remove', [...resourceIds]]); }
+  };
+
+  context.undoCalls = undoCalls;
+  context.localizationCalls = localizationCalls;
+  return context;
+}
+
+// Zotero 10's executeTransaction spins on `while (this._transactionID)` and rejects with a
+// TimeoutError after options.waitTimeout || 30000 (xpcom/db.js:439-454). A nested call made
+// from inside the outer transaction's own callback therefore waits for a transaction that can
+// never release. This mock mirrors that rather than tolerating nesting, so the bug fails the
+// test instead of only showing up as a 30-second stall on a real library.
+function makeNestingHostileDB() {
+  let depth = 0;
+  return {
+    inTransaction: () => depth > 0,
+    executeTransaction: async (fn) => {
+      if (depth > 0) {
+        throw new Error('executeTransaction does not nest: the outer transaction can never release');
+      }
+      depth += 1;
+      try {
+        return await fn();
+      } finally {
+        depth -= 1;
+      }
+    }
+  };
+}
+
+function wiringContext() {
+  const context = makeBootstrapContext();
+  const debugLines = [];
+  context.Zotero.debug = (message) => debugLines.push(String(message));
+  return { context, debugLines };
+}
+
+function contextWithPrefs(stored) {
+  const context = makeBootstrapContext();
+  context.Zotero.Prefs = {
+    get(key, global) {
+      return stored[global ? key : `extensions.zotero.${key}`];
+    }
+  };
+  runScript(context, 'plugin/bootstrap.js');
+  return context.PaperReconciler;
+}
+
+// The promise the declined-findings store makes is about the SECOND scan, so these drive the command twice against a
+// store that persists between the two.
+function contextWithDeclinedStore(files = {}) {
+  const context = makeBootstrapContext();
+  context.IOUtils = {
+    async readUTF8(path) {
+      if (!(path in files)) { const e = new Error('missing'); e.name = 'NotFoundError'; throw e; }
+      return files[path];
+    },
+    async writeUTF8(path, text) { files[path] = text; },
+    async makeDirectory() {}
+  };
+  context.Zotero.DataDirectory = { dir: '/data' };
+  runScript(context, 'plugin/bootstrap.js');
+  return { context, files };
+}
+
+const DECLINABLE_ACTION = {
+  id: 'metadata-recover-doi-1:AAAAAAAA',
+  category: 'metadata',
+  risk: 'review',
+  label: 'Fill DOI from the item',
+  itemRefs: [{ key: 'AAAAAAAA', libraryID: 1 }],
+  changes: [{ kind: 'setFields', itemRef: { key: 'AAAAAAAA', libraryID: 1 }, fields: { DOI: '10.1/x' } }]
+};
+
+function scannedPlan() {
+  return {
+    id: 'health-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 1, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [{ id: 'issue-1', category: 'metadata', itemRefs: DECLINABLE_ACTION.itemRefs, title: 'DOI can be recovered', detail: '', evidence: {}, actionIDs: [DECLINABLE_ACTION.id] }],
+    actions: [DECLINABLE_ACTION]
+  };
+}
+
+// Mirrors Zotero's own semantics rather than tabulating answers: ids both ways, getName for the
+// reverse lookup, and the base-field rule from itemFields.js:306 and :273. Field lists quoted
+// from resource/schema/global/schema.json version 44.
+function withItemTypeSchema(context) {
+  const descriptors = {
+    preprint: [
+      ['title'], ['abstractNote'], ['genre', 'type'], ['repository', 'publisher'],
+      ['archiveID', 'number'], ['place'], ['date'], ['series'], ['seriesNumber'], ['DOI'],
+      ['url'], ['extra']
+    ],
+    journalArticle: [
+      ['title'], ['abstractNote'], ['publicationTitle'], ['publisher'], ['place'], ['date'],
+      ['volume'], ['issue'], ['pages'], ['series'], ['DOI'], ['url'], ['extra']
+    ]
+  };
+  const typeIDs = { preprint: 38, journalArticle: 11 };
+  const fieldsOf = (typeID) => {
+    const name = Object.keys(typeIDs).find((key) => typeIDs[key] === typeID);
+    return descriptors[name] || [];
+  };
+  const baseFields = new Set(
+    Object.values(descriptors).flatMap((list) => list.map(([, base]) => base).filter(Boolean))
+  );
+  context.Zotero.ItemTypes = { getID: (name) => typeIDs[name] || null };
+  context.Zotero.ItemFields = {
+    // Ids are the field names here; getName is identity, which is all the adapter asks of it.
+    getID: (field) => field,
+    getName: (fieldID) => fieldID,
+    getItemTypeFields: (typeID) => fieldsOf(typeID).map(([field]) => field),
+    getBaseIDFromTypeAndField: (typeID, field) => {
+      const list = fieldsOf(typeID);
+      if (baseFields.has(field) && list.some(([name]) => name === field)) return field;
+      return list.find(([name]) => name === field)?.[1] || false;
+    },
+    getFieldIDFromTypeAndBase: (typeID, base) => {
+      const list = fieldsOf(typeID);
+      const mapped = list.find(([, declared]) => declared === base);
+      if (mapped) return mapped[0];
+      return list.some(([name]) => name === base) ? base : false;
+    }
+  };
+  return context;
+}
+
+function withVenueFields(context) {
+  // Faithful to the two calls safeGetVenue and venueFieldFor make. Ids are field names.
+  const venueByType = { 11: 'publicationTitle', 32: 'proceedingsTitle', 2: '' };
+  context.Zotero.ItemFields = {
+    ...context.Zotero.ItemFields,
+    getName: (fieldID) => fieldID,
+    getFieldIDFromTypeAndBase: (itemTypeID, base) => (
+      base === 'publicationTitle' ? (venueByType[itemTypeID] || false) : false
+    )
+  };
+  return context;
+}
+
+// getField(field, unformatted, includeBaseMapped) -- the third argument is the whole point.
+function venueItem({ itemTypeID, venue, venueFieldName }) {
+  return {
+    key: 'A',
+    libraryID: 1,
+    itemTypeID,
+    itemType: itemTypeID === 32 ? 'conferencePaper' : 'journalArticle',
+    getField: (field, _unformatted, includeBaseMapped) => {
+      if (field !== 'publicationTitle') return '';
+      if (venueFieldName === 'publicationTitle') return venue;
+      // A type whose venue lives elsewhere answers only when the mapping is requested.
+      return includeBaseMapped ? venue : '';
+    },
+    getAttachments: () => []
+  };
+}
+
+module.exports = {
+  repoRoot,
+  runScript,
+  runSubScript,
+  makeBootstrapContext,
+  makeZotero10Pane,
+  makeZotero10UndoContext,
+  makeNestingHostileDB,
+  wiringContext,
+  contextWithPrefs,
+  contextWithDeclinedStore,
+  DECLINABLE_ACTION,
+  scannedPlan,
+  withItemTypeSchema,
+  withVenueFields,
+  venueItem
+};

@@ -152,3 +152,159 @@ test('runScript fails loudly on a path that is not there', () => {
     }
   );
 });
+
+// ------------------------------------------------------------------ the host fakes
+
+// Each fake below models one behaviour of the real Zotero that a test depends on. A fake that
+// tolerates what Zotero refuses blesses a broken call -- this repository has lost a whole feature
+// to that twice -- so the modelled behaviour is asserted here rather than assumed by its users.
+const {
+  makeZotero10Pane,
+  makeZotero10UndoContext,
+  makeNestingHostileDB,
+  wiringContext,
+  contextWithPrefs,
+  contextWithDeclinedStore,
+  scannedPlan,
+  withItemTypeSchema,
+  withVenueFields,
+  venueItem,
+  DECLINABLE_ACTION
+} = require('./helpers/bootstrap-context');
+
+// Zotero 10 keeps the singular selection getters and makes them throw. A permissive mock would let
+// a regression to a singular getter pass.
+test('makeZotero10Pane throws on the singular getters Zotero 10 removed', () => {
+  const pane = makeZotero10Pane({ collections: ['c'], libraryIDs: [1], items: ['i'] });
+
+  assert.deepEqual(pane.getSelectedCollections(), ['c']);
+  assert.deepEqual(pane.getSelectedLibraryIDs(), [1]);
+  assert.deepEqual(pane.getSelectedItems(), ['i']);
+  assert.throws(() => pane.getSelectedCollection(), /use getSelectedCollections/);
+  assert.throws(() => pane.getSelectedLibraryID(), /use getSelectedLibraryIDs/);
+});
+
+test('makeZotero10Pane defaults every selection to empty', () => {
+  const pane = makeZotero10Pane();
+  assert.deepEqual(pane.getSelectedItems(), []);
+  assert.deepEqual(pane.getSelectedCollections(), []);
+  assert.deepEqual(pane.getSelectedLibraryIDs(), []);
+});
+
+// The real executeTransaction waits on a transaction that can never release, which shows up as a
+// 30-second stall rather than an error. The fake has to fail instead.
+test('makeNestingHostileDB refuses a nested transaction and tracks depth', async () => {
+  const db = makeNestingHostileDB();
+
+  assert.equal(db.inTransaction(), false);
+  await db.executeTransaction(async () => {
+    assert.equal(db.inTransaction(), true, 'depth must be visible from inside');
+    await assert.rejects(() => db.executeTransaction(async () => 'nested'), /does not nest/);
+  });
+  assert.equal(db.inTransaction(), false, 'depth must unwind even after the inner rejection');
+
+  assert.equal(await db.executeTransaction(async () => 'value'), 'value', 'it still returns');
+});
+
+// Zotero.UndoHistory.stageAction calls Zotero.DB.requireTransaction, which throws outside one.
+test('makeZotero10UndoContext stages only inside a transaction', async () => {
+  const context = makeZotero10UndoContext();
+
+  assert.throws(() => context.Zotero.UndoHistory.stageAction('a', {}), /Not in transaction/);
+  await context.Zotero.DB.executeTransaction(async () => {
+    context.Zotero.UndoHistory.stageAction('paper-reconciler-undo', { count: 1 });
+  });
+  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo', { count: 1 }]]);
+  assert.equal(context.Zotero.DB.inTransaction(), false);
+});
+
+test('makeZotero10UndoContext records localization calls with copied arrays', () => {
+  const context = makeZotero10UndoContext();
+
+  context.Zotero.ftl.addResourceIds(['a.ftl']);
+  context.Zotero.ftl.removeResourceIds(['a.ftl']);
+
+  assert.deepEqual(context.localizationCalls, [['add', ['a.ftl']], ['remove', ['a.ftl']]]);
+});
+
+test('wiringContext captures the debug lines startup writes', () => {
+  const { context, debugLines } = wiringContext();
+
+  context.Zotero.debug('a line');
+  assert.deepEqual(debugLines, ['a line']);
+});
+
+// The prefix is the behaviour: a value under the branch-prefixed key belongs to nobody.
+test('contextWithPrefs serves the pane key and refuses the branch-prefixed one', () => {
+  const key = 'extensions.paperReconciler.duplicateThreshold';
+
+  assert.equal(contextWithPrefs({ [key]: 42 }).getNumericPref('duplicateThreshold', 10), 42);
+  assert.equal(
+    contextWithPrefs({ [`extensions.zotero.${key}`]: 77 }).getNumericPref('duplicateThreshold', 10),
+    10,
+    'the branch-prefixed key is not this plugin\'s preference'
+  );
+});
+
+test('contextWithDeclinedStore reports a missing file as NotFoundError and persists a write', async () => {
+  const { context, files } = contextWithDeclinedStore();
+
+  await assert.rejects(
+    () => context.IOUtils.readUTF8('/data/absent.json'),
+    (error) => {
+      assert.equal(error.name, 'NotFoundError', 'the store distinguishes absence by this name');
+      return true;
+    }
+  );
+  await context.IOUtils.writeUTF8('/data/x.json', '{"a":1}');
+  assert.equal(await context.IOUtils.readUTF8('/data/x.json'), '{"a":1}');
+  assert.deepEqual(Object.keys(files), ['/data/x.json'], 'the backing map is the one handed back');
+});
+
+test('scannedPlan describes the one declinable action, by its id', () => {
+  const plan = scannedPlan();
+
+  assert.deepEqual(plan.actions, [DECLINABLE_ACTION]);
+  assert.deepEqual([...plan.issues[0].actionIDs], [DECLINABLE_ACTION.id]);
+  assert.equal(plan.summary.actionCount, 1);
+});
+
+// The base-field rule, which is what the type-change plan is computed from.
+test('withItemTypeSchema answers the three schema questions Zotero answers', () => {
+  const { Zotero } = withItemTypeSchema(makeBootstrapContext());
+  const preprint = Zotero.ItemTypes.getID('preprint');
+  const journal = Zotero.ItemTypes.getID('journalArticle');
+
+  assert.equal(typeof preprint, 'number');
+  assert.ok(Zotero.ItemFields.getItemTypeFields(preprint).includes('genre'));
+  assert.ok(!Zotero.ItemFields.getItemTypeFields(journal).includes('genre'));
+  // repository is based on publisher, and journalArticle holds publisher -- so the value moves.
+  assert.equal(Zotero.ItemFields.getBaseIDFromTypeAndField(preprint, 'repository'), 'publisher');
+  assert.equal(Zotero.ItemFields.getFieldIDFromTypeAndBase(journal, 'publisher'), 'publisher');
+  // genre is based on type, which journalArticle does not hold -- so the value is dropped.
+  assert.equal(Zotero.ItemFields.getBaseIDFromTypeAndField(preprint, 'genre'), 'type');
+  assert.ok(!Zotero.ItemFields.getFieldIDFromTypeAndBase(journal, 'type'));
+  assert.equal(Zotero.ItemTypes.getID('nonsense'), null);
+});
+
+test('withVenueFields maps a venue per type and denies one to a type without', () => {
+  const { Zotero } = withVenueFields(makeBootstrapContext());
+  const base = 'publicationTitle';
+
+  assert.equal(Zotero.ItemFields.getFieldIDFromTypeAndBase(11, base), 'publicationTitle');
+  assert.equal(Zotero.ItemFields.getFieldIDFromTypeAndBase(32, base), 'proceedingsTitle');
+  assert.equal(Zotero.ItemFields.getFieldIDFromTypeAndBase(2, base), false, 'a book has no venue');
+  assert.equal(Zotero.ItemFields.getFieldIDFromTypeAndBase(11, 'title'), false, 'only the venue base');
+});
+
+// getField's third argument is includeBaseMapped, and a type whose venue lives elsewhere answers
+// only when the mapping is asked for. A fake that answered either way would hide an unmapped read.
+test('venueItem answers a base-mapped venue only when the mapping is requested', () => {
+  const conference = venueItem({ itemTypeID: 32, venue: 'Proceedings', venueFieldName: 'proceedingsTitle' });
+  assert.equal(conference.getField('publicationTitle'), '');
+  assert.equal(conference.getField('publicationTitle', false, true), 'Proceedings');
+
+  const journal = venueItem({ itemTypeID: 11, venue: 'Nature', venueFieldName: 'publicationTitle' });
+  assert.equal(journal.getField('publicationTitle'), 'Nature', 'a literal field needs no mapping');
+  assert.equal(journal.getField('title', false, true), '', 'it answers about the venue only');
+});
