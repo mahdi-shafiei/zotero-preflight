@@ -7,7 +7,8 @@ const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
 
 // What a flagged duplicate group IS, so a caller can tell the three repairs apart.
 //
-// Measured on a 184,922-item library: Zotero flags 2,545 duplicate sets and 2,540 of them
+// Measured on a library of 184,922 ITEMS CONSIDERED -- not trashed, not an attachment, note or
+// annotation: Zotero flags 2,545 duplicate sets and 2,540 of them
 // span more than one item type. Its detection, display and selection are all type-blind
 // (`xpcom/duplicates.js:283`, `getSearchObject` inserting `findAll(true)`,
 // `collectionViewItemTree.js:1892` selecting via `findAllInSet`) while its merge pane refuses a
@@ -126,7 +127,9 @@ function recordVerdict(item = {}) {
  * copies of one work, not eleven. That distinction is stated because a cap
  * equal to what something measured on the day it was written is a snapshot that can only ratchet.
  *
- * The measured distribution corroborates it rather than defining it. On a 184,802-item library:
+ * The measured distribution corroborates it rather than defining it. Over the 184,802 REGULAR
+ * ITEMS the pipeline scores -- 120 fewer than the "items considered" above, which is why the two
+ * numbers in this file differ:
  * 6,478 pairs, 322 threes, 31 fours, 5 fives, 1 six, 1 seven, 1 nine, then 6 groups of eleven or
  * more -- nothing at eight or ten, and the largest group NOT explained by a single shared key
  * holds 9.

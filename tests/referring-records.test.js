@@ -60,7 +60,9 @@ test('every referring convention is recognised, and names which one it is', () =
 // The false-positive guard, and the reason "Review of" needs a referenced work where "Comment on"
 // does not. Measured: a bare `^review of` rule matches 28 titles, of which 23 are real review
 // ARTICLES -- so the phrase has an ordinary sense and the rule must see a quoted title or an
-// author list. "Comment on" and "Reply to" have no such sense: 22 of 22 matches were referring.
+// author list. "Comment on" and "Reply to" have no such sense: all 23 matches of those two
+// patterns were referring records (14 + 9). This read "22 of 22" until a correction -- a figure no run
+// produced, typed between a 20 and a 23.
 test('CONTROL: a real review article is not a referring record', () => {
   for (const title of [
     'Review of Industrial Robot Stiffness Identification and Modelling',

@@ -192,8 +192,11 @@ function creatorsAgree(a = [], b = []) {
  * Do these two records carry identifiers that say they are DIFFERENT publications?
  *
  * A differing pair of DOIs is the host's largest rejection class and it is measurably the wrong
- * test on its own: of 3,771 equal-title pairs rejected for it, 2,916 are a preprint beside its
- * published version and only 646 are two published DOIs. A preprint and its published record are
+ * test on its own. Of 3,771 equal-title pairs rejected for it: 2,916 are a preprint beside its
+ * published version, 209 are two preprint DOIs, and only 646 are two published DOIs -- the three
+ * rows of the measured table, which sum to the 3,771. The 209 was dropped when the table was compressed
+ * into this sentence, leaving a partition that did not close and a complement of 855 for any
+ * reader who subtracted. A preprint and its published record are
  * SUPPOSED to carry different DOIs -- that is the class core/duplicate-classes.js exists to
  * repair -- so a conflict counts only when neither DOI came from a preprint registrar.
  *

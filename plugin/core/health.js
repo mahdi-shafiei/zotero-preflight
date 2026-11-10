@@ -87,8 +87,11 @@ const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:co
 //
 //   * The publisher conventions have no ordinary sense as the opening of a research title, so a
 //     leading occurrence is enough. "Comment on" and "Reply to" are in this group on evidence --
-//     22 of 22 matches were referring records, including "Reply to Lesho and Clifford" and
+//     all 23 matches of the two patterns as they stand here were referring records (14 for
+//     `comments? on`, 9 for `repl(y|ies) to`), including "Reply to Lesho and Clifford" and
 //     "Comment on article by chkrebtii, ...", which carry no quoted title to key on.
+//     This once read "22 of 22", a number neither run produced -- 23 is what the patterns
+//     below match, 20 was the earlier bare-singular pair, and 22 was typed between the two.
 //   * "Review of" and "Review for" DO have an ordinary sense: a bare rule matches 28 titles of
 //     which 23 are real review ARTICLES ("Review of Industrial Robot Stiffness Identification").
 //     So those require a referenced work -- a quoted title or an author list -- which keeps all 13
