@@ -2,7 +2,8 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex') }
   : root.PaperReconcilerCore;
-const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey } = core;
+const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
+  normalizeComparisonText, isDiscriminatingAbstract } = core;
 
 // What a flagged duplicate group IS, so a caller can tell the three repairs apart.
 //
@@ -118,6 +119,54 @@ function recordVerdict(item = {}) {
   return { says: 'unknown', tier: EVIDENCE_TIERS.NONE, contradicted: false, declaredType, doi: normalizedDoi, why };
 }
 
+/**
+ * How many records a set of duplicates can plausibly hold.
+ *
+ * A DECISION about duplicate sets, not a measurement of any library: a library holds a handful of
+ * copies of one work, not eleven. That distinction is stated because a cap
+ * equal to what something measured on the day it was written is a snapshot that can only ratchet.
+ *
+ * The measured distribution corroborates it rather than defining it. On a 184,802-item library:
+ * 6,478 pairs, 322 threes, 31 fours, 5 fives, 1 six, 1 seven, 1 nine, then 6 groups of eleven or
+ * more -- nothing at eight or ten, and the largest group NOT explained by a single shared key
+ * holds 9.
+ */
+const MAX_DUPLICATE_SET_SIZE = 10;
+
+/**
+ * The one value holding this group together, when a single value is all there is.
+ *
+ * Checked DOI first because a shared DOI scores 10 against a threshold of 10 and so groups records
+ * on sight. A key counts only when MORE records carry it than a duplicate set can hold: that is
+ * the statement being made -- not "this group is big" but "this identifier is carried by more
+ * records than it could possibly identify".
+ *
+ * @param {object[]} items the group's members
+ * @returns {{field: string, value: string, count: number}|null}
+ */
+function sharedKeyOf(items = []) {
+  const keyed = (read) => {
+    const counts = new Map();
+    for (const item of items) {
+      const value = read(item);
+      if (!value) continue;
+      counts.set(value, (counts.get(value) || 0) + 1);
+    }
+    if (counts.size !== 1) return null;
+    const [[value, count]] = [...counts];
+    return count > MAX_DUPLICATE_SET_SIZE ? { value, count } : null;
+  };
+
+  const doi = keyed((item) => doiIdentityKey(field(item, 'DOI')));
+  if (doi) return { field: 'DOI', ...doi };
+
+  const abstract = keyed((item) => {
+    const normalized = normalizeComparisonText(field(item, 'abstractNote'));
+    return isDiscriminatingAbstract(normalized) ? normalized : '';
+  });
+  return abstract ? { field: 'abstractNote', ...abstract } : null;
+}
+
 function isKeySet(value) {
   return Boolean(value) && typeof value.has === 'function' && typeof value.size === 'number';
 }
@@ -158,6 +207,17 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   const result = (kind, tier, mergeable, typeChanges = []) => ({ kind, tier, mergeable, members, typeChanges });
 
   if (members.length < 2) return result('sameType', EVIDENCE_TIERS.NONE, true);
+
+  // Before every other branch, and before the same-type one in particular. A group this large held
+  // together by one value is a defect in the library's data, not a set of duplicates -- and if it
+  // were allowed to reach the same-type branch it would come back MERGEABLE, which is the one
+  // outcome that must never happen here. Measured: 113 records carrying one arXiv DOI produced 112
+  // tier-1 `-> preprint` proposals, because the venue safeguard cannot fire on records that have
+  // no venue (none of the 113 had one).
+  if (items.length > MAX_DUPLICATE_SET_SIZE) {
+    const sharedKey = sharedKeyOf(items);
+    if (sharedKey) return { ...result('dataDefect', EVIDENCE_TIERS.NONE, false), sharedKey };
+  }
   const declaredTypes = new Set(members.map((m) => m.declaredType));
   if (declaredTypes.size === 1) return result('sameType', EVIDENCE_TIERS.NONE, true);
 
@@ -211,7 +271,7 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   return result('unclassified', EVIDENCE_TIERS.NONE, false);
 }
 
-const duplicateClassesApi = { EVIDENCE_TIERS, recordVerdict, classifyDuplicateGroup };
+const duplicateClassesApi = { EVIDENCE_TIERS, MAX_DUPLICATE_SET_SIZE, recordVerdict, sharedKeyOf, classifyDuplicateGroup };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = duplicateClassesApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

@@ -131,12 +131,41 @@ const CLASS_REPORT = Object.freeze({
       + 'merge this group. Correcting the type is offered separately; the merge follows on the next '
       + 'scan, once the group is of one type.'
   },
+  dataDefect: {
+    title: 'One value shared by more records than it can identify',
+    detail: 'These records were grouped because they share a single value, and there are more of '
+      + 'them than any set of duplicates could hold -- so the shared value is wrong on some of '
+      + 'them rather than the records being copies of one work. Nothing is proposed: no merge, and '
+      + 'no type correction, because the identifier that would justify one identifies nothing here.'
+  },
   unclassified: {
     title: 'Duplicate records of different types',
     detail: 'Zotero will not merge records of different item types, and nothing here says which '
       + 'type is wrong. Reported so the group is visible rather than silently skipped.'
   }
 });
+
+/**
+ * The report's detail, with whatever the class can say specifically appended to it.
+ *
+ * A generic sentence teaches the reader to skip the row, so a data defect names the value
+ * and how many records carry it, and a type correction names each record and its conversion.
+ *
+ * @param {object} report the static wording for the class
+ * @param {object} classified the classifier's verdict
+ * @param {object[]} corrections the type corrections that were built
+ * @returns {string}
+ */
+function detailFor(report, classified, corrections = []) {
+  if (classified.sharedKey) {
+    const { field, value, count } = classified.sharedKey;
+    return `${report.detail} ${field} "${value}" is carried by ${count} records; one of them is right.`;
+  }
+  if (corrections.length) {
+    return `${report.detail} ${corrections.map(({ change }) => `${change.ref.key}: ${change.fromType} -> ${change.toType}`).join('; ')}.`;
+  }
+  return report.detail;
+}
 
 // The setItemType change, built for a correction the classifier justified.
 //
@@ -251,11 +280,17 @@ async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThre
       severity: 'info',
       itemRefs: refs,
       title: report.title,
-      detail: corrections.length
-        ? `${report.detail} ${corrections.map(({ change }) => `${change.ref.key}: ${change.fromType} -> ${change.toType}`).join('; ')}.`
-        : report.detail,
+      detail: detailFor(report, classified, corrections),
       evidence: {
         ...evidence,
+        // Named, not just counted: the row has to say which value to go and fix.
+        ...(classified.sharedKey
+          ? {
+            sharedKeyField: classified.sharedKey.field,
+            sharedKeyValue: classified.sharedKey.value,
+            sharedKeyCount: classified.sharedKey.count
+          }
+          : {}),
         members: (classified.members || []).map((m) => ({ key: m.ref?.key, declaredType: m.declaredType, fieldsSay: m.says, why: m.why }))
       },
       actionIDs
