@@ -1934,3 +1934,147 @@ test('CONTROL: applying without dismissing records nothing', async () => {
   await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.deepEqual(Object.keys(files), [], 'unticking is not declining, and neither is applying');
 });
+
+// --------------------------------------------------------------- item type conversion wiring
+//
+// Item type changes. The conversion is computed from Zotero's schema at scan time, so the scan is only
+// offered one when bootstrap can actually answer the three questions. Both halves have to be
+// asserted here: a schema that is never built makes the feature dead in the product while every
+// unit test passes, and a schema built from a host that cannot answer would preview a consequence
+// nobody measured.
+
+// Mirrors Zotero's own semantics rather than tabulating answers: ids both ways, getName for the
+// reverse lookup, and the base-field rule from itemFields.js:306 and :273. Field lists quoted
+// from resource/schema/global/schema.json version 44.
+function withItemTypeSchema(context) {
+  const descriptors = {
+    preprint: [
+      ['title'], ['abstractNote'], ['genre', 'type'], ['repository', 'publisher'],
+      ['archiveID', 'number'], ['place'], ['date'], ['series'], ['seriesNumber'], ['DOI'],
+      ['url'], ['extra']
+    ],
+    journalArticle: [
+      ['title'], ['abstractNote'], ['publicationTitle'], ['publisher'], ['place'], ['date'],
+      ['volume'], ['issue'], ['pages'], ['series'], ['DOI'], ['url'], ['extra']
+    ]
+  };
+  const typeIDs = { preprint: 38, journalArticle: 11 };
+  const fieldsOf = (typeID) => {
+    const name = Object.keys(typeIDs).find((key) => typeIDs[key] === typeID);
+    return descriptors[name] || [];
+  };
+  const baseFields = new Set(
+    Object.values(descriptors).flatMap((list) => list.map(([, base]) => base).filter(Boolean))
+  );
+  context.Zotero.ItemTypes = { getID: (name) => typeIDs[name] || null };
+  context.Zotero.ItemFields = {
+    // Ids are the field names here; getName is identity, which is all the adapter asks of it.
+    getID: (field) => field,
+    getName: (fieldID) => fieldID,
+    getItemTypeFields: (typeID) => fieldsOf(typeID).map(([field]) => field),
+    getBaseIDFromTypeAndField: (typeID, field) => {
+      const list = fieldsOf(typeID);
+      if (baseFields.has(field) && list.some(([name]) => name === field)) return field;
+      return list.find(([name]) => name === field)?.[1] || false;
+    },
+    getFieldIDFromTypeAndBase: (typeID, base) => {
+      const list = fieldsOf(typeID);
+      const mapped = list.find(([, declared]) => declared === base);
+      if (mapped) return mapped[0];
+      return list.some(([name]) => name === base) ? base : false;
+    }
+  };
+  return context;
+}
+
+test('bootstrap builds an item-type schema that computes the conversion from the host', async () => {
+  const context = withItemTypeSchema(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const schema = context.PaperReconciler.itemTypeSchema();
+  assert.ok(schema, 'the host can answer, so a schema must be built');
+  const plan = context.PaperReconciler.PaperReconcilerCore.typeChangeFieldPlan('preprint', 'journalArticle', schema);
+  // Spread before comparing: the plan is built inside the vm context, so its arrays and objects
+  // carry that realm's prototypes and deepStrictEqual rejects them on identity alone.
+  assert.deepEqual([...plan.dropped], ['genre', 'archiveID', 'seriesNumber']);
+  assert.deepEqual([...plan.remapped.map((entry) => [entry.from, entry.to])], [['repository', 'publisher']]);
+});
+
+// The default harness Zotero exposes neither ItemTypes nor getItemTypeFields, which is the same
+// position a Zotero whose API moved would leave us in.
+test('CONTROL: a host that cannot answer yields no schema rather than a guess', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  assert.equal(context.PaperReconciler.itemTypeSchema(), null);
+});
+
+test('CONTROL: a host whose schema answers nothing useful yields no schema', async () => {
+  const context = withItemTypeSchema(makeBootstrapContext());
+  // Every call works and every answer is empty -- the probe is what catches this.
+  context.Zotero.ItemFields.getItemTypeFields = () => [];
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  assert.equal(context.PaperReconciler.itemTypeSchema(), null);
+});
+
+// The conversion is planned on the OpenAlex path, because that is where published-venue evidence
+// for a preprint can exist -- a Zotero preprint has no publicationTitle field to hold it. So the
+// schema and the type resolver both have to reach THAT runtime; a scan runtime carrying them
+// would be wiring nothing uses.
+test('the OpenAlex preview runtime is handed the schema and the type resolver', async () => {
+  const context = withItemTypeSchema(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  let seen = null;
+  const plan = {
+    id: 'openalex',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
+    summary: { issueCount: 0, actionCount: 0, byCategory: {} },
+    issues: [],
+    actions: []
+  };
+  context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [{ key: 'A', libraryID: 1, itemTypeID: 38 }] });
+  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+    seen = runtime;
+    return plan;
+  };
+  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: [], dismissed: [] });
+
+  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+
+  assert.ok(seen, 'createOpenAlexUpdateRepairPlan was not called');
+  assert.equal(context.PaperReconciler.PaperReconcilerCore.isTypeChangeSchema(seen.itemTypeSchema), true);
+  assert.equal(typeof seen.resolveItemTypeID, 'function');
+  assert.equal(seen.resolveItemTypeID('journalArticle'), 11);
+  assert.equal(seen.resolveItemTypeID('notAType'), null);
+});
+
+// applyRepairPlan is shared, so the health path's runtime needs the resolver too: a runtime
+// missing a collaborator turns an applier branch into a silent failure.
+test('the health apply runtime can resolve an item type to the id Zotero wants', async () => {
+  const context = withItemTypeSchema(makeBootstrapContext());
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  let seen = null;
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+    summary: { issueCount: 0, actionCount: 1, byCategory: {} },
+    issues: [],
+    actions: [{ id: 'a1', category: 'metadata', risk: 'review', label: 'x', itemRefs: [], changes: [] }]
+  });
+  context.PaperReconciler.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
+  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+    seen = runtime;
+    return { applied: 1, skipped: 0, failed: 0 };
+  };
+
+  await context.PaperReconciler.runHealthScanForSnapshots({
+    snapshots: [],
+    itemByRef: new Map(),
+    scope: { kind: 'selection', libraryID: 1, itemCount: 0 }
+  });
+  assert.equal(seen.resolveItemTypeID('journalArticle'), 11);
+});

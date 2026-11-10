@@ -6,7 +6,8 @@ const core = typeof require === 'function'
     ...require('../core/common'),
     ...require('../core/metadata'),
     ...require('../core/openalex'),
-    ...require('../core/duplicates')
+    ...require('../core/duplicates'),
+    ...require('../core/item-types')
   }
   : root.PaperReconcilerCore;
 const health = typeof require === 'function'
@@ -22,6 +23,7 @@ const {
 } = core;
 const { createRepairPlan, planRecordsFromItems, validateRepairPlan, getField } = health;
 const { sameValue, extractYear, itemRef, itemRefKey, saveInsideTransaction } = core;
+const { isTypeChangeSchema, typeChangeFieldPlan, discardedFieldValues } = core;
 
 
 function creatorName(creator = {}) {
@@ -153,6 +155,54 @@ function acceptsIncomingCreators(currentCreators = [], incomingCreators = []) {
   return incoming.length > held.length;
 }
 
+// The one conversion this plugin offers. The PAIR is a product decision; everything the
+// conversion costs is computed from the live schema and never written down here.
+const PREPRINT_TYPE = 'preprint';
+const PUBLISHED_TYPE = 'journalArticle';
+
+/**
+ * The type change to offer when OpenAlex has published metadata a preprint cannot hold.
+ *
+ * This is the defect it exists for, measured against Zotero 10.0.1: a Zotero `preprint` has no
+ * publicationTitle, volume, issue, pages or journalAbbreviation field at all, and `setField`
+ * THROWS `'publicationTitle' is not a valid field for type 'preprint'` (xpcom/data/item.js:811).
+ * So for a preprint that has since appeared in a journal, this planner already proposed writes
+ * that fail the action inside its own transaction. Converting the type is what makes them
+ * writable, and it has to ride in the SAME action, FIRST -- which is why validateRepairPlan
+ * enforces that order rather than leaving it to a comment.
+ *
+ * Returns null unless converting would actually unlock a field being written: a type change is a
+ * destructive edit, so it is offered for a reason that is computed, never assumed.
+ *
+ * @param {object} item the Zotero item
+ * @param {object} ref its itemRef
+ * @param {object} fields the field writes already planned, keyed by Zotero field name
+ * @param {object} schema the item-type schema, or undefined
+ * @returns {object|null} a setItemType change
+ */
+function typeConversionChange(item, ref, fields = {}, schema) {
+  if (`${item?.itemType || ''}` !== PREPRINT_TYPE) return null;
+  if (!isTypeChangeSchema(schema)) return null;
+  const fieldPlan = typeChangeFieldPlan(PREPRINT_TYPE, PUBLISHED_TYPE, schema);
+  if (!fieldPlan) return null;
+  const held = new Set(schema.itemTypeFields(PREPRINT_TYPE) || []);
+  const target = new Set(schema.itemTypeFields(PUBLISHED_TYPE) || []);
+  const unlocking = Object.keys(fields).filter((field) => !held.has(field) && target.has(field));
+  if (!unlocking.length) return null;
+  return {
+    kind: 'setItemType',
+    itemRef: ref,
+    fromType: PREPRINT_TYPE,
+    toType: PUBLISHED_TYPE,
+    dropped: fieldPlan.dropped,
+    remapped: fieldPlan.remapped,
+    // Zotero's setType performs the clear and the base-field move itself, so these describe what
+    // it will do rather than planning it -- two implementations of one rule is the alternative.
+    discarding: discardedFieldValues(fieldPlan.dropped, (field) => getField(item, field)),
+    unlocking
+  };
+}
+
 function buildPreviewFieldChanges(current = {}, incoming = {}, { showReplacements = false } = {}) {
   const fields = {};
   let risk = 'safe';
@@ -246,6 +296,10 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
 
       const { fields, risk: fieldRisk } = buildPreviewFieldChanges(current, incoming, { showReplacements });
       const changes = [];
+      // First in the action, by contract: the field writes below are resolved against the item's
+      // type at apply time, and a preprint refuses the venue fields outright.
+      const conversion = typeConversionChange(item, ref, fields, runtime.itemTypeSchema);
+      if (conversion) changes.push(conversion);
       if (Object.keys(fields).length) {
         changes.push({ kind: 'setFields', itemRef: ref, fields, overwrite: fieldRisk === 'review' });
       }
@@ -261,7 +315,8 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
         continue;
       }
       const actionID = `openalex-update-${refKey}`;
-      const risk = fieldRisk === 'review' || (hasCurrentCreators(item) && incomingCreators.length) ? 'review' : 'safe';
+      // A type change clears fields, so an action carrying one is never applied as safe.
+      const risk = conversion || fieldRisk === 'review' || (hasCurrentCreators(item) && incomingCreators.length) ? 'review' : 'safe';
       reportProgress({
         item,
         index,
@@ -279,11 +334,21 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
       issues.push({
         id: `issue-${actionID}`,
         category: 'metadata',
-        severity: risk === 'review' ? 'warning' : 'warning',
+        severity: 'warning',
         itemRefs: [ref],
-        title: 'OpenAlex metadata update available',
-        detail: `OpenAlex ${incoming.matchSource || 'metadata'} match can improve this item.`,
-        evidence: { matchSource: incoming.matchSource || 'openalex', fields: Object.keys(fields) },
+        title: conversion ? 'Preprint has been published' : 'OpenAlex metadata update available',
+        detail: conversion
+          ? `OpenAlex has journal metadata this preprint has no fields for. Becoming a ${conversion.toType} makes them writable and clears the fields that type does not define.`
+          : `OpenAlex ${incoming.matchSource || 'metadata'} match can improve this item.`,
+        evidence: conversion
+          ? {
+            matchSource: incoming.matchSource || 'openalex',
+            fields: Object.keys(fields),
+            unlocking: conversion.unlocking,
+            dropped: conversion.dropped,
+            discarding: conversion.discarding.map((entry) => entry.field)
+          }
+          : { matchSource: incoming.matchSource || 'openalex', fields: Object.keys(fields) },
         actionIDs: [actionID]
       });
     } catch (error) {
@@ -369,6 +434,7 @@ const api = {
   acceptsIncomingCreators,
   zoteroItemToMetadata,
   isMetadataUpdateCandidate,
+  typeConversionChange,
   applyOpenAlexUpdatePlan,
   createOpenAlexUpdateRepairPlan,
   updateItemsFromOpenAlex

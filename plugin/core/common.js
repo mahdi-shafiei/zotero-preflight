@@ -330,11 +330,24 @@ function mergeAttachmentMetadata(target, source) {
  * @param {Set<string|object>} [savedItems] when given, receives this item's identity
  * @returns {Promise<void>}
  */
-async function saveInsideTransaction(item, savedItems) {
+/**
+ * Save an item inside an already-open transaction.
+ *
+ * `saveOptions` is passed through to Zotero's own save, which takes `options = {}`
+ * (xpcom/data/dataObject.js:1009). It is omitted entirely when there are none, so the call stays
+ * byte-for-byte what it was for every caller that does not need one.
+ *
+ * @param {object} item
+ * @param {Set<string>|undefined} savedItems collects the identities written
+ * @param {object|null} saveOptions Zotero save options, e.g. { notifierData: {...} }
+ * @returns {Promise<void>}
+ */
+async function saveInsideTransaction(item, savedItems, saveOptions = null) {
   if (!item || typeof item.save !== 'function') {
     throw new Error(`item ${item?.key || ''} does not expose save()`);
   }
-  await item.save();
+  if (saveOptions) await item.save(saveOptions);
+  else await item.save();
   if (savedItems) savedItems.add(itemIdentity(item));
 }
 

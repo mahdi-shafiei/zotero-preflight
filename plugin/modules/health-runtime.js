@@ -46,6 +46,18 @@ function getItem(runtime, ref) {
   return item;
 }
 
+// Which items an action wrote, and with what save options. This was a Set of items; a type change
+// is the first change that needs anything passed to save(), and attaching the options to the item
+// here keeps one save per item however many changes touched it.
+function touch(touched, item, saveOptions = null) {
+  const existing = touched.get(item) || null;
+  if (!saveOptions) {
+    if (!touched.has(item)) touched.set(item, null);
+    return;
+  }
+  touched.set(item, { ...(existing || {}), ...saveOptions });
+}
+
 function mergeTag(target, tag) {
   if (typeof target.addTag === 'function') target.addTag(tag);
   else {
@@ -93,14 +105,39 @@ async function applyChange(change, runtime, touched, tally) {
       const writableField = resolveField(runtime, item, field);
       if (writableField) item.setField(writableField, value);
     }
-    touched.add(item);
+    touch(touched, item);
     return Object.keys(change.fields || {}).length;
+  }
+  if (change.kind === 'setItemType') {
+    const item = getItem(runtime, change.itemRef);
+    if (typeof runtime.resolveItemTypeID !== 'function') {
+      throw new Error('setItemType requires runtime.resolveItemTypeID');
+    }
+    // Zotero's setType takes an itemTypeID, not a name (xpcom/data/item.js:442), and resolving it
+    // is the host's job -- the same split as resolveField. Resolve BEFORE mutating, so an
+    // unknown type fails the action instead of calling setType(undefined).
+    const typeID = runtime.resolveItemTypeID(change.toType);
+    if (!typeID) throw new Error(`unknown item type: ${change.toType}`);
+    if (typeof item.setType !== 'function') throw new Error(`item ${item.key} does not expose setType()`);
+    item.setType(typeID);
+    // The field clear and the base-field move are Zotero's own work inside setType, so nothing
+    // here replays them; the change's `dropped` and `remapped` exist to be previewed.
+    //
+    // There is no `skipRenameFile` save option. The lever is `notifierData`, which
+    // DataObject._saveData merges into the Notifier payload -- "Pass along any 'notifierData'
+    // values, which become 'extraData' in notifier events" (dataObject.js:1049) -- and the
+    // auto-rename observer reads as extraData[id].skipRenameFile (renameFiles.mjs:224). Its pref,
+    // autoRenameFiles.onMetadataChange, defaults to TRUE, so without this a type change renames a
+    // file on disk that the preview never offered. A save option named skipRenameFile is accepted
+    // silently and does nothing.
+    touch(touched, item, { notifierData: { skipRenameFile: true } });
+    return 1;
   }
   if (change.kind === 'setCreators') {
     const item = getItem(runtime, change.itemRef);
     if (typeof item.setCreators !== 'function') throw new Error(`item ${item.key} does not expose setCreators()`);
     item.setCreators(change.creators || []);
-    touched.add(item);
+    touch(touched, item);
     return 1;
   }
   if (change.kind === 'trashItems') {
@@ -108,7 +145,7 @@ async function applyChange(change, runtime, touched, tally) {
     for (const ref of change.itemRefs || []) {
       const item = getItem(runtime, ref);
       item.deleted = true;
-      touched.add(item);
+      touch(touched, item);
       count += 1;
     }
     return count;
@@ -118,7 +155,7 @@ async function applyChange(change, runtime, touched, tally) {
     for (const ref of change.childRefs || []) {
       const item = getItem(runtime, ref);
       item.parentItemID = change.parentItemID;
-      touched.add(item);
+      touch(touched, item);
       count += 1;
     }
     return count;
@@ -130,22 +167,22 @@ async function applyChange(change, runtime, touched, tally) {
       const duplicate = getItem(runtime, ref);
       mergeAttachmentMetadata(keep, duplicate);
       duplicate.deleted = true;
-      touched.add(duplicate);
+      touch(touched, duplicate);
       count += 1;
     }
-    touched.add(keep);
+    touch(touched, keep);
     return count;
   }
   if (change.kind === 'addTags') {
     const item = getItem(runtime, change.itemRef);
     for (const tag of change.tags || []) mergeTag(item, tag);
-    touched.add(item);
+    touch(touched, item);
     return (change.tags || []).length;
   }
   if (change.kind === 'removeTags') {
     const item = getItem(runtime, change.itemRef);
     for (const tag of change.tags || []) removeTag(item, tag);
-    touched.add(item);
+    touch(touched, item);
     return (change.tags || []).length;
   }
   if (change.kind === 'appendExtraLine') {
@@ -153,7 +190,7 @@ async function applyChange(change, runtime, touched, tally) {
     const current = typeof item.getField === 'function' ? item.getField('extra') : item.fields?.extra || item.extra || '';
     const next = `${current || ''}${current ? '\n' : ''}${change.line}`;
     item.setField(resolveField(runtime, item, 'extra'), next);
-    touched.add(item);
+    touch(touched, item);
     return 1;
   }
   if (change.kind === 'addToReviewCollection') {
@@ -166,18 +203,18 @@ async function applyChange(change, runtime, touched, tally) {
 }
 
 async function applyAction(action, runtime) {
-  const touched = new Set();
+  const touched = new Map();
   const tally = { hasMerge: false, mergedIdentities: new Set(), uncountedMergedItems: 0 };
   let appliedChanges = 0;
   for (const change of action.changes || []) {
     appliedChanges += await applyChange(change, runtime, touched, tally);
   }
-  for (const item of touched) await saveInsideTransaction(item);
+  for (const [item, saveOptions] of touched) await saveInsideTransaction(item, undefined, saveOptions);
 
   // One set of identities across both paths, so an item written by the merge and again by a
   // sibling change in the same action counts once.
   const writtenIdentities = new Set(tally.mergedIdentities);
-  for (const item of touched) writtenIdentities.add(itemIdentity(item));
+  for (const item of touched.keys()) writtenIdentities.add(itemIdentity(item));
   return {
     appliedChanges,
     hasMerge: tally.hasMerge,

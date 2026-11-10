@@ -141,6 +141,67 @@ async function seedDisposableDuplicatePair(rootContext) {
   return seeded;
 }
 
+// A preprint that has since appeared in a journal. Every field here is one a Zotero `preprint`
+// actually has -- which is the point of seeding it in the host: a fake item can be given a
+// publicationTitle, and a real preprint cannot hold one, so only this leg can tell the difference.
+const PREPRINT_SEED_FIELDS = Object.freeze({
+  title: 'Paper Reconciler Disposable E2E Preprint',
+  date: '2026',
+  DOI: '10.5555/paper-reconciler-e2e-published',
+  genre: 'Preprint',
+  repository: 'Paper Reconciler E2E Server',
+  archiveID: 'arXiv:2601.00001',
+  seriesNumber: '17',
+  url: 'https://example.org/paper-reconciler-e2e-preprint'
+});
+
+// The journal metadata OpenAlex would return. Every field is one a preprint has NO slot for, so
+// applying this to an unconverted preprint throws 'is not a valid field for type' inside the
+// transaction (xpcom/data/item.js:811) -- which is the defect the conversion exists to fix.
+const PREPRINT_INCOMING = Object.freeze({
+  matchSource: 'e2e-seed',
+  publicationTitle: 'Paper Reconciler E2E Journal',
+  volume: '9',
+  issue: '4',
+  pages: '201-209'
+});
+
+async function seedDisposablePreprint(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const item = new Zotero.Item('preprint');
+  item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+  for (const [field, value] of Object.entries(PREPRINT_SEED_FIELDS)) item.setField(field, value);
+  await item.saveTx();
+  return item;
+}
+
+// Reads the conversion's outcome off the HOST, and -- the part no unit test can do -- checks the
+// plan's computed consequences against what Zotero actually did. If the reimplementation of
+// setType's base-field rule is wrong, `droppedMatches` is what says so.
+function readConversionOutcome(plan, item) {
+  const change = (plan.actions || [])
+    .flatMap((action) => action.changes || [])
+    .find((entry) => entry.kind === 'setItemType');
+  if (!change) return { planned: false };
+  const read = (field) => `${item?.getField?.(field) ?? ''}`;
+  const emptied = [...(change.dropped || [])].filter((field) => !read(field));
+  const stillSet = [...(change.dropped || [])].filter((field) => read(field));
+  return {
+    planned: true,
+    itemType: `${item?.itemType ?? ''}`,
+    dropped: [...(change.dropped || [])],
+    remapped: [...(change.remapped || [])].map((move) => `${move.from}->${move.to}`),
+    unlocking: [...(change.unlocking || [])],
+    stillSet,
+    droppedMatches: stillSet.length === 0 && emptied.length === (change.dropped || []).length,
+    // The reason the conversion was offered: these must now be readable.
+    unlocked: Object.fromEntries([...(change.unlocking || [])].map((field) => [field, read(field)])),
+    // repository is based on publisher, so Zotero moves the value rather than dropping it.
+    moved: Object.fromEntries([...(change.remapped || [])].map((move) => [move.to, read(move.to)]))
+  };
+}
+
 // What the merge was supposed to carry, read back off the survivor in the host rather than from
 // the plan. The plan saying it would write a field and Zotero accepting that write are two
 // different claims, and only the second one matters here.
@@ -196,6 +257,8 @@ function makeApplyRuntime(rootContext, itemsByRef) {
   return {
     getItemByRef: (ref) => itemsByRef.get(itemRefKey(ref)) || null,
     getItemByID: itemByID,
+    // Zotero's setType takes an itemTypeID, not a name (xpcom/data/item.js:442).
+    resolveItemTypeID: (typeName) => getZotero(rootContext)?.ItemTypes?.getID?.(typeName) || null,
     runTx: async (fn) => {
       const Zotero = getZotero(rootContext);
       if (typeof Zotero?.DB?.executeTransaction !== 'function') return fn();
@@ -265,6 +328,39 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const duplicatesUndo = readUndoEntry(rootContext);
   const mergeOutcome = readMergeOutcome(duplicatePlan, duplicatesByRef);
 
+  // The preprint -> journalArticle conversion. This leg exists because the unit tests cannot
+  // reach the two things that decide whether it is correct: Zotero's real schema, which says
+  // which fields a preprint has, and setType's real behaviour, which does the clearing and the
+  // base-field move. The schema comes from bootstrap's own adapter, so a host that cannot answer
+  // offers no conversion and this leg records that rather than failing.
+  const itemTypeSchema = typeof rootContext.itemTypeSchema === 'function' ? rootContext.itemTypeSchema() : null;
+  const preprint = await seedDisposablePreprint(rootContext);
+  const preprintByRef = new Map([[itemRefKey(itemRef(preprint)), preprint]]);
+  const preprintPlan = await createPlan([preprint], {
+    showReplacements: false,
+    itemTypeSchema,
+    fetchOpenAlexMetadataForItem: async () => ({ ...PREPRINT_INCOMING })
+  });
+  const preprintActionIDs = nonReportActionIDs(preprintPlan);
+  const preprintSummary = await applyPlan({
+    plan: preprintPlan,
+    selectedActionIDs: preprintActionIDs,
+    runtime: makeApplyRuntime(rootContext, preprintByRef)
+  });
+  const conversion = readConversionOutcome(preprintPlan, preprint);
+  // Without a schema there is nothing to assert beyond "no conversion was offered", which is the
+  // documented fail-closed path rather than a failure.
+  const conversionOk = !itemTypeSchema
+    ? conversion.planned === false
+    : conversion.planned
+      && preprintSummary.failed === 0
+      && preprintSummary.applied === preprintActionIDs.length
+      && conversion.itemType === 'journalArticle'
+      && conversion.droppedMatches
+      && conversion.unlocking.length > 0
+      && conversion.unlocking.every((field) => conversion.unlocked[field])
+      && conversion.remapped.every((move) => conversion.moved[move.split('->')[1]]);
+
   const metadataOk = summary.failed === 0 && summary.applied === selectedActionIDs.length;
   // The merge must also have DONE something: every field the plan said it would carry has to be
   // readable on the survivor afterwards, and every field the survivor brought has to still be
@@ -292,7 +388,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
       && undoEntryMatches(duplicatesUndo, expectedMergeAction));
 
   const result = {
-    ok: metadataOk && duplicatesOk && undoOk,
+    ok: metadataOk && duplicatesOk && undoOk && conversionOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -304,6 +400,14 @@ async function runDisposableE2E(rootContext = root, options = {}) {
       summary: duplicateSummary,
       merge: mergeOutcome,
       mergeCarriedOk
+    },
+    preprintConversion: {
+      schemaAvailable: Boolean(itemTypeSchema),
+      plannedActions: preprintPlan.actions.length,
+      selectedActionIDs: preprintActionIDs,
+      summary: preprintSummary,
+      outcome: conversion,
+      conversionOk
     },
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };

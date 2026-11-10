@@ -57,6 +57,22 @@ function changeDescription(change = {}, records = null) {
   switch (change.kind) {
     case 'setFields':
       return fieldWrites(change.fields, change.overwrite) || change.kind;
+    // Every word here comes off the payload. The planner computed the consequences from the live
+    // schema, so a Zotero release that moves a field changes this sentence without anyone editing
+    // it -- which is the point: these three field names must not exist in the preview's source.
+    case 'setItemType': {
+      const unlocking = change.unlocking || [];
+      const head = `change type from "${change.fromType}" to "${change.toType}"`;
+      const parts = [unlocking.length ? `${head} (so ${unlocking.join(', ')} can be written)` : head];
+      for (const move of change.remapped || []) parts.push(`move ${move.from} to ${move.to}`);
+      const discarding = change.discarding || [];
+      if (discarding.length) {
+        parts.push(`discard ${discarding.map((entry) => `${entry.field} ("${entry.value}")`).join(', ')}`);
+      } else if ((change.dropped || []).length) {
+        parts.push(`no values lost (${(change.dropped || []).join(', ')} are empty)`);
+      }
+      return parts.join('; ');
+    }
     case 'setCreators': {
       const count = (change.creators || []).length;
       return change.overwrite

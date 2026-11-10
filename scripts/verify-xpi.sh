@@ -35,6 +35,7 @@ required_files=(
   chrome/content/progress-dialog.xhtml
   chrome/content/repair-plan-dialog.xhtml
   core/health.js
+  core/item-types.js
   modules/health-runtime.js
   modules/dialog-utils.js
   modules/progress-dialog.js

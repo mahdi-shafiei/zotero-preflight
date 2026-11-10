@@ -16,6 +16,7 @@ var PaperReconciler = {
     'core/arxiv.js',
     'core/duplicates.js',
     'core/metadata.js',
+    'core/item-types.js',
     'core/health.js',
     'core/declined.js',
     'core/patents.js',
@@ -130,9 +131,11 @@ var PaperReconciler = {
     'groupDuplicates',
     'hashText',
     'isBlank',
+    'discardedFieldValues',
     'isDiscriminatingAbstract',
     'isDuplicateMergeCandidate',
     'isPdf',
+    'isTypeChangeSchema',
     'isRecordMap',
     'itemIdentity',
     'itemLabel',
@@ -153,6 +156,7 @@ var PaperReconciler = {
     'sanitizeFieldText',
     'saveInsideTransaction',
     'setAttachmentField',
+    'typeChangeFieldPlan',
     'validateRepairPlan'
   ],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
@@ -564,6 +568,52 @@ var PaperReconciler = {
     return Zotero.DB.executeTransaction(fn);
   },
 
+  // The Zotero-backed answer to the three questions an item type change needs, in field NAMES.
+  // Named for Zotero's own functions so the shape cannot drift -- only the data can.
+  //
+  // POSITIVE-CONTROLLED before it is handed out: the conversion this plugin offers is computed
+  // once here, and anything short of a usable answer returns null. A scan without a schema offers
+  // no conversion at all, which is the product rule rather than a degradation -- there is no
+  // honest preview wording for a consequence nobody could compute, and nothing is written that a
+  // human has not been shown.
+  itemTypeSchema() {
+    try {
+      const itemTypes = Zotero.ItemTypes;
+      const itemFields = Zotero.ItemFields;
+      if (!itemTypes?.getID || !itemFields?.getItemTypeFields || !itemFields?.getName) return null;
+      const fieldName = (fieldID) => (fieldID ? itemFields.getName(fieldID) : null);
+      const schema = {
+        itemTypeFields: (type) => {
+          const typeID = itemTypes.getID(type);
+          if (!typeID) return [];
+          return (itemFields.getItemTypeFields(typeID) || []).map(fieldName).filter(Boolean);
+        },
+        baseIDFromTypeAndField: (type, field) => fieldName(
+          itemFields.getBaseIDFromTypeAndField?.(itemTypes.getID(type), field)
+        ),
+        fieldIDFromTypeAndBase: (type, base) => fieldName(
+          itemFields.getFieldIDFromTypeAndBase?.(itemTypes.getID(type), base)
+        )
+      };
+      const probe = this.PaperReconcilerCore?.typeChangeFieldPlan?.('preprint', 'journalArticle', schema);
+      return probe ? schema : null;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler item-type schema unavailable: ${error}`);
+      return null;
+    }
+  },
+
+  // Zotero's setType takes an itemTypeID, not a name (xpcom/data/item.js:442). Same split as
+  // resolveZoteroField: the plan carries names a human can read, the host resolves them.
+  resolveZoteroItemTypeID(typeName) {
+    try {
+      return Zotero.ItemTypes?.getID?.(typeName) || null;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler item type lookup failed for ${typeName}: ${error}`);
+      return null;
+    }
+  },
+
   resolveZoteroField(item, field) {
     try {
       const itemFields = Zotero.ItemFields;
@@ -666,7 +716,12 @@ var PaperReconciler = {
           )
         }
         : {}),
+      // What a preprint cannot hold and a journal article can, read from the host. Without it the
+      // preview has no honest wording for a type change, so none is offered -- which is the
+      // product rule, not a degradation.
+      itemTypeSchema: this.itemTypeSchema(),
       resolveField: (item, field) => this.resolveZoteroField(item, field),
+      resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
       runTx: (fn) => this.runZoteroTransaction(fn),
       stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs)
     };
@@ -832,6 +887,7 @@ var PaperReconciler = {
         ...this.readApplyYieldOptions(),
         getItemByRef: (ref) => this.getMappedItem(itemByRef, ref),
         resolveField: (item, field) => this.resolveZoteroField(item, field),
+        resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
         runTx: (fn) => this.runZoteroTransaction(fn),
         stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
         applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {

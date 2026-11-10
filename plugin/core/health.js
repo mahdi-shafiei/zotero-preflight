@@ -23,6 +23,7 @@ const {
 const ALLOWED_ACTION_KINDS = Object.freeze([
   'setFields',
   'setCreators',
+  'setItemType',
   'mergeDuplicateItems',
   'trashItems',
   'reparentChildren',
@@ -670,6 +671,22 @@ function validateRepairPlan(plan) {
     // makes those branches unreachable, which is the fix; consolidating the copies would only
     // have made them agree about a plan that should never have been built.
     for (const ref of action.itemRefs || []) assertRefHasKey(ref, `action ${action.id}`);
+    // A type change has to be an action's first change, and this is a contract rather than a
+    // comment because two separate mechanisms depend on it and both fail quietly.
+    //
+    // Zotero resolves a field NAME against the item's current type -- bootstrap's
+    // resolveZoteroField reads item.itemTypeID -- and applyChange walks an action's changes in
+    // order, so a setFields placed before the type change resolves against the type being left
+    // behind. And the applier saves its touched items in the order they were touched, while
+    // Zotero throws "Cannot change type in loadIn mode" (item.js:455) when a child is written
+    // before the parent's new type is persisted; touching the parent first is what orders those
+    // saves. One rule removes both.
+    const changes = action.changes || [];
+    for (let index = 1; index < changes.length; index += 1) {
+      if (changes[index]?.kind === 'setItemType') {
+        throw new Error(`setItemType must be the first change in action ${action.id}`);
+      }
+    }
     for (const change of action.changes || []) {
       if (!ALLOWED_ACTION_KIND_SET.has(change.kind)) {
         throw new Error(`unsupported repair action kind: ${change.kind}`);
@@ -905,6 +922,12 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
 
     if (hasPreprintMarker(item) && !isBlank(rawDoi) && !isBlank(getField(item, 'publicationTitle') || item.publicationTitle)) {
       const actionID = `metadata-preprint-published-${refKey}`;
+      // Report-only, and deliberately still so. The gate includes publicationTitle, which a
+      // Zotero `preprint` HAS NO FIELD FOR -- getField returns '' for a field absent from the
+      // type (xpcom/data/item.js:286) -- so this finding only ever fires on an item that is
+      // already some other type. It is not the preprint-to-journalArticle conversion's trigger
+      // and must not be mistaken for one; that conversion lives in the OpenAlex updater, where
+      // published-venue evidence can actually exist.
       actions.push(makeAction(actionID, 'metadata', 'safe', 'Report preprint-to-published candidate', [ref], [
         { kind: 'reportOnly', itemRef: ref, reason: 'preprint marker appears on an item with published venue metadata' }
       ]));
