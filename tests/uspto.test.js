@@ -97,14 +97,51 @@ test('CONTROL: a record missing the parts we want yields only the parts it has',
 
 // ------------------------------------------------------------------ the key gate
 
+// This fake CONSTRUCTS A REAL REQUEST from what the module passes, and that is the whole point of
+// it. The previous version read `options.headers` out of a plain object and returned a canned body,
+// so it could not see a malformed request init -- and a malformed init is exactly what shipped:
+// `core/common.js` hands fetchImpl a request init (`{ signal }`), and this module read that second
+// argument as though it were the AbortSignal itself. Every live call died with
+// `Failed to construct 'Request': member signal is not of type AbortSignal`, retried three times,
+// and surfaced as "lookup failed". Thirteen tests passed throughout, because the fake accepted
+// anything. A fake must model the one behaviour the call depends on; here that behaviour is
+// `fetch` VALIDATING its second argument.
 function countingFetch(body) {
   const state = { calls: [] };
   state.impl = async (url, options) => {
-    state.calls.push({ url, headers: options?.headers || null });
+    const request = new Request(url, options || undefined);
+    state.calls.push({
+      url,
+      // The raw object as passed, so a test can still assert the documented header NAME -- Headers
+      // normalizes case, which would quietly weaken that assertion.
+      headers: options?.headers || null,
+      sentHeaders: request.headers,
+      hasSignal: Boolean(options?.signal)
+    });
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
   };
   return state;
 }
+
+// The regression test for the defect above. It asserts the shape of the request rather than the
+// outcome, because the outcome was indistinguishable from an unreachable API.
+test('the request it builds is one fetch will actually accept', async () => {
+  const fetcher = countingFetch(SAMPLE);
+  const result = await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: fetcher.impl, apiKey: 'secret-key' });
+  assert.equal(fetcher.calls.length, 1, 'constructing the Request must not have thrown');
+  assert.equal(fetcher.calls[0].sentHeaders.get('x-api-key'), 'secret-key');
+  assert.equal(result.applicationNumber, '18045436');
+});
+
+// The retry layer wraps every attempt in a timeout and passes the signal through the request init.
+// A wrapper that drops it silently removes the timeout from this call path only, which is the kind
+// of loss that shows up as a hung command rather than as a failure.
+test('the timeout signal the retry layer supplies survives the wrapper', async () => {
+  const fetcher = countingFetch(SAMPLE);
+  await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: fetcher.impl, apiKey: 'secret-key' });
+  assert.equal(fetcher.calls[0].hasSignal, true, 'the request init still carries the AbortSignal');
+  assert.ok(fetcher.calls[0].sentHeaders.get('accept').includes('application/json'));
+});
 
 // The whole point of the gate: without a key, nothing happens at all. Not a request that fails,
 // not a finding that says a lookup failed -- nothing, because no lookup was attempted.
@@ -138,8 +175,41 @@ test('CONTROL: a patent number the API cannot be asked about is not asked about'
   assert.deepEqual(fetcher.calls, [], 'a European patent is not a USPTO question');
 });
 
-// A key deleted after 90 days of disuse answers 401. That is unavailability, not absence, and the
-// shared fetch layer already tells those apart -- this only has to not swallow it.
+// Measured live on 2026-11-09: a key the API will not accept answers 403, with the body "Forbidden"
+// -- not the 401 this file and the module both used to assume. The point of the test is the CLASS,
+// since 401, 402 and 403 are handled identically, so both digits are asserted rather than the
+// assumption being swapped for a second guess.
+test('a key the API refuses is reported as unavailable, not as a patent that does not exist', async () => {
+  for (const status of [403, 401]) {
+    const impl = async () => ({ ok: false, status, json: async () => ({}), text: async () => 'Forbidden' });
+    await assert.rejects(
+      () => fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: impl, apiKey: 'refused', retries: 1, baseDelayMs: 1 }),
+      (error) => {
+        assert.equal(error.name, 'ServiceUnavailableError', `HTTP ${status}`);
+        assert.match(error.message, /credentials or budget refused/);
+        return true;
+      }
+    );
+  }
+});
+
+// Also measured live: the fourth request in a short burst answers 429. Not retried, by design --
+// another attempt with the same budget gets the same answer -- and reported as unavailability, so
+// a rate-limited scan says the lookup failed rather than that the patent does not exist.
+test('a rate limit is unavailability too, and is not retried', async () => {
+  let attempts = 0;
+  const impl = async () => { attempts += 1; return { ok: false, status: 429, json: async () => ({}), text: async () => '' }; };
+  await assert.rejects(
+    () => fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: impl, apiKey: 'k', retries: 3, baseDelayMs: 1 }),
+    (error) => {
+      assert.equal(error.name, 'ServiceUnavailableError');
+      assert.match(error.message, /rate limited, not retried/);
+      return true;
+    }
+  );
+  assert.equal(attempts, 1, 'a 429 must cost exactly one request, not three');
+});
+
 test('a revoked key is reported as unavailable, not as a patent that does not exist', async () => {
   const impl = async () => ({ ok: false, status: 401, json: async () => ({}), text: async () => '' });
   await assert.rejects(

@@ -157,7 +157,8 @@ var PaperReconciler = {
     'saveInsideTransaction',
     'setAttachmentField',
     'typeChangeFieldPlan',
-    'validateRepairPlan'
+    'validateRepairPlan',
+    'withRequestHeaders'
   ],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
 

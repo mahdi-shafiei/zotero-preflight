@@ -425,6 +425,35 @@ function requestHost(url) {
 }
 
 /**
+ * A fetchImpl that adds headers to whatever request init it is handed.
+ *
+ * This exists because the second argument fetchBodyWithRetry passes a fetchImpl is a REQUEST INIT
+ * (`{ signal }`), not the AbortSignal, and every caller that wants to send a key was re-deriving
+ * that contract for itself. One of the two got it wrong: `core/patents.js` read the second argument
+ * as the signal and spread it back as `{ signal }`, producing `{ signal: { signal } }`, which fetch
+ * refuses with "member signal is not of type AbortSignal" -- so the USPTO lookup failed on every
+ * live call, three times over, and reported itself as an unreachable API. Measured 2026-11-09
+ * against the live api.uspto.gov. The contract now lives here, once, where it is next to the
+ * function that defines it.
+ *
+ * A header whose value is blank is dropped rather than sent empty, and a wrapper with nothing left
+ * to add is not a wrapper at all -- the fetchImpl is returned unchanged.
+ *
+ * @param {function} fetchImpl the implementation to wrap
+ * @param {object} [headers] header names to values
+ * @returns {function} a fetchImpl taking (url, requestInit)
+ */
+function withRequestHeaders(fetchImpl, headers = {}) {
+  const added = Object.entries(headers || {}).filter(([, value]) => `${value ?? ''}`.trim() !== '');
+  if (!added.length) return fetchImpl;
+  const toAdd = Object.fromEntries(added);
+  return (url, options) => fetchImpl(url, {
+    ...(options || {}),
+    headers: { ...(options?.headers || {}), ...toAdd }
+  });
+}
+
+/**
  * Fetch a body, retrying what is worth retrying, and distinguishing absence from unavailability.
  *
  * This returned null for every non-ok response, so an offline, rate-limited or erroring service
@@ -483,7 +512,7 @@ async function fetchTextWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.text(), options);
 }
 
-const commonApi = { isBlank, itemIdentity, ServiceUnavailableError, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
+const commonApi = { isBlank, itemIdentity, ServiceUnavailableError, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, withRequestHeaders, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = commonApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

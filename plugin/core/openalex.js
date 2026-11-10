@@ -2,7 +2,7 @@
 const common = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./common')
   : root.PaperReconcilerCore;
-const { fetchJsonWithRetry, sanitizeFieldText, normalizeComparisonText } = common;
+const { fetchJsonWithRetry, sanitizeFieldText, normalizeComparisonText, withRequestHeaders } = common;
 
 function normalizeOpenAlexDoi(doiUrl = '') {
   return (doiUrl || '')
@@ -249,9 +249,12 @@ function isHighConfidenceTitleMatch(itemMetadata = {}, work = {}) {
 // core/common.js already reduces a failed request to its host before reporting it. A blank key
 // adds no header at all and the request still goes, on the shared free budget.
 function withOpenAlexKey(fetchImpl, apiKey) {
+  // The emptiness test is on the KEY, not on the header value: `Bearer ` with nothing after it is
+  // a non-blank string, so building the value first and letting withRequestHeaders drop it would
+  // send `Authorization: Bearer` on every keyless request. This path was already correct; it
+  // shares the helper so the request-init contract has one definition rather than one per caller.
   const key = `${apiKey ?? ''}`.trim();
-  if (!key) return fetchImpl;
-  return (url, options) => fetchImpl(url, { ...(options || {}), headers: { ...(options?.headers || {}), Authorization: `Bearer ${key}` } });
+  return withRequestHeaders(fetchImpl, key ? { Authorization: `Bearer ${key}` } : {});
 }
 
 // `mailto` used to go here, for OpenAlex's "polite pool". That mechanism is no longer documented:

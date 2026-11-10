@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./common')
   : root.PaperReconcilerCore;
-const { isBlank, fetchJsonWithRetry } = core;
+const { isBlank, fetchJsonWithRetry, withRequestHeaders } = core;
 
 // Documented at https://data.uspto.gov/apis/patent-file-wrapper/search. The key goes in a header,
 // which the API documents as `-H 'X-API-KEY: <YOUR_API_KEY>'`; it is deliberately never put in the
@@ -39,11 +39,19 @@ function inventorCreator(inventor = {}) {
 /**
  * The parts of a USPTO search response a Zotero patent record can take.
  *
- * **Verified against USPTO's published JSON sample and nothing stronger.** Obtaining a key needs a
- * USPTO.gov account and a validated ID.me identity -- a video call with document submission for
- * anyone outside the United States -- so no live call has been made from here. The field names
- * below are quoted from that sample; if the live shape differs, this returns {} rather than
- * guesses, and the caller then has nothing to offer.
+ * **Verified against the live API on 2026-11-09**, not only against USPTO's published JSON sample.
+ * Two granted patents were fetched with a real key -- US10000000 (application 14643719, filed
+ * 2015-03-10, granted 2018-06-19, Raytheon Company, inventor Joseph Marron) and US9000000
+ * (13797259, 2013-03-12, 2015-04-07, WIPERFILL HOLDINGS LLC, Matthew Carroll) -- and every field
+ * name below was present with the shape assumed here, `applicationMetaData.patentNumber` included,
+ * as bare digits. If a future shape differs this still returns {} rather than guesses, and the
+ * caller then has nothing to offer.
+ *
+ * Two live observations that are not in the sample. The search response carries no abstract under
+ * any key, which is why the items lacking one keep lacking it -- that was an assumption and is now
+ * a measurement. And `inventorBag[]` entries carry `firstName`/`lastName` separately as well as
+ * `inventorNameText`, so the split path is the one that runs and the single-field fallback is for
+ * a record that omits them.
  *
  * Two fields in the response are deliberately NOT mapped. `inventionTitle` arrives in capitals,
  * and the field policy would accept it as "corroborating and not shorter" and so overwrite a
@@ -78,10 +86,19 @@ function patentMetadataFromUspto(response) {
  * Ask USPTO about a patent, or do nothing at all.
  *
  * Returns null without making a request when there is no key, which is the whole gate: a blank
- * key must produce no request AND no finding that implies one failed. A key that has been revoked
- * -- they are deleted after 90 days unused -- answers 401, which the shared fetch layer reports as
- * unavailability rather than as an absence, so the preview says the lookup failed instead of
- * saying the patent does not exist.
+ * key must produce no request AND no finding that implies one failed.
+ *
+ * A key the API will not accept answers **403** -- measured live on 2026-11-09 with a deliberately
+ * invalid key, where this previously claimed 401. Both are in the shared layer's
+ * UNAUTHORIZED_HTTP_STATUSES, so either is reported as unavailability rather than as an absence and
+ * the preview says the lookup failed instead of saying the patent does not exist. The digit was
+ * wrong; the handling was not. A key deleted after 90 days unused was not tested, because
+ * producing one takes 90 days.
+ *
+ * The API also rate-limits hard: the fourth request in a short burst answered **429**, and 30
+ * seconds of quiet cleared it. The shared layer does not retry a 429, so a scan over many patents
+ * reports "lookup failed" for the ones past the limit rather than inventing an absence -- correct,
+ * but it means a patent-heavy library will not enrich in one pass.
  *
  * @param {string} patentNumber as the item stores it
  * @param {object} [options] fetchImpl, apiKey, retries, baseDelayMs
@@ -94,10 +111,9 @@ async function fetchUsptoPatentMetadata(patentNumber, { fetchImpl = fetch, apiKe
   if (!number) return null;
 
   const url = `${USPTO_SEARCH_URL}?q=${encodeURIComponent(`applicationMetaData.patentNumber:${number}`)}&limit=1`;
-  const withKey = (requestUrl, signal) => fetchImpl(requestUrl, {
-    headers: { [USPTO_API_KEY_HEADER]: key, accept: 'application/json' },
-    ...(signal ? { signal } : {})
-  });
+  // The retry layer's second argument is a request init, not the signal. This wrapper merges into
+  // it rather than rebuilding it, which is what keeps the timeout attached; see withRequestHeaders.
+  const withKey = withRequestHeaders(fetchImpl, { [USPTO_API_KEY_HEADER]: key, accept: 'application/json' });
   const data = await fetchJsonWithRetry(url, { fetchImpl: withKey, retries, baseDelayMs });
   if (!data) return null;
   const mapped = patentMetadataFromUspto(data);
