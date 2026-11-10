@@ -31,11 +31,26 @@ function fakeDocument() {
     appendChild(child) { this.children.push(child); return child; }
   });
   for (const id of ['summary', 'truncated', 'actions']) byID.set(id, make(id));
+  const walk = (node, out = []) => {
+    out.push(node);
+    for (const child of node.children || []) walk(child, out);
+    return out;
+  };
   return {
     byID,
     createXULElement: make,
     getElementById: (id) => byID.get(id),
-    querySelectorAll: () => []
+    // Honours its selector, because the dialog's behaviour depends on that and nothing else:
+    // selectAll, accept and dismiss all find their rows by attribute. A fake that returned every
+    // checkbox whatever was asked for let three tests stub it away entirely, and once accept()
+    // began making more than one query it handed the dismiss lookup the selection boxes.
+    // Supports the one form the dialog uses: tag[attribute].
+    querySelectorAll: (selector) => {
+      const match = /^([a-z]+)\[([a-z-]+)\]$/i.exec(`${selector}`);
+      if (!match) return [];
+      const [, tag, attribute] = match;
+      return walk(byID.get('actions')).filter((node) => node.tag === tag && node.getAttribute(attribute));
+    }
   };
 }
 
@@ -99,11 +114,19 @@ function renderedTree() {
   return flatten(document.getElementById('actions'));
 }
 
-test('one checkbox per action, each still carrying its action id', () => {
-  const checkboxes = renderedTree().filter((node) => node.tag === 'checkbox');
-  assert.deepEqual(checkboxes.map((node) => node.getAttribute('data-action-id')), ['fill-doi', 'merge-1']);
-  assert.equal(checkboxes[0].checked, true, 'the preselection still arrives');
-  assert.equal(checkboxes[1].checked, false);
+test('one selection checkbox per action, each still carrying its action id', () => {
+  const selectable = renderedTree().filter((node) => node.tag === 'checkbox' && node.getAttribute('data-action-id'));
+  assert.deepEqual(selectable.map((node) => node.getAttribute('data-action-id')), ['fill-doi', 'merge-1']);
+  assert.equal(selectable[0].checked, true, 'the preselection still arrives');
+  assert.equal(selectable[1].checked, false);
+});
+
+// Each live row also carries its own dismiss tick now, which is what stops a dismissal meaning
+// "everything you left unticked". It starts unticked: dismissing is never a default.
+test('each live row carries its own dismiss checkbox, unticked', () => {
+  const dismissals = renderedTree().filter((node) => node.tag === 'checkbox' && node.getAttribute('data-dismiss-id'));
+  assert.deepEqual(dismissals.map((node) => node.getAttribute('data-dismiss-id')), ['fill-doi', 'merge-1']);
+  for (const node of dismissals) assert.equal(node.checked, false);
 });
 
 test('the checkbox label carries the decision, not the mechanism', () => {
@@ -161,12 +184,9 @@ test('accept returns the ids of the checked boxes, through the same attribute', 
   const io = { plan: plan(), model: createRepairPlanDialogModel(plan()), selectedActionIDs: ['fill-doi'], accepted: false };
   const { dialog, closes } = runDialogScript(document, io);
 
-  const checkboxes = flatten(document.getElementById('actions')).filter((node) => node.tag === 'checkbox');
-  checkboxes[1].checked = true;
-  document.querySelectorAll = (selector) => {
-    assert.equal(selector, 'checkbox[data-action-id]', 'the row layout must not break this query');
-    return checkboxes;
-  };
+  const selectable = flatten(document.getElementById('actions'))
+    .filter((node) => node.tag === 'checkbox' && node.getAttribute('data-action-id'));
+  selectable[1].checked = true;
 
   dialog.accept();
 
@@ -186,29 +206,42 @@ test('cancel returns nothing accepted', () => {
   assert.deepEqual(closes, [true]);
 });
 
-// The decline affordance. Unticking a row and pressing Apply must not mean "declined", so the
-// decline has a button of its own; these pin that the two buttons report different things.
-test('the dismiss button reports the unticked rows, and selects nothing', () => {
+// The decline affordance, corrected. Unticking a row and pressing Apply must not mean "declined",
+// and nor may pressing Dismiss decline every row the user happened to leave unticked -- which is
+// what it used to do, so applying one safe fix silently declined every other finding in the plan.
+// A dismissal is ticked for, per row.
+test('the dismiss button reports the rows ticked for dismissal, and selects nothing', () => {
   const document = fakeDocument();
   const io = { plan: plan(), model: createRepairPlanDialogModel(plan()), selectedActionIDs: ['fill-doi'], dismissedActionIDs: [], accepted: false };
   const { dialog, closes } = runDialogScript(document, io);
 
-  const checkboxes = flatten(document.getElementById('actions')).filter((node) => node.tag === 'checkbox');
-  document.querySelectorAll = () => checkboxes;
+  const ticked = flatten(document.getElementById('actions'))
+    .find((node) => node.tag === 'checkbox' && node.getAttribute('data-dismiss-id') === 'merge-1');
+  ticked.checked = true;
 
   dialog.dismiss();
 
   assert.deepEqual([...io.selectedActionIDs], [], 'dismissing applies nothing');
-  assert.deepEqual([...io.dismissedActionIDs], ['merge-1'], 'only the row left unticked');
+  assert.deepEqual([...io.dismissedActionIDs], ['merge-1'], 'exactly the row ticked for dismissal');
   assert.equal(io.accepted, true);
   assert.deepEqual(closes, [true]);
+});
+
+// The row the user did not tick is NOT declined, which is the whole correction.
+test('CONTROL: a row left untouched is not dismissed', () => {
+  const document = fakeDocument();
+  const io = { plan: plan(), model: createRepairPlanDialogModel(plan()), selectedActionIDs: ['fill-doi'], dismissedActionIDs: [], accepted: false };
+  const { dialog } = runDialogScript(document, io);
+
+  dialog.dismiss();
+
+  assert.deepEqual([...io.dismissedActionIDs], [], 'ticking nothing declines nothing');
 });
 
 test('CONTROL: accept still reports a selection and dismisses nothing', () => {
   const document = fakeDocument();
   const io = { plan: plan(), model: createRepairPlanDialogModel(plan()), selectedActionIDs: ['fill-doi'], dismissedActionIDs: [], accepted: false };
   const { dialog } = runDialogScript(document, io);
-  document.querySelectorAll = () => flatten(document.getElementById('actions')).filter((node) => node.tag === 'checkbox');
 
   dialog.accept();
 

@@ -444,38 +444,68 @@ var PaperReconciler = {
 
   // Returns { selected, dismissed }. Dismissals only ever come from the dialog's own button --
   // the prompt fallback has no way to express one, and unticking a row is not a decline.
-  async selectRepairActions(plan) {
-    if (!plan?.actions?.length) return { selected: [], dismissed: [] };
+  async selectRepairActions(plan, dismissed = null) {
+    // A plan with no live actions is still worth opening when there is something to restore:
+    // otherwise a user who dismissed everything has no way back to it.
+    const hasRestorable = Boolean(dismissed?.actions?.length);
+    if (!plan?.actions?.length && !hasRestorable) return { selected: [], dismissed: [], restored: [] };
     if (typeof this.openRepairPlanDialog === 'function') {
       try {
         const selected = await this.openRepairPlanDialog(plan, {
           rootURI: this.rootURI,
           chromeURI: this.chromeURI,
+          dismissed,
           windowServices: {
             Services: typeof Services !== 'undefined' ? Services : null,
             Zotero
           }
         });
         if (selected && Array.isArray(selected.selected)) {
-          return { selected: selected.selected, dismissed: selected.dismissed || [] };
+          return { selected: selected.selected, dismissed: selected.dismissed || [], restored: selected.restored || [] };
         }
       } catch (error) {
         Zotero.debug(`Paper Reconciler repair dialog failed; falling back to prompt: ${error}`);
       }
     }
-    return { selected: this.confirmRepairPlanPreview(plan), dismissed: [] };
+    return { selected: this.confirmRepairPlanPreview(plan), dismissed: [], restored: [] };
   },
 
   // Read once per command, before the preview is built, so a finding the user has declined is
   // never shown again. Any failure reading the store yields an empty set, so a scan that cannot
   // read it shows everything rather than hiding anything; see modules/declined-store.js.
   async withoutDeclinedFindings(plan) {
+    return (await this.partitionDeclined(plan)).plan;
+  },
+
+  // The same single read, returning both halves: the findings still on offer, and the ones this
+  // user declined earlier so the preview can offer them back. One read rather than two, because
+  // reading twice could disagree with itself if the file changed in between.
+  async partitionDeclined(plan) {
+    const nothing = { ...plan, issues: [], actions: [], summary: { issueCount: 0, actionCount: 0 } };
     try {
       const declined = await this.readDeclinedKeys(this);
-      return this.PaperReconcilerCore.filterDeclinedFromPlan(plan, declined);
+      return this.PaperReconcilerCore.partitionDeclinedFromPlan(plan, declined);
     } catch (error) {
       Zotero.debug(`Paper Reconciler could not read the declined store: ${error?.message || error}`);
-      return plan;
+      // Failing toward "nothing is declined": the plan is shown whole and nothing is offered for
+      // restoring, which re-proposes at worst. The other direction hides repairs silently.
+      return { plan, dismissed: nothing };
+    }
+  },
+
+  // Forget the declines the user restored, so the next scan offers those findings again. Called
+  // alongside rememberDismissed and failing the same way: logged, never thrown, because the
+  // repairs the user chose have already been applied by this point.
+  async restoreDismissed(dismissedPlan, restoredActionIDs) {
+    if (!restoredActionIDs?.length) return 0;
+    try {
+      const keys = this.PaperReconcilerCore.declinedKeysFor(dismissedPlan, restoredActionIDs);
+      const forgotten = await this.forgetDeclinedKeys(this, keys);
+      Zotero.debug(`Paper Reconciler restored ${forgotten} dismissed finding${forgotten === 1 ? '' : 's'}`);
+      return forgotten;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not restore dismissals: ${error?.message || error}`);
+      return 0;
     }
   },
 
@@ -693,15 +723,16 @@ var PaperReconciler = {
       itemTypeSchema: this.itemTypeSchema(),
       scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
     });
-    const plan = await this.withoutDeclinedFindings(scanned);
+    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
     Zotero.debug(`Paper Reconciler duplicate plan: ${plan.actions?.length || 0} actions over ${items.length} items`);
-    if (!plan.actions?.length) {
+    if (!plan.actions?.length && !dismissedPlan.actions?.length) {
       Zotero.alert(null, 'Paper Reconciler', 'No duplicate groups found for the selected items.');
       return;
     }
 
-    const { selected: selectedActionIDs, dismissed } = await this.selectRepairActions(plan);
+    const { selected: selectedActionIDs, dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
     await this.rememberDismissed(plan, dismissed);
+    await this.restoreDismissed(dismissedPlan, restored);
     if (!selectedActionIDs.length) return;
 
     const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
@@ -780,7 +811,8 @@ var PaperReconciler = {
     runtime.reportProgress = (event) => progress?.update(event);
     runtime.isCancelled = () => progress?.isCancelled?.() === true;
 
-    const plan = await this.createOpenAlexUpdateRepairPlan(items, runtime);
+    const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
+    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scannedOpenAlex);
     if (runtime.isCancelled()) {
       progress?.finish('OpenAlex metadata lookup cancelled.');
       Zotero.alert(null, 'Paper Reconciler', 'OpenAlex metadata update cancelled.');
@@ -792,8 +824,9 @@ var PaperReconciler = {
       return;
     }
     progress?.finish('OpenAlex preview ready.');
-    const { selected: selectedActionIDs, dismissed } = await this.selectRepairActions(plan);
+    const { selected: selectedActionIDs, dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
     await this.rememberDismissed(plan, dismissed);
+    await this.restoreDismissed(dismissedPlan, restored);
     if (!selectedActionIDs.length) {
       progress?.finish('No OpenAlex repair actions selected.');
       return;
@@ -914,9 +947,10 @@ var PaperReconciler = {
       scope,
       options: this.readHealthOptions()
     });
-    const plan = await this.withoutDeclinedFindings(scanned);
-    const { selected: selectedActionIDs, dismissed } = await this.selectRepairActions(plan);
+    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
+    const { selected: selectedActionIDs, dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
     await this.rememberDismissed(plan, dismissed);
+    await this.restoreDismissed(dismissedPlan, restored);
     if (!selectedActionIDs.length) return null;
     const summary = await this.applyRepairPlan({
       plan,

@@ -1594,9 +1594,16 @@ test('dismissing a finding records it, and the next scan does not offer it', asy
 
   await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.deepEqual([...shown[0]], [DECLINABLE_ACTION.id], 'offered the first time');
-  // Not "offered an empty list the second time": with its only finding declined the plan has
-  // nothing in it, so selectRepairActions returns early and no dialog is opened at all.
-  assert.equal(shown.length, 1, 'the second scan had nothing to show, so it showed nothing');
+  // The promise the declined-findings store makes is that a dismissed finding is not OFFERED again, and it is not: the
+  // second scan's plan is empty.
+  //
+  // The dialog does still open, which it did not before restores existed. A preview that opened
+  // only when something was on offer would make the un-dismiss interface unreachable for the user
+  // who dismissed everything -- the exact person who needs it -- so a plan with nothing live and
+  // something restorable is now worth opening. The dismissed finding arrives there unticked, in a
+  // group of its own, where ticking it restores rather than applies.
+  assert.equal(shown.length, 2, 'the second scan opens the preview, with nothing on offer');
+  assert.deepEqual([...shown[1]], [], 'and offers nothing: the dismissal still holds');
 });
 
 // The whole reason the key is not the action id.

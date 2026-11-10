@@ -22,7 +22,7 @@
         const selected = new Set(this.io.selectedActionIDs || []);
         for (const group of this.io.model?.groups || []) {
           const header = document.createXULElement('label');
-          header.setAttribute('value', group.category);
+          header.setAttribute('value', group.dismissed ? 'previously dismissed' : group.category);
           header.setAttribute('class', 'paper-reconciler-category');
           list.appendChild(header);
           for (const action of group.actions || []) {
@@ -37,9 +37,29 @@
 
             const row = document.createXULElement('checkbox');
             row.setAttribute('label', `[${action.risk}] ${action.label}`);
-            row.setAttribute('data-action-id', action.id);
-            row.checked = selected.has(action.id);
+            row.checked = false;
+            if (group.dismissed) {
+              // A previously dismissed finding. Ticking this restores it -- it does not apply it,
+              // which is a second decision the user makes on the next scan.
+              row.setAttribute('data-restore-id', action.id);
+              row.setAttribute('label', `[dismissed] ${action.label} -- tick to restore`);
+            } else {
+              row.setAttribute('data-action-id', action.id);
+              row.checked = selected.has(action.id);
+            }
             box.appendChild(row);
+
+            // Per row, and only on a live one. "Dismiss Unselected" used to decline every row the
+            // user had not ticked, so applying one safe fix silently declined every other finding
+            // in the plan with no way back. A dismissal is now ticked for explicitly.
+            if (!group.dismissed) {
+              const dismissRow = document.createXULElement('checkbox');
+              dismissRow.setAttribute('label', 'dismiss this finding');
+              dismissRow.setAttribute('data-dismiss-id', action.id);
+              dismissRow.setAttribute('style', 'margin-left: 2.2em; opacity: 0.8;');
+              dismissRow.checked = false;
+              box.appendChild(dismissRow);
+            }
 
             this.addDetail(box, action.refSummary);
             this.addDetail(box, action.changeSummary);
@@ -97,18 +117,30 @@
         this.io.selectedActionIDs = Array.from(document.querySelectorAll('checkbox[data-action-id]'))
           .filter((node) => node.checked)
           .map((node) => node.getAttribute('data-action-id'));
+        // Both other decisions ride along with Apply, so a user who ticks a dismissal and a
+        // restore and then applies a fix gets all three, rather than losing two of them.
+        this.io.dismissedActionIDs = this.tickedIDs('data-dismiss-id');
+        this.io.restoredActionIDs = this.tickedIDs('data-restore-id');
         this.io.accepted = true;
         window.close();
       },
 
-      // Dismissing is its own button rather than "whatever was unticked when you pressed Apply":
-      // applying one safe fix would otherwise silently dismiss every other finding. Pressing this
-      // applies nothing and records the unticked rows as declined.
+      tickedIDs(attribute) {
+        return Array.from(document.querySelectorAll(`checkbox[${attribute}]`))
+          .filter((node) => node.checked)
+          .map((node) => node.getAttribute(attribute));
+      },
+
+      // Dismissing applies nothing and declines exactly the rows ticked for dismissal.
+      //
+      // It used to decline every row the user had NOT ticked, which made "apply this one safe fix"
+      // and "decline everything else" the same gesture -- permanently, and with no way back before
+      // restores existed. The per-row tick is the decision now, so this button only has to carry
+      // whatever is ticked, plus any restore the user made in the same visit.
       dismiss() {
         this.io.selectedActionIDs = [];
-        this.io.dismissedActionIDs = Array.from(document.querySelectorAll('checkbox[data-action-id]'))
-          .filter((node) => !node.checked)
-          .map((node) => node.getAttribute('data-action-id'));
+        this.io.dismissedActionIDs = this.tickedIDs('data-dismiss-id');
+        this.io.restoredActionIDs = this.tickedIDs('data-restore-id');
         this.io.accepted = true;
         window.close();
       },
@@ -131,7 +163,7 @@
       <button label="None" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
       <spacer flex="1"/>
       <button label="Cancel" oncommand="PaperReconcilerRepairPlanDialog.cancel();"/>
-      <button label="Dismiss Unselected" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
+      <button label="Dismiss Ticked" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
       <button label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
     </hbox>
   </vbox>

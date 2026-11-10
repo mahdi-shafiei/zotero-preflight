@@ -167,6 +167,13 @@ function actionView(action = {}, { records = null, findings = [] } = {}) {
 function createRepairPlanDialogModel(plan = {}, options = {}) {
   const maxActions = Math.max(1, Number(options.maxActions || 500));
   const groups = [];
+  // The findings this user already declined, rendered from the live plan so the preview can offer
+  // them back. Nothing about them is persisted beyond the key: declinedKey hashes an action's
+  // changes, so the declines still in force are exactly the ones this scan would re-propose, and
+  // those are the only ones worth restoring. See core/declined.js partitionDeclinedFromPlan.
+  const dismissedPlan = options.dismissed && Array.isArray(options.dismissed.actions)
+    ? options.dismissed
+    : null;
   const groupByCategory = new Map();
   const visibleActions = (plan.actions || []).slice(0, maxActions);
   // Duck-typed rather than `instanceof Map`: a Map built in another realm -- a sub-script's
@@ -185,12 +192,31 @@ function createRepairPlanDialogModel(plan = {}, options = {}) {
     groupByCategory.get(view.category).actions.push(view);
   }
 
+  // One group, last, and flagged rather than given a category -- a dismissed finding keeps its own
+  // category, and burying these among the live rows is how a user would restore one by accident.
+  if (dismissedPlan && dismissedPlan.actions.length) {
+    const dismissedFindings = findingsByActionID(dismissedPlan);
+    const dismissedRecords = isRecordMap(dismissedPlan.records) ? dismissedPlan.records : records;
+    groups.push({
+      category: 'dismissed',
+      dismissed: true,
+      actions: dismissedPlan.actions.slice(0, maxActions).map((action) => ({
+        ...actionView(action, { records: dismissedRecords, findings: dismissedFindings.get(action.id) || [] }),
+        dismissed: true,
+        // Never pre-selected: restoring a finding and applying it are two decisions, and a row
+        // that arrives ticked would make the second one for the user.
+        selectedByDefault: false
+      }))
+    });
+  }
+
   return {
     planID: plan.id || '',
     scope: plan.scope || {},
     summary: plan.summary || { issueCount: 0, actionCount: 0, byCategory: {} },
     truncated: Boolean(plan.truncated || plan.summary?.truncated || (plan.actions || []).length > visibleActions.length),
     hiddenActionCount: Math.max(0, (plan.actions || []).length - visibleActions.length),
+    dismissedCount: dismissedPlan ? dismissedPlan.actions.length : 0,
     groups
   };
 }
@@ -212,8 +238,8 @@ function normalizeDialogSelection(plan = {}, selectedActionIDs = []) {
     .filter((id) => selected.has(id));
 }
 
-async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', windowServices = null } = {}) {
-  const model = createRepairPlanDialogModel(plan);
+async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', windowServices = null, dismissed = null } = {}) {
+  const model = createRepairPlanDialogModel(plan, { dismissed });
   const io = {
     plan,
     model,
@@ -222,6 +248,10 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
     // mean "declined" -- applying one safe fix would otherwise silently dismiss every other
     // finding in the plan -- so a decline needs its own, explicit action.
     dismissedActionIDs: [],
+    // Filled by the Restore button on a previously dismissed row. Separate from the other two
+    // because it is the opposite decision, and because the ids name actions in the DISMISSED plan,
+    // which the live plan does not contain.
+    restoredActionIDs: [],
     accepted: false
   };
   io.wrappedJSObject = io;
@@ -238,7 +268,10 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
   if (!io.accepted) return null;
   return {
     selected: normalizeDialogSelection(plan, io.selectedActionIDs),
-    dismissed: normalizeDialogSelection(plan, io.dismissedActionIDs)
+    dismissed: normalizeDialogSelection(plan, io.dismissedActionIDs),
+    // Validated against the dismissed plan, not the live one: a restore names something the live
+    // plan deliberately does not hold, so normalizing it against `plan` would discard every one.
+    restored: normalizeDialogSelection(dismissed || { actions: [] }, io.restoredActionIDs)
   };
 }
 
