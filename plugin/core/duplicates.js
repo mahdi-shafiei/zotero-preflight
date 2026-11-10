@@ -290,8 +290,28 @@ function restsOnTheAbstractAlone(a = {}, b = {}, score = 0, threshold = DEFAULT_
  * it matches on one signal and vetoes on contradictions, and this is that shape with the DOI and
  * year vetoes corrected for preprints.
  *
- * Measured on the library copy: this groups 6,028 pairs, of which 5,451 are mixed-type and so
- * only ever REPORTED by the classifier, leaving 577 the classifier would call mergeable.
+ * Measured on the library copy at `d5edfa7`: this groups **6,082** pairs, of which 5,477 are
+ * mixed-type and so only ever REPORTED by the classifier, leaving **605** the classifier would
+ * call mergeable. Instrument, so the next reader can re-derive it rather than trust it:
+ * `fingerprintItem(comparableFromItem(item))` over every `isDuplicateMergeCandidate`, bucketed on
+ * the normalized title, this function applied to each within-bucket pair.
+ *
+ * An earlier figure of 6,028 / 5,451 / 577 had no instrument recorded -- so it cannot be
+ * re-derived and is NOT the baseline for the drift below; the same instrument held constant across
+ * three trees is. One change moved it: 5,983 on the two earlier trees, **6,082 from `5207f28`** onward, so
+ * recognising openRxiv's prefix added **+99 pairs and +43 the classifier calls mergeable**.
+ *
+ * A group-level measurement of the same change named this mechanism there -- groups 6,782 ->
+ * 6,845, same-type mergeable 1,147 -> 1,164. Read it for the fuller account; what it did not do is
+ * carry the result back to this sentence. Its +63 is groups gained and is NOT the 63 below, which
+ * counts same-type pairs: two different quantities that happen to share a number.
+ *
+ * The mechanism, because it generalises to the next prefix anybody adds: `isPreprintDoi` is read
+ * by `conflictsOnPublishedIdentifier` and by `yearsTooFarApart`, and this function consults both,
+ * so a newly recognised prefix removes TWO vetoes at once for every pair carrying such a DOI --
+ * 185 of today's pairs have a `10.64898` DOI on one side, 63 of them same-type. **Adding a
+ * preprint prefix widens this route.** `tests/openrxiv-prefix.test.js` holds that as a named test
+ * with the prefix-removal control, which is what makes the widening visible next time.
  *
  * @param {object} a fingerprint
  * @param {object} b fingerprint

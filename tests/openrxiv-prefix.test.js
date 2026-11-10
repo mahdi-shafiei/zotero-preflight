@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { isPreprintDoi, preprintSourceFromDoi, PREPRINT_SOURCES } = require('../plugin/core/preprints');
 const { recordVerdict, EVIDENCE_TIERS, classifyDuplicateGroup } = require('../plugin/core/duplicate-classes');
-const { conflictsOnPublishedIdentifier } = require('../plugin/core/duplicates');
+const { conflictsOnPublishedIdentifier, isTitleAndCreatorMatch } = require('../plugin/core/duplicates');
 
 // The identifier veto left two registrars unsettled and refused to guess them. They were checked at the registrar,
 // and the answers decided three of them against being added.
@@ -107,5 +107,70 @@ test('two openRxiv DOIs, one a full-text variant, no longer read as conflicting 
   assert.equal(
     conflictsOnPublishedIdentifier(fp('10.64898/2026.05.20.726735'), fp('10.64898/2026.05.20.726735.full')),
     false
+  );
+});
+
+// The consequence the prefix change shipped and did not record: recognising a prefix WIDENS the title
+// route, because `isPreprintDoi` is read by `conflictsOnPublishedIdentifier` and by
+// `yearsTooFarApart`, and `isTitleAndCreatorMatch` consults both. So every pair carrying such a
+// DOI loses two vetoes at once.
+//
+// Measured on the library copy, one instrument held constant across three trees: the title route
+// groups 5,983 pairs at the two earlier trees and 6,082 from `5207f28` -- **+99 pairs, +43 of them same-type
+// and so mergeable** -- and 185 of today's pairs have a 10.64898 DOI on one side.
+//
+// The existing test above covers TWO openRxiv DOIs. The shape that actually removed the veto for
+// those 185 is ONE openRxiv DOI beside a published one, and nothing covered it. This is a
+// characterisation test, not a red-first one: the behaviour already ships. Its worth is the
+// control -- take the prefix away and it fails, which is what makes the widening visible to the
+// next person who adds a prefix.
+const titleRoutePair = (doi) => ({
+  title: 'a discriminating title here',
+  doi,
+  isbn: '',
+  year: '2026',
+  arxivId: '',
+  abstract: '',
+  creators: ['lovelace|a']
+});
+
+test('one openRxiv DOI beside a published one lets the title route group the pair', () => {
+  const preprint = titleRoutePair('10.64898/2026.05.20.726735');
+  const published = titleRoutePair('10.1038/s41586-025-08628-5');
+
+  assert.equal(
+    conflictsOnPublishedIdentifier(preprint, published),
+    false,
+    'one side being a preprint registrar\'s DOI is what stops this counting as a conflict'
+  );
+  assert.equal(
+    isTitleAndCreatorMatch(preprint, published),
+    true,
+    'so the title route reaches a pair it would otherwise have vetoed -- the prefix widened it by 99'
+  );
+});
+
+// The guard that keeps the widening bounded: two genuinely published DOIs still conflict, so the
+// route is wider only for pairs a registrar explains.
+test('CONTROL: two published DOIs still conflict, so the title route still vetoes them', () => {
+  const left = titleRoutePair('10.1038/s41586-025-08628-5');
+  const right = titleRoutePair('10.1234/some.other.journal');
+
+  assert.equal(conflictsOnPublishedIdentifier(left, right), true);
+  assert.equal(isTitleAndCreatorMatch(left, right), false);
+});
+
+// And the year veto, the second of the two the prefix removed: a preprint explains a gap of more than one
+// year, so the same pair groups across a three-year gap where two published records would not.
+test('the year veto is the other one a recognised prefix removes', () => {
+  const preprint = { ...titleRoutePair('10.64898/2026.05.20.726735'), year: '2023' };
+  const published = titleRoutePair('10.1038/s41586-025-08628-5');
+  assert.equal(isTitleAndCreatorMatch(preprint, published), true, 'a preprint explains the gap');
+
+  const publishedOld = { ...titleRoutePair('10.1038/s41586-022-00000-0'), year: '2023' };
+  assert.equal(
+    isTitleAndCreatorMatch(publishedOld, published),
+    false,
+    'two published records three years apart are two records'
   );
 });
