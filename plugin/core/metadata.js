@@ -27,6 +27,16 @@ const METADATA_UPDATE_FIELDS = [
   'issueDate'
 ];
 
+/**
+ * Do two field values mean the same thing once trimmed?
+ *
+ * Compared as trimmed strings so a numeric year and its string form, or a value with trailing
+ * whitespace, do not read as a change worth previewing.
+ *
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {boolean}
+ */
 function sameValue(left, right) {
   return `${left ?? ''}`.trim() === `${right ?? ''}`.trim();
 }
@@ -35,6 +45,21 @@ function cloneCreator(creator) {
   return { ...creator };
 }
 
+/**
+ * What a metadata update would change, as fields and creators rather than as writes.
+ *
+ * Nothing here touches an item: the plan is what the preview renders and what the applier is
+ * later handed, which is the product rule. A field already equal to the incoming value is
+ * omitted, so a plan with no entries is an honest "nothing to do" rather than a no-op write.
+ *
+ * Creators are replaced wholesale or not at all -- a partial creator list is not a thing a
+ * record can hold -- and with `overwrite` false they are only supplied when the item has none.
+ *
+ * @param {object} current the item's own metadata
+ * @param {object} incoming the registry's
+ * @param {object} [options] overwrite: false fills blanks only
+ * @returns {{fields: object, creators: object[], changed: boolean}}
+ */
 function buildMetadataUpdatePlan(current = {}, incoming = {}, { overwrite = true } = {}) {
   const fields = {};
   for (const field of METADATA_UPDATE_FIELDS) {

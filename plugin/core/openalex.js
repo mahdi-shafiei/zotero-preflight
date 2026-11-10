@@ -30,6 +30,15 @@ function doiIdentityKey(doiUrl = '') {
     .toLowerCase();
 }
 
+/**
+ * OpenAlex's inverted index turned back into the abstract it came from.
+ *
+ * OpenAlex ships abstracts as word -> positions, so the text has to be rebuilt by sorting every
+ * occurrence by position. There is no other way to get the abstract from their API.
+ *
+ * @param {object} [abstractInvertedIndex] word to positions
+ * @returns {string} the abstract, or "" for an empty index
+ */
 function reconstructAbstract(abstractInvertedIndex = {}) {
   const tuples = [];
   for (const [word, positions] of Object.entries(abstractInvertedIndex || {})) {
@@ -39,6 +48,15 @@ function reconstructAbstract(abstractInvertedIndex = {}) {
   return tuples.map((x) => x[1]).join(' ').trim();
 }
 
+/**
+ * Author display names from an OpenAlex work, as flat strings.
+ *
+ * The comparison form. `hydrateZoteroCreatorsFromAuthorships` is the one that builds Zotero
+ * creator records, and the two are kept apart because a flat name cannot be written to an item.
+ *
+ * @param {object[]} [authorships]
+ * @returns {string[]}
+ */
 function hydrateCreatorsFromAuthorships(authorships = []) {
   return (authorships || [])
     .map((a) => a?.author?.display_name)
@@ -119,6 +137,15 @@ function splitCreatorName(displayName = '') {
   };
 }
 
+/**
+ * OpenAlex authorships as Zotero creator records.
+ *
+ * An organisation comes back as a single-field name -- `fieldMode` 1 -- because Zotero stores a
+ * corporate author that way and splitting it into first and last corrupts it.
+ *
+ * @param {object[]} [authorships]
+ * @returns {object[]} Zotero creator records
+ */
 function hydrateZoteroCreatorsFromAuthorships(authorships = []) {
   return hydrateCreatorsFromAuthorships(authorships)
     .map(splitCreatorName)
@@ -140,6 +167,15 @@ function assignNonBlank(target, key, value) {
   if (value !== undefined && value !== null && `${value}`.trim() !== '') target[key] = `${value}`.trim();
 }
 
+/**
+ * An OpenAlex work as Zotero fields, for the metadata updater.
+ *
+ * Only non-blank values are assigned, so the update plan never proposes clearing a field the
+ * registry happens not to know.
+ *
+ * @param {object} [work]
+ * @returns {object} Zotero field names to values
+ */
 function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
   const out = {};
   const doi = doiIdentityKey(work?.ids?.doi || work?.doi || '');
@@ -162,6 +198,14 @@ function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
   return out;
 }
 
+/**
+ * An OpenAlex work as the comparison metadata this plugin uses.
+ *
+ * The DOI is reduced to its identity key, since OpenAlex returns it as a doi.org URL.
+ *
+ * @param {object} [work]
+ * @returns {object} title, year, DOI, url, and abstract or creators when present
+ */
 function hydrateFromOpenAlexWork(work = {}) {
   const doi = doiIdentityKey(work?.ids?.doi || work?.doi || '');
   const out = {
@@ -206,6 +250,12 @@ function normalizeComparableTitle(title = '') {
   return normalizeComparisonText(sanitizeFieldText(title).replace(/&/g, ' and '));
 }
 
+/**
+ * The first four-digit year in a value, from a year field or a full date.
+ *
+ * @param {string} [value]
+ * @returns {string} the year, or "" when there is none
+ */
 function extractYear(value = '') {
   const match = `${value}`.match(/\d{4}/);
   return match ? match[0] : '';
@@ -250,6 +300,18 @@ function hasAuthorOverlap(queryCreators = [], authorships = []) {
   return queryNames.some((name) => workNames.includes(name));
 }
 
+/**
+ * Is this OpenAlex work the same paper, on a title search rather than a DOI?
+ *
+ * Three gates, because a title search returns plausible neighbours: the normalized titles must
+ * be equal, any two known years must agree, and at least one author must overlap. The author
+ * check fails OPEN when either side has no creators, so a record with no authors is
+ * matched on title and year rather than refused outright.
+ *
+ * @param {object} [itemMetadata] the item's own title, year and creators
+ * @param {object} [work] the OpenAlex work
+ * @returns {boolean}
+ */
 function isHighConfidenceTitleMatch(itemMetadata = {}, work = {}) {
   const currentTitle = normalizeComparableTitle(itemMetadata.title || '');
   const workTitle = normalizeComparableTitle(work.display_name || work.title || '');
@@ -282,6 +344,17 @@ function withOpenAlexKey(fetchImpl, apiKey) {
 // request for an undocumented benefit is a cost with nothing on the other side of it, so the
 // parameter went with the preference. A free api_key raises the daily budget tenfold and the rate
 // limit from 10 to 30 requests a second, which is a documented benefit, so that is plumbed instead.
+/**
+ * Ask OpenAlex about one DOI, for comparison.
+ *
+ * A free API key raises the daily budget tenfold and the rate limit from 10 to 30 requests a
+ * second; blank is still a working, slower request.
+ *
+ * @param {string} doi
+ * @param {object} [options] fetchImpl, apiKey
+ * @returns {Promise<object|null>} comparison metadata, or null when OpenAlex knows no such work
+ * @throws {ServiceUnavailableError} when OpenAlex never answered
+ */
 async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey } = {}) {
   const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
   const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
@@ -293,6 +366,19 @@ async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey } = {}) {
   return md;
 }
 
+/**
+ * Find an item's OpenAlex work, by DOI where there is one and by title where there is not.
+ *
+ * The DOI path is exact. The title path sanitises the query as well as the comparison, because
+ * OpenAlex's own matcher is what receives it and cleaning only the comparison key would send it
+ * "<i>" and never see the right candidate. `matchSource` records which path answered, so a
+ * preview can say so.
+ *
+ * @param {object} [itemMetadata]
+ * @param {object} [options] fetchImpl, apiKey
+ * @returns {Promise<object|null>} Zotero fields plus matchSource, or null for no confident match
+ * @throws {ServiceUnavailableError} when OpenAlex never answered
+ */
 async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, apiKey } = {}) {
   const doi = doiIdentityKey(itemMetadata.DOI || itemMetadata.doi || '');
   if (doi) {

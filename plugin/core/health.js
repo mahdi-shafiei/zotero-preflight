@@ -147,6 +147,16 @@ function cleanString(value) {
   return `${value ?? ''}`.replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * One field from a live Zotero item or from a snapshot of one.
+ *
+ * Tries `getField` first and falls back to the plain property, so the same scan code reads a
+ * host item and a prepared snapshot. A throwing stub is treated as a stub with nothing.
+ *
+ * @param {object} [item]
+ * @param {string} field
+ * @returns {string}
+ */
 function getField(item = {}, field) {
   try {
     if (typeof item.getField === 'function') return item.getField(field) || '';
@@ -160,6 +170,17 @@ function getField(item = {}, field) {
 // name travels with the yield: without it, "the scan yields" can be true overall while one
 // phase starves the event loop for its entire pass, which is how the metadata phase went
 // unnoticed.
+/**
+ * Hand control back to the UI every `yieldEvery` items, when a caller asked for it.
+ *
+ * Does nothing without an `onYield`, so core stays free of any assumption that it is running
+ * inside a window. A library scan of 184,802 items is why this exists at all.
+ *
+ * @param {number} index the item just processed
+ * @param {object} [options] yieldEvery, onYield
+ * @param {string} [phase] named in the callback so a progress dialog can say where it is
+ * @returns {Promise<void>}
+ */
 async function maybeYield(index, options = {}, phase = 'scan') {
   const yieldEvery = Number(options.yieldEvery || DEFAULT_YIELD_EVERY);
   if (!options.onYield || !yieldEvery || yieldEvery <= 0) return;
@@ -188,6 +209,17 @@ function stripDoiUrlArtifacts(doi = '') {
   return next.replace(/[.,;:)\]}]+$/, '');
 }
 
+/**
+ * A DOI reduced to the form two DOIs are compared in.
+ *
+ * Strips the doi.org prefix, a `doi:` label and the artifacts publishers bolt on (`.pdf`,
+ * `/full`, `/abstract`), and lower-cases. Strips a bioRxiv-shaped version suffix but
+ * deliberately NOT any other trailing `vN`, because outside that convention a version is part
+ * of a distinct registration (tests/ported-rules.test.js).
+ *
+ * @param {string} [value]
+ * @returns {string}
+ */
 function normalizeDoi(value = '') {
   const raw = `${value || ''}`
     .replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')
@@ -197,6 +229,15 @@ function normalizeDoi(value = '') {
   return stripDoiUrlArtifacts(match ? match[1] : raw).toLowerCase();
 }
 
+/**
+ * Should this item type carry a DOI?
+ *
+ * Fails OPEN for an unknown type: a finding is kept rather than dropped, since a missing DOI is
+ * worth reporting on anything. `expectsIsbn` fails closed, and the asymmetry is deliberate.
+ *
+ * @param {object} [item]
+ * @returns {boolean}
+ */
 function expectsDoi(item = {}) {
   const itemType = cleanString(item.itemType || '');
   // An unknown type fails open: keep reporting, rather than silently dropping a finding.
@@ -268,6 +309,15 @@ function normalizeIsbn(value = '') {
   return firstIsbn(value);
 }
 
+/**
+ * Should this item type carry an ISBN?
+ *
+ * Fails CLOSED, unlike `expectsDoi`: guessing that an unrecognised type wants an ISBN is a guess
+ * about a type we know nothing about.
+ *
+ * @param {object} [item]
+ * @returns {boolean}
+ */
 function expectsIsbn(item = {}) {
   // Fails CLOSED, unlike expectsDoi: a missing DOI is worth reporting on anything, but guessing
   // that an unrecognised type should carry an ISBN is a guess about a type we know nothing about.
@@ -393,11 +443,33 @@ function missingPatentFields(item = {}) {
   return missing;
 }
 
+/**
+ * Is this record a correction, retraction or withdrawal notice rather than an article?
+ *
+ * Gates merge candidacy, so a false positive silently holds a real article out of merging for
+ * ever -- which is why both patterns are anchored at `^` and per-convention rather than keying
+ * on a word anywhere in a title. A measurement found that the seven REFERRING conventions ("Comment
+ * on", "Reviewer #N", "Decision letter") are not matched; the six label conventions all are.
+ *
+ * @param {object} [item] a live item or a snapshot; the title is what is read
+ * @returns {boolean}
+ */
 function isCorrectionNotice(item = {}) {
   const title = `${getField(item, 'title') || item.title || ''}`;
   return CORRECTION_LABEL_RX.test(title) || CORRECTION_REFERRING_RX.test(title);
 }
 
+/**
+ * Is this record supporting information rather than the article itself?
+ *
+ * A supplementary DOI suffix is a PUBLISHER convention, so each pattern is anchored to the
+ * registrant prefix that uses it -- a suffix-only rule held a real Technometrics article out of
+ * merging. The title is read as well, because the DOI convention covers only some
+ * publishers.
+ *
+ * @param {object} [item]
+ * @returns {boolean}
+ */
 function isSupplementaryRecord(item = {}) {
   if (hasSupplementaryDoi(normalizeDoi(getField(item, 'DOI') || item.DOI || ''))) return true;
   return SUPPLEMENTARY_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
@@ -466,10 +538,30 @@ function preferredAttachmentKeep(entries, pick = (entry) => entry) {
 
 // Excluding either kind from merge candidacy fails toward NOT merging, so a false positive
 // costs a missed merge rather than a bad write.
+/**
+ * May this record take part in duplicate detection at all?
+ *
+ * A regular top-level item that is neither a correction notice nor supporting information. This
+ * is the pipeline's corpus, and measuring over every item instead is what made an earlier retracted
+ * "326 pairs" figure wrong.
+ *
+ * @param {object} [item]
+ * @returns {boolean}
+ */
 function isDuplicateMergeCandidate(item = {}) {
   return isRegularItemSnapshot(item) && !isCorrectionNotice(item) && !isSupplementaryRecord(item);
 }
 
+/**
+ * The arXiv id inside a doi.org URL, when there is a parseable one.
+ *
+ * Returns `{ unparseable }` rather than null for text that looks like an arXiv DOI but does not
+ * yield a valid id, so a caller can report a malformed identifier instead of silently finding
+ * nothing.
+ *
+ * @param {string} [url]
+ * @returns {{id: string}|{unparseable: string}|null}
+ */
 function arxivIdFromDoiUrl(url = '') {
   const match = `${url}`.trim().match(ARXIV_DOI_URL_RX);
   if (!match) return null;
@@ -506,6 +598,15 @@ function getCollections(item = {}) {
   return item.collections || [];
 }
 
+/**
+ * The Better BibTeX citation key an item stores in `extra`.
+ *
+ * Matched per line and case-insensitively, because `extra` holds one labelled field per line and
+ * the label's capitalisation varies by importer.
+ *
+ * @param {string} [extra]
+ * @returns {string} the key, or "" when there is none
+ */
 function parseCitationKey(extra = '') {
   const match = `${extra || ''}`.match(/^Citation Key:\s*(.+)$/im);
   return match ? match[1].trim() : '';
@@ -551,6 +652,15 @@ function preprintMarkerSource(item = {}) {
   return '';
 }
 
+/**
+ * Does anything about this record mark it as a preprint?
+ *
+ * The companion predicate to `preprintMarkerSource`, which names WHERE the marker was found;
+ * this only asks whether one exists.
+ *
+ * @param {object} [item]
+ * @returns {boolean}
+ */
 function hasPreprintMarker(item = {}) {
   return preprintMarkerSource(item) !== '';
 }
@@ -635,6 +745,17 @@ function summarize(issues, actions, { truncated = false, totalIssues = issues.le
   return summary;
 }
 
+/**
+ * Assemble a plan from its issues and actions, with the summary computed rather than passed.
+ *
+ * The one constructor every planner goes through, so a plan always has the same shape by the
+ * time a preview or an applier sees it. `records` is a Map of labels and is duck-typed on read
+ * for the realm reason above.
+ *
+ * @param {object} [options] id, scope, issues, actions, validate, truncated, totals, records
+ * @returns {object} the plan
+ * @throws {Error} when validation is on and the plan is malformed
+ */
 function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions, records = null } = {}) {
   const normalizedScope = {
     kind: scope.kind || 'selection',
@@ -721,6 +842,17 @@ function itemLabel(item = {}) {
 // It reads the same REF_FIELDS / REF_LIST_FIELDS the validator does, for the same reason: a ref
 // arriving under a key one of these lists forgot would silently come back as a bare database key.
 // See createRepairPlan on why this is not `instanceof Map`.
+/**
+ * Is this a Map-like carrying the plan's record labels?
+ *
+ * Duck-typed, never `instanceof Map`. A Map built in another realm fails `instanceof` here, and
+ * this plugin crosses realms routinely -- every module is loaded by loadSubScript and the node
+ * tests run bootstrap in a vm. `instanceof` would make the labels silently absent and every
+ * preview row fall back to a database key.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 function isRecordMap(value) {
   return Boolean(value) && typeof value.get === 'function' && typeof value.size === 'number';
 }
@@ -765,6 +897,18 @@ function planRecordsFromItems(items = [], plan = {}) {
   return records;
 }
 
+/**
+ * Refuse a plan that an applier could not honestly act on.
+ *
+ * The boundary between every planner and every applier. It rejects a keyless ref -- which would
+ * otherwise be shown as a preview row and throw on apply -- and holds the contract that a type
+ * change is its own action's first change, because two mechanisms depend on that and both fail
+ * quietly.
+ *
+ * @param {object} plan
+ * @returns {object} the same plan
+ * @throws {Error} naming the first violation
+ */
 function validateRepairPlan(plan) {
   if (!plan || typeof plan !== 'object') throw new Error('repair plan is required');
   if (!plan.scope?.kind) throw new Error('repair plan requires scope.kind');
@@ -1162,10 +1306,31 @@ function mergeableFromItem(item = {}) {
 
 // The group entries buildMergePlan needs: what makes two records comparable, and what a merge may
 // carry between them. They were the same projection, which is why a merge carried almost nothing.
+/**
+ * A group member as the merge planner needs it: what is compared AND what a merge may carry.
+ *
+ * The comparable alone was once passed here, which is why a merge could only ever carry the
+ * three fields the two projections share and the venue, volume, issue, pages, date, url and
+ * extra of the trashed record were simply dropped.
+ *
+ * @param {object} item
+ * @param {object} [resolvers] extractArxivId
+ * @returns {object}
+ */
 function mergeGroupEntry(item, { extractArxivId } = {}) {
   return { ...comparableFromItem(item, { extractArxivId }), ...mergeableFromItem(item) };
 }
 
+/**
+ * The buckets a record belongs to, so detection compares pairs instead of everything.
+ *
+ * A DOI, an arXiv id, a title with its year, the title alone, and a discriminating abstract. The
+ * title-only key is why the title route can fire at all: keyed with the year as well, a preprint and
+ * its publication never landed in one bucket.
+ *
+ * @param {object} item
+ * @returns {string[]} distinct keys
+ */
 function duplicateBucketKeys(item) {
   const comparable = comparableFromItem(item);
   const keys = [];
@@ -1199,6 +1364,17 @@ function duplicateBucketKeys(item) {
   return [...new Set(keys)];
 }
 
+/**
+ * Duplicate groups across a whole library, bucketed first so the comparison stays affordable.
+ *
+ * Buckets, then scores within each, then de-duplicates the groups a record reached through more
+ * than one bucket. A bucket over `maxBucketSize` is skipped entirely rather than compared
+ * pairwise.
+ *
+ * @param {object[]} [items]
+ * @param {object} [options] maxBucketSize, threshold, weights
+ * @returns {object[][]} groups of the original items
+ */
 function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_DUPLICATE_BUCKET_SIZE, threshold, weights } = {}) {
   const buckets = new Map();
   for (const item of items.filter(isDuplicateMergeCandidate)) {
@@ -1244,10 +1420,26 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
   }
 }
 
+/**
+ * An attachment as a plan ref, borrowing its parent's library when it has none.
+ *
+ * @param {object} [attachment]
+ * @param {number|null} [fallbackLibraryID]
+ * @returns {{key: string, libraryID: number|null}}
+ */
 function attachmentRef(attachment = {}, fallbackLibraryID = null) {
   return { key: attachment.key, libraryID: attachment.libraryID ?? fallbackLibraryID };
 }
 
+/**
+ * Is this attachment a PDF?
+ *
+ * Three spellings of the content type are accepted because a live item, a snapshot and an
+ * attachment row each name it differently.
+ *
+ * @param {object} [attachment]
+ * @returns {boolean}
+ */
 function isPdf(attachment = {}) {
   return (attachment.contentType || attachment.attachmentContentType || getField(attachment, 'contentType')) === 'application/pdf';
 }
@@ -1256,6 +1448,16 @@ function attachmentText(attachment = {}) {
   return attachment.text || attachment.attachmentText || '';
 }
 
+/**
+ * What identifies this PDF: its extracted text, or its stored hash.
+ *
+ * Text first, falling back to the content hash below the length floor -- two scans of one paper
+ * differ byte for byte while their text does not. Returns "" for anything that is not a PDF, so
+ * a caller cannot compare a PDF against a snapshot of a web page.
+ *
+ * @param {object} [attachment]
+ * @returns {string} a fingerprint, or "" when there is none
+ */
 function attachmentFingerprint(attachment = {}) {
   if (!isPdf(attachment)) return '';
   return pdfTextFingerprint(attachmentText(attachment))
@@ -1267,6 +1469,15 @@ function attachmentSize(attachment = {}) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Which PDF of a duplicate group to keep, and which to trash, when they are the same file.
+ *
+ * Returns null when the attachments are not provably the same file, because trashing a PDF is
+ * not reversible through the plugin and "probably identical" is not a reason to.
+ *
+ * @param {object[]} items the group
+ * @returns {object|null} a mergeAttachmentMetadata change, or null
+ */
 function duplicatePdfChange(items) {
   const pdfs = [];
   for (const item of items) {
@@ -1532,6 +1743,15 @@ async function addOrganizationIssues(items, issues, actions, options) {
   }
 }
 
+/**
+ * Scan a set of items and return the plan of everything worth repairing.
+ *
+ * The plugin's main entry point. Nothing here writes: the plan is what the preview renders and
+ * what the user ticks, which is the product rule.
+ *
+ * @param {object} [options] items, scope, and options forwarded to the checks
+ * @returns {Promise<object>} a repair plan
+ */
 async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
   const issues = [];
   const actions = [];

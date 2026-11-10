@@ -49,6 +49,16 @@ const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
 const CONTINUA_SCRIPT_RX = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
 const WORD_CHAR_RX = /[\p{L}\p{N}]/u;
 
+/**
+ * Is this text written in a script that does not separate words with spaces?
+ *
+ * Decides which discrimination floor applies: a word count means nothing for such a script, so
+ * the character floors are used instead. A script absent from the list is judged by word count,
+ * which is the conservative direction -- it withholds a weight rather than granting one.
+ *
+ * @param {string} [text] normalized text
+ * @returns {boolean}
+ */
 function hasContinuaScript(text = '') {
   return CONTINUA_SCRIPT_RX.test(text);
 }
@@ -108,6 +118,15 @@ function isDiscriminatingAbstract(normalizedAbstract = '') {
   return normalizedAbstract.length >= MIN_DISCRIMINATING_ABSTRACT_LENGTH;
 }
 
+/**
+ * The comparison keys for one record: what similarity is computed from, and nothing else.
+ *
+ * Each key is already normalized by the comparable builder, so this only case-folds and trims.
+ * `isbn` and `creators` are read by the title route alone; the other four feed the score.
+ *
+ * @param {object} item a comparable from core/health.js's comparableFromItem
+ * @returns {object} title, doi, year, arxivId, abstract, isbn, creators
+ */
 function fingerprintItem(item) {
   return {
     title: normalizeComparisonText(item.title),
@@ -310,6 +329,15 @@ function rawHashFingerprint(hash) {
   return isBlank(hash) ? '' : `raw:${`${hash}`.trim()}`;
 }
 
+/**
+ * The five weights with every absent or non-finite entry replaced by its default.
+ *
+ * A caller's partial weights object is normal -- the preferences supply one key at a time --
+ * and a NaN from an empty preference must not silently zero a signal.
+ *
+ * @param {object} [weights]
+ * @returns {{doi: number, arxivId: number, title: number, year: number, abstract: number}}
+ */
 function normalizeWeights(weights = {}) {
   return {
     doi: Number.isFinite(Number(weights.doi)) ? Number(weights.doi) : WEIGHTS.doi,
@@ -320,6 +348,15 @@ function normalizeWeights(weights = {}) {
   };
 }
 
+/**
+ * Accept either a bare threshold or an options object, and return both halves.
+ *
+ * The bare number is the older call shape, kept because `groupDuplicates(items, 10)` reads
+ * clearly in a test and several still do that.
+ *
+ * @param {object|number} options a threshold, or { threshold, weights }
+ * @returns {{threshold: number, weights: object}}
+ */
 function normalizeDuplicateOptions(options) {
   if (typeof options === 'number') return { threshold: options, weights: WEIGHTS };
   return {
@@ -328,6 +365,21 @@ function normalizeDuplicateOptions(options) {
   };
 }
 
+/**
+ * How much evidence says two records are the same, as a sum of weights.
+ *
+ * Exact equality per key, never fuzzy overlap: these are two records from one library, and
+ * overlap matching would loosen the comparison and manufacture merges. The title and
+ * abstract weights are gated on their discrimination floors, so a generic title earns nothing.
+ *
+ * This is ADDITIVE with no rejection step, which is why reach was never bought with weight --
+ * a separate title route and a veto were added instead of touching these numbers.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @param {object} [weights]
+ * @returns {number}
+ */
 function similarityScore(a, b, weights = WEIGHTS) {
   const normalizedWeights = normalizeWeights(weights);
   let score = 0;
@@ -369,6 +421,14 @@ function areDuplicateCandidates(a, b, threshold = DEFAULT_DUPLICATE_THRESHOLD, w
   return isTitleAndCreatorMatch(a, b);
 }
 
+/**
+ * Which pairs are duplicate candidates, as a neighbour set per record.
+ *
+ * @param {object[]} fingerprints entries of { item, fp }
+ * @param {number} threshold
+ * @param {object} [weights]
+ * @returns {Set<number>[]} neighbours by index
+ */
 function buildAdjacency(fingerprints, threshold, weights = WEIGHTS) {
   const neighbors = Array.from({ length: fingerprints.length }, () => new Set());
   for (let i = 0; i < fingerprints.length; i++) {
@@ -384,6 +444,22 @@ function buildAdjacency(fingerprints, threshold, weights = WEIGHTS) {
   return neighbors;
 }
 
+/**
+ * Group records into duplicate candidates, as connected components over the adjacency.
+ *
+ * Connected components means a chain can form a group: A beside B and B beside C puts all three
+ * together even where A and C share nothing. `dedupe` avoids that with centroid linkage because
+ * pairwise scores are not transitive, and Zotero's own detector has the same property. It is
+ * left as it is deliberately -- a measurement found that this library's pathological groups are
+ * CLIQUES, every pair joined by one shared value, which no linkage criterion would split. The duplicate-set bound
+ * acts on them where the evidence actually is.
+ *
+ * Singletons are dropped, so every returned group holds at least two records.
+ *
+ * @param {object[]} items comparables
+ * @param {object|number} [options] threshold, or { threshold, weights }
+ * @returns {object[][]} groups of the original items
+ */
 function groupDuplicates(items, options = DEFAULT_DUPLICATE_THRESHOLD) {
   const { threshold, weights } = normalizeDuplicateOptions(options);
   const fingerprints = items.map((item) => ({ item, fp: fingerprintItem(item) }));
@@ -407,10 +483,26 @@ function groupDuplicates(items, options = DEFAULT_DUPLICATE_THRESHOLD) {
   return groups;
 }
 
+/**
+ * The two fields that identify an item across a plan: its key and its library.
+ *
+ * @param {object} item
+ * @returns {{key: string, libraryID: number|null}}
+ */
 function itemRef(item) {
   return { key: item?.key, libraryID: item?.libraryID ?? null };
 }
 
+/**
+ * A ref as one string, for use as a Map key.
+ *
+ * Throws on a ref with no key rather than returning `undefined:…`, because a plan keyed by a
+ * blank is a plan whose actions cannot be matched back to their items.
+ *
+ * @param {object} ref
+ * @returns {string} `<libraryID>:<key>`, with `local` for an absent library
+ * @throws {Error} when the ref has no key
+ */
 function itemRefKey(ref) {
   if (!ref?.key) throw new Error('item reference requires a key');
   return `${ref.libraryID ?? 'local'}:${ref.key}`;
@@ -482,6 +574,17 @@ function buildMergePlan(group) {
   return { survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates: mergeUpdates(survivor, donors) };
 }
 
+/**
+ * Apply a merge plan to plain objects, for the planner's own tests rather than to a library.
+ *
+ * Nothing here touches Zotero: the real applier is modules/duplicates-runtime.js, which runs
+ * inside a transaction. This exists so the plan's arithmetic can be checked without a host.
+ *
+ * @param {object[]} items
+ * @param {object} plan from buildMergePlan
+ * @returns {{survivor: object, mergedRefs: object[]}}
+ * @throws {Error} when the plan's survivor is not among the items
+ */
 function applyMergePlan(items, plan) {
   const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), { ...item }]));
   const survivor = byRef.get(itemRefKey(plan.survivor));

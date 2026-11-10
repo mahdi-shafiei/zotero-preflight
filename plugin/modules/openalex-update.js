@@ -32,6 +32,15 @@ function creatorName(creator = {}) {
   return [creator.firstName, creator.lastName].filter(Boolean).join(' ').trim();
 }
 
+/**
+ * A live item as the metadata an OpenAlex lookup is made from.
+ *
+ * Creators are flattened to names here because that is all the match needs; the records that
+ * would be WRITTEN come back from OpenAlex, never from this.
+ *
+ * @param {object} item a live Zotero item
+ * @returns {object} title, DOI, date, year, creators
+ */
 function zoteroItemToMetadata(item) {
   const date = getField(item, 'date');
   const creators = typeof item?.getCreators === 'function'
@@ -54,6 +63,16 @@ function zoteroItemToMetadata(item) {
   };
 }
 
+/**
+ * Is this item one the updater can look up at all?
+ *
+ * A regular top-level item that is not in the trash and carries either a DOI or a title -- with
+ * neither there is nothing to query OpenAlex with, and a finding saying "no match" would imply a
+ * request that was never made.
+ *
+ * @param {object} item
+ * @returns {boolean}
+ */
 function isMetadataUpdateCandidate(item) {
   if (!item || item.deleted) return false;
   if (typeof item.isRegularItem === 'function' && !item.isRegularItem()) return false;
@@ -72,6 +91,18 @@ function resolveWritableField(item, field, runtime = {}) {
   return runtime.resolveField(item, field);
 }
 
+/**
+ * Write an accepted update onto one item, inside the caller's transaction.
+ *
+ * Each field is resolved through the host before writing, because a base field name is not always
+ * the name the item's own type uses, and a setField Zotero refuses throws mid-transaction. A
+ * field the type cannot hold is skipped rather than attempted.
+ *
+ * @param {object} item a live Zotero item
+ * @param {object} plan from the preview
+ * @param {object} [runtime] resolveField and friends
+ * @returns {Promise<string[]>} the fields actually written
+ */
 async function applyOpenAlexUpdatePlan(item, plan, runtime = {}) {
   const appliedFields = [];
   for (const field of METADATA_UPDATE_FIELDS) {
@@ -203,6 +234,18 @@ function typeConversionChange(item, ref, fields = {}, schema) {
   };
 }
 
+/**
+ * What the preview will say this update changes, field by field.
+ *
+ * One rule for every field was the defect. A field the item already holds
+ * is only offered when replacing it is defensible for THAT field, or when the user has asked to
+ * see replacements -- so the preview does not quietly propose overwriting a curated value.
+ *
+ * @param {object} [current] the item's own fields
+ * @param {object} [incoming] the registry's
+ * @param {object} [options] showReplacements
+ * @returns {{fields: object, risk: string}} risk rises when a held value would be replaced
+ */
 function buildPreviewFieldChanges(current = {}, incoming = {}, { showReplacements = false } = {}) {
   const fields = {};
   let risk = 'safe';
@@ -255,6 +298,18 @@ function reportOnlyAction(id, category, severity, item, title, detail, reason) {
   };
 }
 
+/**
+ * The repair plan for updating a selection's metadata from OpenAlex.
+ *
+ * The lookup loop is SEQUENTIAL and must stay so: USPTO documents a burst limit of one request
+ * per key, and a patent is asked about there rather than at OpenAlex when a key is set. Without
+ * a key a patent takes the OpenAlex path, finds nothing and reports "No match" -- no request to
+ * USPTO, and no finding implying one failed.
+ *
+ * @param {object[]} [items] the selected live items
+ * @param {object} [runtime] fetchers, showReplacements, overwrite
+ * @returns {Promise<object>} a repair plan
+ */
 async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
   const fetcher = runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem;
   // A patent is not an OpenAlex record. Where the runtime supplies a patent lookup -- it only does
@@ -382,6 +437,17 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
   return plan;
 }
 
+/**
+ * The older, direct update path: look up and write, item by item.
+ *
+ * Kept because it is what the standalone command used before the repair-plan consolidation, and
+ * it still runs each write in the caller's transaction. New work goes through
+ * `createOpenAlexUpdateRepairPlan` so the user sees a preview first.
+ *
+ * @param {object[]} [items]
+ * @param {object} [runtime] fetcher, runTx, overwrite
+ * @returns {Promise<object[]>} one result per item
+ */
 async function updateItemsFromOpenAlex(items = [], runtime = {}) {
   const runTx = typeof runtime.runTx === 'function' ? runtime.runTx : async (fn) => fn();
   const fetcher = runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem;

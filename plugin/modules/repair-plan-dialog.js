@@ -164,6 +164,18 @@ function actionView(action = {}, { records = null, findings = [] } = {}) {
   };
 }
 
+/**
+ * The model the preview renders: grouped rows, each with what it would do and why.
+ *
+ * Every word a row shows comes off the change's own payload, so a Zotero release that moves a
+ * field changes the sentence without anyone editing this. The dismissed findings become
+ * one group of their own, last and flagged, never pre-selected -- restoring a finding and
+ * applying it are two decisions.
+ *
+ * @param {object} [plan]
+ * @param {object} [options] dismissed, maxActions
+ * @returns {object} the model
+ */
 function createRepairPlanDialogModel(plan = {}, options = {}) {
   const maxActions = Math.max(1, Number(options.maxActions || 500));
   const groups = [];
@@ -221,6 +233,14 @@ function createRepairPlanDialogModel(plan = {}, options = {}) {
   };
 }
 
+/**
+ * Which rows arrive ticked: the safe ones that would actually write something.
+ *
+ * A report-only row is never pre-selected, and nor is a dismissed one.
+ *
+ * @param {object} [model]
+ * @returns {string[]}
+ */
 function selectDefaultActionIDs(model = {}) {
   const ids = [];
   for (const group of model.groups || []) {
@@ -231,6 +251,17 @@ function selectDefaultActionIDs(model = {}) {
   return ids;
 }
 
+/**
+ * The dialog's answer reduced to ids the plan actually contains, in the plan's own order.
+ *
+ * A restore names an action in the DISMISSED plan, which the live one deliberately does not hold,
+ * so that call passes the dismissed plan here instead -- normalizing it against the live plan
+ * would discard every restore.
+ *
+ * @param {object} [plan]
+ * @param {string[]} [selectedActionIDs]
+ * @returns {string[]}
+ */
 function normalizeDialogSelection(plan = {}, selectedActionIDs = []) {
   const selected = new Set((selectedActionIDs || []).map(String));
   return (plan.actions || [])
@@ -238,6 +269,18 @@ function normalizeDialogSelection(plan = {}, selectedActionIDs = []) {
     .filter((id) => selected.has(id));
 }
 
+/**
+ * Show the preview and return what the user decided.
+ *
+ * Three answers, kept apart because they are three different decisions: what to apply, what to
+ * dismiss, and what to restore. Unticking a row and pressing Apply must NOT mean "declined" --
+ * applying one safe fix would otherwise silently dismiss every other finding in the plan.
+ * A cancelled dialog returns null, so nothing is applied, dismissed or restored.
+ *
+ * @param {object} [plan]
+ * @param {object} [options] rootURI, chromeURI, windowServices, dismissed
+ * @returns {Promise<object|null>} selected, dismissed and restored ids, or null if cancelled
+ */
 async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', windowServices = null, dismissed = null } = {}) {
   const model = createRepairPlanDialogModel(plan, { dismissed });
   const io = {

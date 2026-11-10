@@ -40,6 +40,15 @@ function openNativeProgressWindow({ title = 'Paper Reconciler', items = [], wind
   }
 }
 
+/**
+ * A stable row key for an item, falling back when it has none.
+ *
+ * Library-qualified for the same reason plan refs are: two libraries can hold the same key.
+ *
+ * @param {object} [item]
+ * @param {string} [fallback]
+ * @returns {string}
+ */
 function itemKey(item = {}, fallback = 'unknown') {
   const key = item.key || fallback;
   return `${item.libraryID ?? 'local'}:${key}`;
@@ -51,6 +60,12 @@ function itemTitle(item = {}, fallback = '') {
   return item.title || fallback;
 }
 
+/**
+ * How many rows sit in each status, and the totals the dialog shows.
+ *
+ * @param {object} [model]
+ * @returns {object} total, plus a count per status
+ */
 function progressCounts(model = {}) {
   const byStatus = {};
   const allStatuses = Object.values(model.statusByKey || {});
@@ -76,6 +91,15 @@ function refreshSummary(model = {}) {
   return model;
 }
 
+/**
+ * The model a progress dialog renders: one row per item, every one pending.
+ *
+ * Capped at `maxVisibleRows`, because a library scan has more items than any window can draw and
+ * the summary still counts them all.
+ *
+ * @param {object} [options] id, title, items, maxVisibleRows
+ * @returns {object} the model
+ */
 function createProgressDialogModel({ id = `progress-${Date.now()}`, title = 'Paper Reconciler', items = [], maxVisibleRows = 500 } = {}) {
   const visibleItems = items.slice(0, Math.max(1, Number(maxVisibleRows) || 500));
   const statusByKey = {};
@@ -108,6 +132,16 @@ function createProgressDialogModel({ id = `progress-${Date.now()}`, title = 'Pap
   });
 }
 
+/**
+ * Record one item's new status on the model, in place.
+ *
+ * In place because the dialog holds a reference to this object across the realm boundary; a new
+ * object would leave the window rendering the old one.
+ *
+ * @param {object} [model]
+ * @param {object} [update] key or item, and status
+ * @returns {object} the model
+ */
 function updateProgressDialogModel(model = {}, update = {}) {
   const key = update.key || itemKey(update.item || {}, update.fallbackKey || 'unknown');
   const status = update.status || 'pending';
@@ -121,6 +155,15 @@ function updateProgressDialogModel(model = {}, update = {}) {
   return refreshSummary(model);
 }
 
+/**
+ * Open the progress dialog, with Zotero's own progress window beside it where there is one.
+ *
+ * `io` carries the model and the cancel flag, and gets a `wrappedJSObject` self-reference so the
+ * dialog can write the flag back across the realm boundary (the cross-realm trap).
+ *
+ * @param {object} [options] id, title, items, maxVisibleRows, rootURI, chromeURI, windowServices
+ * @returns {object} the model and the cancel handle
+ */
 function openProgressDialog({ id, title, items = [], maxVisibleRows, rootURI = '', chromeURI = '', windowServices = null } = {}) {
   const model = createProgressDialogModel({ id, title, items, maxVisibleRows });
   const io = { model, cancelled: false, closed: false };

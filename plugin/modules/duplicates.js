@@ -14,6 +14,17 @@ const { createRepairPlan, planRecordsFromItems, itemLabel, isRecordMap, comparab
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
 // requirement this command has about its INPUT rather than about candidacy: it drives live Zotero
 // items through getField and cannot read a plain snapshot, which the scan can.
+/**
+ * Can this item be compared, and is it a live item rather than a snapshot?
+ *
+ * Candidacy is core's question and core answers it; what belongs here is the extra requirement
+ * this command has about its INPUT -- it drives live items through `getField` and cannot read a
+ * plain snapshot, which the scan can. This file once had its own candidacy copy and the two
+ * disagreed about attachments.
+ *
+ * @param {object} item
+ * @returns {boolean}
+ */
 function isComparableZoteroItem(item) {
   if (typeof item?.getField !== 'function') return false;
   return isDuplicateMergeCandidate(item);
@@ -41,6 +52,18 @@ function withEnrichment(comparable, enriched) {
 // core/health.js owns the builder; this adds the back-reference the merge plan needs to return
 // the original items. It was a second implementation, and it compared a raw DOI field and a
 // possibly-empty year, so this command and the health scan disagreed about the same pair.
+/**
+ * A live item as a comparable, with the original kept on `raw` for the merge planner.
+ *
+ * core/health.js owns the builder; this adds the back-reference and folds in the registry
+ * enrichment. There were once two builders and they gave the scan and this command opposite
+ * answers about the same pair.
+ *
+ * @param {object} item a live Zotero item
+ * @param {Function} extractArxivId the host's reader
+ * @param {object|null} [enriched] the registries' answer for this item
+ * @returns {object} the comparable, plus `raw`
+ */
 function zoteroItemToComparable(item, extractArxivId, enriched = null) {
   return { ...withEnrichment(comparableFromItem(item, { extractArxivId }), enriched), raw: item };
 }
@@ -76,6 +99,16 @@ root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
 // venue, volume, issue, pages, date, url and extra of the trashed record on the floor.
 //
 // Still no enrichment here, deliberately: what a merge writes comes from the library's own fields.
+/**
+ * A merge plan per duplicate group.
+ *
+ * Each group member is projected through `mergeGroupEntry`, not through the comparable: the
+ * comparable holds only what decides similarity, and passing it here is why a merge once carried
+ * almost nothing.
+ *
+ * @param {object[][]} groups live items, grouped
+ * @returns {object[]} one plan per group
+ */
 root.buildMergePlans = function buildMergePlans(groups) {
   return groups.map((group) => buildMergePlan(group.map((item) => mergeGroupEntry(item, { extractArxivId: root.extractArxivId }))));
 };
@@ -83,6 +116,18 @@ root.buildMergePlans = function buildMergePlans(groups) {
 // `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
 // rather than `1:AAAAAAAA`. The record being moved to the trash is the one that most needs saying,
 // and the field values being written were summarised as a list of field NAMES.
+/**
+ * The merge plans as text, for the path where the dialog cannot open.
+ *
+ * Kept rather than dropped when Reconcile Duplicates moved to the repair-plan preview, because a
+ * host that cannot open a window must still show the user what would happen before anything is
+ * written. Falls back to the database key when the plan carries no label for a record, which is
+ * better than an empty row.
+ *
+ * @param {object[]} plans
+ * @param {Map<string, object>|null} [labels] from mergePreviewLabels
+ * @returns {string} one block per group, or a sentence saying there are none
+ */
 root.previewMergePlans = function previewMergePlans(plans, labels = null) {
   if (!plans.length) return 'No duplicate groups found.';
   const name = (ref) => {
@@ -102,6 +147,15 @@ root.previewMergePlans = function previewMergePlans(plans, labels = null) {
 };
 
 // The labels previewMergePlans wants, for a set of live items.
+/**
+ * Titles and years for the records a merge preview names, keyed by ref.
+ *
+ * Built from the live items while they are still in hand, because the preview runs after the
+ * plan and a plan carries refs rather than fields.
+ *
+ * @param {object[]} [items] the live items
+ * @returns {Map<string, object>} itemRefKey to { title, year }
+ */
 root.mergePreviewLabels = function mergePreviewLabels(items = []) {
   const labels = new Map();
   for (const item of items) {
@@ -189,6 +243,19 @@ function typeCorrectionChange(item, change, schema) {
   };
 }
 
+/**
+ * The repair plan for a selection's duplicates: what each group IS, and what may be done to it.
+ *
+ * Groups, classifies, then emits per class -- a merge only for a same-type group, a type
+ * correction where the evidence justifies one, and a report otherwise. A merge is never in the
+ * same action as a type change, because `applyAction` saves a change's items only after every
+ * change has run and the merge would see an unsaved type.
+ *
+ * @param {object[]} [items] the selected live items
+ * @param {object} [options] scope, thresholds, weights, itemTypeSchema, confirmedPublishedDois,
+ *   enrichment
+ * @returns {Promise<object>} a repair plan
+ */
 async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights, itemTypeSchema = null, confirmedPublishedDois = null, enrichment = null } = {}) {
   const groups = root.findDuplicateGroups(items, {
     duplicateThreshold: duplicateThreshold ?? threshold,

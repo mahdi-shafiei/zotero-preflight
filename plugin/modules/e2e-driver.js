@@ -19,6 +19,17 @@ function isInside(parent, child) {
   return Boolean(normalizedParent && normalizedChild.startsWith(`${normalizedParent}/`));
 }
 
+/**
+ * Refuse to run unless the profile is unmistakably a throwaway one.
+ *
+ * This driver ships inside the XPI and writes items, so it is the one write path in the plugin
+ * that no preview gates. The profile's basename must match `paper-reconciler-e2e[._-]` AND the
+ * data directory must sit inside it -- a real Zotero profile satisfies neither.
+ *
+ * @param {object} [paths] profileDir, dataDir
+ * @returns {boolean} true, or it throws
+ * @throws {Error} when either condition fails
+ */
 function assertDisposableE2EPaths({ profileDir, dataDir } = {}) {
   if (!/^paper-reconciler-e2e[._-]/.test(basename(profileDir))) {
     throw new Error('E2E requires a disposable Paper Reconciler profile directory');
@@ -161,6 +172,13 @@ async function seedDisposableDuplicatePair(rootContext) {
 const TITLE_CREATOR_TITLE = 'Paper Reconciler Disposable E2E Title And Creator Pair';
 const TITLE_CREATOR_AUTHOR = { firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' };
 
+/**
+ * Seed the pair that can only group on title and a creator.
+ *
+ * @param {object} rootContext the plugin object, for its Zotero
+ * @returns {Promise<object[]>} the two saved items
+ * @throws {Error} when the host has no Zotero.Item or no setCreators
+ */
 async function seedDisposableTitleCreatorPair(rootContext) {
   const Zotero = getZotero(rootContext);
   if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
@@ -404,6 +422,18 @@ function makeApplyRuntime(rootContext, itemsByRef) {
   };
 }
 
+/**
+ * Drive every leg against a live Zotero and write the result file the shell script reads.
+ *
+ * Each leg contributes a flag to `ok`, which is what `run-zotero-e2e.sh` asserts. The legs
+ * exist for what unit tests cannot reach: a real `setField` inside a merge transaction, the
+ * item-type schema, the venue a type holds under its own name, the undo labels, and a live
+ * item's creators.
+ *
+ * @param {object} [rootContext] the plugin object
+ * @param {object} [options] env and writer overrides for the tests
+ * @returns {Promise<object>} the result, with `ok` and one section per leg
+ */
 async function runDisposableE2E(rootContext = root, options = {}) {
   const profileDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_PROFILE');
   const dataDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_DATA_DIR');
@@ -577,6 +607,17 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   return result;
 }
 
+/**
+ * Start the e2e run when the environment asks for it, and never otherwise.
+ *
+ * Called from startup, so the gate is `PAPER_RECONCILER_E2E=1` plus the disposable-path
+ * assertions. A failure writes `ok: false` with the message to the result file rather than
+ * throwing into startup, because a driver that takes the plugin down with it reports nothing.
+ *
+ * @param {object} [rootContext] the plugin object
+ * @param {object} [options] env, setTimeout and writer overrides
+ * @returns {boolean} whether a run was scheduled
+ */
 function startDisposableE2E(rootContext = root, options = {}) {
   if (getEnv(rootContext, options, 'PAPER_RECONCILER_E2E') !== '1') return false;
   const schedule = options.setTimeout || rootContext.setTimeout || ((fn) => fn());

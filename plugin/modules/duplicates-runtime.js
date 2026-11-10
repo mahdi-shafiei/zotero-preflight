@@ -19,6 +19,16 @@ function assertRuntime(runtime) {
   if (typeof runtime?.getItemByRef !== 'function') throw new Error('applyMergePlans requires getItemByRef');
 }
 
+/**
+ * Refuse a merge whose updates reach beyond the fields a merge is allowed to carry.
+ *
+ * The applier runs inside a transaction, so a field Zotero would refuse throws mid-merge. This
+ * checks the plan against the allow-list before anything is written, which is where the preview
+ * and the write can still be made to agree.
+ *
+ * @param {object} [updates] the plan's updates
+ * @throws {Error} naming the first field outside the allow-list
+ */
 function assertSafeUpdateFields(updates = {}) {
   for (const field of Object.keys(updates)) {
     if (!MERGE_UPDATE_FIELD_SET.has(field)) throw new Error(`unsafe merge field: ${field}`);

@@ -16,6 +16,16 @@ function zoteroItemToMetadata(item) {
   };
 }
 
+/**
+ * The arXiv id of a LIVE item, read through its own getField.
+ *
+ * The host-facing half of core's `extractArxivId`, which takes url and extra as strings. The
+ * scan reads them off a prepared snapshot instead, which is why core takes the strings and this
+ * takes the item.
+ *
+ * @param {object} item a live Zotero item
+ * @returns {string|null}
+ */
 root.extractArxivId = function extractArxivIdFromItem(item) {
   return extractArxivId({ url: item.getField('url') || '', extra: item.getField('extra') || '' });
 };

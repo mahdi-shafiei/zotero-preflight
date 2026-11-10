@@ -49,10 +49,29 @@ const PREPRINT_SOURCES = Object.freeze({
   scielopreprints: { doiBacked: true, hosts: ['preprints.scielo.org'], doiPrefixes: [] }
 });
 
+/**
+ * A preprint DOI reduced for comparison, with any version suffix removed.
+ *
+ * Strips a trailing `vN` because an arXiv or bioRxiv deposit really is versioned and `…568918`
+ * and `…568918v2` are one record. That makes it the WRONG normalizer for a published DOI,
+ * where a version is part of a distinct registration -- `doiIdentityKey` is that one.
+ *
+ * @param {string|null} doi
+ * @returns {string|null} null for a blank input, so a caller cannot mistake it for ""
+ */
 function normalizePreprintDoi(doi) {
   if (!doi) return null;
   return doi.toLowerCase().replace(/[.\s]+$/g, '').replace(/v\d+$/i, '').replace(/[.\s]+$/g, '');
 }
+/**
+ * The first DOI in a block of text, normalized as a preprint DOI.
+ *
+ * Used on a url and `extra` together, where a DOI is often the only identifier a captured
+ * record carries.
+ *
+ * @param {string} [text]
+ * @returns {string|null}
+ */
 function extractDoi(text = '') { const m = text.match(DOI_RX); return normalizePreprintDoi(m?.[1] || null); }
 
 /**
@@ -109,11 +128,32 @@ function detectPreprintSource({ url = '', extra = '', doi = '' } = {}) {
   return preprintSourceFromDoi(doi);
 }
 
+/**
+ * What a record says about being a preprint: the server, an arXiv id, and a DOI.
+ *
+ * `extractArxivId` is injected because only the host can read it off a live item, and it is
+ * asked for only when the server is arXiv -- the id means nothing elsewhere.
+ *
+ * @param {object} [item] url and extra, as strings
+ * @param {object} [resolvers] extractArxivId
+ * @returns {{source: string|null, arxivId: string|null, doi: string|null}}
+ */
 function extractPreprintContext({ url = '', extra = '' } = {}, { extractArxivId } = {}) {
   const source = detectPreprintSource({ url, extra });
   return { source, arxivId: source === 'arxiv' && extractArxivId ? extractArxivId({ url, extra }) : null, doi: extractDoi(`${url}\n${extra}`) };
 }
 
+/**
+ * Ask the right registry about a preprint, or nobody.
+ *
+ * arXiv is asked by id; a DOI-backed server is asked through Crossref by DOI. A record with no
+ * detected server returns null without a request, because the whole selection runs through
+ * this and a lookup per item costs a request to learn nothing.
+ *
+ * @param {object} context from extractPreprintContext
+ * @param {object} [resolvers] fetchArxiv, fetchCrossref
+ * @returns {Promise<object|null>} the registry's metadata, or null when nobody was asked
+ */
 async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}) {
   if (!context?.source) return null;
   if (context.source === 'arxiv' && context.arxivId && fetchArxiv) return fetchArxiv(context.arxivId);

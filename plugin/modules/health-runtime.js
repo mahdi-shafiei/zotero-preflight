@@ -222,6 +222,21 @@ async function applyAction(action, runtime) {
   };
 }
 
+/**
+ * Apply exactly the actions the user ticked, and nothing else.
+ *
+ * THE product rule lives in one line here: the work list is built from `selectedActionIDs`, so
+ * there is no route from `plan.actions` to a write except through the selection. An audit measured
+ * that nothing held it -- replacing that line with every action left all 885 tests passing,
+ * because 42 of 42 calls in the suite selected everything -- and tests/preview-gate.test.js now
+ * does.
+ *
+ * Each action runs in its own transaction and a failure is isolated to it, so one bad action
+ * does not abandon the rest of a scan.
+ *
+ * @param {object} [options] plan, selectedActionIDs, runtime
+ * @returns {Promise<object>} applied, skipped, failed, and a result per action
+ */
 async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = {}) {
   validateRepairPlan(plan);
   assertRuntime(runtime);
@@ -276,6 +291,22 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   };
 }
 
+/**
+ * Run a worker over items with a fixed number in flight, yielding to the UI as it goes.
+ *
+ * The bounded alternative to `Promise.all`, which fired one request per selected item at once --
+ * bursting a service whose terms ask for a single connection, where a rate-limited lookup reads
+ * back as "no metadata" and the user is told their library needs nothing.
+ *
+ * Every outcome is recorded rather than thrown: a rejected worker leaves a `rejected` entry so
+ * the item is still compared on the library's own fields, and cancellation stops the queue
+ * without discarding what already succeeded.
+ *
+ * @param {object[]} [items]
+ * @param {Function} worker called with one item
+ * @param {object} [options] concurrency, isCancelled, yieldEvery, onYield
+ * @returns {Promise<object[]>} one entry per item: fulfilled, rejected or cancelled
+ */
 async function runBoundedTasks(items = [], worker, { concurrency = 1, isCancelled = () => false, yieldEvery = 10, onYield = null } = {}) {
   const queue = [...items];
   const results = [];

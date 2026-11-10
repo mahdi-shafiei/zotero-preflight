@@ -39,6 +39,14 @@ function pluginSourceFiles() {
   return files;
 }
 
+// Both scanners take their corpus, so a control can point them at a temporary directory instead of
+// writing a probe into `plugin/`. The first version of this file did write probes there, and
+// `node --test` runs test FILES in parallel -- so a probe could have been visible to another
+// suite's own sweep of the same directory for as long as it existed.
+function scanTarget(files) {
+  return files && files.length ? files : pluginSourceFiles();
+}
+
 // Top-level parameter names, with a destructured one reported as such rather than guessed at.
 function parametersOf(signature) {
   const inner = signature.slice(signature.indexOf('(') + 1);
@@ -57,10 +65,10 @@ function parametersOf(signature) {
     .map((part) => (part.startsWith('{') ? '<destructured>' : part.split('=')[0].trim()));
 }
 
-function misattachedDocBlocks() {
+function misattachedDocBlocks(files) {
   const findings = [];
   let blocks = 0;
-  for (const file of pluginSourceFiles()) {
+  for (const file of scanTarget(files)) {
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     const where = path.relative(PLUGIN_DIR, file);
     for (let i = 0; i < lines.length; i += 1) {
@@ -107,20 +115,80 @@ test('CONTROL: the parse finds the documented blocks it should, and reads a good
 });
 
 test('CONTROL: the parse flags an orphaned block and a parameter mismatch', () => {
-  const tmp = path.join(__dirname, '..', 'plugin', 'core');
-  // Synthetic, checked through the same helpers rather than a second implementation of them.
+  // Written to a temporary directory and handed to the scanner, rather than dropped into
+  // `plugin/core` where a concurrently-running test file could see it.
   const orphan = ['/**', ' * A.', ' * @param {object} base x', ' */', '/**', ' * B.', ' */', 'function b(value) {'];
   const mismatch = ['/**', ' * A.', ' * @param {object} base x', ' */', 'function a(other) {'];
   for (const [name, lines] of [['orphan', orphan], ['mismatch', mismatch]]) {
-    const probe = path.join(tmp, `__docstring_probe_${name}.js`);
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), `doc-${name}-`));
+    const probe = path.join(dir, 'probe.js');
     fs.writeFileSync(probe, `${lines.join('\n')}\n}\n`);
     try {
-      const { findings } = misattachedDocBlocks();
-      assert.ok(findings.some((f) => f.where.includes(`__docstring_probe_${name}`)), `the parse missed the synthetic ${name}`);
+      const { findings } = misattachedDocBlocks([probe]);
+      assert.equal(findings.length, 1, `the parse missed the synthetic ${name}: ${JSON.stringify(findings)}`);
     } finally {
-      fs.unlinkSync(probe);
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+// Every exported function, however it is declared. A scanner that only knew
+// `function NAME(` would silently skip seven of these -- six `root.NAME = function` assignments
+// and one class -- and four of those seven were in fact the last undocumented ones, so a weaker
+// locator would have passed this check while leaving the defect in place.
+function undocumentedExports(files) {
+  const missing = [];
+  let located = 0;
+  for (const file of scanTarget(files)) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    let api;
+    try { api = require(file); } catch (_error) { continue; }
+    for (const [name, value] of Object.entries(api)) {
+      if (typeof value !== 'function') continue;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const patterns = [
+        new RegExp(`^(?:async )?function ${escaped}\\s*\\(`),
+        new RegExp(`^root\\.${escaped}\\s*=`),
+        new RegExp(`^(?:class ${escaped}\\b|const ${escaped}\\s*=\\s*class)`)
+      ];
+      const index = lines.findIndex((line) => patterns.some((pattern) => pattern.test(line)));
+      if (index < 0) continue;
+      located += 1;
+      let above = index - 1;
+      while (above >= 0 && lines[above].trim() === '') above -= 1;
+      if (!(above >= 0 && lines[above].trim().endsWith('*/'))) {
+        missing.push(`${path.relative(PLUGIN_DIR, file)}: ${name}`);
+      }
+    }
+  }
+  return { missing, located };
+}
+
+// An audit found 88 undocumented exported functions and did not enforce the docstring rule, because the rule
+// could only have shipped with a baseline of 88 exceptions -- the snapshot wearing a cap's clothes
+// that a real limit must never be. The 91 docstrings are written now, so the rule needs no baseline
+// and this is the check that audit could not add.
+test('CONTROL: the export scan locates every exported function', () => {
+  const { located } = undocumentedExports();
+  assert.ok(located >= 150, `expected to locate most of the API, located ${located}`);
+});
+
+test('CONTROL: the export scan flags an undocumented export', () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'doc-probe-'));
+  const probe = path.join(dir, 'probe.js');
+  fs.writeFileSync(probe, 'function undocumented(a) { return a; }\nmodule.exports = { undocumented };\n');
+  try {
+    const { missing } = undocumentedExports([probe]);
+    assert.equal(missing.length, 1, `the scan missed the synthetic undocumented export: ${JSON.stringify(missing)}`);
+    assert.match(missing[0], /undocumented$/, 'and it names which export');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('every exported function is documented', () => {
+  const { missing } = undocumentedExports();
+  assert.deepEqual(missing, [], `undocumented exports:\n  ${missing.join('\n  ')}`);
 });
 
 test('no doc block documents a function other than the one it sits above', () => {

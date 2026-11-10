@@ -4,6 +4,16 @@ function ensureTrailingSlash(value = '') {
   return text && !text.endsWith('/') ? `${text}/` : text;
 }
 
+/**
+ * Where a dialog's XHTML lives, preferring a registered chrome URI over the packaged path.
+ *
+ * A chrome registration is what a Zotero 10 preference pane and dialog want; the rootURI path is
+ * the fallback for a build without one. Returns "" for a blank file name so a caller opens
+ * nothing rather than the extension's root.
+ *
+ * @param {object} [options] rootURI, chromeURI, fileName, contentPath
+ * @returns {string} the URL, or "" when there is no file to open
+ */
 function resolveDialogURL({ rootURI = '', chromeURI = '', fileName = '', contentPath = 'chrome/content/' } = {}) {
   const cleanFileName = `${fileName || ''}`.replace(/^\/+/, '');
   if (!cleanFileName) return '';
@@ -32,6 +42,17 @@ function getWindowWatcher(windowServices = {}) {
   return services?.ww || null;
 }
 
+/**
+ * Open one of the plugin's dialogs, through whichever window service the host offers.
+ *
+ * Three routes in order: the main window, then a window watcher. `io` is the object the dialog
+ * reads its input from and writes its answer to, and on the watcher route it is given a
+ * `wrappedJSObject` self-reference -- without it the dialog sees an Xray wrapper and the answer
+ * never comes back (the cross-realm trap).
+ *
+ * @param {object} [options] rootURI, chromeURI, fileName, name, features, io, windowServices
+ * @returns {{url: string, window: object|null, opener: string|null}} opener names the route taken
+ */
 function openAddonDialog({
   rootURI = '',
   chromeURI = '',

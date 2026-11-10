@@ -1,8 +1,31 @@
 ((root) => {
+/**
+ * Is this value absent for the purposes of a bibliographic field?
+ *
+ * Whitespace counts as absent, which is the point: an imported record often carries a field
+ * holding a single space, and every "fill only what is empty" rule in the plugin depends on
+ * that reading the same way as a missing field.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 function isBlank(value) {
   return value === undefined || value === null || `${value}`.trim() === '';
 }
 
+/**
+ * Overlay `source` onto `target`, keeping every non-blank incoming value.
+ *
+ * This OVERWRITES rather than filling blanks, which is the opposite of the comparable
+ * builder's `withEnrichment`. The distinction is load-bearing: this is used where the
+ * incoming value is the better one, and a caller that wanted blanks filled only would be
+ * silently replacing what the user curated.
+ *
+ * @param {object} target
+ * @param {object} source
+ * @param {object} [options] skipKeys: keys the overlay must not touch
+ * @returns {object} a new object; neither argument is mutated
+ */
 function mergeNonBlank(target, source, { skipKeys = [] } = {}) {
   const next = { ...(target || {}) };
   const skip = new Set(skipKeys);
@@ -344,6 +367,18 @@ async function saveInsideTransaction(item, savedItems, saveOptions = null) {
   if (savedItems) savedItems.add(itemIdentity(item));
 }
 
+/**
+ * Run a resolver and return null for any failure.
+ *
+ * The null is "no answer", never "the answer is no". An earlier defect was exactly that confusion:
+ * an unreachable OpenAlex read as "no match", so a scan told the user their library needed
+ * nothing. Callers that must distinguish the two use `fetchJsonWithRetry`, which throws
+ * `ServiceUnavailableError` instead.
+ *
+ * @param {Function} resolver called with `arg`
+ * @param {unknown} arg
+ * @returns {Promise<unknown|null>}
+ */
 async function safeResolve(resolver, arg) {
   try {
     return await resolver(arg);
@@ -352,10 +387,27 @@ async function safeResolve(resolver, arg) {
   }
 }
 
+/**
+ * Resolve after `ms` milliseconds.
+ *
+ * @param {number} ms
+ * @returns {Promise<void>}
+ */
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Run an operation with a deadline, passing it an abort signal when the platform has one.
+ *
+ * The operation receives the signal as its only argument, so a fetch can be cancelled rather
+ * than merely abandoned. A zero or absent timeout runs the operation untouched instead of
+ * imposing a default nobody chose.
+ *
+ * @param {(signal?: AbortSignal) => Promise<unknown>} operation
+ * @param {number} timeoutMs zero or absent means no deadline
+ * @returns {Promise<unknown>} rejects with a timeout error once the deadline passes
+ */
 async function withTimeout(operation, timeoutMs) {
   if (!timeoutMs || timeoutMs <= 0) return operation();
 
@@ -497,10 +549,30 @@ async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 
   );
 }
 
+/**
+ * Fetch a URL and parse JSON, retrying and then raising rather than returning null.
+ *
+ * Raises `ServiceUnavailableError` when every attempt fails, which is what lets a caller tell
+ * an unreachable service from a service that answered "nothing". `safeResolve` is the
+ * other half of that pair, for callers that genuinely do not care.
+ *
+ * @param {string} url
+ * @param {object} [options] fetchImpl, retries, baseDelayMs, timeoutMs, headers
+ * @returns {Promise<unknown>} the parsed body
+ * @throws {ServiceUnavailableError} when the host never answered
+ */
 async function fetchJsonWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.json(), options);
 }
 
+/**
+ * Fetch a URL and read it as text, with `fetchJsonWithRetry`'s retry and failure contract.
+ *
+ * @param {string} url
+ * @param {object} [options] as fetchJsonWithRetry
+ * @returns {Promise<string>} the body
+ * @throws {ServiceUnavailableError} when the host never answered
+ */
 async function fetchTextWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.text(), options);
 }

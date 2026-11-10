@@ -26,6 +26,15 @@ const ARXIV_PATTERNS = [
   new RegExp(`arxiv\\s*:\\s*${ARXIV_ID_PART}(?:v\\d+)?`, 'i')
 ];
 
+/**
+ * The arXiv id a record carries in its url or its `extra`, lower-cased.
+ *
+ * Both fields are searched for every pattern in turn, because the Connector puts the id in
+ * either depending on where it captured the record.
+ *
+ * @param {object} [item] url and extra, as strings
+ * @returns {string|null}
+ */
 function extractArxivId({ url = '', extra = '' } = {}) {
   for (const pattern of ARXIV_PATTERNS) {
     const fromUrl = url.match(pattern);
@@ -36,10 +45,27 @@ function extractArxivId({ url = '', extra = '' } = {}) {
   return null;
 }
 
+/**
+ * The PDF address for an arXiv id.
+ *
+ * @param {string} arxivId
+ * @returns {string}
+ */
 function buildArxivPdfUrl(arxivId) {
   return `https://arxiv.org/pdf/${arxivId}.pdf`;
 }
 
+/**
+ * Overlay a registry's answer onto an item's own metadata.
+ *
+ * A thin name over `mergeNonBlank`, and it OVERWRITES: the incoming value wins wherever it is
+ * not blank. Safe only because nothing built here is ever written -- the enrichment feeds
+ * detection, and the comparable builder fills blanks only.
+ *
+ * @param {object} current
+ * @param {object} incoming
+ * @returns {object} a new object
+ */
 function mergeArxivMetadata(current, incoming) {
   return mergeNonBlank(current, incoming);
 }
@@ -121,6 +147,17 @@ function parseArxivAtomMetadata(xml, arxivId) {
   };
 }
 
+/**
+ * Ask arXiv about one deposit and parse the Atom entry.
+ *
+ * Raises rather than returning null when export.arxiv.org never answers, through
+ * `fetchTextWithRetry` -- no answer is not the same as no record.
+ *
+ * @param {string} arxivId
+ * @param {object} [options] fetchImpl
+ * @returns {Promise<object|null>} parsed metadata, or null for an empty body
+ * @throws {ServiceUnavailableError} when arXiv never answered
+ */
 async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {
   const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}&max_results=1`;
   const xml = await fetchTextWithRetry(url, { fetchImpl, retries: 3, baseDelayMs: 50 });
@@ -128,6 +165,17 @@ async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {
   return parseArxivAtomMetadata(xml, arxivId);
 }
 
+/**
+ * Ask Crossref about one DOI.
+ *
+ * Takes the first title Crossref offers, since its `title` is an array and a work with several
+ * is a work with one title and alternates.
+ *
+ * @param {string} doi
+ * @param {object} [options] fetchImpl
+ * @returns {Promise<object|null>} title, year, url and DOI, or null for an empty body
+ * @throws {ServiceUnavailableError} when Crossref never answered
+ */
 async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
   const data = await fetchJsonWithRetry(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
   if (!data) return null;
@@ -213,6 +261,22 @@ async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMe
   return publishedDoiFrom((await safeResolve(fetchOpenAlex, queryDoi))?.DOI);
 }
 
+/**
+ * What the registries say about one record, as metadata for comparison only.
+ *
+ * Nothing here is written. This once setField its answers onto the live item, so a
+ * registry-derived title replaced a curated one when the merge saved the survivor, behind a
+ * preview that listed only the merge plan's own updates. It returns the metadata instead,
+ * and `findDuplicateGroups` folds it into the comparable where the allow-list fills blanks only.
+ *
+ * `publishedDoi` travels BESIDE the merged fields rather than in them, because the merge
+ * overwrites and a preprint in a class-A group generally already holds the published DOI, so
+ * there would be no blank to fill.
+ *
+ * @param {object} base the item's own metadata
+ * @param {object} [resolvers] fetchArxiv / fetchCrossref / fetchOpenAlex overrides
+ * @returns {Promise<object>} the merged metadata, plus `publishedDoi`
+ */
 async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetadata, fetchCrossref = fetchCrossrefMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
   let merged = { ...base };
   const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
