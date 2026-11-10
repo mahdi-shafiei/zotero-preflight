@@ -207,6 +207,11 @@ function reportOnlyAction(id, category, severity, item, title, detail, reason) {
 
 async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
   const fetcher = runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem;
+  // A patent is not an OpenAlex record. Where the runtime supplies a patent lookup -- it only does
+  // when a USPTO key is set -- a patent item is asked about there instead. Without one this is
+  // undefined and a patent takes the OpenAlex path exactly as before, which finds nothing and
+  // reports "No match": no request to USPTO, and no finding implying one failed.
+  const patentFetcher = runtime.fetchPatentMetadataForItem;
   const showReplacements = runtime.showReplacements === true;
   const reportProgress = typeof runtime.reportProgress === 'function' ? runtime.reportProgress : () => {};
   const isCancelled = typeof runtime.isCancelled === 'function' ? runtime.isCancelled : () => false;
@@ -231,8 +236,9 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
 
     try {
       const current = zoteroItemToMetadata(item);
-      reportProgress({ item, index, status: 'checking', message: 'Looking up OpenAlex metadata' });
-      const incoming = await fetcher(current);
+      const isPatent = `${item.itemType || ''}` === 'patent' && typeof patentFetcher === 'function';
+      reportProgress({ item, index, status: 'checking', message: isPatent ? 'Looking up USPTO metadata' : 'Looking up OpenAlex metadata' });
+      const incoming = isPatent ? await patentFetcher(item) : await fetcher(current);
       if (!incoming) {
         reportProgress({ item, index, status: 'unchanged', message: 'No OpenAlex match' });
         continue;

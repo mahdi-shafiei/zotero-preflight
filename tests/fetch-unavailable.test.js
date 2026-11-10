@@ -48,7 +48,9 @@ test('a reachable but empty response is absence, not unavailability', async () =
 
 // A 404 is an answer: this identifier is not there. Retrying it three times just delays the scan.
 test('a terminal status returns null on the first attempt, without retrying', async () => {
-  for (const status of [400, 401, 403, 404, 410, 422]) {
+  // 401 and 403 are NOT in this list, and were until the plugin started talking to a keyed API.
+  // See the credentials test below.
+  for (const status of [400, 404, 410, 422]) {
     const fetcher = countingFetch(status);
     const data = await fetchJsonWithRetry('https://api.openalex.org/works', { fetchImpl: fetcher.impl, retries: 3, baseDelayMs: 1 });
     assert.equal(data, null, `HTTP ${status} should read as absence`);
@@ -104,6 +106,29 @@ test('a rate limit is not reported as an absence', async () => {
     .then((value) => ({ value }), (error) => ({ error }));
   assert.ok(outcome.error, 'a rate limit must not resolve at all, least of all to null');
   assert.equal(outcome.error.name, 'ServiceUnavailableError');
+});
+
+// Credentials are not content. 401 and 403 say "not you", which answers nothing about whether the
+// record exists -- and returning null told the user their patent was not at the USPTO when the
+// truth was that their key had expired (ODP deletes a key unused for 90 days). Not retried,
+// because another attempt with the same credentials gets the same answer.
+test('refused credentials are reported as unavailable, on the first attempt', async () => {
+  // 402 included: OpenAlex bills for some calls, so a spent budget is reachable and is not an
+  // absence either.
+  for (const status of [401, 402, 403]) {
+    const fetcher = countingFetch(status);
+    await assert.rejects(
+      () => fetchJsonWithRetry('https://api.uspto.gov/api/v1/patent/applications/search', { fetchImpl: fetcher.impl, retries: 3, baseDelayMs: 1 }),
+      (error) => {
+        assert.equal(error.name, 'ServiceUnavailableError');
+        assert.match(error.message, /credentials or budget refused/);
+        assert.match(error.message, new RegExp(String(status)));
+        return true;
+      },
+      `HTTP ${status} must not read as absence`
+    );
+    assert.equal(fetcher.attempts, 1, `HTTP ${status} must not be retried`);
+  }
 });
 
 test('a network failure is reported as unavailable too', async () => {

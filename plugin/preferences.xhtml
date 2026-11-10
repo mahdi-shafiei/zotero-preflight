@@ -37,12 +37,14 @@
   <groupbox>
     <label><html:h2>OpenAlex</html:h2></label>
     <html:div>
-      <html:label for="paper-reconciler-openalex-mailto">OpenAlex mailto</html:label>
-      <html:input id="paper-reconciler-openalex-mailto" type="email" preference="extensions.paperReconciler.openAlexMailto"/>
     </html:div>
     <html:div>
       <html:label for="paper-reconciler-openalex-api-key">OpenAlex API key</html:label>
       <html:input id="paper-reconciler-openalex-api-key" type="password" preference="extensions.paperReconciler.openAlexApiKey"/>
+    </html:div>
+    <html:div>
+      <html:label for="paper-reconciler-uspto-api-key">USPTO API key (patents)</html:label>
+      <html:input id="paper-reconciler-uspto-api-key" type="password" preference="extensions.paperReconciler.usptoApiKey"/>
     </html:div>
     <html:div>
       <html:label for="paper-reconciler-show-replacements">
@@ -54,11 +56,7 @@
 
   <groupbox>
     <label><html:h2>Scan Limits</html:h2></label>
-    <html:div>
-      <html:label for="paper-reconciler-scan-scope-default">Default scan scope</html:label>
-      <html:input id="paper-reconciler-scan-scope-default" type="text" preference="extensions.paperReconciler.scanScopeDefault"/>
-    </html:div>
-    <html:div>
+<html:div>
       <html:label for="paper-reconciler-request-timeout">Request timeout (ms)</html:label>
       <html:input id="paper-reconciler-request-timeout" type="number" min="1000" preference="extensions.paperReconciler.requestTimeoutMs"/>
     </html:div>

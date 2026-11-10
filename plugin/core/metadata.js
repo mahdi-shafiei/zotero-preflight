@@ -16,7 +16,15 @@ const METADATA_UPDATE_FIELDS = [
   'issue',
   'pages',
   'publisher',
-  'language'
+  'language',
+  // Patent fields. A metadata update could not carry any of these, so a USPTO lookup returned
+  // them and buildPreviewFieldChanges dropped every one -- the same shape as MERGE_UPDATE_FIELDS
+  // not carrying a venue (section Y). An allowlist is not a capability: tests/uspto.test.js
+  // asserts each of these actually reaches a plan.
+  'assignee',
+  'filingDate',
+  'applicationNumber',
+  'issueDate'
 ];
 
 function sameValue(left, right) {

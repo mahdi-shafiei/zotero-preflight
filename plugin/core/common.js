@@ -384,6 +384,17 @@ const TRANSIENT_HTTP_STATUSES = new Set([408, 425, 500, 502, 503, 504]);
 // retries are what hold the throttle open.
 const RATE_LIMITED_HTTP_STATUS = 429;
 
+// Credentials or budget, not content. 401 and 403 say "not you" and 402 says "not paid for",
+// and none of the three is an answer about whether the record exists -- returning null would tell
+// the user their patent is not at the USPTO when the truth is that their key expired (ODP deletes
+// a key unused for 90 days), or that OpenAlex's daily budget is spent. Not retried, for the same
+// reason a rate limit is not: another attempt with the same credentials gets the same answer.
+//
+// 402 is here because OpenAlex now bills for some calls; the sibling zotero-scihub-fetcher plugin
+// groups 401, 402, 403 and 429 for exactly this reason -- "the key is invalid or both the free and
+// prepaid budgets are spent. Further calls in this batch would fail the same way."
+const UNAUTHORIZED_HTTP_STATUSES = Object.freeze(new Set([401, 402, 403]));
+
 /** The service could not be reached or would not answer; the record's absence is not established. */
 class ServiceUnavailableError extends Error {
   constructor(message) {
@@ -424,6 +435,11 @@ async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 
       if (res.status === RATE_LIMITED_HTTP_STATUS) {
         throw new ServiceUnavailableError(
           `${requestHost(url)} unavailable: HTTP ${RATE_LIMITED_HTTP_STATUS}, rate limited, not retried`
+        );
+      }
+      if (UNAUTHORIZED_HTTP_STATUSES.has(res.status)) {
+        throw new ServiceUnavailableError(
+          `${requestHost(url)} unavailable: HTTP ${res.status}, credentials or budget refused, not retried`
         );
       }
       // Only a status we can read establishes absence. A response that reports failure without

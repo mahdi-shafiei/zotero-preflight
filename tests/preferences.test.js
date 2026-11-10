@@ -9,34 +9,67 @@ function read(relativePath) {
   return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
 }
 
-test('preferences expose planned safety and metadata controls', () => {
-  const defaults = read('plugin/prefs.js');
-  const pane = read('plugin/preferences.xhtml');
-  const expectedPreferences = [
-    'duplicateThreshold',
-    'weightDoi',
-    'weightArxivId',
-    'weightTitle',
-    'weightYear',
-    'weightAbstract',
-    'openAlexMailto',
-    'openAlexApiKey',
-    'scanScopeDefault',
-    'requestTimeoutMs',
-    'attachmentTextTimeoutMs',
-    'scanBatchSize',
-    'scanYieldEvery',
-    'maxDuplicateBucketSize',
-    'maxPreviewIssues',
-    'maxPreviewActions',
-    'showReplacementMetadata'
-  ];
+// This asserted a hand-written list of preference names, which is the drift it should have been
+// catching: three preferences were declared and bound in the pane while nothing read them, and one
+// was read while being declared nowhere, and the list said nothing because it only ever checked
+// the names someone remembered to add to it.
+//
+// The contract is derived now, in both directions:
+//   every pref bound in the pane is declared;
+//   every pref the code reads is declared;
+//   every pref declared is either bound in the pane or read by the code -- nothing dead.
 
-  for (const key of expectedPreferences) {
-    assert.ok(defaults.includes(`extensions.paperReconciler.${key}`), `missing default for ${key}`);
-    assert.ok(pane.includes(`extensions.paperReconciler.${key}`), `missing preference pane control for ${key}`);
-  }
-  assert.match(defaults, /extensions\.paperReconciler\.scanYieldEvery", 10\)/);
+const PREF_PREFIX = 'extensions.paperReconciler.';
+
+function declaredPrefs() {
+  return new Set([...read('plugin/prefs.js').matchAll(/pref\("extensions\.paperReconciler\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
+}
+
+function panePrefs() {
+  return new Set([...read('plugin/preferences.xhtml').matchAll(/preference="extensions\.paperReconciler\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
+}
+
+function readPrefs() {
+  const source = read('plugin/bootstrap.js');
+  return new Set([...source.matchAll(/get(?:Numeric|Boolean)?Pref\('([A-Za-z0-9]+)'/g)].map((m) => m[1]));
+}
+
+test('CONTROL: each sweep finds a preference known to be there', () => {
+  assert.ok(declaredPrefs().has('duplicateThreshold'), [...declaredPrefs()].join(', '));
+  assert.ok(panePrefs().has('duplicateThreshold'), [...panePrefs()].join(', '));
+  assert.ok(readPrefs().has('duplicateThreshold'), [...readPrefs()].join(', '));
+});
+
+test('every preference the pane binds is declared', () => {
+  const declared = declaredPrefs();
+  const undeclared = [...panePrefs()].filter((key) => !declared.has(key));
+  assert.deepEqual(undeclared, [], `bound in the pane with no default: ${undeclared.join(', ')}`);
+});
+
+test('every preference the code reads is declared', () => {
+  const declared = declaredPrefs();
+  const undeclared = [...readPrefs()].filter((key) => !declared.has(key));
+  assert.deepEqual(undeclared, [], `read by bootstrap with no default: ${undeclared.join(', ')}`);
+});
+
+// An earlier defect, stated as a check: a preference nobody reads and nobody can set is a control
+// that does nothing, and the pane is where a user goes to believe otherwise.
+test('no preference is declared that nothing reads and nothing exposes', () => {
+  const pane = panePrefs();
+  const reads = readPrefs();
+  const dead = [...declaredPrefs()].filter((key) => !pane.has(key) && !reads.has(key));
+  assert.deepEqual(dead, [], `declared but neither read nor exposed: ${dead.join(', ')}`);
+});
+
+test('a preference the pane offers is one the code actually consults', () => {
+  const reads = readPrefs();
+  const inert = [...panePrefs()].filter((key) => !reads.has(key));
+  assert.deepEqual(inert, [], `offered in the pane but read by nothing: ${inert.join(', ')}`);
+});
+
+test('the declared defaults keep their documented values', () => {
+  assert.match(read('plugin/prefs.js'), /extensions\.paperReconciler\.scanYieldEvery", 10\)/);
+  assert.match(read('plugin/prefs.js'), /extensions\.paperReconciler\.arxivConcurrency", 1\)/);
 });
 
 test('preferences pane is a Zotero 10 XHTML fragment with direct preference bindings', () => {

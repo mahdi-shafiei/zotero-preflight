@@ -18,6 +18,7 @@ var PaperReconciler = {
     'core/metadata.js',
     'core/health.js',
     'core/declined.js',
+    'core/patents.js',
     'modules/arxiv.js',
     'modules/duplicates.js',
     'modules/duplicates-runtime.js',
@@ -121,6 +122,7 @@ var PaperReconciler = {
     'fetchJsonWithRetry',
     'fetchOpenAlexMetadata',
     'fetchOpenAlexMetadataForItem',
+    'fetchUsptoPatentMetadata',
     'fetchPreprintMetadata',
     'fetchTextWithRetry',
     'getAttachmentField',
@@ -649,7 +651,21 @@ var PaperReconciler = {
       ...this.readApplyYieldOptions(),
       overwrite: true,
       showReplacements: this.readHealthOptions().showReplacements,
-      fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata),
+      // A free OpenAlex key raises the daily budget tenfold and the rate limit from 10 to 30
+      // requests a second; blank is still a working, slower request.
+      fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata, {
+        apiKey: this.getPref('openAlexApiKey', '')
+      }),
+      // Only supplied when there is a USPTO key, so without one a patent takes the OpenAlex path
+      // exactly as it did before: no request to USPTO, and no finding implying one failed.
+      ...(this.getPref('usptoApiKey', '')
+        ? {
+          fetchPatentMetadataForItem: (item) => this.PaperReconcilerCore.fetchUsptoPatentMetadata(
+            this.PaperReconcilerCore.getField(item, 'patentNumber') || this.PaperReconcilerCore.patentNumberFrom(item),
+            { apiKey: this.getPref('usptoApiKey', '') }
+          )
+        }
+        : {}),
       resolveField: (item, field) => this.resolveZoteroField(item, field),
       runTx: (fn) => this.runZoteroTransaction(fn),
       stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs)

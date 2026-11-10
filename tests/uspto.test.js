@@ -1,0 +1,243 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { patentMetadataFromUspto, fetchUsptoPatentMetadata, usptoSearchNumber } = require('../plugin/core/patents');
+
+// The USPTO half of patent support, behind a key.
+//
+// Getting a key is not "sign up": the Open Data Portal requires a USPTO.gov account AND a
+// validated ID.me identity, which for anyone outside the United States means a video call with
+// document submission; keys unused for 90 days are deleted. So the feature has to be completely
+// inert without one -- no request, and no finding that implies a request failed -- and it has to
+// treat a revoked key as unavailability rather than as "this patent does not exist".
+//
+// The response fixture below is USPTO's own published JSON sample from
+// https://data.uspto.gov/apis/patent-file-wrapper/search, trimmed to the fields a Zotero patent
+// record can take. Using their sample rather than an invented one matters here because NO LIVE
+// CALL HAS BEEN MADE: a key is required to make one, and the mapping below is therefore verified
+// against the publisher's documented shape and nothing stronger. That limit is stated in the PR
+// and in the module.
+
+const SAMPLE = {
+  count: 1,
+  patentFileWrapperDataBag: [
+    {
+      applicationNumberText: '18045436',
+      applicationMetaData: {
+        filingDate: '2022-10-10',
+        grantDate: '2024-06-04',
+        patentNumber: '12000000',
+        inventionTitle: 'LABELED NUCLEOTIDE ANALOGS, REACTION MIXTURES, AND METHODS AND SYSTEMS FOR SEQUENCING',
+        firstInventorName: 'Lubomir SEBO',
+        firstApplicantName: 'Pacific Biosciences of California, Inc.',
+        inventorBag: [
+          { firstName: 'Lubomir', lastName: 'SEBO', inventorNameText: 'Lubomir SEBO' },
+          { firstName: 'Gene', lastName: 'SHEN', inventorNameText: 'Gene SHEN' }
+        ],
+        applicantBag: [{ applicantNameText: 'Pacific Biosciences of California, Inc.' }]
+      }
+    }
+  ]
+};
+
+// ------------------------------------------------------------------ the number the API wants
+
+// Zotero holds "US10000000B2"; the API's own sample carries patentNumber "12000000" -- bare
+// digits, no country code and no kind code. Searching with the stored form would find nothing.
+test('the stored patent number is reduced to the digits the API indexes', () => {
+  assert.equal(usptoSearchNumber('US10000000B2'), '10000000');
+  assert.equal(usptoSearchNumber('US 10,000,000 B2'), '10000000');
+  assert.equal(usptoSearchNumber('12000000'), '12000000');
+});
+
+test('CONTROL: a non-US patent is not looked up at a US office', () => {
+  assert.equal(usptoSearchNumber('EP1234567A1'), '');
+  assert.equal(usptoSearchNumber('WO2020123456A1'), '');
+});
+
+test('CONTROL: nothing usable yields nothing', () => {
+  for (const value of ['', '   ', 'US', 'not a number', undefined]) {
+    assert.equal(usptoSearchNumber(value), '');
+  }
+});
+
+// ------------------------------------------------------------------ the mapping
+
+test("USPTO's own sample maps onto the fields a Zotero patent carries", () => {
+  const mapped = patentMetadataFromUspto(SAMPLE);
+  assert.equal(mapped.applicationNumber, '18045436');
+  assert.equal(mapped.filingDate, '2022-10-10');
+  assert.equal(mapped.issueDate, '2024-06-04');
+  assert.equal(mapped.assignee, 'Pacific Biosciences of California, Inc.');
+  assert.deepEqual(mapped.creators, [
+    { firstName: 'Lubomir', lastName: 'SEBO', creatorType: 'inventor' },
+    { firstName: 'Gene', lastName: 'SHEN', creatorType: 'inventor' }
+  ]);
+});
+
+// The response carries an inventionTitle, in capitals. Writing that over a title a human curated
+// would be a downgrade, and the field policy would accept it as "not shorter", so it is not
+// mapped at all. The same response carries no abstract, so the 25 items missing one stay missing.
+test('CONTROL: the title is deliberately not mapped, and there is no abstract to map', () => {
+  const mapped = patentMetadataFromUspto(SAMPLE);
+  assert.equal(mapped.title, undefined, 'an ALL CAPS title is not an improvement');
+  assert.equal(mapped.abstractNote, undefined, 'the search response carries none');
+});
+
+test('CONTROL: a response with nothing in it maps to nothing, rather than to empty fields', () => {
+  for (const response of [null, undefined, {}, { count: 0, patentFileWrapperDataBag: [] }, { patentFileWrapperDataBag: null }]) {
+    assert.deepEqual(patentMetadataFromUspto(response), {}, `must be empty for ${JSON.stringify(response)}`);
+  }
+});
+
+test('CONTROL: a record missing the parts we want yields only the parts it has', () => {
+  const sparse = { count: 1, patentFileWrapperDataBag: [{ applicationNumberText: '18045436', applicationMetaData: {} }] };
+  assert.deepEqual(patentMetadataFromUspto(sparse), { applicationNumber: '18045436' });
+});
+
+// ------------------------------------------------------------------ the key gate
+
+function countingFetch(body) {
+  const state = { calls: [] };
+  state.impl = async (url, options) => {
+    state.calls.push({ url, headers: options?.headers || null });
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+  };
+  return state;
+}
+
+// The whole point of the gate: without a key, nothing happens at all. Not a request that fails,
+// not a finding that says a lookup failed -- nothing, because no lookup was attempted.
+test('with no key there is no request', async () => {
+  const fetcher = countingFetch(SAMPLE);
+  for (const apiKey of ['', '   ', undefined, null]) {
+    const result = await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: fetcher.impl, apiKey });
+    assert.equal(result, null, `must not look up with key ${JSON.stringify(apiKey)}`);
+  }
+  assert.deepEqual(fetcher.calls, [], 'not one request was made');
+});
+
+test('with a key the request carries it in the header the API documents', async () => {
+  const fetcher = countingFetch(SAMPLE);
+  const result = await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: fetcher.impl, apiKey: 'secret-key' });
+  assert.equal(fetcher.calls.length, 1);
+  assert.match(fetcher.calls[0].url, /^https:\/\/api\.uspto\.gov\/api\/v1\/patent\/applications\/search/);
+  assert.equal(fetcher.calls[0].headers['X-API-KEY'], 'secret-key', 'the header name USPTO documents');
+  assert.equal(result.applicationNumber, '18045436');
+});
+
+test('CONTROL: the key is sent as a header, never in the query string', async () => {
+  const fetcher = countingFetch(SAMPLE);
+  await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: fetcher.impl, apiKey: 'secret-key' });
+  assert.ok(!fetcher.calls[0].url.includes('secret-key'), 'a url travels into logs and previews');
+});
+
+test('CONTROL: a patent number the API cannot be asked about is not asked about', async () => {
+  const fetcher = countingFetch(SAMPLE);
+  assert.equal(await fetchUsptoPatentMetadata('EP1234567A1', { fetchImpl: fetcher.impl, apiKey: 'k' }), null);
+  assert.deepEqual(fetcher.calls, [], 'a European patent is not a USPTO question');
+});
+
+// A key deleted after 90 days of disuse answers 401. That is unavailability, not absence, and the
+// shared fetch layer already tells those apart -- this only has to not swallow it.
+test('a revoked key is reported as unavailable, not as a patent that does not exist', async () => {
+  const impl = async () => ({ ok: false, status: 401, json: async () => ({}), text: async () => '' });
+  await assert.rejects(
+    () => fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: impl, apiKey: 'revoked', retries: 1, baseDelayMs: 1 }),
+    (error) => {
+      assert.equal(error.name, 'ServiceUnavailableError');
+      assert.match(error.message, /api\.uspto\.gov/);
+      return true;
+    }
+  );
+});
+
+test('CONTROL: a patent the API does not hold is an absence, and returns nothing', async () => {
+  const impl = async () => ({ ok: true, status: 200, json: async () => ({ count: 0, patentFileWrapperDataBag: [] }), text: async () => '{}' });
+  assert.equal(await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: impl, apiKey: 'k' }), null);
+});
+
+// ------------------------------------------------------------------ the gate, where it shows
+
+const { createOpenAlexUpdateRepairPlan } = require('../plugin/modules/openalex-update');
+
+const patentItem = (fields = {}) => ({
+  key: 'AAAAAAAA',
+  libraryID: 1,
+  itemType: 'patent',
+  isRegularItem: () => true,
+  isTopLevelItem: () => true,
+  getField: (field) => `${({ title: 'A method for something', patentNumber: 'US12000000B2', ...fields })[field] ?? ''}`,
+  getCreators: () => fields.creators || []
+});
+
+// What "does nothing at all" has to mean: no request, and nothing in the preview that reads as a
+// failed or empty lookup against USPTO.
+test('with no key the patent takes the OpenAlex path and USPTO is never mentioned', async () => {
+  const progress = [];
+  let openAlexAsked = 0;
+  const plan = await createOpenAlexUpdateRepairPlan([patentItem()], {
+    scope: { kind: 'selection', libraryID: 1 },
+    reportProgress: (entry) => progress.push(`${entry.status}: ${entry.message}`),
+    fetchOpenAlexMetadataForItem: async () => { openAlexAsked += 1; return null; }
+    // no fetchPatentMetadataForItem, which is what a blank key produces
+  });
+  assert.equal(openAlexAsked, 1, 'the item is still looked at, exactly as before');
+  assert.ok(!progress.some((line) => /USPTO/i.test(line)), JSON.stringify(progress));
+  assert.ok(!JSON.stringify(plan).includes('USPTO'), 'nothing in the preview mentions a source that was never asked');
+  assert.deepEqual(plan.actions, [], 'and no finding at all');
+});
+
+test('with a key the patent is asked about at USPTO, and the fill is previewed', async () => {
+  const progress = [];
+  const plan = await createOpenAlexUpdateRepairPlan([patentItem()], {
+    scope: { kind: 'selection', libraryID: 1 },
+    reportProgress: (entry) => progress.push(`${entry.status}: ${entry.message}`),
+    fetchOpenAlexMetadataForItem: async () => { throw new Error('a patent is not an OpenAlex record'); },
+    fetchPatentMetadataForItem: async () => patentMetadataFromUspto(SAMPLE)
+  });
+  assert.ok(progress.some((line) => /USPTO/i.test(line)), JSON.stringify(progress));
+  const fields = plan.actions.flatMap((a) => a.changes).find((c) => c.kind === 'setFields')?.fields || {};
+  assert.equal(fields.filingDate, '2022-10-10');
+  assert.equal(fields.assignee, 'Pacific Biosciences of California, Inc.');
+  assert.equal(fields.applicationNumber, '18045436');
+  assert.equal(fields.title, undefined, 'the capitalised title is still not offered');
+});
+
+test('CONTROL: a non-patent item is never sent to USPTO, key or no key', async () => {
+  const article = { ...patentItem(), itemType: 'journalArticle' };
+  let patentAsked = 0;
+  await createOpenAlexUpdateRepairPlan([article], {
+    scope: { kind: 'selection', libraryID: 1 },
+    fetchOpenAlexMetadataForItem: async () => null,
+    fetchPatentMetadataForItem: async () => { patentAsked += 1; return null; }
+  });
+  assert.equal(patentAsked, 0);
+});
+
+// An earlier lesson, applied at the moment of adding to an allowlist: three of the six entries in
+// MERGE_UPDATE_FIELDS were unreachable for years because nothing asserted that a listed field
+// could actually be carried. One assertion per field added here.
+test('every patent field added to the allowlist can actually be carried', async () => {
+  const incoming = { assignee: 'Example Corp', filingDate: '2022-10-10', applicationNumber: '18045436', issueDate: '2024-06-04' };
+  const plan = await createOpenAlexUpdateRepairPlan([patentItem()], {
+    scope: { kind: 'selection', libraryID: 1 },
+    fetchOpenAlexMetadataForItem: async () => null,
+    fetchPatentMetadataForItem: async () => incoming
+  });
+  const fields = plan.actions.flatMap((a) => a.changes).find((c) => c.kind === 'setFields')?.fields || {};
+  for (const [field, value] of Object.entries(incoming)) {
+    assert.equal(fields[field], value, `${field} is allowed but does not arrive`);
+  }
+});
+
+test('the inventors USPTO returns are offered as creators', async () => {
+  const plan = await createOpenAlexUpdateRepairPlan([patentItem()], {
+    scope: { kind: 'selection', libraryID: 1 },
+    fetchOpenAlexMetadataForItem: async () => null,
+    fetchPatentMetadataForItem: async () => patentMetadataFromUspto(SAMPLE)
+  });
+  const setCreators = plan.actions.flatMap((a) => a.changes).find((c) => c.kind === 'setCreators');
+  assert.ok(setCreators, 'the item has no creators, so two inventors is longer');
+  assert.deepEqual(setCreators.creators.map((c) => c.creatorType), ['inventor', 'inventor']);
+});

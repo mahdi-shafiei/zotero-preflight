@@ -244,10 +244,26 @@ function isHighConfidenceTitleMatch(itemMetadata = {}, work = {}) {
   return hasAuthorOverlap(itemMetadata.creators || [], work.authorships || []);
 }
 
-async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, mailto } = {}) {
+// The key travels as a bearer token, not in the query string. OpenAlex documents both forms and
+// says they "work identically", and a url reaches debug logs and preview rows -- which is why
+// core/common.js already reduces a failed request to its host before reporting it. A blank key
+// adds no header at all and the request still goes, on the shared free budget.
+function withOpenAlexKey(fetchImpl, apiKey) {
+  const key = `${apiKey ?? ''}`.trim();
+  if (!key) return fetchImpl;
+  return (url, options) => fetchImpl(url, { ...(options || {}), headers: { ...(options?.headers || {}), Authorization: `Bearer ${key}` } });
+}
+
+// `mailto` used to go here, for OpenAlex's "polite pool". That mechanism is no longer documented:
+// it appears in neither the API overview nor the rate-limits-and-authentication page, and the live
+// API's own meta.notice says only "No API key, so this request shares one free daily budget
+// ($0.10) with everyone on your network's IP address". Sending a user's email address on every
+// request for an undocumented benefit is a cost with nothing on the other side of it, so the
+// parameter went with the preference. A free api_key raises the daily budget tenfold and the rate
+// limit from 10 to 30 requests a second, which is a documented benefit, so that is plumbed instead.
+async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey } = {}) {
   const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
-  const mail = mailto ? `&mailto=${encodeURIComponent(mailto)}` : '';
-  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1${mail}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
   if (!data) return null;
   const work = data?.results?.[0];
   if (!work) return null;
@@ -256,12 +272,11 @@ async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, mailto } = {}) {
   return md;
 }
 
-async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, mailto } = {}) {
+async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, apiKey } = {}) {
   const doi = normalizeOpenAlexDoi(itemMetadata.DOI || itemMetadata.doi || '');
   if (doi) {
     const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
-    const mail = mailto ? `&mailto=${encodeURIComponent(mailto)}` : '';
-    const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1${mail}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+      const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
     const work = data?.results?.[0];
     if (!work) return null;
     const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
@@ -277,8 +292,7 @@ async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fet
   if (!title) return null;
   const year = extractYear(itemMetadata.year || itemMetadata.date || '');
   const filters = year ? `&filter=publication_year:${encodeURIComponent(year)}` : '';
-  const mail = mailto ? `&mailto=${encodeURIComponent(mailto)}` : '';
-  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}${mail}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
   const work = (data?.results || []).find((candidate) => isHighConfidenceTitleMatch(itemMetadata, candidate));
   if (!work) return null;
   const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
