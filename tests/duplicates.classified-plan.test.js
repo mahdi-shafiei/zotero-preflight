@@ -283,3 +283,29 @@ test('CONTROL: a pair agreeing only on title and year is not grouped, so no clas
   assert.deepEqual(p.actions, []);
   assert.deepEqual(p.issues, []);
 });
+
+// The arXiv enrichment exists because detection needs it: bootstrap resolves an arXiv id per
+// selected item and passes the result into findDuplicateGroups, which folds it into each
+// comparable (modules/duplicates.js:64). findDuplicateGroups accepts that map; this plan builder
+// never forwarded one, so routing the Reconcile Duplicates command through the plan would have
+// silently dropped the enrichment and found fewer duplicates than the command did before.
+test('the enrichment map reaches detection through the plan builder', async () => {
+  const bare = (key, itemType) => item(key, itemType, { DOI: '', abstractNote: '' });
+  const a = bare('AAAAAAAA', 'preprint');
+  const b = bare('BBBBBBBB', 'preprint');
+
+  // Title and year alone score 8 against a threshold of 10, so these do not group unaided.
+  const unaided = await plan([a, b]);
+  assert.deepEqual(unaided.actions, [], 'without enrichment there is no group to classify');
+
+  // The registry supplies the DOI both records lack, which is worth 10 and makes them a group.
+  const enrichment = new Map([
+    ['1:AAAAAAAA', { DOI: '10.1016/j.jcp.2022.111722' }],
+    ['1:BBBBBBBB', { DOI: '10.1016/j.jcp.2022.111722' }]
+  ]);
+  const enriched = await plan([a, b], { enrichment });
+  assert.ok(
+    enriched.actions.some((action) => action.changes.some((c) => c.kind === 'mergeDuplicateItems')),
+    'with the enrichment forwarded, the pair groups and a merge is offered'
+  );
+});

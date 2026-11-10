@@ -160,10 +160,14 @@ function typeCorrectionChange(item, change, schema) {
   };
 }
 
-async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights, itemTypeSchema = null, confirmedPublishedDois = null } = {}) {
+async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights, itemTypeSchema = null, confirmedPublishedDois = null, enrichment = null } = {}) {
   const groups = root.findDuplicateGroups(items, {
     duplicateThreshold: duplicateThreshold ?? threshold,
-    duplicateWeights: duplicateWeights ?? weights
+    duplicateWeights: duplicateWeights ?? weights,
+    // Forwarded, not optional. The registry answer fills a blank DOI or arXiv id that detection
+    // scores, so a caller that resolved one and could not pass it on would find fewer duplicates
+    // than the older command did with the same selection.
+    enrichment
   });
   const issues = [];
   const actions = [];
