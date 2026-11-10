@@ -95,10 +95,29 @@ function patentMetadataFromUspto(response) {
  * wrong; the handling was not. A key deleted after 90 days unused was not tested, because
  * producing one takes 90 days.
  *
- * The API also rate-limits hard: the fourth request in a short burst answered **429**, and 30
- * seconds of quiet cleared it. The shared layer does not retry a 429, so a scan over many patents
- * reports "lookup failed" for the ones past the limit rather than inventing an absence -- correct,
- * but it means a patent-heavy library will not enrich in one pass.
+ * **A 429 does not gate this in practice, and an earlier note here claiming it did was wrong.**
+ * That note read "the fourth request in a short burst answered 429", from one observation. A paced
+ * probe on 2026-11-09 then made 45 sequential requests at three pacings -- back-to-back (reaching
+ * about 4 requests a second attempted), 250ms apart and 1s apart -- and got **zero** 429s. The lone
+ * 429 has never reproduced, so "a patent-heavy library will not enrich in one pass" was a wrong
+ * conclusion drawn from a single measurement and is withdrawn.
+ *
+ * What USPTO documents (data.uspto.gov/apis/api-rate-limits) is a **burst limit of 1** -- "you
+ * should not run any requests in parallel at all for the same API key" -- a per-second rate of "4
+ * to 15" by call type, and a weekly quota of 5 million for this category. A 429 comes from
+ * submitting more than one request at a time or exceeding that quota. So the constraint that
+ * matters is concurrency, not pacing, and the caller satisfies it structurally: the plan builder
+ * looks items up one at a time, with two tests holding that property. No throttle is warranted; a
+ * delay added here would slow every lookup to buy nothing that was ever measured.
+ *
+ * A 429 is still handled, because the quota is real: it is not retried, which also satisfies
+ * USPTO's "we strongly discourage automatic retries, without at least 5 second delay", and it is
+ * reported as unavailability so the preview says the lookup failed rather than that the patent
+ * does not exist.
+ *
+ * A patent number the index does not hold answers **404** with "No matching records found", not a
+ * 200 with an empty result set. TRANSIENT_HTTP_STATUSES excludes 404, so that costs one request and
+ * reads as absence.
  *
  * @param {string} patentNumber as the item stores it
  * @param {object} [options] fetchImpl, apiKey, retries, baseDelayMs

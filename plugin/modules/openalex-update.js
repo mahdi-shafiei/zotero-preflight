@@ -262,6 +262,14 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
   // undefined and a patent takes the OpenAlex path exactly as before, which finds nothing and
   // reports "No match": no request to USPTO, and no finding implying one failed.
   const patentFetcher = runtime.fetchPatentMetadataForItem;
+  // The loop below must stay SEQUENTIAL -- one lookup in flight, never a batch. USPTO documents a
+  // burst limit of 1 per API key ("you should not run any requests in parallel at all for the same
+  // API key") and names submitting more than one request at a time as the cause of a 429. This
+  // plugin has runBoundedTasks with a `concurrency` preference, and routing patents through it with
+  // concurrency > 1 would make a 429 the documented outcome rather than bad luck. Measured
+  // 2026-11-09: 45 sequential requests at three pacings produced zero 429s, so the sequential
+  // pattern needs no throttle on top -- it needs to stay sequential. Two tests in tests/uspto.test.js
+  // fail if a second lookup ever starts before the first resolves.
   const showReplacements = runtime.showReplacements === true;
   const reportProgress = typeof runtime.reportProgress === 'function' ? runtime.reportProgress : () => {};
   const isCancelled = typeof runtime.isCancelled === 'function' ? runtime.isCancelled : () => false;

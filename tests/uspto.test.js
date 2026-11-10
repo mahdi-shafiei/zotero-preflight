@@ -193,9 +193,20 @@ test('a key the API refuses is reported as unavailable, not as a patent that doe
   }
 });
 
-// Also measured live: the fourth request in a short burst answers 429. Not retried, by design --
-// another attempt with the same budget gets the same answer -- and reported as unavailability, so
-// a rate-limited scan says the lookup failed rather than that the patent does not exist.
+// RETRACTED, in place, because the first version of this comment was wrong. It read "the fourth
+// request in a short burst answers 429", from a single observation. A paced probe then made 45
+// sequential requests at three pacings -- back-to-back (reaching ~4 req/s attempted), 250ms apart
+// and 1s apart -- and got **zero** 429s. The lone 429 has never reproduced.
+//
+// What USPTO actually documents (data.uspto.gov/apis/api-rate-limits, read 2026-11-09): burst is 1,
+// "meaning you should not run any requests in parallel at all for the same API key"; the per-second
+// rate is "4 to 15" depending on call type; and a 429 comes from submitting more than one request
+// at a time or exceeding the weekly quota (5 million calls for this category). So the trigger is
+// PARALLELISM, which the plan builder structurally cannot do -- see the contract test below.
+//
+// The handling is still worth pinning: a 429 is unavailability, not absence, so a rate-limited
+// lookup says it failed rather than that the patent does not exist. Not retried, which also
+// satisfies USPTO's "we strongly discourage automatic retries, without at least 5 second delay".
 test('a rate limit is unavailability too, and is not retried', async () => {
   let attempts = 0;
   const impl = async () => { attempts += 1; return { ok: false, status: 429, json: async () => ({}), text: async () => '' }; };
@@ -225,6 +236,27 @@ test('a revoked key is reported as unavailable, not as a patent that does not ex
 test('CONTROL: a patent the API does not hold is an absence, and returns nothing', async () => {
   const impl = async () => ({ ok: true, status: 200, json: async () => ({ count: 0, patentFileWrapperDataBag: [] }), text: async () => '{}' });
   assert.equal(await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: impl, apiKey: 'k' }), null);
+});
+
+// The shape the live API actually sends for an absence, measured 2026-11-09: a patent number the
+// index does not hold answers 404 with {"code":"404","message":"Not Found","detailedMessage":"No
+// matching records found, refine your search criteria and try again"} -- not the 200-with-count-0
+// the fixture above models. Both return null, so nothing was broken, but only one of them is what
+// happens. TRANSIENT_HTTP_STATUSES excludes 404 deliberately ("a 404 will not become a 200"), so
+// this must cost one request and be reported as absence rather than as a failed lookup.
+test('a 404 is the absence the live API sends, and costs exactly one request', async () => {
+  let attempts = 0;
+  const impl = async () => {
+    attempts += 1;
+    return {
+      ok: false,
+      status: 404,
+      json: async () => ({ code: '404', message: 'Not Found', detailedMessage: 'No matching records found, refine your search criteria and try again' }),
+      text: async () => '{"code":"404"}'
+    };
+  };
+  assert.equal(await fetchUsptoPatentMetadata('US12000000B2', { fetchImpl: impl, apiKey: 'k', retries: 3, baseDelayMs: 1 }), null);
+  assert.equal(attempts, 1, 'an absence must not burn the retries');
 });
 
 // ------------------------------------------------------------------ the gate, where it shows
@@ -310,4 +342,79 @@ test('the inventors USPTO returns are offered as creators', async () => {
   const setCreators = plan.actions.flatMap((a) => a.changes).find((c) => c.kind === 'setCreators');
   assert.ok(setCreators, 'the item has no creators, so two inventors is longer');
   assert.deepEqual(setCreators.creators.map((c) => c.creatorType), ['inventor', 'inventor']);
+});
+
+// ------------------------------------------------------------------ one request at a time
+
+// USPTO's documented burst limit is 1: "you should not run any requests in parallel at all for the
+// same API key", and submitting more than one at a time is the documented cause of a 429
+// (data.uspto.gov/apis/api-rate-limits, read 2026-11-09). A paced probe found no rate ceiling at
+// the pattern this plugin uses -- 45 sequential requests, zero 429s -- so no throttle is warranted.
+// What IS warranted is holding the property the measurement depended on.
+//
+// createOpenAlexUpdateRepairPlan is a `for` loop with `await` inside, so it is sequential today and
+// nothing says it must stay that way. runBoundedTasks exists in this codebase with a `concurrency`
+// preference, and routing patents through it with concurrency > 1 would make 429s the documented
+// outcome rather than a possibility. These tests fail if that happens.
+test('patent lookups are made one at a time, never in parallel', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const items = ['AAAAAAAA', 'BBBBBBBB', 'CCCCCCCC', 'DDDDDDDD', 'EEEEEEEE'].map((key) => ({
+    key,
+    libraryID: 1,
+    itemType: 'patent',
+    isRegularItem: () => true,
+    isTopLevelItem: () => true,
+    getField: (field) => `${({ title: `Patent ${key}`, patentNumber: `US1200000${key[0]}B2` })[field] ?? ''}`,
+    getCreators: () => []
+  }));
+
+  await createOpenAlexUpdateRepairPlan(items, {
+    scope: { kind: 'selection', libraryID: 1 },
+    fetchOpenAlexMetadataForItem: async () => null,
+    fetchPatentMetadataForItem: async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      // A real request yields to the event loop; without an await here a parallel caller would
+      // look sequential because nothing ever interleaves.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return null;
+    }
+  });
+
+  assert.equal(maxInFlight, 1, 'USPTO documents a burst limit of 1 per API key');
+});
+
+// The same property stated the other way: the lookups must not overlap in time. A max-in-flight
+// count of 1 can also be produced by a loop that happens to await, so this asserts the ordering
+// that a parallel implementation could not produce.
+test('each patent lookup finishes before the next begins', async () => {
+  const events = [];
+  const items = ['AAAAAAAA', 'BBBBBBBB', 'CCCCCCCC'].map((key) => ({
+    key,
+    libraryID: 1,
+    itemType: 'patent',
+    isRegularItem: () => true,
+    isTopLevelItem: () => true,
+    getField: (field) => `${({ title: `Patent ${key}`, patentNumber: 'US12000000B2' })[field] ?? ''}`,
+    getCreators: () => []
+  }));
+
+  await createOpenAlexUpdateRepairPlan(items, {
+    scope: { kind: 'selection', libraryID: 1 },
+    fetchOpenAlexMetadataForItem: async () => null,
+    fetchPatentMetadataForItem: async (item) => {
+      events.push(`start:${item.key}`);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      events.push(`end:${item.key}`);
+      return null;
+    }
+  });
+
+  assert.deepEqual(events, [
+    'start:AAAAAAAA', 'end:AAAAAAAA',
+    'start:BBBBBBBB', 'end:BBBBBBBB',
+    'start:CCCCCCCC', 'end:CCCCCCCC'
+  ], 'a start must never follow a start');
 });
