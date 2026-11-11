@@ -842,7 +842,7 @@ function summarize(issues, actions, { truncated = false, totalIssues = issues.le
  * @returns {object} the plan
  * @throws {Error} when validation is on and the plan is malformed
  */
-function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions, records = null } = {}) {
+function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions, byRule = null, records = null } = {}) {
   const normalizedScope = {
     kind: scope.kind || 'selection',
     libraryID: scope.libraryID ?? null,
@@ -856,6 +856,9 @@ function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], 
     actions
   };
   if (truncated) plan.truncated = true;
+  // Per rule, how many actions the scan found and how many the plan kept. Only the health scan
+  // builds this; the other planners never cap, so they have nothing to report.
+  if (Array.isArray(byRule)) plan.summary.byRule = byRule;
   // A Map rather than a plain object: the keys are arbitrary strings from the database, and this
   // never crosses the chrome window boundary -- the dialog reads the model, which is built here
   // and carries only strings.
@@ -870,24 +873,91 @@ function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], 
   return plan;
 }
 
-function pushBounded(target, value, limit, stats, key) {
-  stats[key] += 1;
-  if (target.length < limit) {
-    target.push(value);
-    return true;
-  }
-  stats.truncated = true;
-  return false;
+/**
+ * Does this action write nothing at all?
+ *
+ * A report-only action is a finding the user fixes by hand: applyRepairPlan skips it, so it is
+ * never a write however it is ticked.
+ *
+ * @param {object} [action]
+ * @returns {boolean}
+ */
+function isReportOnlyAction(action = {}) {
+  const changes = action.changes || [];
+  return changes.length > 0 && changes.every((change) => change.kind === 'reportOnly');
 }
 
+// The cap was one budget for the whole plan, first come first served, and the scan runs its
+// metadata rules first. Measured on a 184,802-record library at the shipped caps: 5,000 actions,
+// every one of them `metadata`, 0 merge offers and 207 applicable actions in the whole visible
+// plan, because metadata's own 38,066 actions overflowed the cap before addDuplicateIssues pushed
+// anything. Raising the cap changed nothing while any earlier rule's total still exceeded it.
+//
+// So the cap is per rule now: each rule -- a category plus a label -- keeps up to `maxActions`
+// actions and up to `maxIssues` of the findings that explain them, and counts the rest. No rule is
+// crowded out by one that ran earlier, and each rule's total and shown count travel in the summary
+// so the preview can say what it left out. Two whole-plan budgets were tried first and measured on
+// a synthetic 50,000-record scan: applicable-first shared the slots among applicable rules and
+// listed no report-only finding at all, and an even share across every rule would list about 300
+// of that library's 1,236 merge offers. Under the cap the plan is unchanged, in its original order.
+//
+// Memory is bounded by the number of rules times the cap, and the buffers are the result.
 function makeCollector(options = {}) {
   const maxIssues = Number.isFinite(Number(options.maxIssues)) ? Number(options.maxIssues) : DEFAULT_MAX_ISSUES;
   const maxActions = Number.isFinite(Number(options.maxActions)) ? Number(options.maxActions) : DEFAULT_MAX_ACTIONS;
   const stats = { totalIssues: 0, totalActions: 0, truncated: false };
+  const rules = new Map();
+  const ruleOfAction = new Map();
+  const actions = [];
+  const issues = [];
+  const orphans = { rule: 'findings without an action', issues: 0 };
+
+  const ruleFor = (action) => {
+    const reportOnly = isReportOnlyAction(action);
+    const rule = `${action.category} / ${action.label}`;
+    const key = `${reportOnly ? 'report' : 'apply'}\u0000${rule}`;
+    if (!rules.has(key)) {
+      rules.set(key, { rule, category: action.category, label: action.label, reportOnly, total: 0, shown: 0, issues: 0 });
+    }
+    return rules.get(key);
+  };
+
   return {
     stats,
-    addIssue(issues, issue) { return pushBounded(issues, issue, maxIssues, stats, 'totalIssues'); },
-    addAction(actions, action) { return pushBounded(actions, action, maxActions, stats, 'totalActions'); }
+    addAction(action) {
+      stats.totalActions += 1;
+      const rule = ruleFor(action);
+      rule.total += 1;
+      if (rule.shown >= maxActions) {
+        stats.truncated = true;
+        return false;
+      }
+      rule.shown += 1;
+      ruleOfAction.set(action.id, rule);
+      actions.push(action);
+      return true;
+    },
+    // An issue is kept while it explains a kept action, and counts against that action's rule.
+    addIssue(issue) {
+      stats.totalIssues += 1;
+      const actionIDs = issue.actionIDs || [];
+      const owner = actionIDs.length
+        ? actionIDs.map((id) => ruleOfAction.get(id)).find(Boolean)
+        : orphans;
+      if (!owner || owner.issues >= maxIssues) {
+        stats.truncated = true;
+        return false;
+      }
+      owner.issues += 1;
+      issues.push(issue);
+      return true;
+    },
+    finish() {
+      const byRule = [...rules.values()].map(({ rule, category, label, reportOnly, total, shown }) => ({
+        rule, category, label, reportOnly, total, shown
+      }));
+      return { actions, issues, truncated: stats.truncated, byRule };
+    }
   };
 }
 
@@ -2036,11 +2106,9 @@ async function addOrganizationIssues(items, issues, actions, options) {
  * @returns {Promise<object>} a repair plan
  */
 async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
-  const issues = [];
-  const actions = [];
   const collector = makeCollector(options);
-  const issueSink = { push: (issue) => collector.addIssue(issues, issue) };
-  const actionSink = { push: (action) => collector.addAction(actions, action) };
+  const issueSink = { push: (issue) => collector.addIssue(issue) };
+  const actionSink = { push: (action) => collector.addAction(action) };
 
   await addMetadataIssues(items, issueSink, actionSink, options);
   await addDuplicateIssues(items, issueSink, actionSink, options);
@@ -2048,20 +2116,23 @@ async function createHealthScan({ items = [], scope = {}, options = {} } = {}) {
   await addTagIssues(items, issueSink, actionSink, options);
   await addCitationKeyIssues(items, issueSink, actionSink, options);
   await addOrganizationIssues(items, issueSink, actionSink, options);
+  const { actions, issues, truncated, byRule } = collector.finish();
   return createRepairPlan({
     id: options.id || `health-${Date.now()}`,
     scope: normalizeScope(scope, items),
     issues,
     actions,
-    truncated: collector.stats.truncated,
+    truncated,
     totalIssues: collector.stats.totalIssues,
     totalActions: collector.stats.totalActions,
+    byRule,
     records: planRecordsFromItems(items, { issues, actions })
   });
 }
 
 const healthApi = {
   ALLOWED_ACTION_KINDS,
+  isReportOnlyAction,
   isSupplementaryAttachment,
   preprintMarkerSource,
   hasPreprintMarker,

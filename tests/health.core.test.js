@@ -290,8 +290,17 @@ test('createHealthScan caps retained issues and actions for very noisy large sca
     items
   });
 
-  assert.equal(plan.issues.length <= 25, true);
-  assert.equal(plan.actions.length <= 25, true);
+  // The caps are per rule (tests/cap-shared-by-rule.test.js): a whole-plan budget let the rules
+  // that run first crowd out every later one. So the bound is per rule, and the plan as a whole is
+  // bounded by the number of rules times the cap.
+  const perRule = new Map();
+  for (const action of plan.actions) {
+    const rule = `${action.category} / ${action.label}`;
+    perRule.set(rule, (perRule.get(rule) || 0) + 1);
+  }
+  for (const [rule, count] of perRule) assert.ok(count <= 25, `${rule} kept ${count}`);
+  assert.ok(plan.actions.length <= 25 * plan.summary.byRule.length);
+  assert.ok(plan.issues.length <= 25 * plan.summary.byRule.length);
   assert.equal(plan.truncated, true);
   assert.equal(plan.summary.truncated, true);
 });

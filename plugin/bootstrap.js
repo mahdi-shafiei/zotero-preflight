@@ -154,6 +154,7 @@ var PaperReconciler = {
     'EVIDENCE_TIERS',
     'isPreprintDoi',
     'isRecordMap',
+    'isReportOnlyAction',
     'itemIdentity',
     'itemLabel',
     'itemRef',

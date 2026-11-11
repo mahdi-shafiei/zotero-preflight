@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { itemRefKey, isRecordMap } = core;
+const { itemRefKey, isRecordMap, isReportOnlyAction } = core;
 
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
@@ -11,10 +11,6 @@ function dialogUtils() {
 }
 
 
-function isReportOnlyAction(action = {}) {
-  const changes = action.changes || [];
-  return changes.length > 0 && changes.every((change) => change.kind === 'reportOnly');
-}
 
 // A record the user can recognise, falling back to the database key when the plan carries no
 // label for it -- which is better than an empty row, and is what every row showed before.

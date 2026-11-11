@@ -42,7 +42,7 @@
 
   <groupbox>
     <label><html:h2>Scan Limits</html:h2></label>
-    <description>How a large library is read without freezing Zotero, and how much of a scan the preview lists. Findings past a preview cap are left out of the list, and the preview says the scan was truncated.</description>
+    <description>How a large library is read without freezing Zotero, and how much of a scan the preview lists. The two preview caps apply to each rule separately, so one noisy rule never crowds out another; a rule with more is cut, and the preview marks the scan as truncated.</description>
     <html:div style="display: grid; grid-template-columns: max-content 8em; gap: 6px 12px; align-items: center; margin-top: 6px;">
       <html:label for="paper-reconciler-request-timeout">Request timeout (ms)</html:label>
       <html:input id="paper-reconciler-request-timeout" type="number" min="1000" preference="extensions.paperReconciler.requestTimeoutMs"/>
@@ -52,9 +52,9 @@
       <html:input id="paper-reconciler-scan-batch-size" type="number" min="1" preference="extensions.paperReconciler.scanBatchSize"/>
       <html:label for="paper-reconciler-scan-yield-every">UI yield interval</html:label>
       <html:input id="paper-reconciler-scan-yield-every" type="number" min="1" preference="extensions.paperReconciler.scanYieldEvery"/>
-      <html:label for="paper-reconciler-max-preview-issues">Preview issue cap</html:label>
+      <html:label for="paper-reconciler-max-preview-issues">Findings listed per rule</html:label>
       <html:input id="paper-reconciler-max-preview-issues" type="number" min="1" preference="extensions.paperReconciler.maxPreviewIssues"/>
-      <html:label for="paper-reconciler-max-preview-actions">Preview action cap</html:label>
+      <html:label for="paper-reconciler-max-preview-actions">Actions listed per rule</html:label>
       <html:input id="paper-reconciler-max-preview-actions" type="number" min="1" preference="extensions.paperReconciler.maxPreviewActions"/>
       <html:label for="paper-reconciler-arxiv-concurrency">Simultaneous arXiv requests</html:label>
       <html:input id="paper-reconciler-arxiv-concurrency" type="number" min="1" preference="extensions.paperReconciler.arxivConcurrency"/>
