@@ -18,6 +18,20 @@
   border-inline-end: 1px solid var(--material-border-quarternary, ThreeDShadow);
 }
 
+/* A zero basis, so the two panes share the width by their flex ratio rather than by how long their
+   text happens to be: a plan with short rule names shrank the tree to a sliver beside an empty pane. */
+/* Stated in CSS, because the XUL flex attribute is not a flex-grow here: a zero basis with only the
+   attributes collapsed both panes to nothing (measured on Zotero 10.0.1). */
+.pr-tree {
+  flex: 4 4 0;
+  min-width: 0;
+}
+
+.pr-detail {
+  flex: 3 3 0;
+  min-width: 0;
+}
+
 .pr-detail {
   padding: 10px 14px;
   border-top: 1px solid var(--material-border-quarternary, ThreeDShadow);

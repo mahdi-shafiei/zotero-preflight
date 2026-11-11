@@ -392,6 +392,39 @@ test('the filter narrows the tree to matching rows and opens what holds them', (
   assert.ok(view.row('normalize-doi'));
 });
 
+test('an evidence value holding objects is never shown as [object Object]', () => {
+  const withMembers = plan();
+  withMembers.issues.push({
+    id: 'i-members', severity: 'warning', itemRefs: [ref('AAAAAAAA')], title: 'Preprint beside a published version',
+    detail: 'One record looks like a preprint of the other.',
+    evidence: { duplicateClass: 'preprintAndPublished', members: [{ ref: ref('AAAAAAAA'), type: 'preprint' }], cue: [{ field: 'DOI' }] },
+    actionIDs: ['merge-1']
+  });
+  const view = runDialog(withMembers);
+  fire(view.ruleRow('Merge duplicate records'), 'click');
+  fire(view.row('merge-1'), 'click');
+  const lines = view.detailText();
+  assert.equal(lines.some((line) => line.includes('[object Object]')), false, JSON.stringify(lines));
+  assert.ok(lines.some((line) => line.includes('duplicateClass: preprintAndPublished')), 'the plain evidence still shows');
+});
+
+test('a preview with nothing to apply says so, rather than counting nought of nought', () => {
+  const reportOnly = { ...plan(), actions: plan().actions.filter((action) => action.id === 'missing-doi'), issues: [] };
+  const view = runDialog(reportOnly);
+  assert.equal(
+    view.document.getElementById('selection').getAttribute('value'),
+    'Nothing in this preview writes to your library. Dismiss a finding to stop it being reported.'
+  );
+});
+
+test('a report-only row says plainly that it writes nothing', () => {
+  const view = runDialog(plan());
+  fire(view.sectionRow('report'), 'click');
+  fire(view.ruleRow('Report missing DOI'), 'click');
+  fire(view.row('missing-doi'), 'click');
+  assert.ok(view.detailText().includes('missing DOI. This row writes nothing; dismiss it if the next scan should stop reporting it.'), JSON.stringify(view.detailText()));
+});
+
 test('CONTROL: an empty plan renders no rows and does not throw', () => {
   const empty = { id: 'p', scope: { kind: 'selection' }, summary: { issueCount: 0, actionCount: 0 }, issues: [], actions: [] };
   const view = runDialog(empty);

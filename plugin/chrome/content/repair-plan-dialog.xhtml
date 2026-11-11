@@ -235,7 +235,7 @@
         }
         if (rule.reportOnly) {
           pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, 'Nothing to apply'));
-          pane.appendChild(this.node('description', {}, `${view.changeSummary}. Fix it by hand, or dismiss it so the next scan stops reporting it.`));
+          pane.appendChild(this.node('description', {}, `${view.changeSummary}. This row writes nothing; dismiss it if the next scan should stop reporting it.`));
         } else {
           pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, rule.section === 'dismissed' ? 'Would write' : 'Will write, if ticked'));
           pane.appendChild(this.node('description', {}, view.changeSummary));
@@ -324,9 +324,12 @@
         const extras = [];
         if (this.dismissed.size) extras.push(`${this.count(this.dismissed.size)} to dismiss`);
         if (this.restored.size) extras.push(`${this.count(this.restored.size)} to restore`);
-        const text = `${this.count(ticked)} of ${this.count(applicable.length)} changes ticked`
-          + (extras.length ? ` · ${extras.join(' · ')}` : '')
-          + '. Nothing is written until you press Apply Selected.';
+        const text = applicable.length
+          ? `${this.count(ticked)} of ${this.count(applicable.length)} changes ticked`
+            + (extras.length ? ` · ${extras.join(' · ')}` : '')
+            + '. Nothing is written until you press Apply Selected.'
+          : (extras.length ? `${extras.join(' · ')}. ` : '')
+            + 'Nothing in this preview writes to your library. Dismiss a finding to stop it being reported.';
         document.getElementById('selection')?.setAttribute('value', text);
         document.getElementById('apply')?.setAttribute('label', ticked ? `Apply ${this.count(ticked)} Selected` : 'Apply Selected');
       },

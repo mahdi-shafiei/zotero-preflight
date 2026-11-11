@@ -112,17 +112,20 @@ function changeSummary(action = {}, records = null) {
 // DOI, the recovered identifier and where it was found, the parent of a supplementary record.
 // An object value is stringified rather than rendered as [object Object].
 //
-// `refs` is left out: it is the database keys of the records the row already names by title, and a
-// line of keys is the thing the preview stopped showing everywhere else.
-const EVIDENCE_SHOWN_ELSEWHERE = new Set(['refs']);
+// `refs` and `members` are left out: both carry the records the row already names by title, as
+// database keys or as objects, and a line of keys is what the preview stopped showing everywhere
+// else. `members` used to reach the screen as "[object Object], [object Object]".
+const EVIDENCE_SHOWN_ELSEWHERE = new Set(['refs', 'members']);
+
+const evidenceText = (value) => (value && typeof value === 'object' ? JSON.stringify(value) : `${value}`);
 
 function evidenceSummary(evidence) {
   if (!evidence || typeof evidence !== 'object') return '';
   return Object.entries(evidence)
     .filter(([key, value]) => !EVIDENCE_SHOWN_ELSEWHERE.has(key) && value !== undefined && value !== null && value !== '')
     .map(([key, value]) => {
-      if (Array.isArray(value)) return `${key}: ${value.join(', ')}`;
-      return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}`;
+      if (Array.isArray(value)) return `${key}: ${value.map(evidenceText).join(', ')}`;
+      return `${key}: ${evidenceText(value)}`;
     })
     .join('; ');
 }
