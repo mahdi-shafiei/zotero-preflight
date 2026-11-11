@@ -8,6 +8,12 @@ const MULTI_LIBRARY_SCAN_MESSAGE =
 // How many actions the text-prompt fallback lists. It is also the most that prompt can apply.
 const PROMPT_PREVIEW_LIMIT = 50;
 
+function emptyScanMessage(scope = {}) {
+  const count = Number(scope.itemCount) || 0;
+  const scanned = count === 1 ? 'the 1 scanned item' : `the ${count.toLocaleString('en-US')} scanned items`;
+  return `No repair actions found for ${scanned}.`;
+}
+
 var PaperReconciler = {
   initialized: false,
   rootURI: '',
@@ -980,6 +986,13 @@ var PaperReconciler = {
       options: this.readHealthOptions()
     });
     const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
+    // Said out loud, as the OpenAlex and duplicate commands already do: an empty scan used to end
+    // with no window and no message, which reads as a command that never ran. A plan whose every
+    // finding was dismissed still opens, because those findings can be restored there.
+    if (!plan.actions?.length && !dismissedPlan?.actions?.length) {
+      Zotero.alert(null, 'Paper Reconciler', emptyScanMessage(scope));
+      return null;
+    }
     const { selected: selectedActionIDs, dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
     await this.rememberDismissed(plan, dismissed);
     await this.restoreDismissed(dismissedPlan, restored);

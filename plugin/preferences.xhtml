@@ -4,31 +4,20 @@
   xmlns:html="http://www.w3.org/1999/xhtml">
   <groupbox>
     <label><html:h2>Duplicate Detection</html:h2></label>
-    <html:div>
+    <description>Records are offered as duplicates when the signals they share add up to the threshold. Each weight is what one matching signal adds. A bucket of records sharing one value is skipped, not compared, once it is larger than the cap.</description>
+    <html:div style="display: grid; grid-template-columns: max-content 8em; gap: 6px 12px; align-items: center; margin-top: 6px;">
       <html:label for="paper-reconciler-duplicate-threshold">Duplicate threshold</html:label>
       <html:input id="paper-reconciler-duplicate-threshold" type="number" min="0" preference="extensions.paperReconciler.duplicateThreshold"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-weight-doi">DOI score weight</html:label>
       <html:input id="paper-reconciler-weight-doi" type="number" min="0" preference="extensions.paperReconciler.weightDoi"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-weight-arxiv">arXiv score weight</html:label>
       <html:input id="paper-reconciler-weight-arxiv" type="number" min="0" preference="extensions.paperReconciler.weightArxivId"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-weight-title">Title score weight</html:label>
       <html:input id="paper-reconciler-weight-title" type="number" min="0" preference="extensions.paperReconciler.weightTitle"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-weight-year">Year score weight</html:label>
       <html:input id="paper-reconciler-weight-year" type="number" min="0" preference="extensions.paperReconciler.weightYear"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-weight-abstract">Abstract score weight</html:label>
       <html:input id="paper-reconciler-weight-abstract" type="number" min="0" preference="extensions.paperReconciler.weightAbstract"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-max-duplicate-bucket-size">Duplicate bucket cap</html:label>
       <html:input id="paper-reconciler-max-duplicate-bucket-size" type="number" min="1" preference="extensions.paperReconciler.maxDuplicateBucketSize"/>
     </html:div>
@@ -36,51 +25,37 @@
 
   <groupbox>
     <label><html:h2>OpenAlex</html:h2></label>
-    <html:div>
-    </html:div>
-    <html:div>
+    <description>Used by Update Metadata from OpenAlex. Both keys are optional. Without a USPTO key, patents are looked up through OpenAlex like any other record.</description>
+    <html:div style="display: grid; grid-template-columns: max-content 16em; gap: 6px 12px; align-items: center; margin-top: 6px;">
       <html:label for="paper-reconciler-openalex-api-key">OpenAlex API key</html:label>
       <html:input id="paper-reconciler-openalex-api-key" type="password" preference="extensions.paperReconciler.openAlexApiKey"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-uspto-api-key">USPTO API key (patents)</html:label>
       <html:input id="paper-reconciler-uspto-api-key" type="password" preference="extensions.paperReconciler.usptoApiKey"/>
     </html:div>
-    <html:div>
+    <html:div style="margin-top: 8px;">
       <html:label for="paper-reconciler-show-replacements">
         <html:input id="paper-reconciler-show-replacements" type="checkbox" preference="extensions.paperReconciler.showReplacementMetadata"/>
-        Show replacement metadata actions by default
+        Show replacement metadata actions by default (they overwrite values a record already has, and are still previewed first)
       </html:label>
     </html:div>
   </groupbox>
 
   <groupbox>
     <label><html:h2>Scan Limits</html:h2></label>
-<html:div>
+    <description>How a large library is read without freezing Zotero, and how much of a scan the preview lists. Findings past a preview cap are left out of the list, and the preview says the scan was truncated.</description>
+    <html:div style="display: grid; grid-template-columns: max-content 8em; gap: 6px 12px; align-items: center; margin-top: 6px;">
       <html:label for="paper-reconciler-request-timeout">Request timeout (ms)</html:label>
       <html:input id="paper-reconciler-request-timeout" type="number" min="1000" preference="extensions.paperReconciler.requestTimeoutMs"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-attachment-timeout">Attachment text timeout (ms)</html:label>
       <html:input id="paper-reconciler-attachment-timeout" type="number" min="1000" preference="extensions.paperReconciler.attachmentTextTimeoutMs"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-scan-batch-size">Scan batch size</html:label>
       <html:input id="paper-reconciler-scan-batch-size" type="number" min="1" preference="extensions.paperReconciler.scanBatchSize"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-scan-yield-every">UI yield interval</html:label>
       <html:input id="paper-reconciler-scan-yield-every" type="number" min="1" preference="extensions.paperReconciler.scanYieldEvery"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-max-preview-issues">Preview issue cap</html:label>
       <html:input id="paper-reconciler-max-preview-issues" type="number" min="1" preference="extensions.paperReconciler.maxPreviewIssues"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-max-preview-actions">Preview action cap</html:label>
       <html:input id="paper-reconciler-max-preview-actions" type="number" min="1" preference="extensions.paperReconciler.maxPreviewActions"/>
-    </html:div>
-    <html:div>
       <html:label for="paper-reconciler-arxiv-concurrency">Simultaneous arXiv requests</html:label>
       <html:input id="paper-reconciler-arxiv-concurrency" type="number" min="1" preference="extensions.paperReconciler.arxivConcurrency"/>
     </html:div>

@@ -675,7 +675,9 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
   assert.equal(scanCalls.length, 1);
   assert.deepEqual(Array.from(scanCalls[0].keys), ['K10', 'K11', 'K12']);
   assert.deepEqual(JSON.parse(JSON.stringify(scanCalls[0].scope)), { kind: 'library', libraryID: 1, itemCount: 3 });
-  assert.equal(alerts.length, 0);
+  // No refusal ("no library items", "several libraries"), and the empty plan is now said out loud
+  // rather than ending in silence -- see empty-scan.test.js.
+  assert.deepEqual(alerts, [['Paper Reconciler', 'No repair actions found for the 3 scanned items.']]);
 });
 
 test('current-collection scan normalizes collection item ids through Zotero item lookup', async () => {
