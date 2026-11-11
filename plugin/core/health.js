@@ -1,6 +1,9 @@
 ((root) => {
 const duplicatesCore = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints') }
+  // ./duplicate-classes for classifyDuplicateGroup, which gates the merge offer below. It loads
+  // before this file in bootstrap's script list and never requires it back, so the namespace
+  // holds it in Zotero and this require resolves it under Node.
+  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes') }
   : root.PaperReconcilerCore;
 
 const {
@@ -19,7 +22,8 @@ const {
   MERGE_UPDATE_FIELDS,
   itemRef,
   itemRefKey,
-  getAttachmentField
+  getAttachmentField,
+  classifyDuplicateGroup
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -1533,11 +1537,30 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     await maybeYield(i, options, 'duplicates');
     const groupItems = duplicateGroups[i];
     const refs = groupItems.map(itemRef);
+    const actionID = `duplicates-${i + 1}`;
+
+    // Ask the same question the standalone command asks before it offers a merge. Without
+    // this the scan built a merge for every group it formed, and the two commands answered
+    // opposite ways about one library: 5,746 of 6,999 offers were over groups this classifier
+    // refuses, the largest holding 124 records with 121 distinct titles, joined by one database's
+    // boilerplate abstract. That offer read "keep one, trash 123" and a single tick applied it.
+    //
+    // A refused group is still reported. The finding is real -- those records do share a value
+    // that should not be shared -- and a silent drop would take the warning away with the merge.
+    const classified = classifyDuplicateGroup(groupItems);
+    if (!classified.mergeable) {
+      const report = { kind: 'reportOnly', itemRefs: refs, reason: `${classified.kind}; not offered as a merge` };
+      const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
+      const detail = `Duplicate group with ${refs.length} records (${classified.kind}).`;
+      actions.push(makeAction(actionID, 'duplicates', 'review', 'Duplicate records needing review', refs, [report]));
+      issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail, evidence, [actionID]));
+      continue;
+    }
+
     const plan = buildMergePlan(groupItems.map((entry) => mergeGroupEntry(entry)));
     const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
     const pdfChange = duplicatePdfChange(groupItems);
     if (pdfChange) changes.push(pdfChange);
-    const actionID = `duplicates-${i + 1}`;
     actions.push(makeAction(actionID, 'duplicates', 'review', 'Merge duplicate records', refs, changes));
     issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', `Duplicate group with ${refs.length} records.`, { refs: refs.map(itemRefKey) }, [actionID]));
   }
