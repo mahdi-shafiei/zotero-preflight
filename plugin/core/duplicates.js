@@ -2,7 +2,8 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./preprints') }
   : root.PaperReconcilerCore;
-const { isBlank, normalizeComparisonText, hashText, isPreprintDoi } = core;
+const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourceFromDoi,
+  normalizePreprintDoi } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // Ported from the maintainer's earlier DOI pipeline: "under 3 content words a title is not
@@ -230,6 +231,31 @@ function yearsTooFarApart(a = {}, b = {}) {
 }
 
 /**
+ * Are these two DOIs two different deposits at one preprint registrar?
+ *
+ * `conflictsOnPublishedIdentifier` exempts a preprint DOI, and rightly: a preprint and its
+ * published version are SUPPOSED to carry different DOIs, which is the class the repair pipeline
+ * exists for. But two DOIs from the SAME registrar cannot be that pair -- they are two
+ * submissions. Six unrelated arXiv preprints sharing one borrowed abstract were offered as a
+ * single merge because the exemption covered them, and a library of preprints is where it is
+ * least affordable.
+ *
+ * Versions are not two deposits: `normalizePreprintDoi` strips the `vN` that makes `…656243` and
+ * `…656243v2` one record, which is the whole reason that normalizer is separate from
+ * `doiIdentityKey`.
+ *
+ * @param {object} a fingerprint
+ * @param {object} b fingerprint
+ * @returns {boolean}
+ */
+function twoDepositsAtOneRegistrar(a = {}, b = {}) {
+  if (!a.doi || !b.doi) return false;
+  if (!isPreprintDoi(a.doi) || !isPreprintDoi(b.doi)) return false;
+  if (preprintSourceFromDoi(a.doi) !== preprintSourceFromDoi(b.doi)) return false;
+  return normalizePreprintDoi(a.doi) !== normalizePreprintDoi(b.doi);
+}
+
+/**
  * Do these two records contradict each other twice over?
  *
  * An identical discriminating abstract is strong evidence, and it is the ONLY evidence behind a
@@ -268,6 +294,9 @@ function contradictsOnTitleAndIdentifier(a = {}, b = {}) {
   if (a.arxivId && a.arxivId === b.arxivId) return false;
   if (!isDiscriminatingTitle(a.title) || !isDiscriminatingTitle(b.title)) return false;
   if (a.title === b.title) return false;
+  // Two deposits at one registrar contradict as surely as two published identifiers do, and
+  // the published test cannot say so because it exempts every preprint DOI.
+  if (twoDepositsAtOneRegistrar(a, b)) return true;
   return conflictsOnPublishedIdentifier(a, b);
 }
 
@@ -647,6 +676,7 @@ const duplicatesApi = {
   conflictsOnPublishedIdentifier,
   contradictsOnTitleAndIdentifier,
   restsOnTheAbstractAlone,
+  twoDepositsAtOneRegistrar,
   areDuplicateCandidates,
   yearsTooFarApart,
   isTitleAndCreatorMatch,
