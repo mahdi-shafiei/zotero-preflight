@@ -239,8 +239,8 @@ test('CONTROL: a two-record mis-typed group still proposes its correction', asyn
 //                       "Dykstra's algorithm with Bregman projections" -- one author's
 //                       optimal-transport bibliography again, every entry stamped with the citing
 //                       paper's identifier. The same record the 113-record DOI group came from.
-//   arxiv 2602.12430 --  61 records,  60 distinct titles: "Awesome MCP servers", "[vendor] platform
-//                       release notes", "Agent Development Kit (ADK) 2.0". A link collection.
+//   arxiv 2602.12430 --  61 records,  60 distinct titles: "Awesome MCP servers", "Model Context
+//                       Protocol servers", "Agent Development Kit (ADK) 2.0". A link collection.
 //
 // 454 distinct titles among 528 records sharing one identifier is the clearest possible instance of
 // the data-defect rule's own sentence: the shared value is wrong on all but one of them.
