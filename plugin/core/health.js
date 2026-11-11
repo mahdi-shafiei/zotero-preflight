@@ -1455,9 +1455,22 @@ function duplicateBucketKeys(item) {
   // records never landed in one bucket and the scan could not see the pair at all.
   //
   // Affordable because it is guarded by the discriminating-title floor, which is what keeps
-  // "preface" from collecting a bucket, and because the titles that repeat are few: measured on
-  // the library copy, 6,649 of 177,516 distinct normalized titles are held by more than one item
-  // and the largest such bucket holds 17, against a maxBucketSize of 500.
+  // "preface" from collecting a bucket, and because the titles that repeat are few.
+  //
+  // Measured on the library copy at `38e8687`: of **171,119** distinct `title:` keys, **6,770** are
+  // held by more than one item and the largest holds **17**, against a `maxBucketSize` of 500 --
+  // and no bucket of ANY kind reaches that cap, the largest being an abstract bucket of 124, so
+  // nothing is being silently skipped by the `> maxBucketSize` guard below.
+  //
+  // Instrument, so this can be re-derived rather than trusted: `duplicateBucketKeys` over every
+  // `isDuplicateMergeCandidate` in the health scan's own snapshot shape, tallied by key prefix.
+  // The corpus matters twice over -- it must be the CANDIDATES, not every item (an earlier retracted
+  // mistake), and the keys counted must be the discriminating ones this line actually pushes.
+  //
+  // It once read 6,649 of 177,516, with no instrument recorded. That figure reproduces
+  // over neither corpus at the commit that wrote it, so it is replaced rather than corrected: there
+  // is no way to show what it measured. What DID reproduce exactly, every time, is the clause the
+  // sentence exists for -- the largest bucket holds 17 and the cap is 500.
   if (isDiscriminatingTitle(normalizedTitle)) keys.push(`title:${normalizedTitle}`);
   const normalizedAbstract = normalizeComparisonText(comparable.abstractNote);
   if (isDiscriminatingAbstract(normalizedAbstract)) {
