@@ -80,9 +80,11 @@ function runDialog(plan, { selected, dismissed = null } = {}) {
   const source = fs
     .readFileSync(path.join(__dirname, '..', 'plugin', 'chrome', 'content', 'repair-plan-dialog.xhtml'), 'utf8')
     .match(/<!\[CDATA\[([\s\S]*?)\]\]>/)[1];
+  // The shared tree helpers load first, as the dialog's <script src="dialog-tree.js"> does.
+  const shared = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'chrome', 'content', 'dialog-tree.js'), 'utf8');
   const closes = [];
   const context = vm.createContext({ document, window: { arguments: [io], close: () => closes.push(true) } });
-  vm.runInContext(`${source}\nPaperReconcilerRepairPlanDialog.init();`, context);
+  vm.runInContext(`${shared}\n${source}\nPaperReconcilerRepairPlanDialog.init();`, context);
   const tree = () => flatten(document.getElementById('actions'));
   const detail = () => flatten(document.getElementById('detail'));
   return {

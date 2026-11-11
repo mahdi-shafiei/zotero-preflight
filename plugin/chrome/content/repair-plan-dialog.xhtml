@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
 <?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
+<?xml-stylesheet href="dialog-tree.css" type="text/css"?>
 <?xml-stylesheet href="repair-plan-dialog.css" type="text/css"?>
 <window
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
@@ -12,6 +13,7 @@
   style="min-width: 900px; min-height: 620px; display: flex;"
   persist="screenX screenY width height"
   onload="PaperReconcilerRepairPlanDialog.init();">
+  <script type="application/javascript" src="dialog-tree.js"/>
   <script type="application/javascript"><![CDATA[
     // The preview: a tree of sections, rules and rows on the left, what the selected row would do on
     // the right. A plan from a large library holds tens of thousands of rows, almost all of them
@@ -69,8 +71,9 @@
         this.render();
       },
 
+      // The building blocks are shared with the progress window (dialog-tree.js).
       count(n) {
-        return Number(n || 0).toLocaleString('en-US');
+        return PaperReconcilerDialogTree.count(n);
       },
 
       sectionCount(section) {
@@ -85,19 +88,11 @@
       // --- building blocks ---------------------------------------------------------------------
 
       node(tag, attributes = {}, text = null) {
-        const element = document.createXULElement(tag);
-        for (const [name, value] of Object.entries(attributes)) {
-          if (value !== undefined && value !== null) element.setAttribute(name, value);
-        }
-        if (text !== null) {
-          if (tag === 'label') element.setAttribute('value', text);
-          else element.textContent = text;
-        }
-        return element;
+        return PaperReconcilerDialogTree.node(tag, attributes, text);
       },
 
       clear(element) {
-        while (element.firstChild) element.removeChild(element.firstChild);
+        PaperReconcilerDialogTree.clear(element);
       },
 
       matches(view) {
@@ -119,12 +114,13 @@
           const rules = section.rules.filter((rule) => this.visibleRows(rule).length);
           if (this.filter && !rules.length) continue;
           const isOpen = Boolean(this.filter) || this.openSections.has(section.id);
-          const header = this.node('hbox', { class: 'pr-section', align: 'center', 'data-section-id': section.id });
-          header.appendChild(this.node('label', { class: 'pr-twisty' }, isOpen ? '▾' : '▸'));
-          header.appendChild(this.node('label', { class: 'pr-section-title', flex: '1' }, section.title));
-          header.appendChild(this.node('label', { class: 'pr-count' }, this.count(this.sectionCount(section))));
-          header.addEventListener('click', () => this.toggleSection(section.id));
-          list.appendChild(header);
+          list.appendChild(PaperReconcilerDialogTree.sectionRow({
+            id: section.id,
+            title: section.title,
+            count: this.sectionCount(section),
+            open: isOpen,
+            onToggle: (id) => this.toggleSection(id)
+          }));
           if (!isOpen) continue;
           for (const rule of rules) this.renderRule(list, section, rule);
         }
@@ -178,11 +174,8 @@
         }
       },
 
-      // Zotero 10's checkbox draws itself with light-DOM children (image.checkbox-check and
-      // hbox.checkbox-label-box), so a click on one has the inner image as its target. Asking
-      // `localName === 'checkbox'` of the target never matched, and the tick was lost.
       startedOnTick(event) {
-        return Boolean(event?.target?.closest?.('checkbox'));
+        return PaperReconcilerDialogTree.startedOnTick(event);
       },
 
       ruleCount(section, rule) {

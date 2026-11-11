@@ -1,73 +1,177 @@
 <?xml version="1.0"?>
 <?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
 <?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
+<?xml-stylesheet href="dialog-tree.css" type="text/css"?>
+<?xml-stylesheet href="progress-dialog.css" type="text/css"?>
 <window
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
   xmlns:html="http://www.w3.org/1999/xhtml"
   title="Paper Reconciler Progress"
   windowtype="paper-reconciler:progress"
-  width="760"
-  height="420"
+  width="900"
+  height="520"
   style="min-width: 760px; min-height: 420px; display: flex;"
   persist="screenX screenY width height"
   onload="PaperReconcilerProgressDialog.init();"
   onunload="PaperReconcilerProgressDialog.shutdown();">
+  <script type="application/javascript" src="dialog-tree.js"/>
   <script type="application/javascript"><![CDATA[
+    // The progress window, in the preview's layout: the records grouped by what happened to them on
+    // the left, the selected record's full message on the right. It used to be one column of bare
+    // words -- "failed", "pending" -- beside titles and a message cropped with no way to read the
+    // rest. The statuses arrive in the lookups' own words; a person reads the labels below.
     var PaperReconcilerProgressDialog = {
+      PAGE: 200,
+      // Most useful first: what failed, and what found something, before what is still to come.
+      ORDER: ['failed', 'updates', 'checking', 'unchanged', 'unsupported', 'cancelled', 'pending'],
+      LABELS: {
+        pending: 'Waiting',
+        checking: 'Checking',
+        updates: 'Updates found',
+        unchanged: 'No change',
+        unsupported: 'Not supported',
+        failed: 'Failed',
+        cancelled: 'Cancelled'
+      },
       io: null,
       timer: null,
+      closedSections: null,
+      listed: null,
+      selectedKey: null,
+      renderedAt: null,
 
       init() {
         this.io = window.arguments?.[0]?.wrappedJSObject || window.arguments?.[0] || {};
+        this.closedSections = new Set();
+        this.listed = new Map();
         document.getElementById('title').setAttribute('value', this.io.model?.title || 'Paper Reconciler');
         this.render();
-        this.timer = setInterval(() => this.render(), 250);
+        // Polled, because the model is written from the plugin's side of the window boundary.
+        // Redrawn only when it has changed, so a click is not lost to a redraw between ticks.
+        this.timer = setInterval(() => {
+          if (this.io?.model?.updatedAt !== this.renderedAt) this.render();
+        }, 250);
       },
 
       shutdown() {
         if (this.timer) clearInterval(this.timer);
       },
 
+      label(status) {
+        return this.LABELS[status] || status;
+      },
+
+      sections(model) {
+        const byStatus = new Map();
+        for (const row of model.rows || []) {
+          const status = row.status || 'pending';
+          if (!byStatus.has(status)) byStatus.set(status, []);
+          byStatus.get(status).push(row);
+        }
+        const known = this.ORDER.filter((status) => byStatus.has(status));
+        const unknown = [...byStatus.keys()].filter((status) => !this.ORDER.includes(status));
+        return [...unknown, ...known].map((status) => ({ id: status, title: this.label(status), rows: byStatus.get(status) }));
+      },
+
       render() {
+        const tree = PaperReconcilerDialogTree;
         const model = this.io?.model || {};
+        this.renderedAt = model.updatedAt;
         const summary = model.summary || {};
         const byStatus = summary.byStatus || {};
+        const total = summary.total || 0;
+        const completed = summary.completed || 0;
+
+        const bar = document.getElementById('bar');
+        bar.setAttribute('max', Math.max(total, 1));
+        bar.setAttribute('value', completed);
         document.getElementById('summary').setAttribute(
           'value',
-          `Checked: ${summary.completed || 0}/${summary.total || 0}  ` +
-          `Updates: ${byStatus.updates || 0}  ` +
-          `No change: ${byStatus.unchanged || 0}  ` +
-          `Failed: ${byStatus.failed || 0}`
+          `${tree.count(completed)} of ${tree.count(total)} checked`
+            + ` · ${tree.count(byStatus.updates)} with updates`
+            + ` · ${tree.count(byStatus.unchanged)} unchanged`
+            + ` · ${tree.count(byStatus.failed)} failed`
         );
         document.getElementById('message').setAttribute('value', model.message || '');
         const hidden = summary.hiddenRows || 0;
         const hiddenNode = document.getElementById('hidden');
         hiddenNode.hidden = !hidden;
-        hiddenNode.setAttribute('value', hidden ? `${hidden} additional items are tracked in the totals but not listed.` : '');
+        hiddenNode.setAttribute('value', hidden ? `${tree.count(hidden)} more records are counted above but not listed.` : '');
+        if (model.finished || model.cancelled) document.getElementById('cancel').setAttribute('disabled', 'true');
 
-        const rows = document.getElementById('rows');
-        while (rows.firstChild) rows.removeChild(rows.firstChild);
-        for (const row of model.rows || []) {
-          const line = document.createXULElement('hbox');
-          line.setAttribute('class', `paper-reconciler-progress-row status-${row.status || 'pending'}`);
-          const status = document.createXULElement('label');
-          status.setAttribute('value', row.status || 'pending');
-          status.setAttribute('class', 'paper-reconciler-progress-status');
-          const title = document.createXULElement('label');
-          title.setAttribute('value', row.title || row.key);
-          title.setAttribute('class', 'paper-reconciler-progress-title');
-          title.setAttribute('crop', 'end');
-          title.setAttribute('flex', '1');
-          const message = document.createXULElement('label');
-          message.setAttribute('value', row.message || '');
-          message.setAttribute('class', 'paper-reconciler-progress-message');
-          message.setAttribute('crop', 'end');
-          message.setAttribute('flex', '1');
-          line.appendChild(status);
-          line.appendChild(title);
-          line.appendChild(message);
-          rows.appendChild(line);
+        const sections = this.sections(model);
+        const rows = sections.flatMap((section) => section.rows);
+        if (!rows.some((row) => row.key === this.selectedKey)) this.selectedKey = rows[0]?.key ?? null;
+
+        const list = document.getElementById('rows');
+        tree.clear(list);
+        for (const section of sections) {
+          const open = !this.closedSections.has(section.id);
+          list.appendChild(tree.sectionRow({
+            id: section.id,
+            title: section.title,
+            count: section.rows.length,
+            open,
+            onToggle: (id) => this.toggleSection(id)
+          }));
+          if (!open) continue;
+          const listed = this.listed.get(section.id) || this.PAGE;
+          for (const row of section.rows.slice(0, listed)) list.appendChild(this.renderRow(row));
+          if (section.rows.length > listed) {
+            const more = tree.node('button', {
+              class: 'pr-more',
+              'data-more-id': section.id,
+              label: `List ${tree.count(Math.min(this.PAGE, section.rows.length - listed))} more`
+            });
+            more.addEventListener('command', () => this.listMore(section.id));
+            list.appendChild(more);
+          }
         }
+        this.renderDetail(rows.find((row) => row.key === this.selectedKey));
+      },
+
+      renderRow(row) {
+        const tree = PaperReconcilerDialogTree;
+        const status = row.status || 'pending';
+        const line = tree.node('hbox', {
+          class: `pr-row pp-row${row.key === this.selectedKey ? ' pr-selected' : ''}`,
+          align: 'center',
+          'data-row-key': row.key
+        });
+        line.appendChild(tree.node('label', { class: 'pr-row-label', crop: 'end', flex: '1' }, row.title || row.key));
+        line.appendChild(tree.node('label', { class: `pr-badge pr-badge-${status}` }, this.label(status)));
+        line.addEventListener('click', () => this.select(row.key));
+        return line;
+      },
+
+      renderDetail(row) {
+        const tree = PaperReconcilerDialogTree;
+        const pane = document.getElementById('detail');
+        tree.clear(pane);
+        if (!row) {
+          pane.appendChild(tree.node('description', { class: 'pr-muted' }, 'Nothing has been checked yet.'));
+          return;
+        }
+        pane.appendChild(tree.node('description', { class: 'pr-detail-title' }, row.title || row.key));
+        pane.appendChild(tree.node('description', { class: `pr-badge pr-badge-${row.status || 'pending'} pp-detail-badge` }, this.label(row.status || 'pending')));
+        pane.appendChild(tree.node('description', { class: 'pr-detail-heading' }, 'Message'));
+        pane.appendChild(tree.node('description', {}, row.message || 'No message yet.'));
+      },
+
+      select(key) {
+        this.selectedKey = key;
+        this.render();
+      },
+
+      toggleSection(id) {
+        if (this.closedSections.has(id)) this.closedSections.delete(id);
+        else this.closedSections.add(id);
+        this.render();
+      },
+
+      listMore(id) {
+        this.listed.set(id, (this.listed.get(id) || this.PAGE) + this.PAGE);
+        this.render();
       },
 
       cancel() {
@@ -85,16 +189,20 @@
       }
     };
   ]]></script>
-  <vbox flex="1" style="margin: 12px; gap: 8px; min-height: 0;">
-    <label id="title" value="Paper Reconciler"/>
-    <label id="summary" value="Checked: 0/0"/>
-    <label id="message" value=""/>
-    <label id="hidden" hidden="true"/>
-    <separator/>
-    <vbox id="rows" flex="1" style="overflow: auto; min-height: 0;"/>
-    <separator/>
-    <hbox>
-      <button label="Cancel" oncommand="PaperReconcilerProgressDialog.cancel();"/>
+  <vbox flex="1" style="min-height: 0;">
+    <hbox class="pr-header" align="center">
+      <label id="title" class="pp-heading" value="Paper Reconciler" flex="1"/>
+      <label id="summary" class="pr-muted" value=""/>
+    </hbox>
+    <html:progress id="bar" class="pp-bar" max="1" value="0"/>
+    <label id="message" class="pr-muted pp-message" value=""/>
+    <label id="hidden" class="pr-muted pp-message" hidden="true"/>
+    <hbox flex="1" style="min-height: 0;">
+      <vbox id="rows" class="pr-tree" style="overflow: auto; min-height: 0;"/>
+      <vbox id="detail" class="pr-detail" style="overflow: auto; min-height: 0;"/>
+    </hbox>
+    <hbox class="pr-footer" align="center">
+      <button id="cancel" label="Cancel" oncommand="PaperReconcilerProgressDialog.cancel();"/>
       <spacer flex="1"/>
       <button label="Close" oncommand="PaperReconcilerProgressDialog.closeWindow();"/>
     </hbox>

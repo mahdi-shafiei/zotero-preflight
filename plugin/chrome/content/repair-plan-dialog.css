@@ -1,110 +1,7 @@
-/* The repair-plan preview. Colours come from Zotero's own variables, so the dialog follows the
-   application's light and dark themes; each has a plain fallback for a host that lacks it. */
-
-.pr-header,
-.pr-footer {
-  padding: 8px;
-  gap: 8px;
-}
+/* What only the repair-plan preview needs; the shared tree is in dialog-tree.css. */
 
 .pr-truncated {
   margin: 0 8px 6px;
-  color: var(--fill-secondary, GrayText);
-}
-
-.pr-tree {
-  border-top: 1px solid var(--material-border-quarternary, ThreeDShadow);
-  border-bottom: 1px solid var(--material-border-quarternary, ThreeDShadow);
-  border-inline-end: 1px solid var(--material-border-quarternary, ThreeDShadow);
-}
-
-/* A zero basis, so the two panes share the width by their flex ratio rather than by how long their
-   text happens to be: a plan with short rule names shrank the tree to a sliver beside an empty pane. */
-/* Stated in CSS, because the XUL flex attribute is not a flex-grow here: a zero basis with only the
-   attributes collapsed both panes to nothing (measured on Zotero 10.0.1). */
-.pr-tree {
-  flex: 4 4 0;
-  min-width: 0;
-}
-
-.pr-detail {
-  flex: 3 3 0;
-  min-width: 0;
-}
-
-.pr-detail {
-  padding: 10px 14px;
-  border-top: 1px solid var(--material-border-quarternary, ThreeDShadow);
-  border-bottom: 1px solid var(--material-border-quarternary, ThreeDShadow);
-}
-
-.pr-section,
-.pr-rule,
-.pr-row {
-  min-height: 26px;
-  padding-inline-end: 8px;
-  gap: 6px;
-  border-bottom: 1px solid var(--material-border-quarternary, ThreeDLightShadow);
-}
-
-.pr-section {
-  padding-inline-start: 6px;
-  background: var(--material-sidepane, transparent);
-}
-
-.pr-section-title {
-  font-weight: 600;
-}
-
-.pr-rule {
-  padding-inline-start: 16px;
-}
-
-.pr-row {
-  padding-inline-start: 40px;
-}
-
-.pr-section:hover,
-.pr-rule:hover,
-.pr-row:hover {
-  background: var(--fill-quinary, rgba(128, 128, 128, 0.08));
-}
-
-.pr-selected,
-.pr-selected:hover {
-  background: var(--fill-quarternary, rgba(128, 128, 128, 0.16));
-}
-
-.pr-twisty {
-  width: 1em;
-  color: var(--fill-secondary, GrayText);
-}
-
-.pr-count,
-.pr-muted {
-  color: var(--fill-secondary, GrayText);
-}
-
-.pr-count {
-  font-variant-numeric: tabular-nums;
-}
-
-.pr-badge {
-  font-size: 0.85em;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid currentColor;
-}
-
-.pr-badge-safe {
-  color: var(--accent-green, green);
-}
-
-.pr-badge-review {
-  color: var(--accent-orange, darkorange);
-}
-
-.pr-badge-report {
   color: var(--fill-secondary, GrayText);
 }
 
@@ -116,20 +13,6 @@
 .pr-cut {
   margin: 2px 8px 6px 40px;
   color: var(--fill-secondary, GrayText);
-}
-
-.pr-detail description {
-  margin: 0 0 6px;
-}
-
-.pr-detail-title {
-  font-size: 1.15em;
-  font-weight: 600;
-}
-
-.pr-detail-heading {
-  margin-top: 8px !important;
-  font-weight: 600;
 }
 
 .pr-tick-space {

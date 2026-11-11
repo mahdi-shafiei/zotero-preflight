@@ -1,0 +1,25 @@
+/* What only the progress window needs; the shared tree is in dialog-tree.css. */
+
+.pp-heading {
+  font-size: 1.15em;
+  font-weight: 600;
+  margin: 0;
+}
+
+.pp-bar {
+  margin: 0 8px 4px;
+  height: 8px;
+}
+
+.pp-message {
+  margin: 0 8px 6px;
+}
+
+.pp-row {
+  padding-inline-start: 20px;
+}
+
+.pp-detail-badge {
+  align-self: start;
+  margin-bottom: 6px !important;
+}

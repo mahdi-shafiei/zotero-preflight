@@ -35,6 +35,9 @@ required_files=(
   chrome/content/progress-dialog.xhtml
   chrome/content/repair-plan-dialog.xhtml
   chrome/content/repair-plan-dialog.css
+  chrome/content/progress-dialog.css
+  chrome/content/dialog-tree.css
+  chrome/content/dialog-tree.js
   core/health.js
   core/item-types.js
   core/duplicate-classes.js
