@@ -786,6 +786,217 @@ function makeApplyRuntime(rootContext, itemsByRef) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// The preview leg. Every leg above builds a plan and applies it straight through applyRepairPlan,
+// so nothing here had ever opened the repair-plan preview -- and everything that went wrong with
+// the preview itself passed: no stylesheet (serif text, no checkbox glyph), and a list that never
+// scrolled, which put every button, Apply Selected included, at y=2408 in a 620px window
+// (measured on Zotero 10.0.1, with duplicates.mergeCarriedOk true throughout). This opens the
+// preview through selectRepairActions, the route a user's scan takes, measures the live window,
+// and presses its Cancel. The plan is a probe: it is cancelled, so nothing it proposes is written.
+
+// Enough rows that the list must overflow any window it opens in; a layout check over a list that
+// fits would pass a dialog whose buttons are pushed out by its content.
+const PREVIEW_PROBE_ROWS = 60;
+// Long enough after `load` for the stylesheets to apply and the first layout to settle.
+const PREVIEW_SETTLE_MS = 750;
+const PREVIEW_WINDOW_TYPE = 'paper-reconciler:repair-plan';
+// Gecko lays out in app units of 1/60 px, and a box flush with the window edge can measure a hair
+// past it: an Apply button ending at the right edge of a 900px window read 900.0000152 live. One
+// app unit of slack tells that apart from a button actually pushed out, which is pixels away.
+const LAYOUT_SLACK_PX = 1 / 60;
+
+/**
+ * A plan for the preview to render: one safe rule of PREVIEW_PROBE_ROWS rows on one seeded item.
+ *
+ * @param {object} item a seeded item
+ * @returns {object} a repair plan
+ */
+function buildPreviewProbePlan(item) {
+  const ref = itemRef(item);
+  const actions = Array.from({ length: PREVIEW_PROBE_ROWS }, (_, index) => ({
+    id: `e2e-preview-probe-${index + 1}`,
+    category: 'metadata',
+    risk: 'safe',
+    label: 'Preview layout probe',
+    itemRefs: [ref],
+    changes: [{ kind: 'setFields', itemRef: ref, fields: { extra: `e2e preview probe ${index + 1}` }, overwrite: true }]
+  }));
+  return {
+    id: 'e2e-preview-probe',
+    scope: { kind: 'selection', libraryID: ref.libraryID ?? null, itemCount: 1 },
+    summary: { issueCount: 0, actionCount: actions.length, byCategory: { metadata: actions.length } },
+    issues: [],
+    actions
+  };
+}
+
+function boxOf(element) {
+  if (!element?.getBoundingClientRect) return null;
+  const rect = element.getBoundingClientRect();
+  return { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right, width: rect.width, height: rect.height };
+}
+
+/**
+ * What a person would see of the preview window: its size, whether any stylesheet applied, where
+ * each footer button sits, whether a tick's glyph is drawn, and whether the list scrolls.
+ *
+ * @param {object} win the preview's window
+ * @returns {object} the measurement
+ */
+function measurePreviewWindow(win) {
+  const document = win.document;
+  const list = document.getElementById('actions');
+  return {
+    opened: true,
+    windowType: document.documentElement?.getAttribute?.('windowtype') || '',
+    innerWidth: win.innerWidth,
+    innerHeight: win.innerHeight,
+    styleSheets: document.styleSheets?.length ?? 0,
+    buttons: Array.from(document.querySelectorAll('.pr-footer button')).map((button) => ({
+      label: button.getAttribute('label') || '',
+      ...boxOf(button)
+    })),
+    ticks: document.querySelectorAll('checkbox[data-action-id]').length,
+    tickGlyph: boxOf(document.querySelector('checkbox[data-action-id] .checkbox-check')),
+    list: list ? { scrollHeight: list.scrollHeight, clientHeight: list.clientHeight } : null
+  };
+}
+
+/**
+ * Whether a measured preview is one a person can use, and every way it is not.
+ *
+ * @param {object} [measurement] from measurePreviewWindow, plus `cancelled`, `selectedAfterCancel`
+ *   and `promptOpened` from the probe
+ * @returns {{ok: boolean, failures: string[]}}
+ */
+function assessPreviewLayout(measurement = {}) {
+  const failures = [];
+  if (!measurement.opened) {
+    failures.push('the preview dialog did not open');
+    return { ok: false, failures };
+  }
+  if (measurement.promptOpened) failures.push(`a ${measurement.promptOpened} opened in place of the preview`);
+  if (!(measurement.styleSheets > 0)) failures.push('the preview loaded no stylesheet, so it draws unstyled');
+  const glyph = measurement.tickGlyph;
+  if (!(measurement.ticks > 0)) failures.push('the preview drew no tick for the probe rows');
+  else if (!(glyph?.width > 0 && glyph?.height > 0)) failures.push('a tick\'s checkbox glyph has no size, so it is not drawn');
+  const buttons = measurement.buttons || [];
+  for (const wanted of ['Cancel', 'Apply']) {
+    if (!buttons.some((button) => button.label.startsWith(wanted))) failures.push(`the preview has no ${wanted} button`);
+  }
+  for (const button of buttons) {
+    const inside = button.width > 0 && button.height > 0
+      && button.top >= -LAYOUT_SLACK_PX && button.left >= -LAYOUT_SLACK_PX
+      && button.bottom <= measurement.innerHeight + LAYOUT_SLACK_PX
+      && button.right <= measurement.innerWidth + LAYOUT_SLACK_PX;
+    if (!inside) {
+      failures.push(`${button.label} lies outside the window (top ${button.top}, bottom ${button.bottom} in a ${measurement.innerWidth}x${measurement.innerHeight} window)`);
+    }
+  }
+  const list = measurement.list;
+  if (!list) failures.push('the preview has no row list');
+  else if (!(list.scrollHeight > list.clientHeight)) {
+    failures.push(`the row list does not scroll (scrollHeight ${list.scrollHeight}, clientHeight ${list.clientHeight}), so it grows past the window instead`);
+  }
+  if (!measurement.cancelled) failures.push('pressing Cancel did not cancel the preview');
+  if (measurement.selectedAfterCancel !== 0) failures.push(`a cancelled preview selected ${measurement.selectedAfterCancel} actions`);
+  return { ok: failures.length === 0, failures };
+}
+
+/**
+ * Open the preview the way a scan does, measure it once it has settled, and press its Cancel.
+ *
+ * The preview is modal, so selectRepairActions does not return until the window closes. The
+ * measuring therefore happens in a window-watcher observer, which Zotero runs while the modal
+ * window is up. Any other window that opens -- the text-prompt fallback, say -- is recorded and
+ * closed, so a broken route fails the leg rather than hanging it.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} options driver options, with `services`
+ * @param {object} item a seeded item for the probe rows
+ * @param {object} [tuning] settleMs
+ * @returns {Promise<object>} ran, measurement, assessment
+ */
+async function probePreviewDialog(rootContext, options, item, { settleMs = PREVIEW_SETTLE_MS } = {}) {
+  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
+  const services = options.services || rootContext.Services || globalServices;
+  const watcher = services?.ww;
+  if (typeof rootContext.selectRepairActions !== 'function' || typeof watcher?.registerNotification !== 'function') {
+    return { ran: false };
+  }
+
+  let measurement = { opened: false };
+  let promptOpened = '';
+  let cancelled = false;
+  const observer = {
+    observe(subject, topic) {
+      if (topic !== 'domwindowopened') return;
+      const win = subject;
+      win.addEventListener('load', () => {
+        win.setTimeout(() => {
+          const type = win.document?.documentElement?.getAttribute?.('windowtype') || '';
+          if (type !== PREVIEW_WINDOW_TYPE) {
+            promptOpened = type || win.document?.documentElement?.getAttribute?.('id') || 'window';
+            win.close?.();
+            return;
+          }
+          try {
+            measurement = measurePreviewWindow(win);
+          } catch (error) {
+            measurement = { opened: true, error: error?.message || String(error) };
+          }
+          // The real button, as a person would press it, so this is the shipped cancel path.
+          const cancel = Array.from(win.document.querySelectorAll('.pr-footer button'))
+            .find((button) => button.getAttribute('label') === 'Cancel');
+          if (cancel?.doCommand) {
+            cancel.doCommand();
+            cancelled = true;
+          } else {
+            win.close?.();
+          }
+        }, settleMs);
+      }, { once: true });
+    }
+  };
+
+  watcher.registerNotification(observer);
+  let answer;
+  try {
+    answer = await rootContext.selectRepairActions(buildPreviewProbePlan(item));
+  } finally {
+    watcher.unregisterNotification(observer);
+  }
+  const selectedAfterCancel = Array.from(answer?.selected || []).length;
+  const full = { ...measurement, cancelled, selectedAfterCancel, promptOpened };
+  const assessment = assessPreviewLayout(full);
+  debug(rootContext, `preview leg: ${assessment.ok ? 'ok' : assessment.failures.join('; ')}`);
+  return { ran: true, measurement: full, assessment };
+}
+
+// A pause that does not assume a global setTimeout: a sub-script's sandbox need not have one, which
+// is why bootstrap hands its own to startDisposableE2E. Zotero's own delay is the host's answer.
+function delay(rootContext, ms) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Promise?.delay === 'function') return Zotero.Promise.delay(ms);
+  if (typeof setTimeout === 'function') return new Promise((resolve) => setTimeout(resolve, ms));
+  return Promise.resolve();
+}
+
+// The main window, once Zotero has one, for at most `timeoutMs`. Nothing to wait for without a
+// getMainWindow at all, which is the node fakes.
+async function waitForMainWindow(rootContext, { timeoutMs = 15000, pollMs = 250 } = {}) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.getMainWindow !== 'function') return null;
+  if (Zotero.uiReadyPromise) await Promise.race([Zotero.uiReadyPromise, delay(rootContext, timeoutMs)]);
+  for (let waited = 0; waited < timeoutMs; waited += pollMs) {
+    const win = Zotero.getMainWindow();
+    if (win?.document?.readyState === 'complete') return win;
+    await delay(rootContext, pollMs);
+  }
+  return Zotero.getMainWindow();
+}
+
 /**
  * Drive every leg against a live Zotero and write the result file the shell script reads.
  *
@@ -996,9 +1207,17 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && citationKeyOutcome.conflict.extraKey === CITATION_KEY_CONFLICT.extraKey
     && citationKeyOutcome.conflict.writesOffered === 0);
 
+  // Last, so a failure here cannot mask any leg above. It needs the main window up: the driver
+  // starts with the plugin, and a modal preview opens over the main window.
+  await waitForMainWindow(rootContext);
+  const previewDialog = await probePreviewDialog(rootContext, options, item);
+  // Fails open only where there is no dialog route at all (the node fakes). In the host the leg
+  // always runs, and run-zotero-e2e.sh refuses a result in which it did not.
+  const previewOk = !previewDialog.ran || previewDialog.assessment.ok;
+
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && previewOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -1025,6 +1244,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     contradiction: { outcome: contradictionOutcome, contradictionOk },
     publishedLinkage: { outcome: linkageOutcome, linkageOk },
     citationKey: { outcome: citationKeyOutcome, citationKeyOk },
+    previewDialog,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
@@ -1069,6 +1289,11 @@ function startDisposableE2E(rootContext = root, options = {}) {
 const api = {
   assertDisposableE2EPaths,
   runDisposableE2E,
+  PREVIEW_PROBE_ROWS,
+  buildPreviewProbePlan,
+  measurePreviewWindow,
+  assessPreviewLayout,
+  probePreviewDialog,
   seedDisposableTitleCreatorPair,
   readTitleCreatorOutcome,
   seedDisposableSharedValueGroup,

@@ -132,6 +132,19 @@ if (result.ok !== true) {
   console.error(JSON.stringify(result, null, 2));
   process.exit(1);
 }
+// The preview leg opens the repair-plan dialog and measures it. The driver lets it fail open where
+// there is no dialog route, because its node tests have none -- so this is the check that insists
+// on it in the host, where a leg that did not run would otherwise read as a pass.
+const preview = result.previewDialog;
+if (!preview || preview.ran !== true) {
+  console.error('The preview dialog leg did not run: the repair-plan preview was never opened.');
+  process.exit(1);
+}
+if (preview.assessment?.ok !== true) {
+  console.error(`The preview dialog leg failed:\n  ${(preview.assessment?.failures || ['no assessment']).join('\n  ')}`);
+  console.error(JSON.stringify(preview.measurement || {}, null, 2));
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then
