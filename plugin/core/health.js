@@ -1458,9 +1458,15 @@ function duplicateBucketKeys(item) {
   // "preface" from collecting a bucket, and because the titles that repeat are few.
   //
   // Measured on the library copy at `38e8687`: of **171,119** distinct `title:` keys, **6,770** are
-  // held by more than one item and the largest holds **17**, against a `maxBucketSize` of 500 --
-  // and no bucket of ANY kind reaches that cap, the largest being an abstract bucket of 124, so
-  // nothing is being silently skipped by the `> maxBucketSize` guard below.
+  // held by more than one item and the largest holds **17**, against a `maxBucketSize` of 500.
+  //
+  // That measurement also said no bucket of ANY kind reached the cap. **That was made false in the
+  // next change**: giving the snapshot its arXiv id creates exactly one over-cap bucket,
+  // `arxiv:2505.06589` with 528 members -- the same pathological record the 113-record DOI group
+  // came from -- and the guard below skips it. Nothing is lost by that, because buckets are
+  // ADDITIVE: those 528 records are still compared through their DOI, title and abstract keys
+  // exactly as before, so the skip forgoes a gain rather than taking anything away. It is recorded
+  // because a skipped bucket is silent, and an oversized group is meant to be reported instead.
   //
   // Instrument, so this can be re-derived rather than trusted: `duplicateBucketKeys` over every
   // `isDuplicateMergeCandidate` in the health scan's own snapshot shape, tallied by key prefix.

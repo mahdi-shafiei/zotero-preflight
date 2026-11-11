@@ -1064,6 +1064,25 @@ var PaperReconciler = {
       collections: this.safeGetCollections(item),
       attachments: []
     };
+    // Derived, like `publicationTitle` and `venueField` above, and for the same reason: the
+    // consumer cannot compute it. `comparableFromItem` takes `extractArxivId` as an INJECTED
+    // option and otherwise falls back to `item.arxivId` -- and the health scan's two call sites,
+    // `duplicateBucketKeys` and `mergeGroupEntry`, inject nothing. So without this field the
+    // `arxiv:` bucket key was unreachable in the scan and `similarityScore`'s arxivId term, weight
+    // 9 against a threshold of 10, was always 0 there, while the standalone duplicates command --
+    // which does inject the reader -- saw all of it. Two commands disagreeing about one library.
+    //
+    // Measured on the library copy: 6,845 groups before, 7,302 after. 462 gained, none genuinely
+    // lost (4 absorbed into larger groups, 1 subsumed), records covered 13,411 -> 14,232. Of the
+    // 462, only 95 are mergeable; the other 367 are report-only.
+    //
+    // Read off the snapshot's own url and extra rather than from the item, so it inherits the
+    // safeGetField reads above instead of calling getField twice more and throwing where they
+    // would not.
+    snapshot.arxivId = this.PaperReconcilerCore.extractArxivId({
+      url: snapshot.url || '',
+      extra: snapshot.extra || ''
+    }) || '';
     const attachmentIDs = typeof item.getAttachments === 'function' ? item.getAttachments() || [] : [];
     for (const attachmentID of attachmentIDs) {
       const attachment = Zotero.Items?.get?.(attachmentID);

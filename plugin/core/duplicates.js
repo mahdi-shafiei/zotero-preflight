@@ -248,8 +248,11 @@ function yearsTooFarApart(a = {}, b = {}) {
  * book, five supplementary parts of one paper.
  *
  * A shared arXiv id overrides it. That is a statement that the two records are one work, and it
- * outranks a difference of title; no pair on the measured library has the shape, so it is a
- * correctness guard rather than a measured population.
+ * outranks a difference of title. This read "no pair on the measured library has the shape, so it
+ * is a correctness guard rather than a measured population" until the health scan was given its
+ * arXiv ids: **5 pairs** now have it, counted in the arxiv buckets the scan actually processes.
+ * Counting every such pair instead gives 53,306, which would be a badly misleading number -- 528
+ * of those records share one id, and that bucket exceeds `maxBucketSize` and is skipped.
  *
  * @param {object} a fingerprint
  * @param {object} b fingerprint
