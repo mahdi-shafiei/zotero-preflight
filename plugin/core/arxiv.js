@@ -27,20 +27,55 @@ const ARXIV_PATTERNS = [
 ];
 
 /**
- * The arXiv id a record carries in its url or its `extra`, lower-cased.
+ * The arXiv id this record IDENTIFIES ITSELF BY: its own url, or a structured `extra` line.
  *
- * Both fields are searched for every pattern in turn, because the Connector puts the id in
- * either depending on where it captured the record.
+ * The Connector puts the id in either, depending on where it captured the record, so both are
+ * read -- but `extra` is read **line by line and only where the line announces itself as the
+ * field**, which is Zotero's own convention (`arXiv:2401.12345`, optionally with a version or a
+ * `[cs.LG]` category after it). An id written inside a sentence is a reference to some work, not
+ * this record's identifier, and it is refused.
+ *
+ * A measured case: this searched the whole of `extra`, so it returned the first id in any prose
+ * it found. Verified at the registry: `10.1103/f3tj-r882` is LINX at arXiv 2408.14538 and
+ * `10.1103/wspy-s948` is its companion at 2408.14531 -- two distinct Phys. Rev. D 112(6) articles
+ * by the same five authors. Both library records carry a doi.org url and NO arXiv link, and both
+ * carry the SAME curation note naming both papers:
+ *
+ *     Listed as: Papers: arXiv:2408.14538, arXiv:2408.14531
+ *
+ * so both got 2408.14538, and the scan offered to merge two published papers. The arXiv weight is
+ * 9 and the year 2, so a shared id plus a matching year reaches 11 against a threshold of 10 with
+ * no agreement of title, DOI or creator -- and `contradictsOnTitleAndIdentifier` exempts a shared
+ * arXiv id, so that veto could not withhold it either. A second case: a repository record whose
+ * note gave another paper's link as the project `Homepage:`.
+ *
+ * Measured provenance of the 54,967 ids on the library copy: **51,379** from the record's own url,
+ * **1,831** from a structured `extra` line, **1,757** from prose. Dropping the 1,757 takes the
+ * health scan from 7,302 groups to 6,999 and mergeable groups from 1,258 to 1,253 -- it withholds
+ * both false merges at a cost of 4 genuine merges and 298 report-only groups, and reds no test.
+ *
+ * The principle is why this is right even where a prose id names the correct paper, which it
+ * usually does: of the 45 prose cases that also carried their own `10.48550` DOI, 42 named the same
+ * work -- and for those the DOI already carries the identity, so the note adds nothing. The three
+ * that disagreed are the pathological ones. A reference is not an identifier.
  *
  * @param {object} [item] url and extra, as strings
  * @returns {string|null}
  */
 function extractArxivId({ url = '', extra = '' } = {}) {
   for (const pattern of ARXIV_PATTERNS) {
-    const fromUrl = url.match(pattern);
+    const fromUrl = `${url}`.match(pattern);
     if (fromUrl?.[1]) return fromUrl[1].toLowerCase();
-    const fromExtra = extra.match(pattern);
-    if (fromExtra?.[1]) return fromExtra[1].toLowerCase();
+  }
+  // A structured line: the field marker begins it, so "Listed as: Papers: arXiv:..." cannot match
+  // while "arXiv:2401.12345 [cs.LG]" and a `Citation Key:` line above it both can. Anchored per
+  // line rather than at the start of the field, because Extra holds several fields at once.
+  for (const line of `${extra}`.split('\n')) {
+    if (!/^[ \t]*arxiv[ \t]*(?:id)?[ \t]*[:=]/i.test(line)) continue;
+    for (const pattern of ARXIV_PATTERNS) {
+      const match = line.match(pattern);
+      if (match?.[1]) return match[1].toLowerCase();
+    }
   }
   return null;
 }
