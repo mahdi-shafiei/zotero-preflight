@@ -275,11 +275,16 @@ function normalizeDialogSelection(plan = {}, selectedActionIDs = []) {
  * Three answers, kept apart because they are three different decisions: what to apply, what to
  * dismiss, and what to restore. Unticking a row and pressing Apply must NOT mean "declined" --
  * applying one safe fix would otherwise silently dismiss every other finding in the plan.
- * A cancelled dialog returns null, so nothing is applied, dismissed or restored.
+ *
+ * A cancel is an answer, not a failure: it comes back as `cancelled: true` with nothing selected,
+ * dismissed or restored. Only a dialog that never opened returns null, because that is the one
+ * case the caller may cover with its text-prompt fallback. Both used to return null, so a Cancel
+ * fell through to that prompt, where a blank answer applied the whole plan.
  *
  * @param {object} [plan]
  * @param {object} [options] rootURI, chromeURI, windowServices, dismissed
- * @returns {Promise<object|null>} selected, dismissed and restored ids, or null if cancelled
+ * @returns {Promise<object|null>} selected, dismissed and restored ids (and `cancelled`), or null
+ *   if the dialog could not be opened
  */
 async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', windowServices = null, dismissed = null } = {}) {
   const model = createRepairPlanDialogModel(plan, { dismissed });
@@ -308,8 +313,9 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
     windowServices
   });
   if (!opened?.window) return null;
-  if (!io.accepted) return null;
+  if (!io.accepted) return { cancelled: true, selected: [], dismissed: [], restored: [] };
   return {
+    cancelled: false,
     selected: normalizeDialogSelection(plan, io.selectedActionIDs),
     dismissed: normalizeDialogSelection(plan, io.dismissedActionIDs),
     // Validated against the dismissed plan, not the live one: a restore names something the live

@@ -397,6 +397,11 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
     calls.push(['plan', items, typeof runtime.fetchOpenAlexMetadataForItem]);
     return plan;
   };
+  // The prompt is the preview here only because the dialog could not open. This used to leave the
+  // harness's main window in place, whose dialog closes without accepting -- a Cancel -- and the
+  // test passed because a cancelled preview fell through to the prompt, which was the defect
+  // preview-cancel.test.js holds.
+  context.PaperReconciler.openRepairPlanDialog = async () => null;
   context.PaperReconciler.confirmRepairPlanPreview = (receivedPlan) => {
     calls.push(['preview', receivedPlan.id]);
     return ['action-1'];

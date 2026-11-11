@@ -5,6 +5,8 @@ const MULTI_COLLECTION_SCAN_MESSAGE =
   'Several collections are selected. Paper Reconciler scans one collection at a time, so select a single collection first.';
 const MULTI_LIBRARY_SCAN_MESSAGE =
   'Several libraries are selected. Paper Reconciler scans one library at a time, so select a single library first.';
+// How many actions the text-prompt fallback lists. It is also the most that prompt can apply.
+const PROMPT_PREVIEW_LIMIT = 50;
 
 var PaperReconciler = {
   initialized: false,
@@ -402,19 +404,26 @@ var PaperReconciler = {
   // the action and the items' database keys and stopped there -- not the field, not the value, not
   // which record a merge would move to the trash. Built from the same model, so the two cannot
   // drift apart.
+  //
+  // The prompt lists at most PROMPT_PREVIEW_LIMIT actions, grouped by category, and numbers them in
+  // that order. Whatever the user answers is resolved against this same list, so "2" is the action
+  // printed as 2 and "all" is every action printed -- never one the prompt did not show.
+  promptPreviewActions(plan) {
+    const model = this.createRepairPlanDialogModel(plan, { maxActions: PROMPT_PREVIEW_LIMIT });
+    return (model.groups || []).flatMap((group) => group.actions || []);
+  },
+
   previewRepairPlan(plan) {
     if (!plan?.actions?.length) return 'No repair actions found.';
-    const model = this.createRepairPlanDialogModel(plan, { maxActions: 50 });
-    const views = (model.groups || []).flatMap((group) => group.actions || []);
-    const visibleActions = plan.actions.slice(0, 50);
+    const views = this.promptPreviewActions(plan);
     const lines = views.map((view, index) => {
       const finding = view.findings?.[0];
       const parts = [`${index + 1}. [${view.risk}] ${view.label}`, `   ${view.refSummary}`, `   ${view.changeSummary}`];
       if (finding?.detail) parts.push(`   why: ${finding.detail}`);
       return parts.join('\n');
     });
-    if (plan.actions.length > visibleActions.length) {
-      lines.push(`${plan.actions.length - visibleActions.length} more actions not shown.`);
+    if (plan.actions.length > views.length) {
+      lines.push(`${plan.actions.length - views.length} more actions not shown.`);
     }
     if (plan.summary?.truncated || plan.truncated) {
       lines.push('Scan results were truncated. Narrow the scope or raise the scan limits in preferences.');
@@ -422,30 +431,37 @@ var PaperReconciler = {
     return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}\n\n${lines.join('\n\n')}`;
   },
 
+  // The fallback when the dialog cannot open. A blank answer applies nothing: it used to apply every
+  // action in the plan, which made the default answer the widest write the plugin can make.
   confirmRepairPlanPreview(plan) {
-    const actions = plan.actions || [];
-    if (!actions.length) return [];
+    if (!plan?.actions?.length) return [];
+    const shown = this.promptPreviewActions(plan).map((view) => view.id);
     if (typeof Services.prompt.prompt === 'function') {
       const input = { value: '' };
       const accepted = Services.prompt.prompt(
         null,
         'Paper Reconciler',
-        `${this.previewRepairPlan(plan)}\n\nEnter action numbers to apply, separated by commas. Leave blank to apply all shown actions.`,
+        `${this.previewRepairPlan(plan)}\n\nEnter the numbers of the actions to apply, separated by commas, or "all" for every action listed above. Leave blank to apply nothing.`,
         input,
         null,
         {}
       );
       if (!accepted) return [];
       const raw = `${input.value || ''}`.trim();
-      if (!raw || raw.toLowerCase() === 'all' || raw === '*') return actions.map((action) => action.id);
+      if (!raw) return [];
+      if (raw.toLowerCase() === 'all' || raw === '*') return shown;
       const indexes = raw
         .split(',')
         .map((part) => Number(part.trim()))
-        .filter((value) => Number.isInteger(value) && value >= 1 && value <= actions.length);
-      return [...new Set(indexes)].map((index) => actions[index - 1].id);
+        .filter((value) => Number.isInteger(value) && value >= 1 && value <= shown.length);
+      return [...new Set(indexes)].map((index) => shown[index - 1]);
     }
-    const accepted = Services.prompt.confirm(null, 'Paper Reconciler', this.previewRepairPlan(plan));
-    return accepted ? actions.map((action) => action.id) : [];
+    const accepted = Services.prompt.confirm(
+      null,
+      'Paper Reconciler',
+      `${this.previewRepairPlan(plan)}\n\nApply every action listed above?`
+    );
+    return accepted ? shown : [];
   },
 
   // Returns { selected, dismissed }. Dismissals only ever come from the dialog's own button --
@@ -466,6 +482,10 @@ var PaperReconciler = {
             Zotero
           }
         });
+        // A cancel arrives here as an answer with nothing selected and is returned as one. Only a
+        // null -- a dialog that never opened -- reaches the prompt below, which is a second preview
+        // and must never follow a preview the user has just cancelled.
+        if (selected?.cancelled) return { selected: [], dismissed: [], restored: [] };
         if (selected && Array.isArray(selected.selected)) {
           return { selected: selected.selected, dismissed: selected.dismissed || [], restored: selected.restored || [] };
         }

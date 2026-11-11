@@ -169,7 +169,11 @@ test('CONTROL: a cancelled dialog restores nothing, whatever it had ticked', asy
       }
     }
   });
-  assert.equal(result, null);
+  // A cancel is an answer with nothing in it. It was `null`, the same value as a dialog that never
+  // opened, and the caller read that as "show the prompt fallback" -- see preview-cancel.test.js.
+  assert.equal(result.cancelled, true);
+  assert.deepEqual([...result.restored], []);
+  assert.deepEqual([...result.selected], []);
 });
 
 test('normalizeDialogSelection drops ids the plan does not contain', () => {
