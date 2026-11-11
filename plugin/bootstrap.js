@@ -125,6 +125,7 @@ var PaperReconciler = {
     'comparableFromItem',
     'createHealthScan',
     'classifyDuplicateGroup',
+    'duplicateClassWording',
     'createRepairPlan',
     'declinedKeysFor',
     'duplicatePdfChange',

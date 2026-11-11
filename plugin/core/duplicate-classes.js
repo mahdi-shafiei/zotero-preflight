@@ -312,7 +312,64 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   return result('unclassified', EVIDENCE_TIERS.NONE, false);
 }
 
-const duplicateClassesApi = { EVIDENCE_TIERS, MAX_DUPLICATE_SET_SIZE, recordVerdict, sharedKeyOf, classifyDuplicateGroup };
+// What each refused class means, in the words a person reads. The kind is a machine name and
+// belongs in the evidence; this is what a preview shows in its place. Both commands that report a
+// refused group read it -- the health scan's row and Reconcile Duplicates' -- so one verdict is
+// worded once. `why` says what the class is and why it is not a merge, and nothing about what a
+// particular command then does: the scan proposes no type change and consults no registry, so a
+// sentence about either belongs to the command that does.
+const DUPLICATE_CLASS_WORDING = Object.freeze({
+  distinctArtifact: Object.freeze({
+    title: 'Same work, different artifacts',
+    why: 'These records describe one work in different forms -- the software or dataset is not a '
+      + 'duplicate of the paper -- so merging them would discard a distinct record.'
+  }),
+  preprintAndPublished: Object.freeze({
+    title: 'Preprint beside a published version',
+    why: 'One record looks like a preprint of the other.'
+  }),
+  wrongType: Object.freeze({
+    title: 'A record carries the wrong item type',
+    why: 'One record\'s own identifier contradicts its item type, which is why Zotero will not '
+      + 'merge this group.'
+  }),
+  dataDefect: Object.freeze({
+    title: 'One value shared by more records than it can identify',
+    why: 'These records were grouped because they share a single value, and there are more of '
+      + 'them than any set of duplicates could hold -- so the shared value is wrong on some of '
+      + 'them rather than the records being copies of one work.'
+  }),
+  unclassified: Object.freeze({
+    title: 'Duplicate records of different types',
+    why: 'Zotero will not merge records of different item types, and nothing here says which '
+      + 'type is wrong.'
+  })
+});
+
+/**
+ * The words a preview shows for a refused duplicate class.
+ *
+ * A kind with no entry reads as `unclassified`, whose words are true of any mixed-type group the
+ * classifier refuses: the alternative is printing the machine name, which is what this replaced.
+ *
+ * @param {string} kind a `classifyDuplicateGroup` kind
+ * @returns {{title: string, why: string}}
+ */
+function duplicateClassWording(kind) {
+  return Object.hasOwn(DUPLICATE_CLASS_WORDING, kind)
+    ? DUPLICATE_CLASS_WORDING[kind]
+    : DUPLICATE_CLASS_WORDING.unclassified;
+}
+
+const duplicateClassesApi = {
+  EVIDENCE_TIERS,
+  MAX_DUPLICATE_SET_SIZE,
+  DUPLICATE_CLASS_WORDING,
+  recordVerdict,
+  sharedKeyOf,
+  classifyDuplicateGroup,
+  duplicateClassWording
+};
 
 if (typeof module !== 'undefined' && module.exports) module.exports = duplicateClassesApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

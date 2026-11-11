@@ -1,8 +1,9 @@
 ((root) => {
 const duplicatesCore = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  // ./duplicate-classes for classifyDuplicateGroup, which gates the merge offer below. It loads
-  // before this file in bootstrap's script list and never requires it back, so the namespace
-  // holds it in Zotero and this require resolves it under Node.
+  // ./duplicate-classes for classifyDuplicateGroup, which gates the merge offer below, and for the
+  // words a refused group is reported in. It loads before this file in bootstrap's script list and
+  // never requires it back, so the namespace holds it in Zotero and this require resolves it under
+  // Node.
   ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes') }
   : root.PaperReconcilerCore;
 
@@ -24,6 +25,7 @@ const {
   itemRefKey,
   getAttachmentField,
   classifyDuplicateGroup,
+  duplicateClassWording,
   MAX_DUPLICATE_SET_SIZE
 } = duplicatesCore;
 
@@ -1756,9 +1758,12 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     // offer that supersedes this one.
     if (alreadyOffered.has(i)) continue;
     if (!classified.mergeable) {
-      const report = { kind: 'reportOnly', itemRefs: refs, reason: `${classified.kind}; not offered as a merge` };
+      // In words, from the table Reconcile Duplicates reads too. The kind is a machine name and
+      // stays in the evidence; printed here it read "preprintAndPublished; not offered as a merge".
+      const wording = duplicateClassWording(classified.kind);
+      const report = { kind: 'reportOnly', itemRefs: refs, reason: `${wording.title.toLowerCase()}; not offered as a merge` };
       const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
-      const detail = `Duplicate group with ${refs.length} records (${classified.kind}).`;
+      const detail = `Duplicate group with ${refs.length} records. ${wording.why}`;
       actions.push(makeAction(actionID, 'duplicates', 'review', 'Duplicate records needing review', refs, [report]));
       issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail, evidence, [actionID]));
       continue;

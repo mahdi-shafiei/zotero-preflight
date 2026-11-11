@@ -6,8 +6,8 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
-  classifyDuplicateGroup, EVIDENCE_TIERS, isTypeChangeSchema, typeChangeFieldPlan,
-  discardedFieldValues } = core;
+  classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
+  typeChangeFieldPlan, discardedFieldValues } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -166,38 +166,33 @@ root.mergePreviewLabels = function mergePreviewLabels(items = []) {
 
 
 
-// What the class means for the user, in the words the preview shows.
-const CLASS_REPORT = Object.freeze({
-  distinctArtifact: {
-    title: 'Same work, different artifacts',
-    detail: 'These records describe one work in different forms -- the software or dataset is not a '
-      + 'duplicate of the paper -- so merging them would discard a distinct record. Dismiss this to '
-      + 'stop it being offered again.'
-  },
-  preprintAndPublished: {
-    title: 'Preprint beside a published version',
-    detail: 'One record looks like a preprint of the other. Converting the preprint would make the '
-      + 'two mergeable, but no registry has confirmed the link, so nothing is proposed here.'
-  },
-  wrongType: {
-    title: 'A record carries the wrong item type',
-    detail: 'One record\'s own identifier contradicts its item type, which is why Zotero will not '
-      + 'merge this group. Correcting the type is offered separately; the merge follows on the next '
-      + 'scan, once the group is of one type.'
-  },
-  dataDefect: {
-    title: 'One value shared by more records than it can identify',
-    detail: 'These records were grouped because they share a single value, and there are more of '
-      + 'them than any set of duplicates could hold -- so the shared value is wrong on some of '
-      + 'them rather than the records being copies of one work. Nothing is proposed: no merge, and '
-      + 'no type correction, because the identifier that would justify one identifies nothing here.'
-  },
-  unclassified: {
-    title: 'Duplicate records of different types',
-    detail: 'Zotero will not merge records of different item types, and nothing here says which '
-      + 'type is wrong. Reported so the group is visible rather than silently skipped.'
-  }
+// What this command does about each refused class, after the shared words for what the class IS
+// (core/duplicate-classes.js's DUPLICATE_CLASS_WORDING, which the health scan reads too). Only the
+// consequence is this command's own: it is the one that consults a registry and offers a type
+// correction, so a sentence about either belongs here and not in the shared table.
+const CLASS_CONSEQUENCE = Object.freeze({
+  distinctArtifact: 'Dismiss this to stop it being offered again.',
+  preprintAndPublished: 'Converting the preprint would make the two mergeable, but no registry has '
+    + 'confirmed the link, so nothing is proposed here.',
+  wrongType: 'Correcting the type is offered separately; the merge follows on the next scan, once '
+    + 'the group is of one type.',
+  dataDefect: 'Nothing is proposed: no merge, and no type correction, because the identifier that '
+    + 'would justify one identifies nothing here.',
+  unclassified: 'Reported so the group is visible rather than silently skipped.'
 });
+
+/**
+ * The report for a refused class: the shared title, and the shared explanation followed by what
+ * this command does about it.
+ *
+ * @param {string} kind a `classifyDuplicateGroup` kind
+ * @returns {{title: string, detail: string}}
+ */
+function classReport(kind) {
+  const { title, why } = duplicateClassWording(kind);
+  const consequence = Object.hasOwn(CLASS_CONSEQUENCE, kind) ? CLASS_CONSEQUENCE[kind] : CLASS_CONSEQUENCE.unclassified;
+  return { title, detail: `${why} ${consequence}` };
+}
 
 /**
  * The report's detail, with whatever the class can say specifically appended to it.
@@ -330,7 +325,7 @@ async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThre
       });
     }
 
-    const report = CLASS_REPORT[classified.kind] || CLASS_REPORT.unclassified;
+    const report = classReport(classified.kind);
     const reportID = `${actionID}-report`;
     actionIDs.push(reportID);
     actions.push({

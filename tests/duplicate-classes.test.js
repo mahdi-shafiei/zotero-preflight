@@ -3,8 +3,11 @@ const assert = require('node:assert/strict');
 
 const {
   EVIDENCE_TIERS,
+  MAX_DUPLICATE_SET_SIZE,
+  DUPLICATE_CLASS_WORDING,
   recordVerdict,
-  classifyDuplicateGroup
+  classifyDuplicateGroup,
+  duplicateClassWording
 } = require('../plugin/core/duplicate-classes');
 
 // Measured on the maintainer's library: 2,540 of the 2,545 duplicate sets Zotero flags span more than
@@ -261,4 +264,65 @@ test('CONTROL: the key does not collapse DOIs that differ', () => {
     assert.equal(group.tier, EVIDENCE_TIERS.INFERRED, setDoi || '(empty)');
     assert.deepEqual(group.typeChanges, [], setDoi || '(empty)');
   }
+});
+
+// ------------------------------------------------------------------ the words a person reads
+
+// A refused group's kind is a machine name. The health scan once put it straight into the preview,
+// which read "preprintAndPublished; not offered as a merge" while the Reconcile Duplicates command
+// said the same verdict in words. One table now holds the words for every kind, and both commands
+// read it. The kind itself stays in the evidence, where a reader who wants it can see it.
+//
+// One fixture per class the classifier REFUSES to merge, reached through the classifier itself:
+// a kind added later with no wording is caught here by reaching it, not by a list someone keeps.
+const REFUSED_GROUPS = {
+  distinctArtifact: () => [
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2304.04662' }),
+    item('computerProgram', { key: 'B', url: 'https://github.com/acme/selformer' })
+  ],
+  wrongType: () => [
+    item('preprint', { key: 'A', DOI: '10.48550/arXiv.2205.13504' }),
+    item('conferencePaper', { key: 'B', DOI: '10.48550/arXiv.2205.13504' })
+  ],
+  preprintAndPublished: () => [
+    item('preprint', { key: 'A', DOI: '10.1016/j.jcp.2022.111722' }),
+    item('journalArticle', { key: 'B', DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'Journal of Computational Physics' })
+  ],
+  dataDefect: () => Array.from({ length: MAX_DUPLICATE_SET_SIZE + 1 }, (_, n) => (
+    item('journalArticle', { key: `D${n}`, DOI: '10.48550/arXiv.2505.06589' })
+  )),
+  unclassified: () => [item('document', { key: 'A' }), item('webpage', { key: 'B' })]
+};
+
+// A camelCase token is what an internal kind looks like in prose. Proven on the string that
+// shipped, so a regex that matched nothing could not pass the checks below by accident.
+const MACHINE_NAME_RX = /\b[a-z]+[A-Z][A-Za-z]*\b/;
+
+test('CONTROL: the machine-name check catches the wording the scan used to show', () => {
+  assert.match('preprintAndPublished; not offered as a merge', MACHINE_NAME_RX);
+  assert.doesNotMatch('Preprint beside a published version', MACHINE_NAME_RX);
+});
+
+for (const [kind, build] of Object.entries(REFUSED_GROUPS)) {
+  test(`a refused ${kind} group has words of its own for a person`, () => {
+    const classified = classifyDuplicateGroup(build());
+    assert.equal(classified.kind, kind, 'the fixture must reach the class it is named for');
+    assert.equal(classified.mergeable, false);
+
+    assert.ok(Object.hasOwn(DUPLICATE_CLASS_WORDING, kind), `${kind} would fall back to another class's words`);
+    const wording = duplicateClassWording(kind);
+    for (const text of [wording.title, wording.why]) {
+      assert.ok(text.trim().length > 0);
+      assert.doesNotMatch(text, MACHINE_NAME_RX, `${kind}: "${text}"`);
+    }
+  });
+}
+
+test('no two classes share a title, so the preview can tell them apart', () => {
+  const titles = Object.keys(REFUSED_GROUPS).map((kind) => duplicateClassWording(kind).title);
+  assert.equal(new Set(titles).size, titles.length, titles.join(' | '));
+});
+
+test('a kind with no wording reads as the different-types report rather than as its name', () => {
+  assert.deepEqual(duplicateClassWording('notAKind'), duplicateClassWording('unclassified'));
 });

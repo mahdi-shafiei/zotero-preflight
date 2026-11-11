@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createHealthScan, findDuplicateCandidateGroups } = require('../plugin/core/health');
-const { classifyDuplicateGroup } = require('../plugin/core/duplicate-classes');
+const { classifyDuplicateGroup, duplicateClassWording } = require('../plugin/core/duplicate-classes');
 
 // The health scan built a `mergeDuplicateItems` action for EVERY group it formed and never
 // asked `classifyDuplicateGroup` whether the group was mergeable -- the question the standalone
@@ -147,4 +147,26 @@ test('every merge the scan offers is over a group the classifier calls mergeable
       `offered a merge over a group classified ${classifyDuplicateGroup(group).kind}: ${refKeys(action).join(',')}`
     );
   }
+});
+
+// The refused group's row is read by a person, so it says what the group is in words. It used to
+// say "preprintAndPublished; not offered as a merge": the classifier's internal kind, printed into
+// the preview, while the Reconcile Duplicates command worded the same verdict for people. Both now
+// read one table, and the kind stays in the evidence for whoever wants the machine name.
+test('a refused group is reported in plain words, with the class kept in the evidence', async () => {
+  const plan = await createHealthScan({ items: REFUSED_PAIR() });
+  const wording = duplicateClassWording('preprintAndPublished');
+
+  const action = (plan.actions || []).find((entry) => entry.category === 'duplicates');
+  const issue = (plan.issues || []).find((entry) => entry.category === 'duplicates');
+  assert.ok(action && issue, 'the CONTROL above guarantees the refused pair is reported');
+
+  const { reason } = action.changes[0];
+  assert.equal(reason, `${wording.title.toLowerCase()}; not offered as a merge`);
+  assert.ok(issue.detail.includes(wording.why), issue.detail);
+  for (const text of [reason, issue.detail]) {
+    assert.ok(!text.includes('preprintAndPublished'), `the machine name reached the preview: "${text}"`);
+  }
+
+  assert.equal(issue.evidence.duplicateClass, 'preprintAndPublished');
 });

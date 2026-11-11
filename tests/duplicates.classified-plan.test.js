@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
 const { validateRepairPlan } = require('../plugin/core/health');
-const { EVIDENCE_TIERS } = require('../plugin/core/duplicate-classes');
+const { EVIDENCE_TIERS, duplicateClassWording } = require('../plugin/core/duplicate-classes');
 
 // The duplicates plan emitted one merge action per group, for every group, whatever the item
 // types were. Measured against the maintainer's library that is wrong for a sixth of them: 405 of the 2,540
@@ -332,4 +332,18 @@ test('the enrichment map reaches detection through the plan builder', async () =
     enriched.actions.some((action) => action.changes.some((c) => c.kind === 'mergeDuplicateItems')),
     'with the enrichment forwarded, the pair groups and a merge is offered'
   );
+});
+
+// The Reconcile command and the health scan word one verdict once: the report's title here is the
+// shared wording for the class, not a second copy of it.
+test('the report is titled with the shared wording for its class', async () => {
+  const p = await plan([
+    item('AAAAAAAA', 'preprint', { DOI: '10.1016/j.jcp.2022.111722' }),
+    item('BBBBBBBB', 'journalArticle', { DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'J. Comput. Phys.' })
+  ]);
+  const issue = p.issues.find((i) => i.evidence?.duplicateClass === 'preprintAndPublished');
+  assert.ok(issue, `no preprintAndPublished issue: ${p.issues.map((i) => i.evidence?.duplicateClass).join(' | ')}`);
+  const wording = duplicateClassWording('preprintAndPublished');
+  assert.equal(issue.title, wording.title);
+  assert.ok(issue.detail.startsWith(wording.why), issue.detail);
 });
