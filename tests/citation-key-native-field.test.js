@@ -91,7 +91,9 @@ test('when both places hold a key, the native field is the one judged', async ()
     record('A', { citationKey: 'smith2024', extra: 'Citation Key: bad key!' })
   ]);
   assert.deepEqual(writes(actions), []);
-  assert.equal(issues.length, 0);
+  assert.equal(issues.filter((issue) => /malformed/i.test(issue.title)).length, 0, 'the Extra key is not judged');
+  // Two different keys on one record are a finding of their own (citation-key-conflict.test.js).
+  assert.deepEqual(issues.map((issue) => issue.title), ['Conflicting citation keys']);
 });
 
 test('a malformed native key is offered a replacement, previewed as one', async () => {
@@ -123,7 +125,9 @@ test('a key the plugin wrote is not re-proposed on the next scan', async () => {
     record('B', { extra: 'Citation Key: bad key!', citationKey: written.get('B') })
   ]);
   assert.deepEqual(writes(second.actions), []);
-  assert.equal(second.issues.length, 0);
+  // B keeps its old malformed line beside the key written to the field, and that is reported, not
+  // rewritten: the plugin fills the field and leaves Extra alone.
+  assert.deepEqual(second.issues.map((issue) => [issue.title, issue.itemRefs[0].key]), [['Conflicting citation keys', 'B']]);
 });
 
 test('a proposed key avoids one already held in the native field elsewhere', async () => {

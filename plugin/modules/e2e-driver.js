@@ -593,33 +593,42 @@ async function readVenueOutcome(rootContext, item) {
 }
 
 // The native citation key. Zotero 10's schema has a `citationKey` field on every regular item
-// type, and the citation-key rule now reads it before Extra and writes new keys into it. Two
-// claims only a real host can settle: that a key set through setField reaches the snapshot, and
-// that the setFields write the rule proposes is accepted by Zotero and read back from the field
-// rather than from Extra.
+// type, and the citation-key rule now reads it before Extra and writes new keys into it. Three
+// claims only a real host can settle: that a key set through setField reaches the snapshot, that
+// the setFields write the rule proposes is accepted by Zotero and read back from the field rather
+// than from Extra, and that a saved record keeps a field key beside a different Extra line, which
+// is the state the conflicting-keys finding reports.
 const CITATION_KEY_SEED = 'paperReconcilerE2ENativeKey2026';
+const CITATION_KEY_CONFLICT = Object.freeze({
+  fieldKey: 'paperReconcilerE2EConflict2026a',
+  extraKey: 'paperReconcilerE2EConflict2026'
+});
 
 /**
- * Seed two journal articles: one keyed only through the native field, one with no key at all.
+ * Seed three journal articles: keyed only through the native field, keyless, and conflicting --
+ * a field key beside a different `Citation Key:` line in Extra.
  *
  * @param {object} rootContext the plugin object, or a host carrying `Zotero`
- * @returns {Promise<object[]>} the keyed item, then the keyless one
+ * @returns {Promise<object[]>} the keyed item, the keyless one, then the conflicting one
  */
-async function seedDisposableCitationKeyPair(rootContext) {
+async function seedDisposableCitationKeyRecords(rootContext) {
   const Zotero = getZotero(rootContext);
   if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
-  const seed = async (title, citationKey) => {
+  const seed = async (title, citationKey, extra = '') => {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = Zotero.Libraries?.userLibraryID || 1;
     item.setField('title', title);
     item.setField('date', '2026');
     if (citationKey) item.setField('citationKey', citationKey);
+    if (extra) item.setField('extra', extra);
     await item.saveTx();
     return item;
   };
   return [
     await seed('Paper Reconciler E2E Natively Keyed Record', CITATION_KEY_SEED),
-    await seed('Paper Reconciler E2E Keyless Record', '')
+    await seed('Paper Reconciler E2E Keyless Record', ''),
+    await seed('Paper Reconciler E2E Conflicting Keys Record', CITATION_KEY_CONFLICT.fieldKey,
+      `Citation Key: ${CITATION_KEY_CONFLICT.extraKey}`)
   ];
 }
 
@@ -637,15 +646,29 @@ async function scanCitationKeys(rootContext, items) {
   return { plan, snapshots, actions };
 }
 
+// The conflicting record's finding: how many were reported for it, with what keys, and how many
+// writes were offered to it, which must be none.
+function readCitationKeyConflict(scan, item) {
+  const forItem = (entry) => (entry.itemRefs || []).some((ref) => ref.key === item?.key);
+  const reported = (scan.plan.issues || []).filter((issue) => issue.title === 'Conflicting citation keys' && forItem(issue));
+  return {
+    reported: reported.length,
+    fieldKey: `${reported[0]?.evidence?.fieldKey ?? ''}`,
+    extraKey: `${reported[0]?.evidence?.extraKey ?? ''}`,
+    writesOffered: scan.actions.filter(forItem).length
+  };
+}
+
 /**
- * Scan the seeded pair, apply what it offers the keyless record, read the result back, rescan.
+ * Scan the seeded records, apply what it offers the keyless one, read the result back, rescan.
  *
  * Runs the real snapshot builder, the real scan and the real apply: the keyed record must be left
  * alone, the keyless one offered a setFields write, that write applied and read back off the
- * field, Extra untouched, and a second scan quiet.
+ * field, Extra untouched, and a second scan quiet; the conflicting record must be reported and
+ * offered nothing.
  *
  * @param {object} rootContext the plugin object: snapshot builder, core scan and `Zotero`
- * @param {object[]} items the pair seedDisposableCitationKeyPair returned
+ * @param {object[]} items the records seedDisposableCitationKeyRecords returned
  * @param {Function} applyPlan applyRepairPlan
  * @returns {Promise<object>} what each step measured, with `ran` false when the host cannot scan
  */
@@ -654,7 +677,7 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
     || typeof rootContext.PaperReconcilerCore?.createHealthScan !== 'function') {
     return { ran: false, reason: 'snapshot builder or health scan unavailable' };
   }
-  const [keyed, keyless] = items;
+  const [keyed, keyless, conflicting] = items;
   const first = await scanCitationKeys(rootContext, items);
   const offeredToKeyed = first.actions.filter((action) => (action.itemRefs || []).some((ref) => ref.key === keyed.key));
   const offeredToKeyless = first.actions.filter((action) => (action.itemRefs || []).some((ref) => ref.key === keyless.key));
@@ -666,7 +689,8 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
     offeredToKeyed: offeredToKeyed.length,
     offeredToKeyless: offeredToKeyless.length,
     proposedKey: proposal ? `${proposal.fields.citationKey}` : '',
-    proposedKinds: offeredToKeyless.flatMap((action) => (action.changes || []).map((change) => change.kind))
+    proposedKinds: offeredToKeyless.flatMap((action) => (action.changes || []).map((change) => change.kind)),
+    conflict: readCitationKeyConflict(first, conflicting)
   };
   if (!proposal) return outcome;
   const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), item]));
@@ -955,7 +979,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
 
   // The native citation key. Fail open only where the venue leg does, for a driver loaded without
   // bootstrap's snapshot builder; the real run always has it, and `ran` is recorded.
-  const citationKeyItems = await seedDisposableCitationKeyPair(rootContext);
+  const citationKeyItems = await seedDisposableCitationKeyRecords(rootContext);
   const citationKeyOutcome = await readCitationKeyOutcome(rootContext, citationKeyItems, applyPlan);
   const citationKeyOk = !citationKeyOutcome.ran || (citationKeyOutcome.snapshotKey === CITATION_KEY_SEED
     && citationKeyOutcome.offeredToKeyed === 0
@@ -966,7 +990,11 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && citationKeyOutcome.applied === 1
     && citationKeyOutcome.writtenKey === citationKeyOutcome.proposedKey
     && citationKeyOutcome.extraAfter === ''
-    && citationKeyOutcome.secondScanWrites === 0);
+    && citationKeyOutcome.secondScanWrites === 0
+    && citationKeyOutcome.conflict.reported === 1
+    && citationKeyOutcome.conflict.fieldKey === CITATION_KEY_CONFLICT.fieldKey
+    && citationKeyOutcome.conflict.extraKey === CITATION_KEY_CONFLICT.extraKey
+    && citationKeyOutcome.conflict.writesOffered === 0);
 
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
@@ -1049,9 +1077,10 @@ const api = {
   readContradictionOutcome,
   seedDisposablePreprintBesidePublished,
   readPublishedLinkageOutcome,
-  seedDisposableCitationKeyPair,
+  seedDisposableCitationKeyRecords,
   readCitationKeyOutcome,
   CITATION_KEY_SEED,
+  CITATION_KEY_CONFLICT,
   SHARED_VALUE_RECORDS,
   startDisposableE2E
 };

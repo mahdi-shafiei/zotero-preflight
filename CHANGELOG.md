@@ -6,6 +6,14 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Added
 
+- A health scan now reports a record whose Citation Key field and `Citation Key:` line in Extra
+  hold different keys. Zotero uses the field and leaves the line in place, so anything still
+  reading the line cites the record under a key Zotero no longer answers to. Which key is right
+  is the user's call, so the finding is report-only. Keys are compared exactly, since BibTeX keys
+  are case-sensitive, and the Extra key does not join duplicate detection. On the maintainer's
+  library copy, 54 of the 109 records holding both keys hold two different ones. The end-to-end
+  citation-key leg now seeds such a record in a real Zotero and checks that it is reported and
+  offered no write.
 - The plugin now checks its own wiring at startup and reports what is missing. Every defect that
   reached review in this release was a contract asserted on only one side — module exports
   landing on an object nothing read, a collaborator omitted from a runtime so an optional call

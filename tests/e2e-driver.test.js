@@ -10,9 +10,10 @@ const {
   assertDisposableE2EPaths,
   runDisposableE2E,
   startDisposableE2E,
-  seedDisposableCitationKeyPair,
+  seedDisposableCitationKeyRecords,
   readCitationKeyOutcome,
-  CITATION_KEY_SEED
+  CITATION_KEY_SEED,
+  CITATION_KEY_CONFLICT
 } = require('../plugin/modules/e2e-driver');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
@@ -1012,16 +1013,19 @@ async function citationKeyHost({ dropNativeField = false } = {}) {
   };
 }
 
-test('the citation-key leg seeds one natively keyed record and one keyless record', async () => {
-  const [keyed, keyless] = await seedDisposableCitationKeyPair(seedHost());
+test('the citation-key leg seeds a natively keyed, a keyless and a conflicting record', async () => {
+  const [keyed, keyless, conflicting] = await seedDisposableCitationKeyRecords(seedHost());
   assert.equal(keyed.getField('citationKey'), CITATION_KEY_SEED);
   assert.equal(keyed.getField('extra'), '', 'the seeded key lives only in the field, so Extra cannot explain a pass');
   assert.equal(keyless.getField('citationKey'), '');
   assert.equal(keyless.getField('extra'), '');
+  assert.equal(conflicting.getField('citationKey'), CITATION_KEY_CONFLICT.fieldKey);
+  assert.equal(conflicting.getField('extra'), `Citation Key: ${CITATION_KEY_CONFLICT.extraKey}`);
+  assert.notEqual(CITATION_KEY_CONFLICT.fieldKey, CITATION_KEY_CONFLICT.extraKey);
 });
 
 test('the native key is respected, and the proposed key is written to the field and read back', async () => {
-  const seeded = await seedDisposableCitationKeyPair(seedHost());
+  const seeded = await seedDisposableCitationKeyRecords(seedHost());
   const outcome = await readCitationKeyOutcome(await citationKeyHost(), seeded, healthRuntime.applyRepairPlan);
 
   assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
@@ -1034,14 +1038,21 @@ test('the native key is respected, and the proposed key is written to the field 
   assert.equal(outcome.writtenKey, outcome.proposedKey);
   assert.equal(outcome.extraAfter, '', 'Extra is no longer where the key goes');
   assert.equal(outcome.secondScanWrites, 0, 'a key the plugin wrote is not proposed again');
+  assert.deepEqual(outcome.conflict, {
+    reported: 1,
+    fieldKey: CITATION_KEY_CONFLICT.fieldKey,
+    extraKey: CITATION_KEY_CONFLICT.extraKey,
+    writesOffered: 0
+  });
 });
 
 // The defect the leg exists to catch: a snapshot without the field reads every natively keyed
 // record as keyless. If this ever reports 0, the leg has stopped measuring the read.
 test('CONTROL: without the native field in the snapshot the keyed record is offered a key', async () => {
-  const seeded = await seedDisposableCitationKeyPair(seedHost());
+  const seeded = await seedDisposableCitationKeyRecords(seedHost());
   const outcome = await readCitationKeyOutcome(await citationKeyHost({ dropNativeField: true }), seeded, healthRuntime.applyRepairPlan);
 
   assert.equal(outcome.offeredToKeyed, 1);
   assert.equal(outcome.snapshotKey, '');
+  assert.equal(outcome.conflict.reported, 0, 'and a conflict cannot be seen without the field');
 });

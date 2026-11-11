@@ -710,14 +710,44 @@ function parseCitationKey(extra = '') {
  * only while the field is empty. So the field wins when both are set, and Extra is read only as a
  * fallback, never ignored -- a record keyed only there has a key.
  *
+ * `fieldKey` and `extraKey` are both returned so a record holding two different keys can be
+ * reported (reportConflictingCitationKeys) rather than silently judged by one of them.
+ *
  * @param {object} item a snapshot or a live item
- * @returns {{ key: string, source: 'field' | 'extra' | '' }}
+ * @returns {{ key: string, source: 'field' | 'extra' | '', fieldKey: string, extraKey: string }}
  */
 function citationKeyOf(item = {}) {
-  const native = `${getField(item, 'citationKey') || ''}`.trim();
-  if (native) return { key: native, source: 'field' };
-  const fromExtra = parseCitationKey(getExtra(item));
-  return fromExtra ? { key: fromExtra, source: 'extra' } : { key: '', source: '' };
+  const fieldKey = `${getField(item, 'citationKey') || ''}`.trim();
+  const extraKey = parseCitationKey(getExtra(item));
+  if (fieldKey) return { key: fieldKey, source: 'field', fieldKey, extraKey };
+  if (extraKey) return { key: extraKey, source: 'extra', fieldKey, extraKey };
+  return { key: '', source: '', fieldKey, extraKey };
+}
+
+/**
+ * Report a record whose native citation key and Extra `Citation Key:` line disagree.
+ *
+ * Zotero uses the field and leaves the line in place once the field is set, so anything still
+ * reading the line cites the record under a key Zotero no longer answers to. Which of the two the
+ * user's manuscripts cite is theirs to say, so nothing is written: on the maintainer's library
+ * copy 54 of the 109 records holding both keys hold two different ones. Compared exactly, since
+ * BibTeX keys are case-sensitive.
+ *
+ * @param {object} ref the item reference
+ * @param {{ fieldKey: string, extraKey: string }} keys from citationKeyOf
+ * @param {object} issues the issue sink
+ * @param {object} actions the action sink
+ * @returns {void}
+ */
+function reportConflictingCitationKeys(ref, { fieldKey, extraKey }, issues, actions) {
+  if (!fieldKey || !extraKey || fieldKey === extraKey) return;
+  const actionID = `citation-conflict-${itemRefKey(ref)}`;
+  actions.push(makeAction(actionID, 'citationKeys', 'safe', 'Report conflicting citation keys', [ref], [
+    { kind: 'reportOnly', itemRef: ref, reason: `Citation Key field "${fieldKey}" differs from Extra "${extraKey}"` }
+  ]));
+  issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'warning', [ref], 'Conflicting citation keys',
+    'The Citation Key field and the Citation Key line in Extra hold different keys; Zotero uses the field.',
+    { fieldKey, extraKey }, [actionID]));
 }
 
 /**
@@ -2075,7 +2105,9 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
     await maybeYield(itemIndex, options, 'citation-keys');
     const item = regularItems[itemIndex];
     const ref = itemRef(item);
-    const { key: citationKey, source } = citationKeyOf(item);
+    const keys = citationKeyOf(item);
+    const { key: citationKey, source } = keys;
+    reportConflictingCitationKeys(ref, keys, issues, actions);
     if (!citationKey) {
       const newKey = makeCitationKey(item, existing);
       const actionID = `citation-missing-${itemRefKey(ref)}`;
