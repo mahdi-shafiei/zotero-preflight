@@ -1,2 +1,4 @@
 dist/
-docs/
+# The written documentation under docs/ is private working material. The user guides are not.
+docs/*
+!docs/guides/

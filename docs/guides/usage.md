@@ -1,0 +1,159 @@
+# Using Paper Reconciler
+
+Every command works the same way: it scans, opens a **preview**, and waits. **Nothing is written
+to your library until you tick changes in the preview and press Apply Selected.** Cancel, or close
+the preview, and nothing changes. Some findings only report a problem; those have no tick at all
+and can never be applied.
+
+To install the plugin first, see the [setup guide](setup.md).
+
+![A scan turns records into findings. A finding either proposes a change or only reports. Each rule lists its first rows. The preview shows changes to review, report-only findings, and previously dismissed findings. Only ticked changes are written, when you press Apply Selected.](images/how-a-scan-decides.svg)
+
+## The five commands
+
+Right-click any record and open **Paper Reconciler**:
+
+| command | what it looks at |
+| --- | --- |
+| [Scan Selected Items](#scan-selected-items) | the records you selected |
+| [Scan Current Collection](#scan-current-collection) | every record in the selected collection |
+| [Scan Current Library](#scan-current-library) | every record in the selected library |
+| [Reconcile Duplicates](#reconcile-duplicates) | duplicate groups among the records you selected |
+| [Update Metadata from OpenAlex](#update-metadata-from-openalex) | what OpenAlex holds for the records you selected |
+
+The screenshots come from a throwaway library of ten well-known papers, so every preview here is
+short. A real library is far larger. Scanning one of 184,802 records found 599,304 actions, which
+is why the preview groups them and lists each rule a page at a time.
+
+## The preview
+
+![The preview: a tree of rules on the left, the selected row's detail on the right](images/usage-preview.png)
+
+- **Changes to review** come first. Each line is a rule, with how many of its rows you have
+  ticked. Open a rule to list its rows, then select a row to see what it would write.
+- **safe** and **review** describe each change. Safe changes that write something arrive ticked;
+  review changes, merges among them, never do. Only a rule whose every row is safe offers one tick
+  for the whole rule. A review rule is ticked row by row.
+- **Reported only, nothing to apply** holds findings to fix by hand. Its rows have no tick.
+- **Previously dismissed** appears when you have dismissed findings before. Tick **Restore** in
+  the detail pane to have scans report one again; a restored finding is never applied from here.
+- The **detail pane** shows the record, what the change would write, why the scan proposes it,
+  and a tick to dismiss the finding.
+- The **filter** narrows the tree to rows whose title, values or rule match.
+- The line above the buttons always says how many changes are ticked, and that nothing is written
+  until you press **Apply Selected**.
+
+The buttons:
+
+| button | what it does |
+| --- | --- |
+| Tick Safe | ticks the safe changes that write something |
+| Untick All | clears every tick |
+| Cancel | closes the preview. Nothing is written, dismissed or restored |
+| Dismiss Ticked | records the findings you ticked to dismiss, and applies nothing |
+| Apply Selected | writes the ticked changes. Any dismissals and restores you ticked are recorded with them |
+
+A rule the scan cut lists its first rows and says *"The scan found 14,286; the preview lists the
+first 5,000"*. The setting that sets that number is in the [setup guide](setup.md#scan-limits).
+
+## Scan Selected Items
+
+![Eight frames: select records, right-click, open the Paper Reconciler submenu, choose Scan Selected Items, the preview opens with nothing written, open a rule, tick the merge, and Apply Selected reports three updates](images/scan-walkthrough.gif)
+
+*Eight frames captured from a real Zotero 10, not a screen recording. The cursor and the click
+rings are drawn in. The same steps follow as still images.*
+
+1. Select the records to check, right-click one, and choose
+   **Paper Reconciler → Scan Selected Items**.
+
+   ![The item context menu with Scan Selected Items highlighted](images/usage-menu.png)
+
+2. The preview opens. Nothing has been written. Open a rule, select a row, and read the detail
+   pane. Here the merge keeps one copy of a paper and moves the other to the Trash.
+
+3. Tick the changes you want. The two safe changes arrived ticked; the merge is ticked by hand.
+
+   ![The merge row ticked, with the detail pane showing which record is kept and which is trashed](images/usage-merge-ticked.png)
+
+4. Press **Apply Selected**. Only the ticked changes are written, each on its own, and a summary
+   says how many were updated, skipped or failed. A merged duplicate goes to the Trash, not away.
+
+   ![The summary after applying: three updated, none skipped, none failed](images/usage-applied.png)
+
+### Findings that only report
+
+Open **Reported only, nothing to apply** to see what the scan found and cannot fix for you, such as
+a record with no DOI. These rows have no tick, so ticking everything else still cannot apply them.
+Fix the record by hand, or dismiss the finding so the next scan stops reporting it.
+
+![A report-only row selected: no tick on any of its rows, and the detail pane says nothing is to apply](images/usage-report-only.png)
+
+## Scan Current Collection
+
+Select a collection in the left pane, right-click any record in it, and choose
+**Scan Current Collection**. The preview is the same as above, over every record in the
+collection.
+
+![The context menu with Scan Current Collection highlighted](images/usage-menu-collection.png)
+
+![The preview for a collection scan](images/usage-collection-preview.png)
+
+Zotero 10 lets you select several collections at once. A scan covers one, so with more than one
+selected it stops and says so rather than guessing which you meant.
+
+## Scan Current Library
+
+Select a library in the left pane, right-click any record, and choose **Scan Current Library**.
+It loads the library in batches so Zotero stays responsive, then opens the same preview. As with
+collections, select one library at a time.
+
+![The context menu with Scan Current Library highlighted](images/usage-menu-library.png)
+
+This is the scan where the per-rule caps matter: a large library finds more than any preview could
+list, so each rule lists its first rows and says how many it found.
+
+A scan that finds nothing says so rather than ending silently.
+
+## Reconcile Duplicates
+
+Select the records you suspect are duplicates and choose **Reconcile Duplicates**. It looks the
+records up at arXiv one at a time, then previews what it would merge.
+
+![The context menu with Reconcile Duplicates highlighted](images/usage-menu-reconcile.png)
+
+Not every group of look-alike records is offered as a merge. Here an arXiv preprint and its
+conference version share a title and an arXiv id. The repair for that pair is to convert the
+preprint first, and the plugin proposes it only when a registry confirms the two are one work. None
+has here, so the preview reports the pair and proposes nothing.
+
+![A preprint beside its published version, reported and not offered as a merge](images/usage-reconcile-preview.png)
+
+A health scan finds the same pair and lists it under **Reported only** as
+*Duplicate records needing review*:
+
+![The same pair in a scan's preview, reported as duplicate records needing review](images/usage-withheld.png)
+
+How the scan decides:
+
+![The four checks a group of duplicates goes through before it is offered as a merge](images/why-a-merge-is-withheld.svg)
+
+## Update Metadata from OpenAlex
+
+Select records and choose **Update Metadata from OpenAlex**. A progress window lists each record as
+it is looked up, grouped by what happened, with the selected record's full message beside it.
+**Cancel** stops the lookups; whatever was not checked is left alone.
+
+![The context menu with Update Metadata from OpenAlex highlighted](images/usage-menu-openalex.png)
+
+![The progress window: a progress bar, the records grouped by status, and the selected record's message](images/usage-openalex-progress.png)
+
+When the lookups finish, the preview opens with the field changes OpenAlex suggests. By default
+it fills blank fields, and replaces a value only in three cases: a title OpenAlex has in full where
+the record holds a shortened one, a venue that still reads as a placeholder such as "arXiv", and an
+author list OpenAlex has longer. The setup guide shows the setting that proposes every
+replacement. Each is still a row you tick.
+
+These screenshots were taken without an OpenAlex API key, and OpenAlex rate-limited every lookup
+(HTTP 429). The preview reports each failed lookup and writes nothing.
+
+![The preview after rate-limited lookups: each one reported, nothing to apply](images/usage-openalex-preview.png)

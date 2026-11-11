@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" aria-labelledby="t d">
+  <title id="t">How a scan becomes a preview</title>
+  <desc id="d">Every rule turns records into findings. A finding either proposes a change or only reports something. Each rule lists at most a capped number of findings. The preview shows changes to review first, report-only findings in their own section, and previously dismissed findings last. Only the changes you tick are written, and only when you press Apply Selected.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    .box { fill: #f6f8fa; stroke: #8c959f; }
+    .write { fill: #dafbe1; stroke: #1a7f37; }
+    .report { fill: #eaeef2; stroke: #6e7781; }
+    .gate { fill: #fff8c5; stroke: #9a6700; }
+    .t { fill: #1f2328; font: 600 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .s { fill: #59636e; font: 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .line { stroke: #59636e; stroke-width: 1.5; fill: none; }
+    .head { fill: #59636e; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .box { fill: #161b22; stroke: #6e7681; }
+      .write { fill: #0f2e1b; stroke: #3fb950; }
+      .report { fill: #21262d; stroke: #8b949e; }
+      .gate { fill: #2e2410; stroke: #d29922; }
+      .t { fill: #e6edf3; }
+      .s { fill: #9198a1; }
+      .line { stroke: #9198a1; }
+      .head { fill: #9198a1; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="359" rx="10"/>
+
+  <!-- 1. the scan -->
+  <rect class="box" x="24" y="40" width="150" height="70" rx="8"/>
+  <text class="t" x="99" y="68" text-anchor="middle">Scan</text>
+  <text class="s" x="99" y="88" text-anchor="middle">selection, collection</text>
+  <text class="s" x="99" y="102" text-anchor="middle">or library</text>
+
+  <!-- 2. the rules -->
+  <rect class="box" x="214" y="40" width="160" height="70" rx="8"/>
+  <text class="t" x="294" y="68" text-anchor="middle">Rules</text>
+  <text class="s" x="294" y="88" text-anchor="middle">metadata, duplicates,</text>
+  <text class="s" x="294" y="102" text-anchor="middle">attachments, tags, keys</text>
+  <path class="line" d="M174,75 H210" marker-end="url(#arrow)"/>
+
+  <!-- 3. two kinds of finding -->
+  <rect class="write" x="414" y="20" width="160" height="52" rx="8"/>
+  <text class="t" x="494" y="42" text-anchor="middle">Proposes a change</text>
+  <text class="s" x="494" y="60" text-anchor="middle">safe or review</text>
+  <rect class="report" x="414" y="84" width="160" height="52" rx="8"/>
+  <text class="t" x="494" y="106" text-anchor="middle">Report only</text>
+  <text class="s" x="494" y="124" text-anchor="middle">writes nothing, ever</text>
+  <path class="line" d="M374,66 C392,66 392,46 410,46" marker-end="url(#arrow)"/>
+  <path class="line" d="M374,84 C392,84 392,110 410,110" marker-end="url(#arrow)"/>
+
+  <!-- 4. the per-rule cap -->
+  <rect class="gate" x="614" y="40" width="122" height="70" rx="8"/>
+  <text class="t" x="675" y="64" text-anchor="middle">Per-rule cap</text>
+  <text class="s" x="675" y="84" text-anchor="middle">each rule lists</text>
+  <text class="s" x="675" y="98" text-anchor="middle">its first rows</text>
+  <path class="line" d="M574,46 C594,46 594,66 610,66" marker-end="url(#arrow)"/>
+  <path class="line" d="M574,110 C594,110 594,86 610,86" marker-end="url(#arrow)"/>
+
+  <!-- 5. the preview -->
+  <path class="line" d="M675,110 V150 H380 V168" marker-end="url(#arrow)"/>
+  <rect class="box" x="24" y="172" width="712" height="104" rx="8"/>
+  <text class="t" x="40" y="196">Preview</text>
+  <text class="s" x="104" y="196">nothing has been written yet</text>
+  <rect class="write" x="40" y="208" width="216" height="56" rx="6"/>
+  <text class="t" x="148" y="230" text-anchor="middle">Changes to review</text>
+  <text class="s" x="148" y="250" text-anchor="middle">tick the ones you want</text>
+  <rect class="report" x="272" y="208" width="216" height="56" rx="6"/>
+  <text class="t" x="380" y="230" text-anchor="middle">Reported only</text>
+  <text class="s" x="380" y="250" text-anchor="middle">no tick: fix by hand or dismiss</text>
+  <rect class="report" x="504" y="208" width="216" height="56" rx="6"/>
+  <text class="t" x="612" y="230" text-anchor="middle">Previously dismissed</text>
+  <text class="s" x="612" y="250" text-anchor="middle">restore, never apply</text>
+
+  <!-- 6. apply -->
+  <path class="line" d="M148,276 V300" marker-end="url(#arrow)"/>
+  <rect class="write" x="40" y="304" width="216" height="40" rx="6"/>
+  <text class="t" x="148" y="329" text-anchor="middle">Apply Selected</text>
+  <text class="s" x="272" y="321">writes the ticked changes, each in its own transaction;</text>
+  <text class="s" x="272" y="337">a merge moves the duplicate to the Trash, never deletes it</text>
+</svg>

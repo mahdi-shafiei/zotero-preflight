@@ -6,6 +6,11 @@ Paper Reconciler is a Zotero 10 plugin for keeping large research libraries clea
 scan -> build repair plan -> select actions -> apply selected repairs -> report results
 ```
 
+## Guides
+
+- [Setting up Paper Reconciler](docs/guides/setup.md): build the XPI, install it in Zotero, and find its settings.
+- [Using Paper Reconciler](docs/guides/usage.md): what each command does, and the preview where you choose what is written.
+
 The plugin currently includes:
 
 - multi-source preprint workflow support (arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, Authorea, HAL, Zenodo, OSF, SSRN)
@@ -90,7 +95,7 @@ The workflows create fresh temporary profiles. They should not reuse a human pro
 - Zotero 10 allows several collections or libraries to be selected at once. The collection and
   library scans each preview one scope, so a wider selection is refused with a message rather
   than silently narrowed to the first row or widened across libraries.
-- The repair-plan dialog preselects safe non-report actions. Review-risk actions and report-only findings require explicit selection or review.
+- The repair-plan preview groups findings by rule, with the selected row's detail beside it. Safe changes that write something arrive ticked; review changes are ticked row by row; report-only findings have no tick and cannot be applied.
 
 ## Changelog
 
@@ -100,4 +105,4 @@ Project history is tracked in [CHANGELOG.md](CHANGELOG.md). Keep the README focu
 
 1. Run the manual Zotero smoke and seeded e2e workflows; they provision Zotero themselves.
 2. Expand the seeded e2e driver with duplicate-merge and duplicate-PDF cleanup scenarios, still only against disposable profiles.
-3. Add richer dialog affordances for filtering by category, risk, and item.
+3. Add filters by category and risk to the preview, which filters by text today.
