@@ -168,11 +168,25 @@ function sharedKeyOf(items = []) {
   // Giving the health scan its arXiv ids created a bucket key this function could
   // not explain -- an oversized group held together by one shared id would have fallen through to
   // the same-type branch and come back MERGEABLE. The evidence that it is the same defect as the
-  // DOI case: of the two ids held by more than ten candidates on the measured library, one covers
-  // **528 records with 454 distinct titles** across six item types -- the same optimal-transport
-  // bibliography the 113-record DOI group came from, every entry stamped with the citing paper's
-  // identifier -- and the other 61 records with 60 titles. The shared value is wrong on all but
-  // one of them, which is true of the DOI case as well.
+  // DOI case was the two ids then held by more than ten candidates: one covered **528 records with
+  // 454 distinct titles** across six item types -- the same optimal-transport bibliography the
+  // 113-record DOI group came from, every entry stamped with the citing paper's identifier -- and
+  // the other 61 records with 60 titles. The shared value is wrong on all but one of them, which
+  // is true of the DOI case as well.
+  //
+  // Both populations came from prose, so ignoring ids written in prose took them away. Measured at
+  // `08fb641` -- `classifyDuplicateGroup` over every group `findDuplicateCandidateGroups` forms
+  // from the health scan's 184,534 candidates -- **one** id is now held by more than ten of them,
+  // `2505.06589` at **75** records with **75** distinct titles across five item types, and the
+  // second fell from 61 candidates to **1**. This branch fires on nothing in that library: **7**
+  // `dataDefect` groups, **0** keyed on `arxivId`, all seven keyed on a DOI -- three of them the
+  // 113-, 109- and 75-member groups the same bibliography still forms through
+  // `10.48550/arxiv.2505.06589`, which is the DOI branch above doing this branch's job.
+  //
+  // A guard with no live instance in this library is a guard still waiting for its population, and
+  // it is not a reason to drop the branch: those ids are still being written into libraries, and
+  // MERGEABLE is the one outcome that must never come back here. It does mean the branch is held
+  // by its tests rather than by this library, which is where to look when it changes.
   //
   // DERIVED, not just read, for the reason the arXiv id key taught one layer down: the id is a field on
   // the health scan's snapshot and is absent from a live Zotero item, so a rule reading only the

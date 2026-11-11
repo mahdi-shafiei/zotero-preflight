@@ -229,8 +229,8 @@ test('CONTROL: a two-record mis-typed group still proposes its correction', asyn
 // could not explain: a group held together by one shared arXiv id would fall through to the
 // same-type branch and come back MERGEABLE, which is the one outcome the data-defect verdict exists to prevent.
 //
-// The evidence that it is the same defect, read rather than assumed. The two arXiv ids held by
-// more than ten candidates on the measured library:
+// The evidence that it is the same defect, read rather than assumed. The two arXiv ids that were
+// held by more than ten candidates on the measured library when this check was written:
 //
 //   arxiv 2505.06589 -- 528 records, 454 DISTINCT titles, across conferencePaper, bookSection,
 //                       journalArticle, book, preprint and thesis. "Generative modeling by
@@ -245,9 +245,17 @@ test('CONTROL: a two-record mis-typed group still proposes its correction', asyn
 // 454 distinct titles among 528 records sharing one identifier is the clearest possible instance of
 // the data-defect rule's own sentence: the shared value is wrong on all but one of them.
 //
-// Note the 528-member bucket never reaches the classifier -- it exceeds `maxBucketSize` and
-// `findDuplicateCandidateGroups` skips it. This rule is for the groups that DO arrive, which on the
-// measured library are the three sub-groups of 20, 19 and 17 that the 61-member bucket produces.
+// Both of those populations came from prose, and the provenance rule removed them. Measured at
+// `08fb641`: `2505.06589` is held by 75 candidates with 75 distinct titles across five item types,
+// `2602.12430` by one, no arXiv bucket reaches `maxBucketSize` any more, and no group on that
+// library is keyed on `arxivId` at all -- its 7 `dataDefect` groups are every one of them keyed on
+// a DOI. The 528-member bucket that used to be skipped for exceeding the cap no longer exists.
+//
+// So this rule has no live instance on the measured library, and these tests are what holds it.
+// That is the reason they are written over synthetic groups rather than over library fixtures: a
+// fixture drawn from that library would assert the absence rather than the rule. The ids are still
+// being stamped into bibliographies, and MERGEABLE remains the one outcome that must never come
+// back from a group held together by one of them.
 const sharingArxivId = (n, arxivId, itemType = 'conferencePaper') => Array.from({ length: n }, (_, i) =>
   item(`K${i}`, itemType, { arxivId, title: `A distinct paper number ${i}` }));
 

@@ -19,9 +19,15 @@ const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context
 // nothing either. The result: the `arxiv:` bucket key was unreachable in the health scan, and
 // `similarityScore`'s arxivId term -- weight 9 against a threshold of 10 -- was always 0 there.
 //
-// Measured cost on the library copy: 6,845 groups before, 7,302 after. 462 gained, 0 genuinely
-// lost (4 absorbed into larger groups, 1 subsumed), coverage 13,411 -> 14,232 records. Of the 462,
-// only 95 are mergeable; the other 367 are report-only.
+// Measured cost on the library copy at `08fb641`: 6,845 groups before the field, 6,999 after. 159
+// gained, 0 genuinely lost (4 absorbed whole into a larger group, 1 split across several), coverage
+// 13,411 -> 13,627 records. Of the 159, 90 are mergeable; the other 69 are report-only.
+//
+// This read 7,302 / 462 / 14,232 / 95 / 367 until the arXiv-id provenance rule landed, measured on the
+// same library before prose-derived ids were dropped. The instrument, and why "before" is this
+// tree minus one line rather than an earlier commit, is beside the field itself in
+// plugin/bootstrap.js -- stated once there rather than twice, since a figure copied into two files
+// is a figure that will be corrected in one.
 
 // A health snapshot: a plain object, exactly the shape bootstrap builds. No getField.
 const snapshot = (key, fields) => ({

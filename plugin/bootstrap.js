@@ -1072,9 +1072,25 @@ var PaperReconciler = {
     // 9 against a threshold of 10, was always 0 there, while the standalone duplicates command --
     // which does inject the reader -- saw all of it. Two commands disagreeing about one library.
     //
-    // Measured on the library copy: 6,845 groups before, 7,302 after. 462 gained, none genuinely
-    // lost (4 absorbed into larger groups, 1 subsumed), records covered 13,411 -> 14,232. Of the
-    // 462, only 95 are mergeable; the other 367 are report-only.
+    // Measured on the library copy at `08fb641`: **6,845** groups before this field, **6,999**
+    // after. **159** gained, **0** genuinely lost (4 absorbed whole into a larger group, 1 split
+    // across several), records covered **13,411 -> 13,627**. Of the 159, **90** are mergeable; the
+    // other 69 are report-only.
+    //
+    // Instrument, so this can be re-derived rather than trusted: `findDuplicateCandidateGroups`
+    // over every `isDuplicateMergeCandidate` in this snapshot shape -- 184,802 rows, 184,534
+    // candidates, 53,199 of them carrying an id. "Before" is NOT an earlier commit: it is this
+    // same tree with this one assignment removed, so the pair isolates the field rather than a
+    // release. A group counts as gained when its sorted member keys match no before-group; lost
+    // only when a member lands in no after-group at all, which is not the same as losing its
+    // first member's host group; and mergeable by `classifyDuplicateGroup(group).mergeable`.
+    //
+    // It read 7,302 / 462 / 14,232 / 95 / 367 until `e36a293` stopped reading ids from prose, and
+    // those figures were right about the tree that measured them -- the same extract gives 54,967
+    // ids under the earlier reader and 53,211 under this one, a difference of 1,756 prose-derived
+    // ids. Four fifths of the old gain was 295 `distinctArtifact` groups, all of them one
+    // bibliography's stamped records, and they are gone: the gain is now 90 `sameType`, 26
+    // `preprintAndPublished`, 22 `unclassified`, 20 `wrongType` and 1 `dataDefect`.
     //
     // Read off the snapshot's own url and extra rather than from the item, so it inherits the
     // safeGetField reads above instead of calling getField twice more and throwing where they
