@@ -39,7 +39,9 @@ function fakeDocument() {
     };
     return node;
   };
-  for (const id of ['summary', 'truncated', 'filter', 'actions', 'detail', 'selection', 'apply']) byID.set(id, make(id));
+  for (const id of ['summary', 'truncated', 'filter', 'category-filter', 'category-filter-items', 'risk-filter', 'actions', 'detail', 'selection', 'apply']) {
+    byID.set(id, make(id));
+  }
   return { byID, createXULElement: make, getElementById: (id) => byID.get(id) };
 }
 
@@ -392,6 +394,105 @@ test('the filter narrows the tree to matching rows and opens what holds them', (
   assert.equal(view.row('normalize-doi'), undefined, 'a row that does not match is hidden');
   view.dialog.setFilter('');
   assert.ok(view.row('normalize-doi'));
+});
+
+// The README's follow-up: filters by category and risk, beside the text filter. They are XUL
+// menulists, as in Zotero's own dialogs: choosing an item sets the value and fires `command`.
+function choose(view, id, value) {
+  const list = view.document.getElementById(id);
+  list.value = value;
+  fire(list, 'command');
+}
+
+test('the category filter offers only the categories the plan holds', () => {
+  const view = runDialog(plan());
+  const options = view.document.getElementById('category-filter-items').children
+    .map((item) => [item.getAttribute('value'), item.getAttribute('label')]);
+  assert.deepEqual(options, [['', 'All categories'], ['metadata', 'Metadata'], ['duplicates', 'Duplicates']]);
+});
+
+test('choosing a category shows only its rows, opening what holds them', () => {
+  const view = runDialog(plan());
+  choose(view, 'category-filter', 'duplicates');
+  assert.ok(view.row('merge-1'), 'the merge is shown, though its rule started closed');
+  assert.equal(view.row('normalize-doi'), undefined);
+  assert.equal(view.row('fill-doi'), undefined);
+  assert.equal(view.ruleRow('Normalize DOI'), undefined, 'a rule with no matching row is hidden');
+});
+
+test('choosing a risk shows only rows of that risk, and report only means report-only rows', () => {
+  const view = runDialog(plan());
+  choose(view, 'risk-filter', 'review');
+  assert.ok(view.row('fill-doi'));
+  assert.ok(view.row('merge-1'));
+  assert.equal(view.row('normalize-doi'), undefined);
+
+  choose(view, 'risk-filter', 'report');
+  assert.ok(view.row('missing-doi'), 'the report-only section opens to show it');
+  assert.equal(view.row('fill-doi'), undefined);
+
+  // "safe" means a safe change: a report-only row carries its own badge, not "safe".
+  choose(view, 'risk-filter', 'safe');
+  assert.ok(view.row('normalize-doi'));
+  assert.equal(view.row('missing-doi'), undefined);
+});
+
+test('the filters combine with each other and with the text filter', () => {
+  const view = runDialog(plan());
+  choose(view, 'category-filter', 'metadata');
+  choose(view, 'risk-filter', 'review');
+  assert.ok(view.row('fill-doi'));
+  assert.equal(view.row('merge-1'), undefined, 'review, but not metadata');
+  assert.equal(view.row('normalize-doi'), undefined, 'metadata, but not review');
+  view.dialog.setFilter('nothing matches this');
+  assert.equal(view.row('fill-doi'), undefined);
+});
+
+test('a ticked row a filter hides stays ticked, is counted, and is applied', () => {
+  const view = runDialog(plan());
+  choose(view, 'category-filter', 'duplicates');
+  assert.equal(view.row('normalize-doi'), undefined, 'the pre-ticked row is hidden');
+  assert.match(view.document.getElementById('selection').getAttribute('value'), /^1 of 3 changes ticked/);
+  view.dialog.accept();
+  assert.deepEqual([...view.io.selectedActionIDs], ['normalize-doi']);
+});
+
+test('when a filter hides the selected row, the detail pane moves to a row still shown', () => {
+  const view = runDialog(plan());
+  assert.ok(view.detailText().includes('Normalize DOI'), 'the first row is selected on arrival');
+  choose(view, 'risk-filter', 'report');
+  assert.ok(view.detailText().includes('Report missing DOI'), JSON.stringify(view.detailText()));
+  choose(view, 'risk-filter', 'review');
+  assert.ok(view.detailText().includes('Fill DOI from the item'), JSON.stringify(view.detailText()));
+});
+
+// Measured live on Zotero 10: "Duplicates" with "Review" left a blank tree beside "Select a row to
+// see what it would change." -- an invitation with nothing to select, and no word that the filters
+// were the reason.
+test('filters that hide every row say so, in the tree and in the detail pane', () => {
+  const view = runDialog(plan());
+  choose(view, 'category-filter', 'duplicates');
+  choose(view, 'risk-filter', 'safe');
+  const said = view.tree().filter((node) => node.tag === 'description').map((node) => node.textContent);
+  assert.deepEqual(said, ['Nothing matches these filters.']);
+  assert.deepEqual(view.detailText(), ['Choose All categories and All risks, or clear the text filter, to see every row.']);
+
+  view.dialog.setFilter('nothing matches this');
+  choose(view, 'category-filter', '');
+  choose(view, 'risk-filter', '');
+  assert.deepEqual(view.tree().filter((node) => node.tag === 'description').map((node) => node.textContent),
+    ['Nothing matches these filters.'], 'the text filter alone can empty the tree too');
+});
+
+test('CONTROL: back to all categories and all risks, every row is reachable again', () => {
+  const view = runDialog(plan());
+  choose(view, 'category-filter', 'duplicates');
+  choose(view, 'risk-filter', 'review');
+  choose(view, 'category-filter', '');
+  choose(view, 'risk-filter', '');
+  assert.ok(view.row('normalize-doi'), 'the first rule is open as on arrival');
+  assert.equal(view.row('merge-1'), undefined, 'and the others closed again, as the user left them');
+  assert.ok(view.ruleRow('Merge duplicate records'));
 });
 
 test('an evidence value holding objects is never shown as [object Object]', () => {

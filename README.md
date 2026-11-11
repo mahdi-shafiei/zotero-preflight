@@ -105,4 +105,3 @@ Project history is tracked in [CHANGELOG.md](CHANGELOG.md). Keep the README focu
 
 1. Run the manual Zotero smoke and seeded e2e workflows; they provision Zotero themselves.
 2. Expand the seeded e2e driver with duplicate-merge and duplicate-PDF cleanup scenarios, still only against disposable profiles.
-3. Add filters by category and risk to the preview, which filters by text today.

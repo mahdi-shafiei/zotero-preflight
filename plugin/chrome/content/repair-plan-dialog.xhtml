@@ -35,6 +35,8 @@
       listed: null,
       selected: null,
       filter: '',
+      category: '',
+      risk: '',
 
       init() {
         this.io = window.arguments?.[0]?.wrappedJSObject || window.arguments?.[0] || {};
@@ -68,6 +70,12 @@
         }
         const filter = document.getElementById('filter');
         filter?.addEventListener?.('input', () => this.setFilter(filter.value));
+        this.populateCategoryFilter();
+        // XUL menulists, as Zotero's own dialogs use for every dropdown; a choice fires `command`.
+        const category = document.getElementById('category-filter');
+        category?.addEventListener?.('command', () => this.setCategory(category.value));
+        const risk = document.getElementById('risk-filter');
+        risk?.addEventListener?.('command', () => this.setRisk(risk.value));
         this.render();
       },
 
@@ -95,7 +103,37 @@
         PaperReconcilerDialogTree.clear(element);
       },
 
+      // The category menu lists only the categories this plan holds, in the tree's own order.
+      populateCategoryFilter() {
+        const list = document.getElementById('category-filter');
+        const items = document.getElementById('category-filter-items');
+        if (!list || !items) return;
+        const categories = new Map();
+        for (const section of this.sections) {
+          for (const rule of section.rules) if (!categories.has(rule.category)) categories.set(rule.category, rule.categoryLabel);
+        }
+        for (const [value, label] of [['', 'All categories'], ...categories]) {
+          items.appendChild(this.node('menuitem', { label, value }));
+        }
+        list.selectedIndex = 0;
+      },
+
+      // Any filter -- text, category or risk -- opens what holds the rows it lets through.
+      filtering() {
+        return Boolean(this.filter || this.category || this.risk);
+      },
+
+      // "safe" and "review" are the risk of a change; a report-only row is its own kind, shown with
+      // its own badge, so it answers to "report" and never to "safe".
+      matchesRisk(view) {
+        if (!this.risk) return true;
+        if (this.risk === 'report') return Boolean(view.reportOnly);
+        return !view.reportOnly && view.risk === this.risk;
+      },
+
       matches(view) {
+        if (this.category && view.category !== this.category) return false;
+        if (!this.matchesRisk(view)) return false;
         if (!this.filter) return true;
         return [view.label, view.refSummary, view.changeSummary]
           .some((text) => `${text || ''}`.toLowerCase().includes(this.filter));
@@ -107,13 +145,31 @@
 
       // --- the tree ----------------------------------------------------------------------------
 
+      // A filter that hides the selected row moves the detail pane to the first row still shown, so
+      // the pane never describes something the tree no longer lists. A row in a closed rule keeps
+      // its selection: closing a rule is the user's choice, and its rows still pass the filters.
+      keepSelectionVisible() {
+        if (this.selected?.view && this.matches(this.selected.view)) return;
+        for (const section of this.sections) {
+          for (const rule of section.rules) {
+            const first = this.visibleRows(rule)[0];
+            if (first) {
+              this.selected = { rule, view: first };
+              return;
+            }
+          }
+        }
+        this.selected = null;
+      },
+
       render() {
+        this.keepSelectionVisible();
         const list = document.getElementById('actions');
         this.clear(list);
         for (const section of this.sections) {
           const rules = section.rules.filter((rule) => this.visibleRows(rule).length);
-          if (this.filter && !rules.length) continue;
-          const isOpen = Boolean(this.filter) || this.openSections.has(section.id);
+          if (this.filtering() && !rules.length) continue;
+          const isOpen = this.filtering() || this.openSections.has(section.id);
           list.appendChild(PaperReconcilerDialogTree.sectionRow({
             id: section.id,
             title: section.title,
@@ -124,12 +180,15 @@
           if (!isOpen) continue;
           for (const rule of rules) this.renderRule(list, section, rule);
         }
+        if (this.filtering() && !list.firstChild) {
+          list.appendChild(this.node('description', { class: 'pr-muted' }, 'Nothing matches these filters.'));
+        }
         this.renderDetail();
         this.updateCount();
       },
 
       renderRule(list, section, rule) {
-        const isOpen = Boolean(this.filter) || this.openRules.has(rule.key);
+        const isOpen = this.filtering() || this.openRules.has(rule.key);
         const header = this.node('hbox', {
           class: `pr-rule${this.selected?.rule === rule ? ' pr-selected' : ''}`,
           align: 'center',
@@ -168,7 +227,7 @@
           more.addEventListener('command', () => this.listMore(rule));
           list.appendChild(more);
         }
-        if (rule.total > rule.shown && !this.filter) {
+        if (rule.total > rule.shown && !this.filtering()) {
           list.appendChild(this.node('description', { class: 'pr-cut' },
             `The scan found ${this.count(rule.total)}; the preview lists the first ${this.count(rule.shown)}.`));
         }
@@ -216,7 +275,12 @@
         this.clear(pane);
         const current = this.selected;
         if (!current?.view) {
-          pane.appendChild(this.node('description', { class: 'pr-muted' }, 'Select a row to see what it would change.'));
+          // With filters on, no selection means nothing passed them: say how to get rows back
+          // rather than inviting a selection the tree cannot offer.
+          const hint = this.filtering()
+            ? 'Choose All categories and All risks, or clear the text filter, to see every row.'
+            : 'Select a row to see what it would change.';
+          pane.appendChild(this.node('description', { class: 'pr-muted' }, hint));
           return;
         }
         const { rule, view } = current;
@@ -284,6 +348,16 @@
 
       setFilter(value) {
         this.filter = `${value || ''}`.trim().toLowerCase();
+        this.render();
+      },
+
+      setCategory(value) {
+        this.category = `${value || ''}`;
+        this.render();
+      },
+
+      setRisk(value) {
+        this.risk = `${value || ''}`;
         this.render();
       },
 
@@ -366,6 +440,17 @@
   <vbox flex="1" style="min-height: 0;">
     <hbox class="pr-header" align="center">
       <label id="summary" value="Nothing to review" flex="1"/>
+      <menulist id="category-filter" native="true" aria-label="Filter by category">
+        <menupopup id="category-filter-items"/>
+      </menulist>
+      <menulist id="risk-filter" native="true" aria-label="Filter by risk">
+        <menupopup>
+          <menuitem label="All risks" value="" selected="true"/>
+          <menuitem label="Safe" value="safe"/>
+          <menuitem label="Review" value="review"/>
+          <menuitem label="Report only" value="report"/>
+        </menupopup>
+      </menulist>
       <html:input id="filter" type="search" placeholder="Filter by title, DOI or rule" style="width: 18em;"/>
     </hbox>
     <description id="truncated" class="pr-truncated" hidden="true"/>

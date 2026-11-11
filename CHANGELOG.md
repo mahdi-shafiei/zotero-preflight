@@ -6,6 +6,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Added
 
+- The repair-plan preview filters by category and by risk, beside the text filter. The category
+  list offers only the categories the plan holds; the risk list offers safe, review and report
+  only, where safe means a safe change and never a report-only row. Filters only hide rows: a
+  ticked row they hide stays ticked, the footer still counts it, and Apply Selected still writes
+  it. When the selected row is hidden the detail pane moves to the first row still shown, and
+  when nothing passes the filters the tree says so. Both lists are XUL menulists, as in Zotero's
+  own dialogs; an `html:select` there drew its value but its popup never opened on a mouse click.
 - A health scan now reports a record whose Citation Key field and `Citation Key:` line in Extra
   hold different keys. Zotero uses the field and leaves the line in place, so anything still
   reading the line cites the record under a key Zotero no longer answers to. Which key is right

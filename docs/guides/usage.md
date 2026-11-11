@@ -27,7 +27,7 @@ is why the preview groups them and lists each rule a page at a time.
 
 ## The preview
 
-![The preview: a tree of rules on the left, the selected row's detail on the right](images/usage-preview.png)
+![The preview: filters by category, risk and text above a tree of rules on the left, and the selected row's detail on the right](images/usage-preview.png)
 
 - **Changes to review** come first. Each line is a rule, with how many of its rows you have
   ticked. Open a rule to list its rows, then select a row to see what it would write.
@@ -39,7 +39,11 @@ is why the preview groups them and lists each rule a page at a time.
   the detail pane to have scans report one again; a restored finding is never applied from here.
 - The **detail pane** shows the record, what the change would write, why the scan proposes it,
   and a tick to dismiss the finding.
-- The **filter** narrows the tree to rows whose title, values or rule match.
+- The **filters** above the tree narrow it by category, by risk, and by text in a row's title,
+  values or rule. **Report only** shows the findings with nothing to apply. A filter only hides
+  rows: a ticked row it hides stays ticked, is counted in the line above the buttons, and is
+  written by **Apply Selected**. Choose **All categories** and **All risks** and clear the text to
+  see every row again.
 - The line above the buttons always says how many changes are ticked, and that nothing is written
   until you press **Apply Selected**.
 
