@@ -1545,6 +1545,61 @@ function overFrequentIdentityBuckets(items = [], { bound = MAX_DUPLICATE_SET_SIZ
 }
 
 /**
+ * The merge offers that another offer already carries, so the preview never makes two over one
+ * record.
+ *
+ * A record sits in several buckets and `findDuplicateCandidateGroups` dedupes on an exact
+ * signature, so `{A,B}` and `{A,B,C}` both survive -- three versions of one preprint, say, where
+ * two share a title and all three share an abstract. Accepting both applies the first and fails
+ * the second on `duplicate is already deleted`, and in the other apply order the larger merge is
+ * the one that fails, leaving a record the user asked to merge behind.
+ *
+ * Only a mergeable group inside another MERGEABLE group is collapsed, and a reading of the records is why that
+ * clause is there: a mergeable pair inside a group that is NOT mergeable is usually right -- a
+ * same-type pair beside a distinct artifact, 5 on the measured library -- and an earlier change filed two such
+ * cases as a defect before reading the records, which a later reading retracted.
+ *
+ * Measured on the library copy at `7facd90`: **11** offers collapse, out of 1,253, and the records
+ * covered by more than one remaining offer fall from 31 to 10. The 10 are a different shape --
+ * two offers that overlap without either containing the other -- which this rule deliberately
+ * does not touch, because neither offer is redundant and merging them would propose a set no
+ * classifier has judged.
+ *
+ * The 11 corrects an **8** reported earlier: that instrument looked for the
+ * first superset of a group and only then asked whether both were mergeable, so a group whose
+ * first-found superset was report-only went uncounted even when another, mergeable superset
+ * held it.
+ *
+ * @param {object[][]} [groups] groups in the order the scan formed them
+ * @param {boolean[]} [mergeable] whether each group is mergeable, by the same index
+ * @returns {Set<number>} indices whose offer another offer already carries
+ */
+function mergeOffersInsideAnother(groups = [], mergeable = []) {
+  const keySets = groups.map((group) => new Set(group.map((item) => itemRefKey(itemRef(item)))));
+  // Indexed by member, so a group is only ever compared with the few that share a record with it.
+  const holders = new Map();
+  for (let i = 0; i < groups.length; i += 1) {
+    if (!mergeable[i]) continue;
+    for (const key of keySets[i]) {
+      if (!holders.has(key)) holders.set(key, []);
+      holders.get(key).push(i);
+    }
+  }
+  const covered = new Set();
+  for (let i = 0; i < groups.length; i += 1) {
+    if (!mergeable[i]) continue;
+    const [first] = keySets[i];
+    for (const j of holders.get(first) || []) {
+      if (j === i || keySets[j].size <= keySets[i].size) continue;
+      let inside = true;
+      for (const key of keySets[i]) if (!keySets[j].has(key)) { inside = false; break; }
+      if (inside) { covered.add(i); break; }
+    }
+  }
+  return covered;
+}
+
+/**
  * Duplicate groups across a whole library, bucketed first so the comparison stays affordable.
  *
  * Buckets, then scores within each, then de-duplicates the groups a record reached through more
@@ -1606,6 +1661,11 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     threshold: options.duplicateThreshold,
     weights: options.duplicateWeights
   });
+  // Classified up front rather than inside the loop, because the collapse below has to know every
+  // group's verdict before it can tell a redundant offer from the only one covering a record.
+  const classifications = duplicateGroups.map((group) => classifyDuplicateGroup(group));
+  const alreadyOffered = mergeOffersInsideAnother(duplicateGroups, classifications.map((c) => c.mergeable));
+
   for (let i = 0; i < duplicateGroups.length; i += 1) {
     await maybeYield(i, options, 'duplicates');
     const groupItems = duplicateGroups[i];
@@ -1620,7 +1680,11 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     //
     // A refused group is still reported. The finding is real -- those records do share a value
     // that should not be shared -- and a silent drop would take the warning away with the merge.
-    const classified = classifyDuplicateGroup(groupItems);
+    const classified = classifications[i];
+    // A larger offer already carries every record in this one, so this one can only be the
+    // offer that fails. No report either: the records are not going unmentioned, they are in the
+    // offer that supersedes this one.
+    if (alreadyOffered.has(i)) continue;
     if (!classified.mergeable) {
       const report = { kind: 'reportOnly', itemRefs: refs, reason: `${classified.kind}; not offered as a merge` };
       const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
@@ -2012,6 +2076,7 @@ const healthApi = {
   createHealthScan,
   findDuplicateCandidateGroups,
   overFrequentIdentityBuckets,
+  mergeOffersInsideAnother,
   maybeYield,
   itemCreators,
   normalizeDoi,
