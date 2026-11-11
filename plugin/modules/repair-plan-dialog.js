@@ -90,8 +90,6 @@ function changeDescription(change = {}, records = null) {
       return `add tags: ${quoteList(change.tags)}`;
     case 'removeTags':
       return `remove tags: ${quoteList(change.tags)}`;
-    case 'appendExtraLine':
-      return `append to Extra: "${change.line}"`;
     case 'addToReviewCollection':
       return `add to collection "${change.collectionName}"`;
     case 'reportOnly':

@@ -185,14 +185,6 @@ async function applyChange(change, runtime, touched, tally) {
     touch(touched, item);
     return (change.tags || []).length;
   }
-  if (change.kind === 'appendExtraLine') {
-    const item = getItem(runtime, change.itemRef);
-    const current = typeof item.getField === 'function' ? item.getField('extra') : item.fields?.extra || item.extra || '';
-    const next = `${current || ''}${current ? '\n' : ''}${change.line}`;
-    item.setField(resolveField(runtime, item, 'extra'), next);
-    touch(touched, item);
-    return 1;
-  }
   if (change.kind === 'addToReviewCollection') {
     if (typeof runtime.addToReviewCollection === 'function') {
       await runtime.addToReviewCollection(change.itemRef, change.collectionName);

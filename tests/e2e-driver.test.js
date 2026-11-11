@@ -9,7 +9,10 @@ const duplicatesRuntimeModule = require('../plugin/modules/duplicates-runtime');
 const {
   assertDisposableE2EPaths,
   runDisposableE2E,
-  startDisposableE2E
+  startDisposableE2E,
+  seedDisposableCitationKeyPair,
+  readCitationKeyOutcome,
+  CITATION_KEY_SEED
 } = require('../plugin/modules/e2e-driver');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
@@ -881,6 +884,9 @@ class SeedableItem {
   isRegularItem() { return true; }
   isTopLevelItem() { return true; }
   async saveTx() { return this; }
+  // The apply path saves inside its own transaction with save(), as a live item does; the legs
+  // before the citation-key one were read-only and never reached it.
+  async save() { return this; }
 }
 SeedableItem.next = 0;
 
@@ -986,4 +992,56 @@ test('CONTROL: without a recognised preprint prefix the same pair does not group
 
   assert.equal(outcome.plannedActions, 0, 'the two published-looking records conflict on DOI, so the title route is vetoed');
   assert.equal(outcome.duplicateClass, null);
+});
+
+// The native citation key leg, driven through bootstrap's real snapshot builder, the real scan and
+// the real apply. The fake item stores whatever setField is given, so what this proves is the
+// plugin's side; whether Zotero accepts `citationKey` is what the host run settles.
+async function citationKeyHost({ dropNativeField = false } = {}) {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  return {
+    Zotero: seedHost().Zotero,
+    PaperReconcilerCore: health,
+    zoteroItemToHealthSnapshot: async (item, itemByRef, options) => {
+      const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options);
+      if (dropNativeField) delete snapshot.citationKey;
+      return snapshot;
+    }
+  };
+}
+
+test('the citation-key leg seeds one natively keyed record and one keyless record', async () => {
+  const [keyed, keyless] = await seedDisposableCitationKeyPair(seedHost());
+  assert.equal(keyed.getField('citationKey'), CITATION_KEY_SEED);
+  assert.equal(keyed.getField('extra'), '', 'the seeded key lives only in the field, so Extra cannot explain a pass');
+  assert.equal(keyless.getField('citationKey'), '');
+  assert.equal(keyless.getField('extra'), '');
+});
+
+test('the native key is respected, and the proposed key is written to the field and read back', async () => {
+  const seeded = await seedDisposableCitationKeyPair(seedHost());
+  const outcome = await readCitationKeyOutcome(await citationKeyHost(), seeded, healthRuntime.applyRepairPlan);
+
+  assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
+  assert.equal(outcome.snapshotKey, CITATION_KEY_SEED);
+  assert.equal(outcome.offeredToKeyed, 0, 'a natively keyed record is offered nothing');
+  assert.equal(outcome.offeredToKeyless, 1);
+  assert.deepEqual(outcome.proposedKinds, ['setFields']);
+  assert.equal(outcome.applied, 1);
+  assert.equal(outcome.failed, 0);
+  assert.equal(outcome.writtenKey, outcome.proposedKey);
+  assert.equal(outcome.extraAfter, '', 'Extra is no longer where the key goes');
+  assert.equal(outcome.secondScanWrites, 0, 'a key the plugin wrote is not proposed again');
+});
+
+// The defect the leg exists to catch: a snapshot without the field reads every natively keyed
+// record as keyless. If this ever reports 0, the leg has stopped measuring the read.
+test('CONTROL: without the native field in the snapshot the keyed record is offered a key', async () => {
+  const seeded = await seedDisposableCitationKeyPair(seedHost());
+  const outcome = await readCitationKeyOutcome(await citationKeyHost({ dropNativeField: true }), seeded, healthRuntime.applyRepairPlan);
+
+  assert.equal(outcome.offeredToKeyed, 1);
+  assert.equal(outcome.snapshotKey, '');
 });

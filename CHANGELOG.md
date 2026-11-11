@@ -17,6 +17,16 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- The citation-key rule now reads Zotero 10's native Citation Key field and writes new keys into
+  it. It read only a `Citation Key:` line in Extra, so every record keyed natively was offered
+  "Add citation key", and the write it offered put a second, different key into Extra. Zotero's
+  bundled schema has the field on every regular item type and moves such Extra lines into it on
+  a schema update, so the field wins when both are set and Extra is still read when the field is
+  empty. A replacement for a malformed key held in the field is previewed as a replacement. On the
+  maintainer's library copy, 12,430 of 184,924 records carry the field, 155 an Extra line, and 54
+  already hold two different keys. A new end-to-end leg sets the field in a real Zotero, applies
+  the proposed write and reads it back. The `appendExtraLine` change kind had no other producer
+  and is removed; a plan carrying one is refused at validation.
 - Core modules now extend the shared `PaperReconcilerCore` namespace in place instead of
   rebuilding it. Each of the seven replaced the object with a fresh spread, while ten files read
   it once into a `const` at load time (twelve sites), so a capture taken before a later core

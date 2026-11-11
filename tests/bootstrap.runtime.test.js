@@ -1822,3 +1822,21 @@ test('CONTROL: a host that cannot answer leaves venueField empty', async () => {
   const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
   assert.equal(context.PaperReconciler.venueFieldFor(item), '');
 });
+
+// ------------------------------------------------------------- the native citation key field
+//
+// Zotero 10's schema has a `citationKey` field on every regular item type, and the scan's
+// citation-key rule judges it before a `Citation Key:` line in Extra. The rule can only do that if
+// the snapshot carries the field; without it every natively keyed record reads as keyless.
+
+test('the native citation key reaches the snapshot', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const fields = { title: 'A paper', citationKey: 'smithDeepLearning2024', extra: '' };
+  const item = { key: 'A', libraryID: 1, itemTypeID: 11, getField: (field) => fields[field] || '', getAttachments: () => [] };
+  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  assert.equal(snapshot.citationKey, 'smithDeepLearning2024');
+  assert.equal(snapshot.extra, '', 'the key is not copied into Extra on the way');
+});

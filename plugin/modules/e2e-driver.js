@@ -592,6 +592,100 @@ async function readVenueOutcome(rootContext, item) {
   };
 }
 
+// The native citation key. Zotero 10's schema has a `citationKey` field on every regular item
+// type, and the citation-key rule now reads it before Extra and writes new keys into it. Two
+// claims only a real host can settle: that a key set through setField reaches the snapshot, and
+// that the setFields write the rule proposes is accepted by Zotero and read back from the field
+// rather than from Extra.
+const CITATION_KEY_SEED = 'paperReconcilerE2ENativeKey2026';
+
+/**
+ * Seed two journal articles: one keyed only through the native field, one with no key at all.
+ *
+ * @param {object} rootContext the plugin object, or a host carrying `Zotero`
+ * @returns {Promise<object[]>} the keyed item, then the keyless one
+ */
+async function seedDisposableCitationKeyPair(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const seed = async (title, citationKey) => {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+    item.setField('title', title);
+    item.setField('date', '2026');
+    if (citationKey) item.setField('citationKey', citationKey);
+    await item.saveTx();
+    return item;
+  };
+  return [
+    await seed('Paper Reconciler E2E Natively Keyed Record', CITATION_KEY_SEED),
+    await seed('Paper Reconciler E2E Keyless Record', '')
+  ];
+}
+
+async function scanCitationKeys(rootContext, items) {
+  const snapshots = [];
+  for (const item of items) {
+    snapshots.push(await rootContext.zoteroItemToHealthSnapshot.call(rootContext, item, new Map(), {}));
+  }
+  const plan = await rootContext.PaperReconcilerCore.createHealthScan({
+    items: snapshots,
+    scope: { kind: 'selection', libraryID: snapshots[0]?.libraryID ?? null, itemCount: snapshots.length }
+  });
+  const actions = (plan.actions || []).filter((action) => action.category === 'citationKeys'
+    && !(action.changes || []).every((change) => change.kind === 'reportOnly'));
+  return { plan, snapshots, actions };
+}
+
+/**
+ * Scan the seeded pair, apply what it offers the keyless record, read the result back, rescan.
+ *
+ * Runs the real snapshot builder, the real scan and the real apply: the keyed record must be left
+ * alone, the keyless one offered a setFields write, that write applied and read back off the
+ * field, Extra untouched, and a second scan quiet.
+ *
+ * @param {object} rootContext the plugin object: snapshot builder, core scan and `Zotero`
+ * @param {object[]} items the pair seedDisposableCitationKeyPair returned
+ * @param {Function} applyPlan applyRepairPlan
+ * @returns {Promise<object>} what each step measured, with `ran` false when the host cannot scan
+ */
+async function readCitationKeyOutcome(rootContext, items, applyPlan) {
+  if (typeof rootContext.zoteroItemToHealthSnapshot !== 'function'
+    || typeof rootContext.PaperReconcilerCore?.createHealthScan !== 'function') {
+    return { ran: false, reason: 'snapshot builder or health scan unavailable' };
+  }
+  const [keyed, keyless] = items;
+  const first = await scanCitationKeys(rootContext, items);
+  const offeredToKeyed = first.actions.filter((action) => (action.itemRefs || []).some((ref) => ref.key === keyed.key));
+  const offeredToKeyless = first.actions.filter((action) => (action.itemRefs || []).some((ref) => ref.key === keyless.key));
+  const proposal = offeredToKeyless.flatMap((action) => action.changes || [])
+    .find((change) => change.kind === 'setFields' && change.fields?.citationKey);
+  const outcome = {
+    ran: true,
+    snapshotKey: `${first.snapshots[0]?.citationKey ?? ''}`,
+    offeredToKeyed: offeredToKeyed.length,
+    offeredToKeyless: offeredToKeyless.length,
+    proposedKey: proposal ? `${proposal.fields.citationKey}` : '',
+    proposedKinds: offeredToKeyless.flatMap((action) => (action.changes || []).map((change) => change.kind))
+  };
+  if (!proposal) return outcome;
+  const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), item]));
+  const summary = await applyPlan({
+    plan: first.plan,
+    selectedActionIDs: offeredToKeyless.map((action) => action.id),
+    runtime: makeApplyRuntime(rootContext, byRef)
+  });
+  const second = await scanCitationKeys(rootContext, items);
+  return {
+    ...outcome,
+    applied: summary.applied,
+    failed: summary.failed,
+    writtenKey: `${keyless.getField('citationKey') || ''}`,
+    extraAfter: `${keyless.getField('extra') || ''}`,
+    secondScanWrites: second.actions.length
+  };
+}
+
 // What the merge was supposed to carry, read back off the survivor in the host rather than from
 // the plan. The plan saying it would write a field and Zotero accepting that write are two
 // different claims, and only the second one matters here.
@@ -859,9 +953,24 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && linkageOutcome.unsuppliedTier === 3
     && linkageOutcome.unsuppliedTypeCorrectionProposed === false;
 
+  // The native citation key. Fail open only where the venue leg does, for a driver loaded without
+  // bootstrap's snapshot builder; the real run always has it, and `ran` is recorded.
+  const citationKeyItems = await seedDisposableCitationKeyPair(rootContext);
+  const citationKeyOutcome = await readCitationKeyOutcome(rootContext, citationKeyItems, applyPlan);
+  const citationKeyOk = !citationKeyOutcome.ran || (citationKeyOutcome.snapshotKey === CITATION_KEY_SEED
+    && citationKeyOutcome.offeredToKeyed === 0
+    && citationKeyOutcome.offeredToKeyless === 1
+    && citationKeyOutcome.proposedKinds.every((kind) => kind === 'setFields')
+    && citationKeyOutcome.proposedKey !== ''
+    && citationKeyOutcome.failed === 0
+    && citationKeyOutcome.applied === 1
+    && citationKeyOutcome.writtenKey === citationKeyOutcome.proposedKey
+    && citationKeyOutcome.extraAfter === ''
+    && citationKeyOutcome.secondScanWrites === 0);
+
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -887,6 +996,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     sharedValue: { outcome: sharedValueOutcome, sharedValueOk },
     contradiction: { outcome: contradictionOutcome, contradictionOk },
     publishedLinkage: { outcome: linkageOutcome, linkageOk },
+    citationKey: { outcome: citationKeyOutcome, citationKeyOk },
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
@@ -939,6 +1049,9 @@ const api = {
   readContradictionOutcome,
   seedDisposablePreprintBesidePublished,
   readPublishedLinkageOutcome,
+  seedDisposableCitationKeyPair,
+  readCitationKeyOutcome,
+  CITATION_KEY_SEED,
   SHARED_VALUE_RECORDS,
   startDisposableE2E
 };

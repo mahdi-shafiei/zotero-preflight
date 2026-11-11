@@ -8,7 +8,7 @@ const { createHealthScan } = require('../plugin/core/health');
 // makeCitationKey emit keys like `氢气交换的速率-2026`, which addCitationKeyIssues then judges
 // malformed against /^[A-Za-z0-9:_-]+$/ -- so the next scan proposes `氢气交换的速率-2026-2`, also
 // malformed, and every scan after that proposes another suffix. Unbounded churn, previewed each
-// time, in a path that appends a line to the item's Extra field.
+// time, in a path that wrote to the item.
 //
 // A citation key is a BibTeX and LaTeX interchange value, where non-ASCII keys are poorly
 // supported and Zotero's own Better BibTeX transliterates, so the fix is for the generator to emit
@@ -18,7 +18,7 @@ const { createHealthScan } = require('../plugin/core/health');
 
 const VALID_CITATION_KEY = /^[A-Za-z0-9:_-]+$/;
 
-const snapshot = (key, title, extra = '') => ({
+const snapshot = (key, title, extra = '', citationKey = '') => ({
   key,
   id: Number(key.replace(/\D/g, '')) || 1,
   libraryID: 1,
@@ -26,7 +26,7 @@ const snapshot = (key, title, extra = '') => ({
   itemType: 'journalArticle',
   isRegularItem: () => true,
   isTopLevelItem: () => true,
-  getField: (field) => ({ title, date: '2026-01-01', extra }[field] || ''),
+  getField: (field) => ({ title, date: '2026-01-01', extra, citationKey }[field] || ''),
   getTags: () => [],
   getCollections: () => []
 });
@@ -45,8 +45,8 @@ async function proposedKeys(items) {
   return plan.actions
     .filter((action) => action.category === 'citationKeys')
     .flatMap((action) => action.changes
-      .filter((change) => change.kind === 'appendExtraLine')
-      .map((change) => change.line.replace(/^Citation Key:\s*/, '')));
+      .filter((change) => change.kind === 'setFields')
+      .map((change) => change.fields.citationKey));
 }
 
 test('every citation key the plugin proposes passes its own validity check', async () => {
@@ -63,7 +63,7 @@ test('every citation key the plugin proposes passes its own validity check', asy
 test('a second scan proposes no further citation key, in any script', async () => {
   const items = Object.entries(TITLES).map(([name, title], index) => snapshot(`K${index}0000000`, title, ''));
   const keys = await proposedKeys(items);
-  const keyed = items.map((item, index) => snapshot(item.key, item.getField('title'), `Citation Key: ${keys[index]}`));
+  const keyed = items.map((item, index) => snapshot(item.key, item.getField('title'), '', keys[index]));
   const second = await proposedKeys(keyed);
   assert.deepEqual(second, [], `a key the plugin wrote was re-proposed: ${second.join(', ')}`);
 });
@@ -102,6 +102,6 @@ test('CONTROL: a malformed existing key is still reported and replaced', async (
   assert.equal(issues.length, 1);
   const replacement = plan.actions
     .flatMap((action) => action.changes)
-    .find((change) => change.kind === 'appendExtraLine');
-  assert.match(replacement.line.replace(/^Citation Key:\s*/, ''), VALID_CITATION_KEY);
+    .find((change) => change.kind === 'setFields');
+  assert.match(replacement.fields.citationKey, VALID_CITATION_KEY);
 });

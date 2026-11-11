@@ -148,11 +148,7 @@ test('a tag change names the tags', () => {
   assert.equal(summaryFor([{ kind: 'removeTags', tags: ['algae'] }]), 'remove tags: "algae"');
 });
 
-test('an Extra line and a collection name are shown as written', () => {
-  assert.equal(
-    summaryFor([{ kind: 'appendExtraLine', line: 'Citation Key: smith2026' }]),
-    'append to Extra: "Citation Key: smith2026"'
-  );
+test('a collection name is shown as written', () => {
   assert.equal(summaryFor([{ kind: 'addToReviewCollection', collectionName: 'Needs Review' }]), 'add to collection "Needs Review"');
 });
 

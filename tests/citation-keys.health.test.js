@@ -62,5 +62,5 @@ test('citation-key health reports duplicate, missing, and malformed keys', async
   assert.ok(citationIssues.some((issue) => /duplicate/i.test(issue.title)));
   assert.ok(citationIssues.some((issue) => /missing/i.test(issue.title)));
   assert.ok(citationIssues.some((issue) => /malformed/i.test(issue.title)));
-  assert.ok(plan.actions.some((action) => action.changes.some((change) => change.kind === 'appendExtraLine' && /^Citation Key:/.test(change.line))));
+  assert.ok(plan.actions.some((action) => action.changes.some((change) => change.kind === 'setFields' && change.fields.citationKey)));
 });

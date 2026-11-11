@@ -39,7 +39,6 @@ const ALLOWED_ACTION_KINDS = Object.freeze([
   'mergeAttachmentMetadata',
   'addTags',
   'removeTags',
-  'appendExtraLine',
   'addToReviewCollection',
   'reportOnly'
 ]);
@@ -687,7 +686,7 @@ function getCollections(item = {}) {
 }
 
 /**
- * The Better BibTeX citation key an item stores in `extra`.
+ * A citation key stored as a `Citation Key:` line in `extra`; see citationKeyOf for the field.
  *
  * Matched per line and case-insensitively, because `extra` holds one labelled field per line and
  * the label's capitalisation varies by importer.
@@ -698,6 +697,45 @@ function getCollections(item = {}) {
 function parseCitationKey(extra = '') {
   const match = `${extra || ''}`.match(/^Citation Key:\s*(.+)$/im);
   return match ? match[1].trim() : '';
+}
+
+/**
+ * The citation key Zotero itself would use for an item, and where it is held.
+ *
+ * Zotero 10 has a real `citationKey` field. Its bundled global schema (version 44, in 10.0.6's
+ * omni.ja) lists it on 37 of 40 item types -- all but annotation, attachment and note -- and maps
+ * the CSL variable `citation-key` onto it. A `Citation Key:` line in Extra is the spelling the key
+ * had before the field existed: Zotero.Schema.migrateExtraFields moves such a line into the field
+ * after a schema update, and Zotero.Utilities.Internal.extractExtraFields promotes an Extra value
+ * only while the field is empty. So the field wins when both are set, and Extra is read only as a
+ * fallback, never ignored -- a record keyed only there has a key.
+ *
+ * @param {object} item a snapshot or a live item
+ * @returns {{ key: string, source: 'field' | 'extra' | '' }}
+ */
+function citationKeyOf(item = {}) {
+  const native = `${getField(item, 'citationKey') || ''}`.trim();
+  if (native) return { key: native, source: 'field' };
+  const fromExtra = parseCitationKey(getExtra(item));
+  return fromExtra ? { key: fromExtra, source: 'extra' } : { key: '', source: '' };
+}
+
+/**
+ * The write that gives an item a new citation key.
+ *
+ * It goes to the native field, because that is where Zotero reads one. Appending a line to Extra
+ * was the old write, and on a record whose key was native it added a second, different key: on
+ * the maintainer's library copy 54 records already hold two. `overwrite` is set only when the
+ * field itself held the key being replaced, so the preview says "replace" exactly when a value the
+ * record had is discarded; a malformed key held in Extra is left there, since the field now wins.
+ *
+ * @param {object} ref the item reference
+ * @param {string} key the key to write
+ * @param {boolean} replacesField whether the native field currently holds a key
+ * @returns {object} a setFields change
+ */
+function citationKeyChange(ref, key, replacesField) {
+  return { kind: 'setFields', itemRef: ref, fields: { citationKey: key }, overwrite: replacesField };
 }
 
 function getExtra(item = {}) {
@@ -2037,15 +2075,14 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
     await maybeYield(itemIndex, options, 'citation-keys');
     const item = regularItems[itemIndex];
     const ref = itemRef(item);
-    const extra = getField(item, 'extra') || item.extra || '';
-    const citationKey = parseCitationKey(extra);
+    const { key: citationKey, source } = citationKeyOf(item);
     if (!citationKey) {
       const newKey = makeCitationKey(item, existing);
       const actionID = `citation-missing-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'citationKeys', 'review', 'Add citation key', [ref], [
-        { kind: 'appendExtraLine', itemRef: ref, line: `Citation Key: ${newKey}` }
+        citationKeyChange(ref, newKey, false)
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'info', [ref], 'Missing citation key', 'The item has no pinned citation key in Extra.', {}, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'info', [ref], 'Missing citation key', 'The item has no citation key, in its Citation Key field or in Extra.', {}, [actionID]));
       continue;
     }
     existing.add(citationKey);
@@ -2053,9 +2090,9 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
       const newKey = makeCitationKey(item, existing);
       const actionID = `citation-malformed-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'citationKeys', 'review', 'Add replacement citation key', [ref], [
-        { kind: 'appendExtraLine', itemRef: ref, line: `Citation Key: ${newKey}` }
+        citationKeyChange(ref, newKey, source === 'field')
       ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'warning', [ref], 'Malformed citation key', 'The pinned citation key contains unsupported characters.', { citationKey }, [actionID]));
+      issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'warning', [ref], 'Malformed citation key', 'The citation key contains unsupported characters.', { citationKey, source }, [actionID]));
     }
     if (!keyGroups.has(citationKey)) keyGroups.set(citationKey, []);
     keyGroups.get(citationKey).push(ref);
@@ -2170,6 +2207,7 @@ const healthApi = {
   isDuplicateMergeCandidate,
   arxivIdFromDoiUrl,
   parseCitationKey,
+  citationKeyOf,
   attachmentFingerprint,
   comparableFromItem,
   duplicateBucketKeys,

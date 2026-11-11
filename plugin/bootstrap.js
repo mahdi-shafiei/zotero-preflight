@@ -1096,6 +1096,9 @@ var PaperReconciler = {
       venueField: this.venueFieldFor(item),
       abstractNote: this.safeGetField(item, 'abstractNote'),
       extra: this.safeGetField(item, 'extra'),
+      // Zotero 10's native field, which the citation-key rule judges before Extra (core/health.js,
+      // citationKeyOf). safeGetField reads '' for a type that lacks it.
+      citationKey: this.safeGetField(item, 'citationKey'),
       tags: this.safeGetTags(item),
       collections: this.safeGetCollections(item),
       attachments: []
