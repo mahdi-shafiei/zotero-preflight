@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 // The design documents and the sources cite each other by path and line, and those citations
 // rot: an audit found "stale status rows", and a known failure is that a
@@ -11,8 +12,31 @@ const path = require('node:path');
 // This checks the ones CI can see. **The authority is gitignored, so it cannot be this check's
 // corpus** -- a test that scanned `docs/` would read 118 references locally and silently nothing in
 // CI, which is the trap of a gate that silently reads less than it claims. The authority's own scan
-// stays a separate recorded command. What runs here is `plugin/`, `tests/` and `scripts/`, which
-// are tracked, and the floor below is what stops the corpus shrinking to nothing unnoticed.
+// stays a separate recorded command.
+//
+// The corpus was widened, because the first version read only `plugin/`, `tests/` and
+// `scripts/` -- and the eight references CI itself follows live outside all three: one in `ci.yml`,
+// two in each of the other three workflows, one in `package.json`. (An earlier count said seven, from the four
+// workflows alone.) Measured on `e36a293`: a reference to a verify script that is not in the tree,
+// planted in `.github/workflows/ci.yml`, left this file **6 pass / 0 fail**. The planted path
+// cannot be quoted here -- this file is itself in the corpus, so the quotation would be read as a
+// reference and the check would red on its own comment, which is how this was found. Every
+// workflow reaches `scripts/verify-xpi.sh` by path and `package.json` reaches
+// `scripts/package-xpi.sh`, so a rename there breaks the gate itself -- the one place a broken
+// reference is not merely stale.
+//
+// The corpus is now the union of two rules, and it is a union so that neither rule's blind spot
+// survives:
+//
+//   `git ls-files`            every tracked file, whatever its type. 24 references live in the 16
+//                             files the directory walk never opened; 319 in the 136 together.
+//   the directory walk        source files under plugin/, tests/ and scripts/ that are not tracked
+//                             YET. An index-driven corpus cannot see an unstaged new file, and a
+//                             file's first minutes are when its references are least checked.
+//
+// It is deliberately NOT a walk of the repository root. Local editor and tool directories are
+// present here and neither tracked nor ignored, so a root walk would read locally what CI cannot --
+// the same asymmetry the `docs/` exclusion above exists to avoid.
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -77,13 +101,47 @@ function scan(sources) {
   return broken;
 }
 
+// Every file the index holds. Fails loudly rather than returning nothing, because an empty corpus
+// is the one failure this check cannot detect from its own output: a scan of nothing passes. So
+// this check needs a git checkout, which is what `npm test` runs in both here and in CI; outside
+// one it reds rather than quietly reading less.
+function trackedFiles() {
+  const listed = execFileSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  const files = listed.split('\0').filter(Boolean);
+  if (files.length < 2) throw new Error(`git ls-files returned ${files.length} paths; the corpus rule is broken`);
+  return files;
+}
+
+// Named, so the corpus cannot quietly stop containing them. These are the files whose references
+// CI itself follows -- the four workflows reach `scripts/verify-xpi.sh`, `package.json` reaches
+// `scripts/package-xpi.sh` -- plus the README, which describes how to run the gate.
+const NAMED_CORPUS_MEMBERS = Object.freeze([
+  '.github/workflows/ci.yml',
+  '.github/workflows/release.yml',
+  '.github/workflows/zotero-e2e.yml',
+  '.github/workflows/zotero-smoke.yml',
+  'package.json',
+  'README.md',
+]);
+
 function trackedSources() {
+  const seen = new Set();
   const sources = [];
+  const add = (relative) => {
+    if (seen.has(relative)) return;
+    seen.add(relative);
+    sources.push({ file: relative, text: fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8') });
+  };
+
+  for (const relative of trackedFiles()) add(relative);
+
+  // The second rule: source files under these three directories whether or not they are tracked
+  // yet. A file created and not yet `git add`ed is exactly where a reference rots unobserved.
   const walk = (dir, filter) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full, filter);
-      else if (filter(entry.name)) sources.push({ file: path.relative(REPO_ROOT, full), text: fs.readFileSync(full, 'utf8') });
+      else if (filter(entry.name)) add(path.relative(REPO_ROOT, full));
     }
   };
   walk(path.join(REPO_ROOT, 'plugin'), (name) => name.endsWith('.js'));
@@ -166,7 +224,12 @@ test('CONTROL: Zotero\'s own paths are external citations, not broken references
 // check read and fail when it reads less than it should.
 test('CONTROL: the scan reads the corpus it claims to, and finds the references known to be there', () => {
   const sources = trackedSources();
-  assert.ok(sources.length >= 80, `expected the tracked corpus, read ${sources.length} files`);
+  const read = new Set(sources.map(({ file }) => file));
+
+  // Derived, not a snapshot: a recorded count is a measurement that can only ratchet, and the
+  // thing worth asserting is that nothing in the index was skipped.
+  const missing = trackedFiles().filter((file) => !read.has(file));
+  assert.deepEqual(missing, [], `tracked files the scan did not read: ${missing.join(', ')}`);
 
   const all = sources.flatMap(({ text }) => referencesIn(text).map((one) => one.reference));
   assert.ok(all.length >= 40, `expected many references, found ${all.length}`);
@@ -175,12 +238,31 @@ test('CONTROL: the scan reads the corpus it claims to, and finds the references 
   }
 });
 
+// The control for the widened corpus, and the one assertion in this file that was false before it. It is
+// about corpus MEMBERSHIP rather than about any particular reference: every path these seven files
+// cite is also cited from `plugin/`, `tests/` or `scripts/`, so no found-reference assertion can
+// tell the two corpora apart. What distinguishes them is which files were opened at all.
+test('CONTROL: the files whose references CI follows are in the corpus, and each supplies some', () => {
+  const sources = trackedSources();
+  const byFile = new Map(sources.map(({ file, text }) => [file, text]));
+
+  for (const member of NAMED_CORPUS_MEMBERS) {
+    const text = byFile.get(member);
+    assert.ok(text !== undefined, `${member} is not in the corpus, so its references go unchecked`);
+    assert.ok(
+      referencesIn(text).length > 0,
+      `${member} supplies no reference, so its membership proves nothing -- has it been rewritten?`
+    );
+  }
+});
+
 test('every repo-owned file reference in tracked source resolves, and every cited line exists', () => {
   const broken = scan(trackedSources());
   assert.deepEqual(
     broken,
     [],
-    `broken references in plugin/, tests/ and scripts/ (the authority under docs/ is gitignored and `
-    + `not covered here):\n  ${broken.join('\n  ')}`
+    `broken references in tracked files, and in untracked source under plugin/, tests/ and `
+    + `scripts/ (the authority under docs/ is gitignored and not covered `
+    + `here):\n  ${broken.join('\n  ')}`
   );
 });
