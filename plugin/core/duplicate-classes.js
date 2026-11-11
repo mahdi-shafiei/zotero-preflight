@@ -1,9 +1,11 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex') }
+  // ./arxiv for extractArxivId, which sharedKeyOf derives the id with when a caller's items do
+  // not carry the field. A short require here would fail ONLY under Node.
+  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex'), ...require('./arxiv') }
   : root.PaperReconcilerCore;
 const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
-  normalizeComparisonText, isDiscriminatingAbstract } = core;
+  normalizeComparisonText, isDiscriminatingAbstract, extractArxivId } = core;
 
 // What a flagged duplicate group IS, so a caller can tell the three repairs apart.
 //
@@ -162,6 +164,28 @@ function sharedKeyOf(items = []) {
 
   const doi = keyed((item) => doiIdentityKey(field(item, 'DOI')));
   if (doi) return { field: 'DOI', ...doi };
+
+  // Giving the health scan its arXiv ids created a bucket key this function could
+  // not explain -- an oversized group held together by one shared id would have fallen through to
+  // the same-type branch and come back MERGEABLE. The evidence that it is the same defect as the
+  // DOI case: of the two ids held by more than ten candidates on the measured library, one covers
+  // **528 records with 454 distinct titles** across six item types -- the same optimal-transport
+  // bibliography the 113-record DOI group came from, every entry stamped with the citing paper's
+  // identifier -- and the other 61 records with 60 titles. The shared value is wrong on all but
+  // one of them, which is true of the DOI case as well.
+  //
+  // DERIVED, not just read, for the reason the arXiv id key taught one layer down: the id is a field on
+  // the health scan's snapshot and is absent from a live Zotero item, so a rule reading only the
+  // field would catch one command and not the other.
+  //
+  // After the DOI and before the abstract: a DOI is the stronger statement and was the rule first,
+  // so a group sharing both reports the DOI.
+  const arxiv = keyed((item) => {
+    const carried = `${field(item, 'arxivId')}`.toLowerCase().trim();
+    if (carried) return carried;
+    return extractArxivId({ url: field(item, 'url'), extra: field(item, 'extra') }) || '';
+  });
+  if (arxiv) return { field: 'arxivId', ...arxiv };
 
   const abstract = keyed((item) => {
     const normalized = normalizeComparisonText(field(item, 'abstractNote'));

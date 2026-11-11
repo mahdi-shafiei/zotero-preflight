@@ -222,3 +222,97 @@ test('CONTROL: a two-record mis-typed group still proposes its correction', asyn
   const kinds = plan.actions.flatMap((a) => a.changes.map((c) => c.kind));
   assert.ok(kinds.includes('setItemType'), `the ordinary wrongType path must be untouched, got ${JSON.stringify(kinds)}`);
 });
+
+// ------------------------------------------------------------- the arXiv id key
+
+// Settled. The health scan's arXiv ids created a bucket key `sharedKeyOf`
+// could not explain: a group held together by one shared arXiv id would fall through to the
+// same-type branch and come back MERGEABLE, which is the one outcome the data-defect verdict exists to prevent.
+//
+// The evidence that it is the same defect, read rather than assumed. The two arXiv ids held by
+// more than ten candidates on the measured library:
+//
+//   arxiv 2505.06589 -- 528 records, 454 DISTINCT titles, across conferencePaper, bookSection,
+//                       journalArticle, book, preprint and thesis. "Generative modeling by
+//                       estimating gradients of the data distribution", "Wasserstein barycenter
+//                       and its application to texture mixing", "On representatives of subsets",
+//                       "Dykstra's algorithm with Bregman projections" -- one author's
+//                       optimal-transport bibliography again, every entry stamped with the citing
+//                       paper's identifier. The same record the 113-record DOI group came from.
+//   arxiv 2602.12430 --  61 records,  60 distinct titles: "Awesome MCP servers", "[vendor] platform
+//                       release notes", "Agent Development Kit (ADK) 2.0". A link collection.
+//
+// 454 distinct titles among 528 records sharing one identifier is the clearest possible instance of
+// the data-defect rule's own sentence: the shared value is wrong on all but one of them.
+//
+// Note the 528-member bucket never reaches the classifier -- it exceeds `maxBucketSize` and
+// `findDuplicateCandidateGroups` skips it. This rule is for the groups that DO arrive, which on the
+// measured library are the three sub-groups of 20, 19 and 17 that the 61-member bucket produces.
+const sharingArxivId = (n, arxivId, itemType = 'conferencePaper') => Array.from({ length: n }, (_, i) =>
+  item(`K${i}`, itemType, { arxivId, title: `A distinct paper number ${i}` }));
+
+test('a group too large to be a duplicate set, sharing one arXiv id, is a data defect', () => {
+  const group = classifyDuplicateGroup(sharingArxivId(11, '2505.06589'));
+
+  assert.equal(group.kind, 'dataDefect');
+  assert.equal(group.mergeable, false, 'mergeable is the one outcome that must never happen here');
+  assert.equal(group.tier, EVIDENCE_TIERS.NONE);
+  assert.deepEqual(group.typeChanges, []);
+  assert.equal(group.sharedKey.field, 'arxivId');
+  assert.equal(group.sharedKey.value, '2505.06589');
+  assert.equal(group.sharedKey.count, 11);
+});
+
+test('CONTROL: ten records sharing one arXiv id are still a duplicate set', () => {
+  const group = classifyDuplicateGroup(sharingArxivId(MAX_DUPLICATE_SET_SIZE, '2505.06589'));
+
+  assert.equal(group.kind, 'sameType');
+  assert.equal(group.mergeable, true, 'the bound is what separates the two, not the key');
+});
+
+// The lesson of the arXiv id key: the id is on the health scan's snapshot and NOT on a live Zotero item, so a
+// rule that reads only the field would catch one command and not the other. An earlier defect was exactly that
+// asymmetry, and repeating it here would be the same defect one layer down.
+test('the id is derived from url or extra, so both commands see the same defect', () => {
+  const fromUrl = Array.from({ length: 11 }, (_, i) =>
+    item(`U${i}`, 'conferencePaper', { url: 'https://arxiv.org/abs/2505.06589', title: `Paper ${i}` }));
+  const fromExtra = Array.from({ length: 11 }, (_, i) =>
+    item(`E${i}`, 'conferencePaper', { extra: 'arXiv:2505.06589', title: `Paper ${i}` }));
+
+  for (const [label, group] of [['url', fromUrl], ['extra', fromExtra]]) {
+    const classified = classifyDuplicateGroup(group);
+    assert.equal(classified.kind, 'dataDefect', `not caught via ${label}`);
+    assert.equal(classified.sharedKey.field, 'arxivId');
+    assert.equal(classified.sharedKey.value, '2505.06589', `wrong id via ${label}`);
+  }
+});
+
+// Identifier precedence: a DOI is the stronger statement and was the rule first, so a group sharing
+// both reports the DOI. Stated as a test because the order of the probes is the whole behaviour.
+test('a group sharing both a DOI and an arXiv id reports the DOI', () => {
+  const group = classifyDuplicateGroup(Array.from({ length: 11 }, (_, i) =>
+    item(`K${i}`, 'conferencePaper', {
+      DOI: '10.48550/arXiv.2505.06589',
+      arxivId: '2505.06589',
+      title: `A distinct paper number ${i}`
+    })));
+
+  assert.equal(group.sharedKey.field, 'DOI');
+});
+
+test('CONTROL: an arXiv id on only some members is still their shared key, and a blank is not one', () => {
+  const mixed = sharingArxivId(11, '2505.06589');
+  mixed.push(item('NOID', 'conferencePaper', { title: 'A paper with no identifier at all' }));
+  assert.equal(classifyDuplicateGroup(mixed).sharedKey.field, 'arxivId', 'a member lacking it does not break the key');
+
+  const blanks = Array.from({ length: 12 }, (_, i) => item(`B${i}`, 'conferencePaper', { arxivId: '', title: `Paper ${i}` }));
+  assert.equal(classifyDuplicateGroup(blanks).kind, 'sameType', 'twelve blanks are not a shared value');
+});
+
+test('CONTROL: two different arXiv ids are not a shared key', () => {
+  const split = [
+    ...sharingArxivId(6, '2505.06589'),
+    ...Array.from({ length: 6 }, (_, i) => item(`X${i}`, 'conferencePaper', { arxivId: '2602.12430', title: `Other ${i}` }))
+  ];
+  assert.equal(classifyDuplicateGroup(split).kind, 'sameType', 'the rule is ONE value, not many');
+});
