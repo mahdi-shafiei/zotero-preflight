@@ -34,6 +34,7 @@ required_files=(
   icons/paper-reconciler.svg
   chrome/content/progress-dialog.xhtml
   chrome/content/repair-plan-dialog.xhtml
+  chrome/content/repair-plan-dialog.css
   core/health.js
   core/item-types.js
   core/duplicate-classes.js

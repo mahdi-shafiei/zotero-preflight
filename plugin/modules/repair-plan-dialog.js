@@ -111,10 +111,15 @@ function changeSummary(action = {}, records = null) {
 // An issue's evidence is the measured detail behind the finding -- the current and normalized
 // DOI, the recovered identifier and where it was found, the parent of a supplementary record.
 // An object value is stringified rather than rendered as [object Object].
+//
+// `refs` is left out: it is the database keys of the records the row already names by title, and a
+// line of keys is the thing the preview stopped showing everywhere else.
+const EVIDENCE_SHOWN_ELSEWHERE = new Set(['refs']);
+
 function evidenceSummary(evidence) {
   if (!evidence || typeof evidence !== 'object') return '';
   return Object.entries(evidence)
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .filter(([key, value]) => !EVIDENCE_SHOWN_ELSEWHERE.has(key) && value !== undefined && value !== null && value !== '')
     .map(([key, value]) => {
       if (Array.isArray(value)) return `${key}: ${value.join(', ')}`;
       return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}`;
@@ -152,12 +157,111 @@ function actionView(action = {}, { records = null, findings = [] } = {}) {
     risk: action.risk || 'review',
     label: action.label || action.id,
     itemRefs: action.itemRefs || [],
+    refLabels: (action.itemRefs || []).map((ref) => recordLabel(ref, records)),
     refSummary: (action.itemRefs || []).map((ref) => recordLabel(ref, records)).join('; ') || '(none)',
     changeSummary: changeSummary(action, records),
     findings,
     selectedByDefault: action.risk === 'safe' && !isReportOnlyAction(action),
     reportOnly: isReportOnlyAction(action)
   };
+}
+
+const CATEGORY_LABELS = Object.freeze({
+  metadata: 'Metadata',
+  duplicates: 'Duplicates',
+  attachments: 'Attachments',
+  tags: 'Tags',
+  citationKeys: 'Citation keys',
+  organization: 'Organization'
+});
+
+/**
+ * A category as the preview names it: "Citation keys", not `citationKeys`.
+ *
+ * @param {string} [category]
+ * @returns {string}
+ */
+function categoryLabel(category = '') {
+  if (CATEGORY_LABELS[category]) return CATEGORY_LABELS[category];
+  return category ? `${category.charAt(0).toUpperCase()}${category.slice(1)}` : 'Other';
+}
+
+const SECTION_TITLES = Object.freeze({
+  apply: 'Changes to review',
+  report: 'Reported only, nothing to apply',
+  dismissed: 'Previously dismissed'
+});
+
+const ruleName = (view) => `${view.category} / ${view.label}`;
+const ruleTotalKey = (reportOnly, rule) => `${reportOnly ? 'report' : 'apply'}\u0000${rule}`;
+
+/**
+ * The preview's tree: three sections, each a list of rules, each rule its rows.
+ *
+ * A plan is mostly a report. Measured on a 184,802-record library, 42,314 of the 45,049 actions
+ * whose counts could be trusted were report-only. So the rows that would write come first, under
+ * "Changes to review", and the findings to fix by hand sit in their own section, never mixed in.
+ * Previously dismissed findings are a third, last, so restoring one is never an accident.
+ *
+ * A rule is a category plus a label. Its `total` is what the scan found, from the plan's
+ * `summary.byRule`, less what the user dismissed -- so a rule the scan cut can say "5,000 of
+ * 14,286". Only a rule whose every row is safe offers one tick for all of it: a review rule, such as
+ * a merge that trashes a record, is ticked row by row.
+ *
+ * Built from the same views as `groups`, in the same category-then-rule order, and carrying only
+ * plain values, because it crosses into the dialog's window.
+ *
+ * @param {object[]} groups the model's category groups, dismissed group last
+ * @param {object} plan
+ * @returns {object[]} the sections that have rows
+ */
+function previewSections(groups = [], plan = {}) {
+  const totals = new Map();
+  for (const entry of plan.summary?.byRule || []) totals.set(ruleTotalKey(entry.reportOnly, entry.rule), entry.total);
+  const dismissedByRule = new Map();
+  for (const group of groups.filter((candidate) => candidate.dismissed)) {
+    for (const view of group.actions || []) {
+      const key = ruleTotalKey(view.reportOnly, ruleName(view));
+      dismissedByRule.set(key, (dismissedByRule.get(key) || 0) + 1);
+    }
+  }
+
+  const sections = ['apply', 'report', 'dismissed'].map((id) => ({ id, title: SECTION_TITLES[id], rules: [] }));
+  const byID = new Map(sections.map((section) => [section.id, section]));
+  const rules = new Map();
+  for (const group of groups) {
+    for (const view of group.actions || []) {
+      const sectionID = group.dismissed ? 'dismissed' : view.reportOnly ? 'report' : 'apply';
+      const key = `${sectionID}\u0000${ruleName(view)}`;
+      if (!rules.has(key)) {
+        const rule = {
+          key,
+          section: sectionID,
+          rule: ruleName(view),
+          label: view.label,
+          category: view.category,
+          categoryLabel: categoryLabel(view.category),
+          reportOnly: view.reportOnly,
+          actions: []
+        };
+        rules.set(key, rule);
+        byID.get(sectionID).rules.push(rule);
+      }
+      rules.get(key).actions.push(view);
+    }
+  }
+
+  for (const rule of rules.values()) {
+    const risks = [...new Set(rule.actions.map((view) => view.risk))];
+    rule.risk = risks.length === 1 ? risks[0] : 'review';
+    rule.shown = rule.actions.length;
+    rule.bulkSelectable = rule.section === 'apply' && rule.actions.every((view) => view.risk === 'safe');
+    const totalKey = ruleTotalKey(rule.reportOnly, rule.rule);
+    rule.total = rule.section === 'dismissed'
+      ? rule.shown
+      : Math.max(rule.shown, (totals.get(totalKey) || 0) - (dismissedByRule.get(totalKey) || 0));
+  }
+  return sections.filter((section) => section.rules.length);
 }
 
 /**
@@ -173,7 +277,10 @@ function actionView(action = {}, { records = null, findings = [] } = {}) {
  * @returns {object} the model
  */
 function createRepairPlanDialogModel(plan = {}, options = {}) {
-  const maxActions = Math.max(1, Number(options.maxActions || 500));
+  // Unbounded unless a caller asks: the dialog renders rows a page at a time, so its model no longer
+  // slices. It sliced to 500 in plan order, which on a library scan meant the first 500 metadata
+  // rows and nothing a later rule found. The text-prompt fallback still asks for its 50.
+  const maxActions = options.maxActions ? Math.max(1, Number(options.maxActions)) : Infinity;
   const groups = [];
   // The findings this user already declined, rendered from the live plan so the preview can offer
   // them back. Nothing about them is persisted beyond the key: declinedKey hashes an action's
@@ -225,7 +332,8 @@ function createRepairPlanDialogModel(plan = {}, options = {}) {
     truncated: Boolean(plan.truncated || plan.summary?.truncated || (plan.actions || []).length > visibleActions.length),
     hiddenActionCount: Math.max(0, (plan.actions || []).length - visibleActions.length),
     dismissedCount: dismissedPlan ? dismissedPlan.actions.length : 0,
-    groups
+    groups,
+    sections: previewSections(groups, plan)
   };
 }
 
@@ -321,6 +429,7 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
 }
 
 const api = {
+  categoryLabel,
   changeDescription,
   createRepairPlanDialogModel,
   selectDefaultActionIDs,

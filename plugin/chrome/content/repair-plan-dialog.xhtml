@@ -1,148 +1,362 @@
 <?xml version="1.0"?>
 <?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
 <?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
+<?xml-stylesheet href="repair-plan-dialog.css" type="text/css"?>
 <window
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+  xmlns:html="http://www.w3.org/1999/xhtml"
   title="Paper Reconciler Repair Plan"
   windowtype="paper-reconciler:repair-plan"
-  width="900"
-  height="620"
+  width="1040"
+  height="680"
   style="min-width: 900px; min-height: 620px; display: flex;"
   persist="screenX screenY width height"
   onload="PaperReconcilerRepairPlanDialog.init();">
   <script type="application/javascript"><![CDATA[
+    // The preview: a tree of sections, rules and rows on the left, what the selected row would do on
+    // the right. A plan from a large library holds tens of thousands of rows, almost all of them
+    // report-only, so the tree shows one line per rule until a rule is opened, and an opened rule
+    // lists its rows a page at a time.
+    //
+    // What the user decided lives here, in three sets, never in the DOM: a row that was never
+    // rendered, or was rendered and then scrolled away by a re-render, keeps its tick. accept() and
+    // dismiss() read the sets, so the answer does not depend on which rows happen to be on screen.
     var PaperReconcilerRepairPlanDialog = {
+      PAGE: 200,
       io: null,
+      sections: [],
+      ticked: null,
+      dismissed: null,
+      restored: null,
+      openSections: null,
+      openRules: null,
+      listed: null,
+      selected: null,
+      filter: '',
 
       init() {
         this.io = window.arguments?.[0]?.wrappedJSObject || window.arguments?.[0] || {};
-        document.getElementById('summary').setAttribute(
-          'value',
-          `Issues: ${this.io.model?.summary?.issueCount || 0}; Actions: ${this.io.model?.summary?.actionCount || 0}`
-        );
-        const list = document.getElementById('actions');
-        const selected = new Set(this.io.selectedActionIDs || []);
-        for (const group of this.io.model?.groups || []) {
-          const header = document.createXULElement('label');
-          header.setAttribute('value', group.dismissed ? 'previously dismissed' : group.category);
-          header.setAttribute('class', 'paper-reconciler-category');
-          list.appendChild(header);
-          for (const action of group.actions || []) {
-            // One row used to be one checkbox whose label read
-            //   [review] Merge duplicate records (1:AAAAAAAA, 1:BBBBBBBB) - mergeDuplicateItems
-            // which told the user two database keys and the name of a mechanism. A row is now a
-            // box: the checkbox carries the decision, the lines under it carry what the decision
-            // does. The checkbox keeps data-action-id, so selectAll/selectNone/accept are
-            // unchanged -- they query `checkbox[data-action-id]` wherever it sits.
-            const box = document.createXULElement('vbox');
-            box.setAttribute('style', 'margin-bottom: 0.6em;');
+        const model = this.io.model || {};
+        this.sections = Array.from(model.sections || []);
+        this.ticked = new Set(Array.from(this.io.selectedActionIDs || []));
+        this.dismissed = new Set();
+        this.restored = new Set();
+        this.openSections = new Set();
+        this.openRules = new Set();
+        this.listed = new Map();
 
-            const row = document.createXULElement('checkbox');
-            row.setAttribute('label', `[${action.risk}] ${action.label}`);
-            row.checked = false;
-            if (group.dismissed) {
-              // A previously dismissed finding. Ticking this restores it -- it does not apply it,
-              // which is a second decision the user makes on the next scan.
-              row.setAttribute('data-restore-id', action.id);
-              row.setAttribute('label', `[dismissed] ${action.label} -- tick to restore`);
-            } else {
-              row.setAttribute('data-action-id', action.id);
-              row.checked = selected.has(action.id);
-            }
-            box.appendChild(row);
-
-            // Per row, and only on a live one. "Dismiss Unselected" used to decline every row the
-            // user had not ticked, so applying one safe fix silently declined every other finding
-            // in the plan with no way back. A dismissal is now ticked for explicitly.
-            if (!group.dismissed) {
-              const dismissRow = document.createXULElement('checkbox');
-              dismissRow.setAttribute('label', 'dismiss this finding');
-              dismissRow.setAttribute('data-dismiss-id', action.id);
-              dismissRow.setAttribute('style', 'margin-left: 2.2em; opacity: 0.8;');
-              dismissRow.checked = false;
-              box.appendChild(dismissRow);
-            }
-
-            this.addDetail(box, action.refSummary);
-            this.addDetail(box, action.changeSummary);
-            for (const finding of action.findings || []) {
-              const why = [finding.title, finding.detail].filter(Boolean).join(' - ');
-              if (why) this.addDetail(box, `why: ${why}`);
-              if (finding.evidenceSummary) this.addDetail(box, finding.evidenceSummary);
-            }
-
-            list.appendChild(box);
+        // Opened on arrival: the first section that has rows, and its first rule, with that rule's
+        // first row in the detail pane -- so the dialog never opens on an empty right half.
+        const first = this.sections[0];
+        if (first) {
+          this.openSections.add(first.id);
+          const rule = first.rules[0];
+          if (rule) {
+            this.openRules.add(rule.key);
+            this.selected = { rule, view: rule.actions[0] };
           }
         }
-        if (this.io.model?.truncated) {
+
+        document.getElementById('summary').setAttribute('value', this.summaryText(model));
+        if (model.truncated) {
           const warning = document.getElementById('truncated');
-          warning.setAttribute('value', `Only the first visible actions are shown. Hidden actions: ${this.io.model.hiddenActionCount || 0}`);
+          warning.textContent = 'This scan found more than the preview lists. Each rule lists at most its first rows; '
+            + 'a rule that was cut says how many it found. Raise "Actions listed per rule" in Settings to list more.';
           warning.hidden = false;
+        }
+        const filter = document.getElementById('filter');
+        filter?.addEventListener?.('input', () => this.setFilter(filter.value));
+        this.render();
+      },
+
+      count(n) {
+        return Number(n || 0).toLocaleString('en-US');
+      },
+
+      sectionCount(section) {
+        return section.rules.reduce((sum, rule) => sum + rule.total, 0);
+      },
+
+      summaryText(model) {
+        const parts = this.sections.map((section) => `${this.count(this.sectionCount(section))} ${section.id === 'apply' ? 'to review' : section.id === 'report' ? 'reported only' : 'dismissed'}`);
+        return parts.length ? parts.join(' · ') : 'Nothing to review';
+      },
+
+      // --- building blocks ---------------------------------------------------------------------
+
+      node(tag, attributes = {}, text = null) {
+        const element = document.createXULElement(tag);
+        for (const [name, value] of Object.entries(attributes)) {
+          if (value !== undefined && value !== null) element.setAttribute(name, value);
+        }
+        if (text !== null) {
+          if (tag === 'label') element.setAttribute('value', text);
+          else element.textContent = text;
+        }
+        return element;
+      },
+
+      clear(element) {
+        while (element.firstChild) element.removeChild(element.firstChild);
+      },
+
+      matches(view) {
+        if (!this.filter) return true;
+        return [view.label, view.refSummary, view.changeSummary]
+          .some((text) => `${text || ''}`.toLowerCase().includes(this.filter));
+      },
+
+      visibleRows(rule) {
+        return rule.actions.filter((view) => this.matches(view));
+      },
+
+      // --- the tree ----------------------------------------------------------------------------
+
+      render() {
+        const list = document.getElementById('actions');
+        this.clear(list);
+        for (const section of this.sections) {
+          const rules = section.rules.filter((rule) => this.visibleRows(rule).length);
+          if (this.filter && !rules.length) continue;
+          const isOpen = Boolean(this.filter) || this.openSections.has(section.id);
+          const header = this.node('hbox', { class: 'pr-section', align: 'center', 'data-section-id': section.id });
+          header.appendChild(this.node('label', { class: 'pr-twisty' }, isOpen ? '▾' : '▸'));
+          header.appendChild(this.node('label', { class: 'pr-section-title', flex: '1' }, section.title));
+          header.appendChild(this.node('label', { class: 'pr-count' }, this.count(this.sectionCount(section))));
+          header.addEventListener('click', () => this.toggleSection(section.id));
+          list.appendChild(header);
+          if (!isOpen) continue;
+          for (const rule of rules) this.renderRule(list, section, rule);
+        }
+        this.renderDetail();
+        this.updateCount();
+      },
+
+      renderRule(list, section, rule) {
+        const isOpen = Boolean(this.filter) || this.openRules.has(rule.key);
+        const header = this.node('hbox', {
+          class: `pr-rule${this.selected?.rule === rule ? ' pr-selected' : ''}`,
+          align: 'center',
+          'data-rule-key': rule.key
+        });
+        header.appendChild(this.node('label', { class: 'pr-twisty' }, isOpen ? '▾' : '▸'));
+        if (rule.bulkSelectable) {
+          const all = this.node('checkbox', { 'data-bulk-key': rule.key, tooltiptext: `Tick all ${this.count(rule.shown)}` });
+          all.checked = rule.actions.every((view) => this.ticked.has(view.id));
+          all.addEventListener('command', () => this.tickRule(rule, all.checked));
+          header.appendChild(all);
+        } else if (section.id === 'apply') {
+          // Holds the tick's width, so every rule's name starts at one x whether or not it can be
+          // ticked whole.
+          header.appendChild(this.node('spacer', { class: 'pr-tick-space' }));
+        }
+        header.appendChild(this.node('label', { class: 'pr-rule-label', crop: 'end', flex: '1' }, rule.label));
+        header.appendChild(this.node('label', { class: `pr-badge pr-badge-${rule.reportOnly ? 'report' : rule.risk}` }, rule.reportOnly ? 'report only' : rule.risk));
+        header.appendChild(this.node('label', { class: 'pr-count' }, this.ruleCount(section, rule)));
+        header.addEventListener('click', (event) => {
+          if (this.startedOnTick(event)) return;
+          this.toggleRule(rule);
+        });
+        list.appendChild(header);
+        if (!isOpen) return;
+
+        const rows = this.visibleRows(rule);
+        const listed = this.listed.get(rule.key) || this.PAGE;
+        for (const view of rows.slice(0, listed)) this.renderRow(list, section, rule, view);
+        if (rows.length > listed) {
+          const more = this.node('button', {
+            class: 'pr-more',
+            'data-more-key': rule.key,
+            label: `List ${this.count(Math.min(this.PAGE, rows.length - listed))} more (${this.count(rows.length - listed)} not listed yet)`
+          });
+          more.addEventListener('command', () => this.listMore(rule));
+          list.appendChild(more);
+        }
+        if (rule.total > rule.shown && !this.filter) {
+          list.appendChild(this.node('description', { class: 'pr-cut' },
+            `The scan found ${this.count(rule.total)}; the preview lists the first ${this.count(rule.shown)}.`));
         }
       },
 
-      // A XUL description wraps its text content, which a checkbox label does not -- and these
-      // lines are titles, field values and sentences, so they need to wrap rather than be cropped.
-      addDetail(box, text) {
-        if (!text) return;
-        const line = document.createXULElement('description');
-        line.setAttribute('style', 'margin: 0 0 0 2.2em; opacity: 0.85;');
-        line.textContent = text;
-        box.appendChild(line);
+      // Zotero 10's checkbox draws itself with light-DOM children (image.checkbox-check and
+      // hbox.checkbox-label-box), so a click on one has the inner image as its target. Asking
+      // `localName === 'checkbox'` of the target never matched, and the tick was lost.
+      startedOnTick(event) {
+        return Boolean(event?.target?.closest?.('checkbox'));
+      },
+
+      ruleCount(section, rule) {
+        if (section.id === 'apply') {
+          const ticked = rule.actions.filter((view) => this.ticked.has(view.id)).length;
+          return `${this.count(ticked)} of ${this.count(rule.total)} ticked`;
+        }
+        return rule.total > rule.shown ? `${this.count(rule.shown)} of ${this.count(rule.total)}` : this.count(rule.total);
+      },
+
+      renderRow(list, section, rule, view) {
+        const row = this.node('hbox', {
+          class: `pr-row${this.selected?.view === view ? ' pr-selected' : ''}`,
+          align: 'center',
+          'data-row-id': view.id
+        });
+        if (section.id === 'apply') {
+          const tick = this.node('checkbox', { 'data-action-id': view.id });
+          tick.checked = this.ticked.has(view.id);
+          tick.addEventListener('command', () => this.tickRow(view.id, tick.checked));
+          row.appendChild(tick);
+        }
+        row.appendChild(this.node('label', { class: 'pr-row-label', crop: 'end', flex: '1' }, view.refSummary));
+        // A click on the tick bubbles here before the checkbox toggles. Selecting re-renders the
+        // tree, which would throw that checkbox away mid-click and lose the tick, so a click that
+        // started on the tick is the tick's alone.
+        row.addEventListener('click', (event) => {
+          if (this.startedOnTick(event)) return;
+          this.select(rule, view);
+        });
+        list.appendChild(row);
+      },
+
+      // --- the detail pane ---------------------------------------------------------------------
+
+      renderDetail() {
+        const pane = document.getElementById('detail');
+        this.clear(pane);
+        const current = this.selected;
+        if (!current?.view) {
+          pane.appendChild(this.node('description', { class: 'pr-muted' }, 'Select a row to see what it would change.'));
+          return;
+        }
+        const { rule, view } = current;
+        pane.appendChild(this.node('description', { class: 'pr-detail-title' }, rule.label));
+        pane.appendChild(this.node('description', { class: 'pr-muted' }, `${rule.categoryLabel} · ${rule.reportOnly ? 'report only' : view.risk}`));
+        pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, view.itemRefs?.length > 1 ? 'Records' : 'Record'));
+        for (const label of (view.refLabels?.length ? Array.from(view.refLabels) : [view.refSummary])) {
+          pane.appendChild(this.node('description', {}, label));
+        }
+        if (rule.reportOnly) {
+          pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, 'Nothing to apply'));
+          pane.appendChild(this.node('description', {}, `${view.changeSummary}. Fix it by hand, or dismiss it so the next scan stops reporting it.`));
+        } else {
+          pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, rule.section === 'dismissed' ? 'Would write' : 'Will write, if ticked'));
+          pane.appendChild(this.node('description', {}, view.changeSummary));
+        }
+        for (const finding of view.findings || []) {
+          const why = [finding.title, finding.detail].filter(Boolean).join(' - ');
+          if (why) {
+            pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, 'Why'));
+            pane.appendChild(this.node('description', {}, why));
+          }
+          if (finding.evidenceSummary) pane.appendChild(this.node('description', { class: 'pr-muted' }, finding.evidenceSummary));
+        }
+        if (rule.section === 'dismissed') {
+          const restore = this.node('checkbox', { label: 'Restore this finding, so scans report it again', 'data-restore-id': view.id });
+          restore.checked = this.restored.has(view.id);
+          restore.addEventListener('command', () => this.mark(this.restored, view.id, restore.checked));
+          pane.appendChild(restore);
+        } else {
+          const dismiss = this.node('checkbox', { label: 'Dismiss this finding, so scans stop proposing it', 'data-dismiss-id': view.id });
+          dismiss.checked = this.dismissed.has(view.id);
+          dismiss.addEventListener('command', () => this.mark(this.dismissed, view.id, dismiss.checked));
+          pane.appendChild(dismiss);
+        }
+      },
+
+      // --- what the user does ------------------------------------------------------------------
+
+      toggleSection(id) {
+        if (this.openSections.has(id)) this.openSections.delete(id);
+        else this.openSections.add(id);
+        this.render();
+      },
+
+      toggleRule(rule) {
+        if (this.openRules.has(rule.key)) {
+          this.openRules.delete(rule.key);
+        } else {
+          this.openRules.add(rule.key);
+          if (this.selected?.rule !== rule) this.selected = { rule, view: rule.actions[0] };
+        }
+        this.render();
+      },
+
+      listMore(rule) {
+        this.listed.set(rule.key, (this.listed.get(rule.key) || this.PAGE) + this.PAGE);
+        this.render();
+      },
+
+      select(rule, view) {
+        this.selected = { rule, view };
+        this.render();
+      },
+
+      setFilter(value) {
+        this.filter = `${value || ''}`.trim().toLowerCase();
+        this.render();
+      },
+
+      mark(set, id, on) {
+        if (on) set.add(id);
+        else set.delete(id);
+        this.updateCount();
+      },
+
+      tickRow(id, on) {
+        this.mark(this.ticked, id, on);
+        this.render();
+      },
+
+      // One tick for a whole rule, offered only on a rule whose every row is safe.
+      tickRule(rule, on) {
+        if (!rule.bulkSelectable) return;
+        for (const view of rule.actions) this.mark(this.ticked, view.id, on);
+        this.render();
+      },
+
+      applicableViews() {
+        return this.sections
+          .filter((section) => section.id === 'apply')
+          .flatMap((section) => section.rules.flatMap((rule) => rule.actions));
+      },
+
+      updateCount() {
+        const applicable = this.applicableViews();
+        const ticked = applicable.filter((view) => this.ticked.has(view.id)).length;
+        const extras = [];
+        if (this.dismissed.size) extras.push(`${this.count(this.dismissed.size)} to dismiss`);
+        if (this.restored.size) extras.push(`${this.count(this.restored.size)} to restore`);
+        const text = `${this.count(ticked)} of ${this.count(applicable.length)} changes ticked`
+          + (extras.length ? ` · ${extras.join(' · ')}` : '')
+          + '. Nothing is written until you press Apply Selected.';
+        document.getElementById('selection')?.setAttribute('value', text);
+        document.getElementById('apply')?.setAttribute('label', ticked ? `Apply ${this.count(ticked)} Selected` : 'Apply Selected');
       },
 
       selectDefault() {
-        const defaults = new Set();
-        for (const group of this.io.model?.groups || []) {
-          for (const action of group.actions || []) {
-            if (action.selectedByDefault) defaults.add(action.id);
-          }
-        }
-        this.setChecked((id) => defaults.has(id));
-      },
-
-      selectAll() {
-        this.setChecked(() => true);
+        this.ticked = new Set(this.applicableViews().filter((view) => view.selectedByDefault).map((view) => view.id));
+        this.render();
       },
 
       selectNone() {
-        this.setChecked(() => false);
-      },
-
-      setChecked(predicate) {
-        for (const node of document.querySelectorAll('checkbox[data-action-id]')) {
-          node.checked = predicate(node.getAttribute('data-action-id'));
-        }
+        this.ticked = new Set();
+        this.render();
       },
 
       accept() {
-        this.io.selectedActionIDs = Array.from(document.querySelectorAll('checkbox[data-action-id]'))
-          .filter((node) => node.checked)
-          .map((node) => node.getAttribute('data-action-id'));
+        const applicable = new Set(this.applicableViews().map((view) => view.id));
+        this.io.selectedActionIDs = Array.from(this.ticked).filter((id) => applicable.has(id));
         // Both other decisions ride along with Apply, so a user who ticks a dismissal and a
         // restore and then applies a fix gets all three, rather than losing two of them.
-        this.io.dismissedActionIDs = this.tickedIDs('data-dismiss-id');
-        this.io.restoredActionIDs = this.tickedIDs('data-restore-id');
+        this.io.dismissedActionIDs = Array.from(this.dismissed);
+        this.io.restoredActionIDs = Array.from(this.restored);
         this.io.accepted = true;
         window.close();
       },
 
-      tickedIDs(attribute) {
-        return Array.from(document.querySelectorAll(`checkbox[${attribute}]`))
-          .filter((node) => node.checked)
-          .map((node) => node.getAttribute(attribute));
-      },
-
-      // Dismissing applies nothing and declines exactly the rows ticked for dismissal.
-      //
-      // It used to decline every row the user had NOT ticked, which made "apply this one safe fix"
-      // and "decline everything else" the same gesture -- permanently, and with no way back before
-      // restores existed. The per-row tick is the decision now, so this button only has to carry
-      // whatever is ticked, plus any restore the user made in the same visit.
+      // Dismissing applies nothing and declines exactly the findings ticked for dismissal.
       dismiss() {
         this.io.selectedActionIDs = [];
-        this.io.dismissedActionIDs = this.tickedIDs('data-dismiss-id');
-        this.io.restoredActionIDs = this.tickedIDs('data-restore-id');
+        this.io.dismissedActionIDs = Array.from(this.dismissed);
+        this.io.restoredActionIDs = Array.from(this.restored);
         this.io.accepted = true;
         window.close();
       },
@@ -154,19 +368,23 @@
     };
   ]]></script>
   <vbox flex="1" style="min-height: 0;">
-    <label id="summary" value="Issues: 0; Actions: 0"/>
-    <label id="truncated" hidden="true"/>
-    <separator/>
-    <vbox id="actions" flex="1" style="overflow: auto; min-height: 0;"/>
-    <separator/>
-    <hbox>
-      <button label="Safe" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
-      <button label="All" oncommand="PaperReconcilerRepairPlanDialog.selectAll();"/>
-      <button label="None" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
+    <hbox class="pr-header" align="center">
+      <label id="summary" value="Nothing to review" flex="1"/>
+      <html:input id="filter" type="search" placeholder="Filter by title, DOI or rule" style="width: 18em;"/>
+    </hbox>
+    <description id="truncated" class="pr-truncated" hidden="true"/>
+    <hbox flex="1" style="min-height: 0;">
+      <vbox id="actions" class="pr-tree" flex="4" style="overflow: auto; min-height: 0;"/>
+      <vbox id="detail" class="pr-detail" flex="3" style="overflow: auto; min-height: 0;"/>
+    </hbox>
+    <label id="selection" class="pr-selection" value=""/>
+    <hbox class="pr-footer" align="center">
+      <button label="Tick Safe" tooltiptext="Tick the safe changes that write something" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
+      <button label="Untick All" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
       <spacer flex="1"/>
       <button label="Cancel" oncommand="PaperReconcilerRepairPlanDialog.cancel();"/>
-      <button label="Dismiss Ticked" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
-      <button label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
+      <button label="Dismiss Ticked" tooltiptext="Dismiss the findings ticked for dismissal, and apply nothing" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
+      <button id="apply" label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
     </hbox>
   </vbox>
 </window>
