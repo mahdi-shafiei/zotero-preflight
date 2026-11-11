@@ -107,6 +107,7 @@ var PaperReconciler = {
   // namespace, and it is kept because that call is the plugin's main entry point.
   requiredCoreMembers: [
     'ATTACHMENT_METADATA_FIELDS',
+    'MAX_DUPLICATE_SET_SIZE',
     'MERGE_UPDATE_FIELDS',
     'METADATA_UPDATE_FIELDS',
     'PDF_TEXT_FINGERPRINT_MIN_LENGTH',

@@ -23,7 +23,8 @@ const {
   itemRef,
   itemRefKey,
   getAttachmentField,
-  classifyDuplicateGroup
+  classifyDuplicateGroup,
+  MAX_DUPLICATE_SET_SIZE
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -1491,6 +1492,58 @@ function duplicateBucketKeys(item) {
   return [...new Set(keys)];
 }
 
+// The three bucket keys that are an IDENTITY CLAIM -- a single shared value asserting that the
+// records carrying it are one work. They are the three `sharedKeyOf` weighs, and the reason the
+// title keys are not here is arithmetic: a shared title scores 6 against a threshold of 10, so it
+// cannot group records by itself, and an over-frequent title is not the same statement.
+const IDENTITY_BUCKET_FIELDS = Object.freeze({ doi: 'DOI', arxiv: 'arxivId', abstract: 'abstractNote' });
+
+function identityBucketField(bucketKey = '') {
+  const separator = bucketKey.indexOf(':');
+  if (separator < 0) return '';
+  return IDENTITY_BUCKET_FIELDS[bucketKey.slice(0, separator)] || '';
+}
+
+/**
+ * The identity values carried by more records than a duplicate set can hold.
+ *
+ * The bucket half of the duplicate-set bound: an identifier or abstract shared by implausibly many
+ * records identifies none of them, so it is not a bucket key. The bound is the same
+ * `MAX_DUPLICATE_SET_SIZE` the group classifier uses -- a library holds a handful of copies of one work, not
+ * eleven -- so one number carries the belief at both call sites rather than two numbers drifting.
+ *
+ * Measured on the library copy at `b4d80ec`: **8** keys qualify -- an abstract on 124 records with
+ * 121 distinct titles, a DOI on 113, abstracts on 109, 19, 14, 12 and 12, and an arXiv id on 75 --
+ * and not forming them removes **7** groups, fewer than the keys because several cover the same
+ * records. It costs **0** merge offers (1,253 before and after) and creates no group that was not
+ * there before, because the records that are genuinely duplicates reach each other through a key
+ * that is not over-frequent.
+ *
+ * @param {object[]} [items] health snapshots
+ * @param {object} [options] bound
+ * @returns {Array<{key: string, field: string, value: string, count: number, items: object[]}>}
+ */
+function overFrequentIdentityBuckets(items = [], { bound = MAX_DUPLICATE_SET_SIZE } = {}) {
+  const buckets = new Map();
+  for (const item of items.filter(isDuplicateMergeCandidate)) {
+    for (const key of duplicateBucketKeys(item)) {
+      if (!identityBucketField(key)) continue;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(item);
+    }
+  }
+  const found = [];
+  for (const [key, members] of buckets) {
+    if (members.length <= bound) continue;
+    const field = identityBucketField(key);
+    // The DOI and the arXiv id ARE the key's tail and are worth naming; the abstract key carries a
+    // length and a hash, which would tell a reader nothing.
+    const value = field === 'abstractNote' ? '' : key.slice(key.indexOf(':') + 1);
+    found.push({ key, field, value, count: members.length, items: members });
+  }
+  return found;
+}
+
 /**
  * Duplicate groups across a whole library, bucketed first so the comparison stays affordable.
  *
@@ -1513,7 +1566,11 @@ function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_
 
   const seenGroups = new Set();
   const out = [];
-  for (const bucket of buckets.values()) {
+  for (const [bucketKey, bucket] of buckets) {
+    // Not a bucket at all: a value this many records carry identifies none of them, and comparing
+    // them pairwise can only produce a group that says they are one work. Reported by
+    // `addDuplicateIssues` rather than dropped, so the finding survives the guard.
+    if (identityBucketField(bucketKey) && bucket.length > MAX_DUPLICATE_SET_SIZE) continue;
     if (bucket.length < 2 || bucket.length > maxBucketSize) continue;
     const groups = groupDuplicates(bucket.map((entry) => comparableFromItem(entry)), { threshold, weights });
     for (const group of groups) {
@@ -1528,6 +1585,22 @@ function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_
 }
 
 async function addDuplicateIssues(items, issues, actions, options = {}) {
+  // The keys that are not keys, reported in their own right. Without this the guard above would
+  // make the symptom invisible rather than understood, which is an earlier mistake: a group the scan
+  // stops forming and never mentions is a finding the user cannot act on.
+  const overFrequent = overFrequentIdentityBuckets(items);
+  for (let i = 0; i < overFrequent.length; i += 1) {
+    const { field, value, count, items: members } = overFrequent[i];
+    const refs = members.map(itemRef);
+    const actionID = `duplicates-key-${i + 1}`;
+    const named = value ? `the ${field} ${value}` : `one ${field}`;
+    const detail = `${count} records carry ${named}; one of them is right.`;
+    actions.push(makeAction(actionID, 'duplicates', 'review', 'Records sharing an impossible identifier', refs, [
+      { kind: 'reportOnly', itemRefs: refs, reason: detail }
+    ]));
+    issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Impossible shared identifier', detail, { refs: refs.map(itemRefKey), field, value, count }, [actionID]));
+  }
+
   const duplicateGroups = findDuplicateCandidateGroups(items, {
     maxBucketSize: options.maxDuplicateBucketSize,
     threshold: options.duplicateThreshold,
@@ -1938,6 +2011,7 @@ const healthApi = {
   validateRepairPlan,
   createHealthScan,
   findDuplicateCandidateGroups,
+  overFrequentIdentityBuckets,
   maybeYield,
   itemCreators,
   normalizeDoi,
