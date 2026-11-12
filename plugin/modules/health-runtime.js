@@ -196,9 +196,21 @@ async function applyChange(change, runtime, touched, tally) {
     return (change.tags || []).length;
   }
   if (change.kind === 'addToReviewCollection') {
-    if (typeof runtime.addToReviewCollection === 'function') {
-      await runtime.addToReviewCollection(change.itemRef, change.collectionName);
+    // This branch used to call the host only if it offered a hook -- none did -- and return 1
+    // either way, so every one of these was reported applied while nothing was written (5,000 of
+    // a real library's 7,092 default-ticked changes). A runtime that cannot do the write fails
+    // the action instead, and the write itself is the item's own collection change, saved with
+    // the action's other writes so it is counted in the undo label like any of them.
+    if (typeof runtime.findOrCreateCollection !== 'function') {
+      throw new Error('addToReviewCollection requires runtime.findOrCreateCollection');
     }
+    const item = getItem(runtime, change.itemRef);
+    // Checked before the lookup, which may create the collection.
+    if (typeof item.addToCollection !== 'function') throw new Error(`item ${item.key} does not expose addToCollection()`);
+    const collection = await runtime.findOrCreateCollection(item.libraryID, change.collectionName);
+    if (!collection?.id) throw new Error(`no collection named "${change.collectionName}" could be found or created`);
+    item.addToCollection(collection.id);
+    touch(touched, item);
     return 1;
   }
   throw new Error(`unsupported repair action kind: ${change.kind}`);

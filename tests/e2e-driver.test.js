@@ -1056,3 +1056,75 @@ test('CONTROL: without the native field in the snapshot the keyed record is offe
   assert.equal(outcome.snapshotKey, '');
   assert.equal(outcome.conflict.reported, 0, 'and a conflict cannot be seen without the field');
 });
+
+// The review-collection leg, driven through bootstrap's real snapshot builder, scan, apply runtime
+// lookup and collection lookup, against the shared model of Zotero's collections. Whether Zotero
+// commits a collection created inside the action's transaction is what the host run settles.
+const {
+  seedDisposableUnfiledRecords,
+  readReviewCollectionOutcome,
+  REVIEW_COLLECTION_RECORDS
+} = require('../plugin/modules/e2e-driver');
+const { makeCollectionStore, withCollectionMembership } = require('./helpers/zotero-collections');
+
+class FileableItem extends SeedableItem {
+  constructor(itemType) {
+    super(itemType);
+    withCollectionMembership(this);
+  }
+}
+
+async function reviewCollectionHost({ withLookup = true } = {}) {
+  const context = makeBootstrapContext();
+  const collections = makeCollectionStore();
+  context.Zotero.Collections = collections.Collections;
+  context.Zotero.Collection = collections.Collection;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  const host = {
+    Zotero: { ...seedHost().Zotero, Item: FileableItem, Collections: collections.Collections },
+    PaperReconcilerCore: health,
+    zoteroItemToHealthSnapshot: (item, itemByRef, options) => context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options)
+  };
+  if (withLookup) host.findOrCreateCollection = (libraryID, name) => context.PaperReconciler.findOrCreateCollection(libraryID, name);
+  return { host, collections };
+}
+
+test('the review-collection leg seeds records that are in no collection', async () => {
+  const { host } = await reviewCollectionHost();
+  const seeded = await seedDisposableUnfiledRecords(host);
+  assert.equal(seeded.length, REVIEW_COLLECTION_RECORDS);
+  for (const item of seeded) assert.deepEqual(item.getCollections(), []);
+});
+
+test('the unfiled records are filed into one created collection, and a second scan offers nothing', async () => {
+  const { host, collections } = await reviewCollectionHost();
+  const seeded = await seedDisposableUnfiledRecords(host);
+  const outcome = await readReviewCollectionOutcome(host, seeded, healthRuntime.applyRepairPlan);
+
+  assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
+  assert.equal(outcome.offered, REVIEW_COLLECTION_RECORDS);
+  assert.deepEqual(outcome.collectionNames, ['Paper Reconciler Review']);
+  assert.equal(outcome.failed, 0, outcome.errors.join('; '));
+  assert.equal(outcome.applied, REVIEW_COLLECTION_RECORDS);
+  assert.equal(collections.created.length, 1, 'created once, then found');
+  assert.equal(outcome.collectionsNamed, 1);
+  assert.equal(outcome.filed, REVIEW_COLLECTION_RECORDS);
+  assert.equal(outcome.secondScanOffers, 0, 'a filed item is not offered again');
+});
+
+// The defect the leg exists to catch: without the lookup, the actions must fail and nothing be
+// filed. Before the fix they reported applied. If this ever passes with applied > 0, the leg has
+// stopped measuring the write.
+test('CONTROL: without the collection lookup the leg reports failures and files nothing', async () => {
+  const { host, collections } = await reviewCollectionHost({ withLookup: false });
+  const seeded = await seedDisposableUnfiledRecords(host);
+  const outcome = await readReviewCollectionOutcome(host, seeded, healthRuntime.applyRepairPlan);
+
+  assert.equal(outcome.offered, REVIEW_COLLECTION_RECORDS);
+  assert.equal(outcome.applied, 0);
+  assert.equal(outcome.failed, REVIEW_COLLECTION_RECORDS);
+  assert.equal(outcome.filed, 0);
+  assert.equal(collections.created.length, 0);
+  assert.equal(outcome.secondScanOffers, REVIEW_COLLECTION_RECORDS);
+});

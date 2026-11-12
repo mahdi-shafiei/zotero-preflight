@@ -145,6 +145,13 @@ if (preview.assessment?.ok !== true) {
   console.error(JSON.stringify(preview.measurement || {}, null, 2));
   process.exit(1);
 }
+// The review-collection leg fails open in the node tests for the same reason, and is the only
+// check that a collection created inside an action's transaction holds the item afterwards.
+const review = result.reviewCollection?.outcome;
+if (!review || review.ran !== true) {
+  console.error('The review-collection leg did not run: no item was filed through the host.');
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then

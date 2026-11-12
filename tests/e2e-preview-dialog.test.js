@@ -224,7 +224,24 @@ test('the e2e script fails a result whose preview leg failed, and prints why', (
   assert.match(run.stderr, /Apply Selected lies outside the window/);
 });
 
-test('CONTROL: the e2e script passes a result whose preview leg ran and passed', () => {
-  const run = runE2EWith({ ok: true, previewDialog: { ran: true, assessment: { ok: true, failures: [] } } });
+// The review-collection leg fails open in node too, so the script insists on it the same way.
+const RAN_REVIEW_COLLECTION = Object.freeze({ outcome: { ran: true } });
+
+test('the e2e script fails a result in which the review-collection leg did not run, whatever ok says', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: { outcome: { ran: false } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /review-collection leg did not run/);
+});
+
+test('CONTROL: the e2e script passes a result whose preview and review-collection legs ran and passed', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION
+  });
   assert.equal(run.status, 0, run.stderr);
 });

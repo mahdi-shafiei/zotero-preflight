@@ -710,6 +710,91 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
   };
 }
 
+// The review collection. "Add to review collection" used to be reported applied while nothing was
+// written, because the applier skipped the write when the runtime had no hook and none did. What
+// only a host can settle: that a collection created inside the action's transaction is committed
+// with it, that Zotero accepts the item's membership change on save(), and that the membership
+// reads back through the snapshot builder so a second scan offers nothing.
+const REVIEW_COLLECTION_RECORDS = 2;
+
+/**
+ * Seed unfiled journal articles for the review-collection leg.
+ *
+ * @param {object} rootContext the plugin object, or a host carrying `Zotero`
+ * @returns {Promise<object[]>} REVIEW_COLLECTION_RECORDS saved items in no collection
+ */
+async function seedDisposableUnfiledRecords(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const items = [];
+  for (let index = 0; index < REVIEW_COLLECTION_RECORDS; index += 1) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+    item.setField('title', `Paper Reconciler E2E Unfiled Record ${index + 1}`);
+    item.setField('date', '2026');
+    await item.saveTx();
+    items.push(item);
+  }
+  return items;
+}
+
+async function scanReviewCollection(rootContext, items) {
+  const snapshots = [];
+  for (const item of items) {
+    snapshots.push(await rootContext.zoteroItemToHealthSnapshot.call(rootContext, item, new Map(), {}));
+  }
+  const plan = await rootContext.PaperReconcilerCore.createHealthScan({
+    items: snapshots,
+    scope: { kind: 'selection', libraryID: snapshots[0]?.libraryID ?? null, itemCount: snapshots.length }
+  });
+  const actions = (plan.actions || []).filter((action) => (action.changes || [])
+    .some((change) => change.kind === 'addToReviewCollection'));
+  return { plan, actions };
+}
+
+/**
+ * Scan the unfiled records, apply the review-collection actions, read the collections back.
+ *
+ * @param {object} rootContext the plugin object: snapshot builder, core scan and `Zotero`
+ * @param {object[]} items the records seedDisposableUnfiledRecords returned
+ * @param {Function} applyPlan applyRepairPlan
+ * @returns {Promise<object>} what each step measured, with `ran` false when the host cannot scan
+ */
+async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
+  if (typeof rootContext.zoteroItemToHealthSnapshot !== 'function'
+    || typeof rootContext.PaperReconcilerCore?.createHealthScan !== 'function') {
+    return { ran: false, reason: 'snapshot builder or health scan unavailable' };
+  }
+  const first = await scanReviewCollection(rootContext, items);
+  const names = [...new Set(first.actions.flatMap((action) => (action.changes || [])
+    .filter((change) => change.kind === 'addToReviewCollection')
+    .map((change) => `${change.collectionName}`)))];
+  const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), item]));
+  const summary = await applyPlan({
+    plan: first.plan,
+    selectedActionIDs: first.actions.map((action) => action.id),
+    runtime: makeApplyRuntime(rootContext, byRef)
+  });
+  const Zotero = getZotero(rootContext);
+  const libraryID = items[0]?.libraryID ?? null;
+  const named = names.length === 1 && typeof Zotero?.Collections?.getByLibrary === 'function'
+    ? Zotero.Collections.getByLibrary(libraryID).filter((collection) => collection.name === names[0])
+    : [];
+  const collectionID = named.length === 1 ? named[0].id : null;
+  const second = await scanReviewCollection(rootContext, items);
+  return {
+    ran: true,
+    offered: first.actions.length,
+    collectionNames: names,
+    applied: summary.applied,
+    failed: summary.failed,
+    errors: (summary.results || []).filter((result) => result.status === 'failed').map((result) => `${result.error}`),
+    collectionsNamed: named.length,
+    filed: items.filter((item) => collectionID !== null && (item.getCollections?.() || []).includes(collectionID)).length,
+    secondScanOffers: second.actions.length
+  };
+}
+
 // What the merge was supposed to carry, read back off the survivor in the host rather than from
 // the plan. The plan saying it would write a field and Zotero accepting that write are two
 // different claims, and only the second one matters here.
@@ -778,6 +863,11 @@ function makeApplyRuntime(rootContext, itemsByRef) {
     // when it is not: measured against Zotero 10.0.1, stageAction was never called at all and
     // the undo stack stayed empty while the plan applied cleanly.
     stageUndoAction: (action, actionArgs) => rootContext.stageUndoAction?.(action, actionArgs),
+    // Bootstrap's own lookup, not a copy, so the leg measures the code a user's scan runs.
+    findOrCreateCollection: (libraryID, name) => {
+      if (typeof rootContext.findOrCreateCollection !== 'function') throw new Error('findOrCreateCollection is unavailable');
+      return rootContext.findOrCreateCollection(libraryID, name);
+    },
     applyMergePlans: (plans, runtime) => {
       const apply = rootContext.applyMergePlans || rootContext.PaperReconciler?.applyMergePlans;
       if (typeof apply !== 'function') throw new Error('applyMergePlans is unavailable');
@@ -1207,6 +1297,18 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && citationKeyOutcome.conflict.extraKey === CITATION_KEY_CONFLICT.extraKey
     && citationKeyOutcome.conflict.writesOffered === 0);
 
+  // The review collection. Fails open only where the citation-key leg does; run-zotero-e2e.sh
+  // refuses a host result in which it did not run.
+  const unfiledItems = await seedDisposableUnfiledRecords(rootContext);
+  const reviewCollectionOutcome = await readReviewCollectionOutcome(rootContext, unfiledItems, applyPlan);
+  const reviewCollectionOk = !reviewCollectionOutcome.ran || (reviewCollectionOutcome.offered === REVIEW_COLLECTION_RECORDS
+    && reviewCollectionOutcome.collectionNames.length === 1
+    && reviewCollectionOutcome.failed === 0
+    && reviewCollectionOutcome.applied === REVIEW_COLLECTION_RECORDS
+    && reviewCollectionOutcome.collectionsNamed === 1
+    && reviewCollectionOutcome.filed === REVIEW_COLLECTION_RECORDS
+    && reviewCollectionOutcome.secondScanOffers === 0);
+
   // Last, so a failure here cannot mask any leg above. It needs the main window up: the driver
   // starts with the plugin, and a modal preview opens over the main window.
   await waitForMainWindow(rootContext);
@@ -1217,7 +1319,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
 
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && previewOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && previewOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -1244,6 +1346,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     contradiction: { outcome: contradictionOutcome, contradictionOk },
     publishedLinkage: { outcome: linkageOutcome, linkageOk },
     citationKey: { outcome: citationKeyOutcome, citationKeyOk },
+    reviewCollection: { outcome: reviewCollectionOutcome, reviewCollectionOk },
     previewDialog,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
@@ -1306,6 +1409,9 @@ const api = {
   readCitationKeyOutcome,
   CITATION_KEY_SEED,
   CITATION_KEY_CONFLICT,
+  seedDisposableUnfiledRecords,
+  readReviewCollectionOutcome,
+  REVIEW_COLLECTION_RECORDS,
   SHARED_VALUE_RECORDS,
   startDisposableE2E
 };

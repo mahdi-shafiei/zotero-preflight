@@ -779,18 +779,7 @@ var PaperReconciler = {
     const summary = await this.applyRepairPlan({
       plan,
       selectedActionIDs,
-      runtime: {
-        ...this.readApplyYieldOptions(),
-        getItemByRef: (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)),
-        resolveField: (item, field) => this.resolveZoteroField(item, field),
-        resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
-        runTx: (fn) => this.runZoteroTransaction(fn),
-        stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
-        applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
-          ...runtime,
-          getItemByID: (id) => Zotero.Items.get(id)
-        })
-      }
+      runtime: this.repairApplyRuntime((ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)))
     });
     Zotero.debug(`Paper Reconciler duplicate repairs: ${JSON.stringify(summary)}`);
     Zotero.alert(null, 'Paper Reconciler', `Duplicate repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
@@ -1024,18 +1013,7 @@ var PaperReconciler = {
     const summary = await this.applyRepairPlan({
       plan,
       selectedActionIDs,
-      runtime: {
-        ...this.readApplyYieldOptions(),
-        getItemByRef: (ref) => this.getMappedItem(itemByRef, ref),
-        resolveField: (item, field) => this.resolveZoteroField(item, field),
-        resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
-        runTx: (fn) => this.runZoteroTransaction(fn),
-        stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
-        applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
-          ...runtime,
-          getItemByID: (id) => Zotero.Items.get(id)
-        })
-      }
+      runtime: this.repairApplyRuntime((ref) => this.getMappedItem(itemByRef, ref))
     });
     Zotero.alert(null, 'Paper Reconciler', `Library health repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
     return summary;
@@ -1048,6 +1026,66 @@ var PaperReconciler = {
       return Zotero.Items.get(value);
     }
     return null;
+  },
+
+  /**
+   * The Zotero-backed runtime a health-shaped plan is applied with.
+   *
+   * One builder for the health scan and the duplicate command, which had two copies of it. The
+   * copies are why a collaborator could be missing from both without anything noticing: an
+   * applier branch that needs a host capability fails the action when the runtime lacks it, so
+   * every capability an action kind needs has to be here.
+   *
+   * @param {Function} getItemByRef the live Zotero item for a plan's item ref
+   * @returns {object} the runtime applyRepairPlan takes
+   */
+  repairApplyRuntime(getItemByRef) {
+    return {
+      ...this.readApplyYieldOptions(),
+      getItemByRef,
+      resolveField: (item, field) => this.resolveZoteroField(item, field),
+      resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
+      findOrCreateCollection: (libraryID, name) => this.findOrCreateCollection(libraryID, name),
+      runTx: (fn) => this.runZoteroTransaction(fn),
+      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
+      applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
+        ...runtime,
+        getItemByID: (id) => Zotero.Items.get(id)
+      })
+    };
+  },
+
+  /**
+   * The top-level collection named `name` in a library, created if the library has none.
+   *
+   * The preview row says "add to collection <name>, creating it if it does not exist", so this
+   * does exactly that and no more: a top-level collection, matched by its exact name, outside the
+   * trash -- what Zotero.Collections.getByLibrary returns (xpcom/data/collections.js:72, 10.0.6).
+   * Two such collections leave nothing honest to choose between, so that is refused rather than
+   * guessed.
+   *
+   * Called inside the action's transaction, so a created collection is saved with the item's
+   * membership and rolls back with it: Zotero unloads a new object whose transaction rolls back
+   * (dataObject.js:1162). Nothing is cached here for that reason -- the next action asks Zotero
+   * again, and finds the collection only if it was committed.
+   *
+   * @param {number} libraryID the item's library
+   * @param {string} name the collection name the preview showed
+   * @returns {Promise<object>} the Zotero collection
+   */
+  async findOrCreateCollection(libraryID, name) {
+    if (typeof name !== 'string' || !name.trim()) throw new Error('a review collection name is required');
+    if (typeof Zotero.Collections?.getByLibrary !== 'function' || typeof Zotero.Collection !== 'function') {
+      throw new Error('this Zotero cannot look up or create collections');
+    }
+    const matches = Zotero.Collections.getByLibrary(libraryID).filter((collection) => collection.name === name);
+    if (matches.length > 1) {
+      throw new Error(`${matches.length} collections named "${name}" in library ${libraryID}; rename one and scan again`);
+    }
+    if (matches.length === 1) return matches[0];
+    const collection = new Zotero.Collection({ name, libraryID });
+    await collection.save();
+    return collection;
   },
 
   async loadItemsByIDBatches(ids, options = {}) {

@@ -91,7 +91,8 @@ function changeDescription(change = {}, records = null) {
     case 'removeTags':
       return `remove tags: ${quoteList(change.tags)}`;
     case 'addToReviewCollection':
-      return `add to collection "${change.collectionName}"`;
+      // Said in the row because the applier creates the collection on first use.
+      return `add to collection "${change.collectionName}", creating it if it does not exist`;
     case 'reportOnly':
       return `${change.reason || 'reported only'}`;
     default:

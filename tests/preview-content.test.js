@@ -149,7 +149,7 @@ test('a tag change names the tags', () => {
 });
 
 test('a collection name is shown as written', () => {
-  assert.equal(summaryFor([{ kind: 'addToReviewCollection', collectionName: 'Needs Review' }]), 'add to collection "Needs Review"');
+  assert.equal(summaryFor([{ kind: 'addToReviewCollection', collectionName: 'Needs Review' }]), 'add to collection "Needs Review", creating it if it does not exist');
 });
 
 test('a report carries its reason, which is the whole content of a report', () => {
