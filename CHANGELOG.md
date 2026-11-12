@@ -4,6 +4,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- A release's `.sha256` file names the XPI alone, so `sha256sum -c` works on a downloaded copy.
+  It recorded the build path (`dist/paper-reconciler-<version>.xpi`), and the check failed on
+  every download of v0.1.1 and v0.2.0 although the hash itself, and the `update_hash` Zotero
+  checks, were right.
+
 ## 0.2.0 - 2026-11-11
 
 ### Added

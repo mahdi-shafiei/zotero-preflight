@@ -18,8 +18,11 @@ Each release carries the plugin as `paper-reconciler.xpi`. Download it from the
 In Firefox, right-click the link and choose **Save Link As…**; a plain click makes Firefox try to
 install the file as a Firefox add-on.
 
-No release for Zotero 10 has been published yet. The latest release, v0.1.1, installs only on
-Zotero 9, so until a Zotero 10 release is out, build the file from source.
+Releases from v0.2.0 on are for Zotero 10; v0.1.1 is the last release for Zotero 9.
+
+To check a download, take `paper-reconciler-<version>.xpi` and its `.sha256` file from the same
+release into one folder and run `sha256sum -c paper-reconciler-<version>.xpi.sha256` there.
+`paper-reconciler.xpi` is the same file under a fixed name.
 
 ### Build it from source
 

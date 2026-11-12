@@ -44,8 +44,7 @@ To install:
    that file.
 3. Right-click any record and open **Paper Reconciler**.
 
-No release for Zotero 10 has been published yet, so for now build the file instead:
-`npm run package:xpi` writes it to `dist/`.
+To build the file from source instead, run `npm run package:xpi`; it writes the plugin to `dist/`.
 
 The [setup guide](docs/guides/setup.md) walks through each step with screenshots and explains every
 setting.

@@ -43,7 +43,9 @@ xpi="${dist_dir}/paper-reconciler-${version}.xpi"
 xpi_target="$(cd "$(dirname "$xpi")" && pwd)/$(basename "$xpi")"
 
 (cd plugin && zip -qr "$xpi_target" . -x ".DS_Store" "*/.DS_Store")
-sha256sum "$xpi" > "$xpi.sha256"
+# Hashed from inside the output directory, so the checksum names the XPI alone and
+# `sha256sum -c` works wherever the two are downloaded side by side.
+(cd "$dist_dir" && sha256sum "$(basename "$xpi")" > "$(basename "$xpi").sha256")
 hash="$(cut -d ' ' -f1 "$xpi.sha256")"
 # The same file under a name with no version in it, so a release always offers it at
 # releases/latest/download/paper-reconciler.xpi -- the link the README gives. update.json keeps

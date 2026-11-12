@@ -79,6 +79,26 @@ test('package script builds installable XPI from plugin root only', (t) => {
 
 });
 
+// The checksum is published beside the XPI, so it must check the XPI where a downloader has it:
+// in the same folder, under its bare name. Recording the build path (dist/...) made
+// `sha256sum -c` fail on every downloaded copy of v0.1.1 and v0.2.0 although the hash was right.
+test('the checksum file names the XPI alone, so sha256sum -c works beside a download', (t) => {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
+  execFileSync('bash', ['scripts/package-xpi.sh'], {
+    cwd: repoRoot,
+    stdio: 'pipe',
+    env: { ...process.env, DIST_DIR: distDir }
+  });
+
+  const version = require('../package.json').version;
+  const name = `paper-reconciler-${version}.xpi`;
+  const recorded = fs.readFileSync(path.join(distDir, `${name}.sha256`), 'utf8').trim().split(/\s+/);
+  assert.equal(recorded[1], name);
+  const verdict = execFileSync('sha256sum', ['-c', `${name}.sha256`], { cwd: distDir, encoding: 'utf8' });
+  assert.match(verdict, new RegExp(`^${name.replace(/\./g, '\\.')}: OK$`, 'm'));
+});
+
 test('CI workflow tests and uploads XPI artifact with read-only permissions', () => {
   const workflow = read('.github/workflows/ci.yml');
 
