@@ -6,6 +6,10 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- A health scan no longer treats notes and annotations as bibliographic records. Scan Current
+  Library reads every item in the library, and each note and annotation was reported as missing
+  a title, a date, a PDF and a citation key, and as unfiled. They are now judged as Zotero
+  judges them: not regular items. Their tags are still checked.
 - A health scan no longer fails on attachment items with `getAttachments() cannot be called on
   attachment items`. Scan Current Library reads every item in the library, attachments
   included, and Zotero refuses to list an attachment's own attachments. A selection or a

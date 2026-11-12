@@ -289,10 +289,19 @@ function isAttachmentLike(item = {}) {
     || !isBlank(item.contentType);
 }
 
+// Zotero's own definition: an item is regular unless it is a note, an attachment or an annotation
+// (Zotero.Item.prototype.isRegularItem, xpcom/data/item.js:2448, Zotero 10.0.6). A health snapshot
+// is plain data, so the isRegularItem() test below never runs on one, and the type has to be read
+// from the snapshot itself. Without this, Scan Current Library -- whose search returns every item
+// level -- judged each note and annotation as a bibliographic record and reported it as missing a
+// title, a date, a PDF and a citation key.
+const NON_REGULAR_ITEM_TYPES = new Set(['note', 'attachment', 'annotation']);
+
 function isRegularItemSnapshot(item = {}) {
   if (!item?.key || item.deleted) return false;
   if (typeof item.isRegularItem === 'function' && !item.isRegularItem()) return false;
   if (typeof item.isTopLevelItem === 'function' && !item.isTopLevelItem()) return false;
+  if (NON_REGULAR_ITEM_TYPES.has(item.itemType) || NON_REGULAR_ITEM_TYPES.has(item.itemTypeID)) return false;
   return !isAttachmentLike(item);
 }
 
