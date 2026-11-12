@@ -193,6 +193,52 @@ function makeZotero10Pane({ collections = [], libraryIDs = [], items = [] } = {}
   };
 }
 
+// Zotero loads a library's item data in the background after startup, not with the rest of the
+// library: Zotero.init loads collections and searches and leaves items "loaded when libraries are
+// first clicked on or if otherwise necessary" (xpcom/zotero.js:760, Zotero 10.0.6). Until
+// Zotero.Items.loadAll finishes, an item's `getAttachments()` throws an UnloadedDataException
+// reading "'childItems' not loaded for item (<id>/<libraryID>/<key>)" (data/dataObject.js:717), and
+// a collection's `getChildItems()` throws one reading "Item <id> not yet loaded"
+// (data/dataObjects.js:122). `waitForDataLoad(objectType)` (data/library.js:434) returns at once
+// when loaded, awaits a load already in progress, and starts one otherwise.
+//
+// `loading: true` models the race a large library hits: a load started by Zotero is still
+// running when the plugin's command begins. `finishLoading()` is that load completing.
+function makeZotero10Library({ libraryID, itemDataLoaded = true, loading = false } = {}) {
+  let isItemDataLoaded = itemDataLoaded;
+  let resolveLoad = null;
+  const inProgress = loading && !itemDataLoaded
+    ? new Promise((resolve) => { resolveLoad = resolve; })
+    : null;
+  const waits = [];
+  const finishLoading = () => {
+    isItemDataLoaded = true;
+    if (resolveLoad) resolveLoad();
+  };
+  return {
+    libraryID,
+    waits,
+    finishLoading,
+    isItemDataLoaded: () => isItemDataLoaded,
+    getDataLoaded: (objectType) => (objectType === 'item' && isItemDataLoaded) || null,
+    async waitForDataLoad(objectType) {
+      waits.push(objectType);
+      if (objectType !== 'item' || isItemDataLoaded) return;
+      if (inProgress) {
+        await inProgress;
+        return;
+      }
+      finishLoading();
+    },
+    // The throw an item's own accessor raises while this library's item data is not loaded.
+    requireItemData(itemID, key) {
+      if (!isItemDataLoaded) {
+        throw new Error(`'childItems' not loaded for item (${itemID}/${libraryID}/${key})`);
+      }
+    }
+  };
+}
+
 // Mirrors the Zotero 10 undo API closely enough that a missing in-transaction
 // guard fails loudly: the real Zotero.UndoHistory.stageAction() calls
 // Zotero.DB.requireTransaction(), which throws outside a transaction.
@@ -392,6 +438,7 @@ module.exports = {
   runSubScript,
   makeBootstrapContext,
   makeZotero10Pane,
+  makeZotero10Library,
   makeZotero10UndoContext,
   makeNestingHostileDB,
   wiringContext,

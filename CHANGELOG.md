@@ -6,6 +6,11 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- Scan Current Library and Scan Current Collection wait for Zotero to finish loading the
+  library's items before reading them. Zotero loads item data in the background after startup,
+  and on a library of 100,000 records or more a scan started in the first seconds failed with
+  `'childItems' not loaded for item (...)`. Scan Selected Items needed no change: Zotero shows
+  a library's items only once they have loaded, so a selection cannot be ahead of the load.
 - A release's `.sha256` file names the XPI alone, so `sha256sum -c` works on a downloaded copy.
   It recorded the build path (`dist/paper-reconciler-<version>.xpi`), and the check failed on
   every download of v0.1.1 and v0.2.0 although the hash itself, and the `update_hash` Zotero

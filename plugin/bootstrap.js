@@ -938,12 +938,32 @@ var PaperReconciler = {
     return await search.search() || [];
   },
 
+  // Zotero loads a library's item data in the background after startup -- Zotero.init loads
+  // collections and searches and leaves items to be "loaded when libraries are first clicked on or
+  // if otherwise necessary" (xpcom/zotero.js:760, Zotero 10.0.6). Until that load finishes an
+  // item's getAttachments() throws "'childItems' not loaded for item (...)" and Zotero.Items.get
+  // throws "Item <id> not yet loaded". On a library of 100,000 records or more the load was still
+  // running when a scan started about 12 s after launch, and the scan threw. waitForDataLoad
+  // (data/library.js:434) returns at once when the data is loaded, awaits a load in progress, and
+  // starts one otherwise; Zotero's own items pane awaits it the same way (zoteroPane.js:1877).
+  async waitForLibraryItemData(libraryID) {
+    const library = Zotero.Libraries.get(libraryID);
+    if (!library) throw new Error(`Paper Reconciler: Zotero has no library ${libraryID} to scan.`);
+    if (!library.getDataLoaded('item')) {
+      Zotero.debug(`Paper Reconciler: waiting for item data to load in library ${libraryID}`);
+    }
+    await library.waitForDataLoad('item');
+  },
+
   async onScanCurrentCollection() {
     const collections = this.readSelectedCollections();
     if (collections.length > 1) {
       Zotero.alert(null, 'Paper Reconciler', MULTI_COLLECTION_SCAN_MESSAGE);
       return;
     }
+    // Before the collection is read, not only before hydration: getChildItems() resolves its
+    // member IDs through Zotero.Items.get, which already needs the item data.
+    if (collections[0]) await this.waitForLibraryItemData(collections[0].libraryID);
     const items = await this.collectCollectionItems(collections[0]);
     if (!items?.length) {
       Zotero.alert(null, 'Paper Reconciler', 'Select a collection with items first.');
@@ -968,6 +988,8 @@ var PaperReconciler = {
       );
       return;
     }
+    // The search above is SQL and needs no loaded items; hydration reads each item's attachments.
+    await this.waitForLibraryItemData(libraryID);
     return this.runHealthScanForItemIDs(itemIDs, { kind: 'library', libraryID, itemCount: itemIDs.length });
   },
 

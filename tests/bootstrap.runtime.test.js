@@ -13,6 +13,7 @@ const {
   runSubScript,
   makeBootstrapContext,
   makeZotero10Pane,
+  makeZotero10Library,
   makeZotero10UndoContext,
   makeNestingHostileDB,
   wiringContext,
@@ -639,6 +640,8 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1] });
+  const library = makeZotero10Library({ libraryID: 1 });
+  context.Zotero.Libraries = { get: (libraryID) => (libraryID === 1 ? library : false) };
   context.Zotero.Search = function Search() {
     this.conditions = [];
     this.addCondition = (...condition) => this.conditions.push(condition);
@@ -688,8 +691,10 @@ test('current-collection scan normalizes collection item ids through Zotero item
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 10 ? item : null) };
+  const library = makeZotero10Library({ libraryID: 1 });
+  context.Zotero.Libraries = { get: (libraryID) => (libraryID === 1 ? library : false) };
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({
-    collections: [{ getChildItems: async () => [10] }],
+    collections: [{ libraryID: 1, getChildItems: async () => [10] }],
     libraryIDs: [1]
   });
   context.PaperReconciler.runHealthScanForItems = async (items, scope) => {
