@@ -1015,8 +1015,8 @@ async function citationKeyHost({ dropNativeField = false } = {}) {
   };
 }
 
-test('the citation-key leg seeds keyed, keyless, conflicting, redundant and malformed records', async () => {
-  const [keyed, keyless, conflicting, redundant, malformed] = await seedDisposableCitationKeyRecords(seedHost());
+test('the citation-key leg seeds keyed, keyless, conflicting, redundant, malformed and 0.2.0-rewritten records', async () => {
+  const [keyed, keyless, conflicting, redundant, malformed, rewritten] = await seedDisposableCitationKeyRecords(seedHost());
   assert.equal(keyed.getField('citationKey'), CITATION_KEY_SEED);
   assert.equal(keyed.getField('extra'), '', 'the seeded key lives only in the field, so Extra cannot explain a pass');
   assert.equal(keyless.getField('citationKey'), '');
@@ -1030,6 +1030,11 @@ test('the citation-key leg seeds keyed, keyless, conflicting, redundant and malf
   assert.equal(malformed.getField('citationKey'), '', 'the malformed key lives only in Extra');
   assert.equal(malformed.getField('extra'), `Citation Key: ${malformedKey}\n${keptLine}`);
   assert.doesNotMatch(malformedKey, /^[A-Za-z0-9:_-]+$/, 'the seed must be one the rule calls malformed');
+  const { rewrittenFieldKey, rewrittenExtraKey } = CITATION_KEY_SUPERSEDED;
+  assert.equal(rewritten.getField('citationKey'), rewrittenFieldKey);
+  assert.match(rewrittenFieldKey, /^[A-Za-z0-9:_-]+$/);
+  assert.equal(rewritten.getField('extra'), `Citation Key: ${rewrittenExtraKey}\n${keptLine}`);
+  assert.doesNotMatch(rewrittenExtraKey, /^[A-Za-z0-9:_-]+$/);
 });
 
 test('the native key is respected, and the proposed key is written to the field and read back', async () => {
@@ -1041,7 +1046,7 @@ test('the native key is respected, and the proposed key is written to the field 
   assert.equal(outcome.offeredToKeyed, 0, 'a natively keyed record is offered nothing');
   assert.equal(outcome.offeredToKeyless, 1);
   assert.deepEqual(outcome.proposedKinds, ['setFields']);
-  assert.equal(outcome.applied, 3, 'the keyless, redundant and malformed records each take one action');
+  assert.equal(outcome.applied, 4, 'the keyless, redundant, malformed and rewritten records each take one action');
   assert.equal(outcome.failed, 0);
   assert.equal(outcome.writtenKey, outcome.proposedKey);
   assert.equal(outcome.extraAfter, '', 'Extra is no longer where the key goes');
@@ -1067,6 +1072,10 @@ test('a superseded Extra line is removed, and only that line, on the redundant a
   assert.match(outcome.superseded.malformedProposedKey, /^[A-Za-z0-9:_-]+$/);
   assert.equal(outcome.superseded.malformedKeyAfter, outcome.superseded.malformedProposedKey);
   assert.equal(outcome.superseded.malformedExtraAfter, keptLine);
+  assert.deepEqual(outcome.superseded.rewrittenKinds, ['removeExtraLines']);
+  assert.equal(outcome.superseded.rewrittenConflicts, 0, 'a malformed Extra key beside a field key is not a conflict');
+  assert.equal(outcome.superseded.rewrittenKeyAfter, CITATION_KEY_SUPERSEDED.rewrittenFieldKey);
+  assert.equal(outcome.superseded.rewrittenExtraAfter, keptLine);
   assert.equal(outcome.secondScanWrites, 0, 'nothing is left to remove or rewrite');
   assert.equal(supersededLinesOk(outcome.superseded), true, 'the host run\'s verdict agrees');
 });
@@ -1077,6 +1086,8 @@ test('CONTROL: the superseded-line verdict fails when a removal left the kept li
   assert.equal(supersededLinesOk({ ...outcome.superseded, redundantExtraAfter: seeded[3].getField('extra') + '\nx' }), false);
   assert.equal(supersededLinesOk({ ...outcome.superseded, malformedKinds: ['setFields'] }), false,
     'a replacement that leaves the malformed line is the defect this leg exists to catch');
+  assert.equal(supersededLinesOk({ ...outcome.superseded, rewrittenConflicts: 1 }), false,
+    'a 0.2.0-rewritten record still read as a conflict is the defect it exists to catch next');
   assert.equal(supersededLinesOk(undefined), false);
 });
 

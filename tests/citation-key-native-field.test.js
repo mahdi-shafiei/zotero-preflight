@@ -90,10 +90,11 @@ test('when both places hold a key, the native field is the one judged', async ()
   const { actions, issues } = await citationActions([
     record('A', { citationKey: 'smith2024', extra: 'Citation Key: bad key!' })
   ]);
-  assert.deepEqual(writes(actions), []);
-  assert.equal(issues.filter((issue) => /malformed/i.test(issue.title)).length, 0, 'the Extra key is not judged');
-  // Two different keys on one record are a finding of their own (citation-key-conflict.test.js).
-  assert.deepEqual(issues.map((issue) => issue.title), ['Conflicting citation keys']);
+  assert.deepEqual(writes(actions).filter((change) => change.kind === 'setFields'), [], 'the field key is kept');
+  assert.equal(issues.filter((issue) => issue.title === 'Malformed citation key').length, 0, 'the Extra key is not judged');
+  // Beside a well-formed field key, a malformed Extra key is superseded rather than a conflict
+  // (citation-key-extra-line.test.js).
+  assert.deepEqual(issues.map((issue) => issue.title), ['Superseded malformed citation key line']);
 });
 
 test('a malformed native key is offered a replacement, previewed as one', async () => {

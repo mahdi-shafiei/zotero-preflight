@@ -231,6 +231,73 @@ function removalActionIDs(plan) {
     .map((action) => action.id);
 }
 
+// ------------------------------------------------------------------ a malformed line beside a field key
+//
+// 0.2.0's "Add replacement citation key" filled the field for a malformed key held only in Extra
+// and left the line, so those records read as two conflicting keys. A key outside the alphabet the
+// plugin writes is one it has already judged unfit and replaced, so beside a well-formed field key
+// the line is superseded, not a rival. On the maintainer's library copy no record is in this state
+// today; two hold a malformed key only in Extra and would be after the 0.2.0 replacement, and their
+// shapes are the two below.
+
+const MEASURED_MALFORMED = ['corless2025-03-31t13:30:00+01:00AITakesStep', 'doi:10.1137/1.9781611973488.ch17'];
+
+test('a malformed Extra key beside a well-formed field key is offered for removal', async () => {
+  for (const malformed of MEASURED_MALFORMED) {
+    const plan = await scan([record('A', { citationKey: 'corless2025', extra: `Citation Key: ${malformed}\nPMID: 1` })]);
+    const action = citationActions(plan).find((entry) => entry.label === 'Remove malformed Citation Key line');
+    assert.ok(action, `the line holding ${malformed} must be offered for removal`);
+    assert.equal(action.risk, 'safe');
+    assert.deepEqual(action.changes, [{ kind: 'removeExtraLines', itemRef: ref('A'), lines: [`Citation Key: ${malformed}`] }]);
+    const issue = plan.issues.find((entry) => entry.actionIDs.includes(action.id));
+    assert.equal(issue.title, 'Superseded malformed citation key line');
+    assert.deepEqual(issue.evidence, { citationKey: 'corless2025', malformedKeys: [malformed] });
+  }
+});
+
+test('a malformed Extra key beside a well-formed field key is not reported as a conflict', async () => {
+  const plan = await scan([record('A', { citationKey: 'corless2025', extra: `Citation Key: ${MEASURED_MALFORMED[0]}` })]);
+  assert.deepEqual(plan.issues.filter((issue) => /conflicting/i.test(issue.title)), []);
+});
+
+test('CONTROL: two well-formed keys still conflict and are offered no removal', async () => {
+  const plan = await scan([record('A', { citationKey: 'smith2024a', extra: 'Citation Key: smith2024' })]);
+  assert.equal(plan.issues.filter((issue) => /conflicting/i.test(issue.title)).length, 1);
+  assert.deepEqual(removals(plan), []);
+});
+
+test('CONTROL: a malformed field key is left to its replacement, not offered this removal', async () => {
+  const plan = await scan([record('A', { citationKey: 'bad key!', extra: 'Citation Key: other key!' })]);
+  assert.equal(citationActions(plan).filter((entry) => entry.label === 'Remove malformed Citation Key line').length, 0);
+});
+
+test('every malformed line goes, and a redundant line beside them is offered by its own action', async () => {
+  const items = [record('A', {
+    citationKey: 'smith2024',
+    extra: 'Citation Key: bad key!\nCitation Key: smith2024\nCitation Key: other key!\nPMID: 1'
+  })];
+  const plan = await scan(items);
+  const byLabel = new Map(citationActions(plan).map((action) => [action.label, action]));
+  assert.deepEqual(byLabel.get('Remove malformed Citation Key line').changes[0].lines,
+    ['Citation Key: bad key!', 'Citation Key: other key!']);
+  assert.deepEqual(byLabel.get('Remove redundant Citation Key line').changes[0].lines, ['Citation Key: smith2024']);
+  const { summary, live } = await applyAll(plan, items);
+  assert.equal(summary.failed, 0, 'two removals from one Extra must both apply, each against the live value');
+  assert.equal(live.get('A').fields.extra, 'PMID: 1');
+});
+
+test('a record 0.2.0 rewrote is cleaned up by one scan and quiet on the next', async () => {
+  // 0.2.0's replacement: the new key in the field, the malformed line left in Extra.
+  const items = [record('A', { citationKey: 'corless2025AITakesStep', extra: `Citation Key: ${MEASURED_MALFORMED[0]}\nPMID: 1` })];
+  const plan = await scan(items);
+  const { summary, live } = await applyAll(plan, items);
+  assert.equal(summary.failed, 0);
+  assert.equal(live.get('A').fields.extra, 'PMID: 1');
+  assert.equal(live.get('A').fields.citationKey, 'corless2025AITakesStep');
+  const rescanned = await scan([...live.values()].map((item) => ({ ...record(item.key), ...item.fields })));
+  assert.deepEqual(rescanned.issues.filter((issue) => issue.category === 'citationKeys'), []);
+});
+
 // ------------------------------------------------------------------ the plan boundary and preview
 
 test('the plan boundary refuses a removal that names no lines', () => {

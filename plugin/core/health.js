@@ -741,6 +741,19 @@ function getCollections(item = {}) {
 }
 
 const CITATION_KEY_LINE_RX = /^Citation Key:\s*(.+)$/i;
+// The alphabet the plugin writes keys in, and so the one it accepts: a key outside it is reported
+// as malformed and replaced.
+const WELL_FORMED_CITATION_KEY_RX = /^[A-Za-z0-9:_-]+$/;
+
+/**
+ * Whether a citation key is in the alphabet the plugin writes and accepts.
+ *
+ * @param {string} key
+ * @returns {boolean}
+ */
+function isWellFormedCitationKey(key) {
+  return WELL_FORMED_CITATION_KEY_RX.test(key);
+}
 
 /**
  * One line of `extra` without the carriage return a CRLF line ending leaves on it.
@@ -785,9 +798,24 @@ function parseCitationKey(extra = '') {
  */
 function extraLinesWithCitationKey(extra, key) {
   if (!key) return [];
+  return citationKeyLinesWhere(extra, (lineKey) => lineKey === key);
+}
+
+/**
+ * The `Citation Key:` lines in `extra` whose key is outside the plugin's alphabet, as written.
+ *
+ * @param {string} extra
+ * @returns {string[]}
+ */
+function malformedCitationKeyLines(extra) {
+  return citationKeyLinesWhere(extra, (lineKey) => !isWellFormedCitationKey(lineKey));
+}
+
+// The `Citation Key:` lines whose trimmed key satisfies `accepts`, verbatim and without "\r".
+function citationKeyLinesWhere(extra, accepts) {
   return `${extra || ''}`.split('\n').map(extraLineText).filter((line) => {
     const match = line.match(CITATION_KEY_LINE_RX);
-    return Boolean(match) && match[1].trim() === key;
+    return Boolean(match) && accepts(match[1].trim());
   });
 }
 
@@ -853,6 +881,9 @@ function citationKeyOf(item = {}) {
  */
 function reportConflictingCitationKeys(ref, { fieldKey, extraKey }, issues, actions) {
   if (!fieldKey || !extraKey || fieldKey === extraKey) return;
+  // A malformed Extra key is one the plugin would itself replace, so beside a well-formed field
+  // key it is superseded rather than a rival (offerMalformedCitationKeyLineRemoval).
+  if (isWellFormedCitationKey(fieldKey) && !isWellFormedCitationKey(extraKey)) return;
   const actionID = `citation-conflict-${itemRefKey(ref)}`;
   actions.push(makeAction(actionID, 'citationKeys', 'safe', 'Report conflicting citation keys', [ref], [
     { kind: 'reportOnly', itemRef: ref, reason: `Citation Key field "${fieldKey}" differs from Extra "${extraKey}"` }
@@ -917,6 +948,36 @@ function offerRedundantCitationKeyLineRemoval(ref, citationKey, lines, issues, a
   issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'info', [ref], 'Redundant citation key line',
     'Extra repeats the key already in the Citation Key field, which is the one Zotero uses.',
     { citationKey }, [actionID]));
+}
+
+/**
+ * Offer to remove Extra lines holding a malformed key beside a well-formed native one.
+ *
+ * 0.2.0's "Add replacement citation key" filled the field for a malformed key held only in Extra
+ * and left the line, so those records read as holding two conflicting keys. A key outside the
+ * plugin's alphabet is one it has already judged unfit and replaced, so beside a well-formed field
+ * key the line is superseded. On the maintainer's library copy no record is in this state today
+ * (all 54 conflicts are between two well-formed keys); two hold a malformed key only in Extra, so
+ * a 0.2.0 replacement of either would produce it. The action is `safe`, so it is selected by
+ * default; the preview names each line it removes, since such a key may still be one a manuscript
+ * cites -- biblatex accepts `doi:10.1137/...`, one of the two.
+ *
+ * @param {object} ref the item reference
+ * @param {string} citationKey the field's well-formed key
+ * @param {string} extra the item's Extra
+ * @param {object} issues the issue sink
+ * @param {object} actions the action sink
+ * @returns {void}
+ */
+function offerMalformedCitationKeyLineRemoval(ref, citationKey, extra, issues, actions) {
+  const lines = malformedCitationKeyLines(extra);
+  if (!lines.length) return;
+  const actionID = `citation-malformed-line-${itemRefKey(ref)}`;
+  actions.push(makeAction(actionID, 'citationKeys', 'safe', 'Remove malformed Citation Key line', [ref],
+    citationKeyLineRemoval(ref, lines)));
+  issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'info', [ref], 'Superseded malformed citation key line',
+    'Extra holds a citation key with unsupported characters beside the Citation Key field, which Zotero uses.',
+    { citationKey, malformedKeys: lines.map(parseCitationKey) }, [actionID]));
 }
 
 function getExtra(item = {}) {
@@ -2362,7 +2423,7 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
     }
     allocator.reserve(citationKey);
     const supersededLines = extraLinesWithCitationKey(getExtra(item), citationKey);
-    if (!/^[A-Za-z0-9:_-]+$/.test(citationKey)) {
+    if (!isWellFormedCitationKey(citationKey)) {
       const newKey = makeCitationKey(item, allocator);
       const actionID = `citation-malformed-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'citationKeys', 'review', 'Add replacement citation key', [ref], [
@@ -2372,6 +2433,7 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
       issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'warning', [ref], 'Malformed citation key', 'The citation key contains unsupported characters.', { citationKey, source }, [actionID]));
     } else if (source === 'field') {
       offerRedundantCitationKeyLineRemoval(ref, citationKey, supersededLines, issues, actions);
+      offerMalformedCitationKeyLineRemoval(ref, citationKey, getExtra(item), issues, actions);
     }
     if (!keyGroups.has(citationKey)) keyGroups.set(citationKey, []);
     keyGroups.get(citationKey).push(ref);

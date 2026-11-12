@@ -599,7 +599,8 @@ async function readVenueOutcome(rootContext, item) {
 // than from Extra, and that a saved record keeps a field key beside a different Extra line, which
 // is the state the conflicting-keys finding reports. And two about a superseded Extra line: that
 // Zotero accepts Extra written back without it, keeping the other lines, and that a malformed key
-// held only in Extra stays there on save rather than being moved into the field.
+// held only in Extra stays there on save rather than being moved into the field. The sixth record
+// is one 0.2.0 left behind: its replacement filled the field and kept the malformed line.
 const CITATION_KEY_SEED = 'paperReconcilerE2ENativeKey2026';
 const CITATION_KEY_CONFLICT = Object.freeze({
   fieldKey: 'paperReconcilerE2EConflict2026a',
@@ -608,17 +609,21 @@ const CITATION_KEY_CONFLICT = Object.freeze({
 const CITATION_KEY_SUPERSEDED = Object.freeze({
   redundantKey: 'paperReconcilerE2ERedundant2026',
   malformedKey: 'paper reconciler e2e malformed!',
+  rewrittenFieldKey: 'paperReconcilerE2ERewritten2026',
+  // The shape of one of the two malformed Extra-only keys on the maintainer's library copy.
+  rewrittenExtraKey: 'doi:10.0000/paper-reconciler.e2e',
   keptLine: 'Paper Reconciler E2E note: kept'
 });
 
 /**
- * Seed five journal articles: keyed only through the native field; keyless; conflicting -- a
+ * Seed six journal articles: keyed only through the native field; keyless; conflicting -- a
  * field key beside a different `Citation Key:` line in Extra; redundant -- a field key repeated
- * in Extra; and malformed -- a key with unsupported characters held only in Extra. The last two
- * carry a second Extra line that must survive the removal.
+ * in Extra; malformed -- a key with unsupported characters held only in Extra; and rewritten -- a
+ * well-formed field key beside a malformed Extra key, as 0.2.0's replacement left one. The last
+ * three carry a second Extra line that must survive the removal.
  *
  * @param {object} rootContext the plugin object, or a host carrying `Zotero`
- * @returns {Promise<object[]>} keyed, keyless, conflicting, redundant, malformed
+ * @returns {Promise<object[]>} keyed, keyless, conflicting, redundant, malformed, rewritten
  */
 async function seedDisposableCitationKeyRecords(rootContext) {
   const Zotero = getZotero(rootContext);
@@ -641,7 +646,9 @@ async function seedDisposableCitationKeyRecords(rootContext) {
     await seed('Paper Reconciler E2E Redundant Key Line Record', CITATION_KEY_SUPERSEDED.redundantKey,
       `${CITATION_KEY_SUPERSEDED.keptLine}\nCitation Key: ${CITATION_KEY_SUPERSEDED.redundantKey}`),
     await seed('Paper Reconciler E2E Malformed Extra Key Record', '',
-      `Citation Key: ${CITATION_KEY_SUPERSEDED.malformedKey}\n${CITATION_KEY_SUPERSEDED.keptLine}`)
+      `Citation Key: ${CITATION_KEY_SUPERSEDED.malformedKey}\n${CITATION_KEY_SUPERSEDED.keptLine}`),
+    await seed('Paper Reconciler E2E Rewritten By 0.2.0 Record', CITATION_KEY_SUPERSEDED.rewrittenFieldKey,
+      `Citation Key: ${CITATION_KEY_SUPERSEDED.rewrittenExtraKey}\n${CITATION_KEY_SUPERSEDED.keptLine}`)
   ];
 }
 
@@ -688,14 +695,18 @@ function readCitationKeyConflict(scan, item) {
  * @returns {boolean}
  */
 function supersededLinesOk(superseded = {}) {
-  const { redundantKey, keptLine } = CITATION_KEY_SUPERSEDED;
+  const { redundantKey, rewrittenFieldKey, keptLine } = CITATION_KEY_SUPERSEDED;
   return JSON.stringify(superseded.redundantKinds) === JSON.stringify(['removeExtraLines'])
     && JSON.stringify(superseded.malformedKinds) === JSON.stringify(['setFields', 'removeExtraLines'])
     && superseded.redundantKeyAfter === redundantKey
     && superseded.redundantExtraAfter === keptLine
     && superseded.malformedProposedKey !== ''
     && superseded.malformedKeyAfter === superseded.malformedProposedKey
-    && superseded.malformedExtraAfter === keptLine;
+    && superseded.malformedExtraAfter === keptLine
+    && JSON.stringify(superseded.rewrittenKinds) === JSON.stringify(['removeExtraLines'])
+    && superseded.rewrittenConflicts === 0
+    && superseded.rewrittenKeyAfter === rewrittenFieldKey
+    && superseded.rewrittenExtraAfter === keptLine;
 }
 
 // The citation key one item is offered, or "".
@@ -705,21 +716,26 @@ function proposedCitationKey(actions) {
   return write ? `${write.fields.citationKey}` : '';
 }
 
-// The two records carrying a superseded Extra line, as the first scan saw them and, once `after`
-// is set, as the host holds them after the apply.
-function readSupersededLines(scan, redundant, malformed, after = false) {
+// The three records carrying a superseded Extra line, as the first scan saw them and, once
+// `after` is set, as the host holds them after the apply.
+function readSupersededLines(scan, { redundant, malformed, rewritten }, after = false) {
   const offered = {
     redundantKinds: changeKinds(offeredTo(scan, redundant)),
     malformedKinds: changeKinds(offeredTo(scan, malformed)),
-    malformedProposedKey: proposedCitationKey(offeredTo(scan, malformed))
+    malformedProposedKey: proposedCitationKey(offeredTo(scan, malformed)),
+    rewrittenKinds: changeKinds(offeredTo(scan, rewritten)),
+    rewrittenConflicts: readCitationKeyConflict(scan, rewritten).reported
   };
   if (!after) return offered;
+  const read = (item, field) => `${item.getField(field) || ''}`;
   return {
     ...offered,
-    redundantKeyAfter: `${redundant.getField('citationKey') || ''}`,
-    redundantExtraAfter: `${redundant.getField('extra') || ''}`,
-    malformedKeyAfter: `${malformed.getField('citationKey') || ''}`,
-    malformedExtraAfter: `${malformed.getField('extra') || ''}`
+    redundantKeyAfter: read(redundant, 'citationKey'),
+    redundantExtraAfter: read(redundant, 'extra'),
+    malformedKeyAfter: read(malformed, 'citationKey'),
+    malformedExtraAfter: read(malformed, 'extra'),
+    rewrittenKeyAfter: read(rewritten, 'citationKey'),
+    rewrittenExtraAfter: read(rewritten, 'extra')
   };
 }
 
@@ -729,8 +745,8 @@ function readSupersededLines(scan, redundant, malformed, after = false) {
  * Runs the real snapshot builder, the real scan and the real apply: the keyed record must be left
  * alone, the keyless one offered a setFields write, that write applied and read back off the
  * field, Extra untouched, and a second scan quiet; the conflicting record must be reported and
- * offered nothing; the redundant and malformed records must lose their superseded Extra line and
- * keep the other one.
+ * offered nothing; the redundant, malformed and rewritten records must lose their superseded Extra
+ * line and keep the other one, and the rewritten one must not read as a conflict.
  *
  * @param {object} rootContext the plugin object: snapshot builder, core scan and `Zotero`
  * @param {object[]} items the records seedDisposableCitationKeyRecords returned
@@ -742,7 +758,8 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
     || typeof rootContext.PaperReconcilerCore?.createHealthScan !== 'function') {
     return { ran: false, reason: 'snapshot builder or health scan unavailable' };
   }
-  const [keyed, keyless, conflicting, redundant, malformed] = items;
+  const [keyed, keyless, conflicting, redundant, malformed, rewritten] = items;
+  const supersededRecords = { redundant, malformed, rewritten };
   const first = await scanCitationKeys(rootContext, items);
   const offeredToKeyless = offeredTo(first, keyless);
   const outcome = {
@@ -753,11 +770,11 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
     proposedKey: proposedCitationKey(offeredToKeyless),
     proposedKinds: changeKinds(offeredToKeyless),
     conflict: readCitationKeyConflict(first, conflicting),
-    superseded: readSupersededLines(first, redundant, malformed)
+    superseded: readSupersededLines(first, supersededRecords)
   };
   if (!outcome.proposedKey) return outcome;
   const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), item]));
-  const selected = [keyless, redundant, malformed].flatMap((item) => offeredTo(first, item));
+  const selected = [keyless, redundant, malformed, rewritten].flatMap((item) => offeredTo(first, item));
   const summary = await applyPlan({
     plan: first.plan,
     selectedActionIDs: selected.map((action) => action.id),
@@ -770,7 +787,7 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
     failed: summary.failed,
     writtenKey: `${keyless.getField('citationKey') || ''}`,
     extraAfter: `${keyless.getField('extra') || ''}`,
-    superseded: readSupersededLines(first, redundant, malformed, true),
+    superseded: readSupersededLines(first, supersededRecords, true),
     secondScanWrites: second.actions.length
   };
 }
@@ -1873,7 +1890,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && citationKeyOutcome.proposedKinds.every((kind) => kind === 'setFields')
     && citationKeyOutcome.proposedKey !== ''
     && citationKeyOutcome.failed === 0
-    && citationKeyOutcome.applied === 3
+    && citationKeyOutcome.applied === 4
     && citationKeyOutcome.writtenKey === citationKeyOutcome.proposedKey
     && citationKeyOutcome.extraAfter === ''
     && citationKeyOutcome.secondScanWrites === 0

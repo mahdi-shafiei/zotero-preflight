@@ -28,7 +28,7 @@ All notable project changes are tracked here. The project is still pre-release a
   Extra as it is when the repair is applied, keeping every other line and anything written since
   the scan; if a named line has gone, the action fails rather than reporting a write. On the
   maintainer's library copy, 55 of the 109 records holding both keys hold the same one twice. A
-  line holding a different key is still reported as a conflict and never removed.
+  line holding a different, well-formed key is still reported as a conflict and never removed.
 
 ### Changed
 
@@ -67,10 +67,19 @@ All notable project changes are tracked here. The project is still pre-release a
 
 - "Add replacement citation key" for a malformed key held in Extra now also removes the line that
   held it. In 0.2.0 the new key went into the Citation Key field and the old line stayed, so the
-  next scan reported the record as holding two conflicting keys. Records written that way by
-  0.2.0 are still reported as conflicting, and are not rewritten. The end-to-end citation-key leg
+  next scan reported the record as holding two conflicting keys. The end-to-end citation-key leg
   now seeds a redundant and a malformed record in a real Zotero, applies both removals, and checks
   that the other Extra line survives and a second scan offers nothing.
+- Records 0.2.0 already rewrote that way are no longer reported as conflicting. A `Citation Key:`
+  line in Extra holding a key outside the plugin's alphabet, beside a well-formed key in the
+  Citation Key field, is now treated as superseded: the scan offers "Remove malformed Citation Key
+  line", previewed with the exact line, instead of "Conflicting citation keys". On the
+  maintainer's library copy no record is in this state today (all 54 conflicts are between two
+  well-formed keys); two hold a malformed key only in Extra, and a 0.2.0 replacement of either
+  would have produced it. One of them, `doi:10.1137/...`, is a key biblatex accepts, so check the
+  preview before applying if old manuscripts may cite such a key. The end-to-end citation-key leg
+  seeds such a record in a real Zotero and checks that it is not reported as a conflict, that only
+  the malformed line is removed, and that a second scan offers nothing.
 
 - A health scan no longer fails on attachment items with `getAttachments() cannot be called on
   attachment items`. Scan Current Library reads every item in the library, attachments
