@@ -1,107 +1,160 @@
 # Paper Reconciler
 
-Paper Reconciler is a Zotero 10 plugin for keeping large research libraries clean without unsafe automatic writes. It uses a preview-first repair pipeline:
+A Zotero 10 plugin that finds what is wrong in a research library — stale or missing metadata,
+duplicate records, duplicate PDFs, messy tags and citation keys — and repairs it only after you have
+seen each change and ticked it.
+
+https://github.com/user-attachments/assets/e6aa9766-6843-483a-a761-a0b7c7b35af3
+
+*A scan of ten records in a real Zotero 10: the preview opens with nothing written, is narrowed to
+duplicates, one merge is ticked, and Apply Selected writes the three ticked changes.*
+
+## Nothing is written until you tick it
+
+Every command ends in the same preview, and only what you tick there is written:
 
 ```text
-scan -> build repair plan -> select actions -> apply selected repairs -> report results
+scan -> repair plan -> preview: you tick changes -> apply the ticked ones -> summary
 ```
+
+- Each row shows the record, what the change would write, and why the scan proposes it.
+- **safe** changes that write something arrive ticked. **review** changes, merges among them, are
+  ticked one by one.
+- **Report-only** findings, such as a record with no DOI to recover, have no tick and cannot be
+  applied. Fix them by hand, or dismiss them.
+- Filters by category, risk and text narrow the list. A filter only hides rows: a ticked row it
+  hides stays ticked, is counted, and is applied.
+- **Cancel** writes nothing. **Dismiss Ticked** stops the ticked findings being reported again;
+  dismissals are kept in a file in Zotero's data directory and are not synced.
+- Each applied change is its own entry in Zotero's **Edit → Undo**; a duplicate merge is one entry.
+- Merged duplicate records and duplicate PDFs go to the Trash. Nothing is erased.
+
+## Compatibility and installation
+
+Paper Reconciler supports **Zotero 10.0** (`strict_min_version` 10.0, `strict_max_version`
+10.0.\*). Zotero 9 is not supported; [v0.1.1](https://github.com/mahdi-shafiei/paper-reconciler/releases/tag/v0.1.1)
+is the last release built for it.
+
+No Zotero 10 release has been published yet, so build the plugin from source and install the file:
+
+1. Run `npm run package:xpi`. It writes `dist/paper-reconciler-<version>.xpi`.
+2. In Zotero, open **Tools → Plugins**, then the gear menu → **Install Plugin From File…**, and pick
+   that file.
+3. Right-click any record and open **Paper Reconciler**.
+
+The [setup guide](docs/guides/setup.md) walks through each step with screenshots and explains every
+setting.
+
+## Commands
+
+Right-click records in the item list and open **Paper Reconciler**:
+
+| Command | What it does |
+| --- | --- |
+| **Scan Selected Items** | A health scan of the selected records. |
+| **Scan Current Collection** | The same scan over the selected collection. |
+| **Scan Current Library** | The same scan over the selected library, loaded in batches so Zotero stays responsive. |
+| **Reconcile Duplicates** | Looks the selected records up at arXiv, groups duplicates and previews the merges. A merge moves child attachments and notes to the record it keeps, merges safe metadata into it, moves the other records to the Trash, and collapses content-equivalent PDFs. |
+| **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match. With a USPTO API key set, US patents are looked up at USPTO instead. |
+
+Zotero 10 lets you select several collections or libraries at once. A scan covers one, so with more
+than one selected it stops and says so rather than guessing which you meant.
+
+The [usage guide](docs/guides/usage.md) shows each command and the preview.
+
+## What a scan checks
+
+A health scan reports findings in six categories, and proposes a repair where one is safe to offer:
+
+- **Metadata:** DOIs that need normalising or can be recovered from a URL, missing DOIs for item
+  types that carry one, `doi.org` links to an arXiv DOI (repaired to the arXiv page), and
+  preprints that have a published version.
+- **Duplicates:** records that share a DOI, an arXiv id, a title and year, or a long abstract,
+  scored and grouped. Correction notices and supplementary deposits share a title with their
+  article, so they are reported and never merged. A preprint beside its published version is
+  reported rather than merged.
+- **Attachments:** missing files, missing or short full-text indexes, and duplicate PDFs.
+- **Tags:** tags that differ only in case or spacing, and noisy tags.
+- **Citation keys:** missing keys, and records whose Citation Key field and `Citation Key:` line
+  in Extra disagree. Keys are read from and written to Zotero 10's native Citation Key field.
+- **Organization:** unfiled items, import-inbox candidates and standalone attachments.
+
+Preprints are recognised from 15 servers: arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research
+Square, Authorea, HAL, Zenodo, OSF, SSRN, Preprints.org, Qeios, PeerJ Preprints and SciELO
+Preprints. Metadata comes from the arXiv API, Crossref and OpenAlex, and from USPTO for US patents
+when its API key is set.
+
+## Built for large libraries
+
+The plugin is designed for libraries with 100,000 records or more, and Zotero must stay usable
+while it runs:
+
+- Whole-library scans enumerate item IDs with `Zotero.Search` and load items in bounded batches,
+  yielding to Zotero between them, rather than loading the library at once.
+- Duplicate detection compares records only within DOI, arXiv, title-and-year and long-abstract
+  buckets, never every pair.
+- Each repair runs in its own transaction, so one failure does not stop the rest; the summary
+  counts what was updated, skipped and failed.
+- The preview lists at most a set number of rows per rule, and says how many the scan found.
+
+Thresholds, score weights, timeouts, batch size, yield interval, preview limits and API keys are
+settings, under **Edit → Settings → Paper Reconciler**. The
+[setup guide](docs/guides/setup.md#3-find-its-settings) describes each one.
 
 ## Guides
 
-- [Setting up Paper Reconciler](docs/guides/setup.md): build the XPI, install it in Zotero, and find its settings.
-- [Using Paper Reconciler](docs/guides/usage.md): what each command does, and the preview where you choose what is written.
-
-The plugin currently includes:
-
-- multi-source preprint workflow support (arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, Authorea, HAL, Zenodo, OSF, SSRN)
-- metadata enrichment through preprint resolvers, Crossref, and OpenAlex fallback/update flows
-- preview-first selected-item OpenAlex metadata refresh, including high-confidence DOI discovery for records missing DOIs
-- duplicate detection and reconciliation primitives (fingerprinting, scoring, transitive grouping, merge plans, duplicate PDF cleanup)
-- preview-first library hygiene scans for selected items, current collections, and batched current-library scans
-- attachment, tag, citation-key, and organization hygiene checks
-
-## Architecture
-
-- `plugin/core/` — pure, testable domain logic (runtime-agnostic)
-- `plugin/modules/` — Zotero adapters wrapping core logic
-- `plugin/bootstrap.js` — plugin lifecycle and reconciliation orchestration
-- `plugin/prefs.js` and `plugin/preferences.xhtml` — Zotero preference defaults and preference pane
-- `plugin/chrome/content/` — registered Zotero chrome XHTML dialogs for progress and selectable repair-plan previews
-- `scripts/package-xpi.sh` — installable XPI, checksum, and Zotero update-manifest packaging
-- `scripts/smoke-zotero.sh` — bounded startup smoke test for a disposable Zotero profile
-- `scripts/run-zotero-e2e.sh` — bounded seeded e2e test for a disposable Zotero profile
-- `.github/workflows/` — CI and tag-based release automation
-- `tests/` — Node test suite for core behavior
-
-## Safety Model
-
-The plugin is designed for libraries with 100K+ records and assumes Zotero Desktop must stay responsive:
-
-- Normal CI and local Node tests never launch Zotero Desktop.
-- Metadata and hygiene changes are previewed as repair actions before writes.
-- Writes are per-action, transaction-wrapped, and failure-isolated.
-- Duplicate handling is non-destructive: duplicate parent items and duplicate PDF attachments are moved to Trash, not permanently erased.
-- Whole-library scans enumerate item IDs with `Zotero.Search`, hydrate items in bounded batches, and avoid broad live-item loading APIs.
-- Duplicate detection uses DOI, arXiv, title/year, and sufficiently long abstract-fingerprint buckets instead of all-pairs comparison.
-- Preview output is capped for noisy libraries, with preferences for thresholds, score weights, timeouts, batch size, yield interval, and preview limits.
-
-Never point smoke or e2e scripts at a real Zotero profile or real Zotero data directory. The scripts are intentionally strict: they reject non-empty profiles, require the data directory to live inside the disposable profile, and the seeded e2e script requires a `paper-reconciler-e2e.*` or `paper-reconciler-e2e-*` profile name.
+- [Setting up Paper Reconciler](docs/guides/setup.md): build the plugin, install it, and find its
+  settings.
+- [Using Paper Reconciler](docs/guides/usage.md): what each command does, and the preview where you
+  choose what is written.
 
 ## Development
 
 ```bash
-npm test
-npm run package:xpi
-bash scripts/verify-xpi.sh
+npm test                        # Node test suite; never launches Zotero
+npm run package:xpi             # dist/paper-reconciler-<version>.xpi, its .sha256 and update.json
+bash scripts/verify-xpi.sh      # checks the built XPI, not just the source
+bash scripts/smoke-zotero.sh    # starts a real Zotero with the plugin (disposable profile only)
+bash scripts/run-zotero-e2e.sh  # seeded end-to-end run in a real Zotero (disposable profile only)
 ```
 
-`npm run package:xpi` builds `dist/paper-reconciler-<version>.xpi` from the
-contents of `plugin/`, writes a matching SHA-256 checksum, and generates the
-Zotero update manifest at `dist/update.json`.
+The smoke and e2e scripts launch Zotero Desktop. **Never point them at your own profile or
+library.** They refuse a profile that is not empty and a data directory outside it, and the e2e
+script also requires a profile named `paper-reconciler-e2e.*` or `paper-reconciler-e2e-*`. The
+hosted workflows below run them on a throwaway runner.
 
-Do not run the Zotero smoke or e2e scripts against your everyday Zotero install or library. They are meant for a throwaway runner and disposable profiles created specifically for each run; the hosted workflows below do exactly that.
+Layout:
+
+- `plugin/core/` — pure, testable domain logic, independent of Zotero
+- `plugin/modules/` — Zotero adapters around the core logic, including the e2e driver
+- `plugin/bootstrap.js` — plugin lifecycle, menus and command orchestration
+- `plugin/prefs.js` and `plugin/preferences.xhtml` — setting defaults and the settings pane
+- `plugin/chrome/content/` — the progress and repair-plan preview dialogs
+- `plugin/locale/` — Fluent strings for menus and undo labels
+- `scripts/` — packaging, XPI verification, smoke and e2e drivers
+- `tests/` — the Node test suite
+- `docs/guides/` — the setup and usage guides
 
 ## CI/CD
 
-- `.github/workflows/ci.yml` runs on pushes to `main` and all pull requests.
-  It tests against Node 22 and 24, then packages the Zotero XPI, checksum, and
-  update manifest as short-lived workflow artifacts. Normal CI never launches
-  Zotero Desktop.
-- `.github/workflows/release.yml` runs only for `v*` tags. It verifies that the
-  tag, `package.json`, and `plugin/manifest.json` versions match before
-  verifying and publishing the XPI, checksum, and update manifest to a GitHub
-  Release.
-- `.github/workflows/zotero-smoke.yml` is a manual workflow on a GitHub-hosted Linux
-  runner. It downloads Zotero from the release channel, then launches it only with an
-  empty disposable profile and a data directory inside that profile.
-- `.github/workflows/zotero-e2e.yml` is a manual workflow on the same hosted runner.
-  It seeds a disposable Zotero profile, runs a bounded preview-first metadata repair,
-  and checks a JSON result file written by the plugin.
+- `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`. It tests on Node 22 and
+  24, then builds and verifies the XPI and keeps it, its checksum and the update manifest as
+  workflow artifacts for 14 days. It never launches Zotero.
+- `.github/workflows/release.yml` runs only for `v*` tags. It checks that the tag, `package.json`
+  and `plugin/manifest.json` versions match, builds and verifies the XPI, and publishes it with its
+  checksum and update manifest as a GitHub Release.
+- `.github/workflows/zotero-smoke.yml` (**Zotero Smoke**) and `.github/workflows/zotero-e2e.yml`
+  (**Zotero E2E**) run only when started by hand. Each downloads the current Zotero release onto a
+  GitHub-hosted Linux runner, records the version, and runs the matching script against a fresh
+  disposable profile. The e2e run seeds a library and checks the metadata repair, duplicate merge,
+  preprint conversion, citation keys, undo entries, and that the preview dialog opens and fits its
+  window. Start them from the Actions tab, or with `gh workflow run "Zotero Smoke"` and
+  `gh workflow run "Zotero E2E"`.
 
-Both are `workflow_dispatch` only, so normal CI never launches Zotero. Neither needs a
-self-hosted runner or a `ZOTERO_BIN` repository variable: the job resolves the current
-release itself and records the version it exercised in the log. Run them from the Actions
-tab, or with `gh workflow run "Zotero Smoke"`.
+## Known gaps
 
-The workflows create fresh temporary profiles. They should not reuse a human profile or a persistent Zotero data directory.
-
-## User-Facing Workflows
-
-- `Update Metadata from OpenAlex` builds a selected-item repair plan, opens the repair-plan selector, and only applies selected actions.
-- `Reconcile Duplicates` preserves child attachments and notes, merges safe metadata into the survivor, moves duplicate parents to Trash, and dedupes content-equivalent PDFs.
-- `Scan with Paper Reconciler`, `Scan Current Collection with Paper Reconciler`, and `Scan Current Library with Paper Reconciler` run library hygiene scans and preview repair actions before writes.
-- Library hygiene scans hold correction notices and supplementary deposits out of duplicate
-  merging, and report them instead; both share a title with the record they belong to.
-- Zotero 10 allows several collections or libraries to be selected at once. The collection and
-  library scans each preview one scope, so a wider selection is refused with a message rather
-  than silently narrowed to the first row or widened across libraries.
-- The repair-plan preview groups findings by rule, with the selected row's detail beside it. Safe changes that write something arrive ticked; review changes are ticked row by row; report-only findings have no tick and cannot be applied.
+- The seeded e2e run does not yet cover duplicate-PDF cleanup.
 
 ## Changelog
 
-Project history is tracked in [CHANGELOG.md](CHANGELOG.md). Keep the README focused on current usage, architecture, and operational safety.
-
-## Operational Follow-ups
-
-1. Run the manual Zotero smoke and seeded e2e workflows; they provision Zotero themselves.
-2. Expand the seeded e2e driver with duplicate-merge and duplicate-PDF cleanup scenarios, still only against disposable profiles.
+Project history is in [CHANGELOG.md](CHANGELOG.md). This README describes the plugin as it is now.
