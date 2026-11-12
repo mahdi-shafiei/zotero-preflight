@@ -1936,3 +1936,53 @@ test('the native citation key reaches the snapshot', async () => {
   assert.equal(snapshot.citationKey, 'smithDeepLearning2024');
   assert.equal(snapshot.extra, '', 'the key is not copied into Extra on the way');
 });
+
+// The benchmark applies through the runtime the scan command builds, so the two cannot drift: a
+// benchmark that applied through a copy would time a path no user runs.
+test('the scan command applies through repairApplyRuntime, looking items up in the scan\'s map', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const item = { id: 7, key: 'A' };
+  const itemByRef = new Map([[context.PaperReconciler.PaperReconcilerCore.itemRefKey({ libraryID: 1, key: 'A' }), item]]);
+  let lookup = null;
+  let seen = null;
+  const marker = { marker: true };
+  context.PaperReconciler.repairApplyRuntime = (getItemByRef) => { lookup = getItemByRef; return marker; };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+    summary: { issueCount: 0, actionCount: 1, byCategory: {} },
+    actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'x', itemRefs: [], changes: [] }]
+  });
+  context.PaperReconciler.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
+  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+    seen = runtime;
+    return { applied: 1, skipped: 0, failed: 0 };
+  };
+
+  await context.PaperReconciler.runHealthScanForSnapshots({
+    snapshots: [],
+    itemByRef,
+    scope: { kind: 'library', libraryID: 1, itemCount: 0 }
+  });
+
+  assert.equal(seen, marker);
+  assert.equal(lookup({ libraryID: 1, key: 'A' }), item);
+});
+
+// The benchmark driver needs Services for its environment read, exactly as the e2e driver does.
+test('the benchmark driver is handed Services by bootstrap', async () => {
+  const context = makeBootstrapContext();
+  let passed = null;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  context.PaperReconciler.startDisposableBench = (_root, options) => {
+    passed = options;
+    return true;
+  };
+
+  assert.equal(context.PaperReconciler.startDisposableBenchIfRequested(), true);
+  assert.ok(passed, 'startDisposableBench was not called');
+  assert.equal(Object.prototype.hasOwnProperty.call(passed, 'services'), true);
+});

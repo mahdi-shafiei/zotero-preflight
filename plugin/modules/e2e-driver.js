@@ -4,60 +4,28 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   : root.PaperReconcilerCore;
 const { itemRef, itemRefKey } = core;
 
-function cleanPath(value = '') {
-  return `${value || ''}`.replace(/\\/g, '/').replace(/\/+$/g, '');
-}
-
-function basename(value = '') {
-  const normalized = cleanPath(value);
-  return normalized.slice(normalized.lastIndexOf('/') + 1);
-}
-
-function isInside(parent, child) {
-  const normalizedParent = cleanPath(parent);
-  const normalizedChild = cleanPath(child);
-  return Boolean(normalizedParent && normalizedChild.startsWith(`${normalizedParent}/`));
-}
+const shared = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('./disposable-run')
+  : root;
+const {
+  assertDisposablePaths,
+  disposableGetEnv: getEnv,
+  disposableGetZotero: getZotero,
+  disposableWriteTextFile: defaultWriteTextFile,
+  disposableDelay: delay,
+  disposableWaitForMainWindow: waitForMainWindow
+} = shared;
 
 /**
- * Refuse to run unless the profile is unmistakably a throwaway one.
- *
- * This driver ships inside the XPI and writes items, so it is the one write path in the plugin
- * that no preview gates. The profile's basename must match `paper-reconciler-e2e[._-]` AND the
- * data directory must sit inside it -- a real Zotero profile satisfies neither.
+ * Refuse to run unless the profile is a disposable e2e one: named `paper-reconciler-e2e[._-]...`,
+ * with the Zotero data directory inside it. See assertDisposablePaths in disposable-run.js.
  *
  * @param {object} [paths] profileDir, dataDir
  * @returns {boolean} true, or it throws
  * @throws {Error} when either condition fails
  */
-function assertDisposableE2EPaths({ profileDir, dataDir } = {}) {
-  if (!/^paper-reconciler-e2e[._-]/.test(basename(profileDir))) {
-    throw new Error('E2E requires a disposable Paper Reconciler profile directory');
-  }
-  if (!isInside(profileDir, dataDir)) {
-    throw new Error('E2E Zotero data dir must be inside the disposable profile');
-  }
-  return true;
-}
-
-// Prefer the injected services object, as every other module does, so this does not depend on
-// how a sub-script reaches `Services`. The global fallback is kept because it does work:
-// measured on Zotero 10.0.1, a loaded sub-script's globalThis is the plugin's sandbox global and
-// that object holds Services. The reason the driver never started was unrelated -- the module
-// tails resolved their export target as globalThis rather than the loadSubScript target, so
-// `startDisposableE2E` never reached the PaperReconciler object and bootstrap's first check
-// returned before this function ran.
-function getEnv(rootContext, options, key) {
-  if (options.env && Object.prototype.hasOwnProperty.call(options.env, key)) return options.env[key];
-  try {
-    const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
-    const services = options.services || rootContext.Services || globalServices;
-    const value = services?.env?.get?.(key);
-    if (value !== undefined && value !== null && value !== '') return value;
-  } catch (_error) {
-    return '';
-  }
-  return '';
+function assertDisposableE2EPaths(paths = {}) {
+  return assertDisposablePaths(paths, { prefix: 'paper-reconciler-e2e', label: 'E2E' });
 }
 
 function debug(rootContext, message) {
@@ -66,30 +34,6 @@ function debug(rootContext, message) {
   } catch (_error) {
     // Debug logging must never make the e2e harness fail.
   }
-}
-
-function getZotero(rootContext) {
-  return rootContext.Zotero || (typeof globalThis !== 'undefined' ? globalThis.Zotero : null);
-}
-
-async function defaultWriteTextFile(rootContext, filePath, text) {
-  if (typeof rootContext.IOUtils?.writeUTF8 === 'function') {
-    await rootContext.IOUtils.writeUTF8(filePath, text);
-    return;
-  }
-  if (typeof IOUtils !== 'undefined' && typeof IOUtils.writeUTF8 === 'function') {
-    await IOUtils.writeUTF8(filePath, text);
-    return;
-  }
-  if (typeof rootContext.OS?.File?.writeAtomic === 'function' && typeof TextEncoder !== 'undefined') {
-    await rootContext.OS.File.writeAtomic(filePath, new TextEncoder().encode(text), { tmpPath: `${filePath}.tmp` });
-    return;
-  }
-  if (typeof require === 'function') {
-    require('node:fs').writeFileSync(filePath, text);
-    return;
-  }
-  throw new Error('No text-file writer is available for Paper Reconciler E2E results');
 }
 
 async function seedDisposableItem(rootContext) {
@@ -1337,20 +1281,22 @@ function assessPreviewLayout(measurement = {}) {
 }
 
 /**
- * Open the preview the way a scan does, measure it once it has settled, and press its Cancel.
+ * Open a plan in the preview the way a scan does, let the window load and settle, hand it to
+ * `onSettled`, and press its Cancel.
  *
  * The preview is modal, so selectRepairActions does not return until the window closes. The
- * measuring therefore happens in a window-watcher observer, which Zotero runs while the modal
- * window is up. Any other window that opens -- the text-prompt fallback, say -- is recorded and
- * closed, so a broken route fails the leg rather than hanging it.
+ * work therefore happens in a window-watcher observer, which Zotero runs while the modal window
+ * is up. Any other window that opens -- the text-prompt fallback, say -- is recorded and closed,
+ * so a broken route fails the caller rather than hanging it. Shared by the e2e preview leg, which
+ * measures the window's layout, and the benchmark, which times how long the window takes to load.
  *
  * @param {object} rootContext the plugin object
  * @param {object} options driver options, with `services`
- * @param {object} item a seeded item for the probe rows
- * @param {object} [tuning] settleMs
- * @returns {Promise<object>} ran, measurement, assessment
+ * @param {object} plan the repair plan to show
+ * @param {object} [tuning] settleMs, onSettled(win), now() for the load time
+ * @returns {Promise<object>} ran, cancelled, promptOpened, loadedAfterMs, selected
  */
-async function probePreviewDialog(rootContext, options, item, { settleMs = PREVIEW_SETTLE_MS } = {}) {
+async function openPreviewThenCancel(rootContext, options, plan, { settleMs = PREVIEW_SETTLE_MS, onSettled = null, now = Date.now } = {}) {
   const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
   const services = options.services || rootContext.Services || globalServices;
   const watcher = services?.ww;
@@ -1358,14 +1304,16 @@ async function probePreviewDialog(rootContext, options, item, { settleMs = PREVI
     return { ran: false };
   }
 
-  let measurement = { opened: false };
   let promptOpened = '';
   let cancelled = false;
+  let loadedAfterMs = null;
+  const started = now();
   const observer = {
     observe(subject, topic) {
       if (topic !== 'domwindowopened') return;
       const win = subject;
       win.addEventListener('load', () => {
+        loadedAfterMs = now() - started;
         win.setTimeout(() => {
           const type = win.document?.documentElement?.getAttribute?.('windowtype') || '';
           if (type !== PREVIEW_WINDOW_TYPE) {
@@ -1373,11 +1321,7 @@ async function probePreviewDialog(rootContext, options, item, { settleMs = PREVI
             win.close?.();
             return;
           }
-          try {
-            measurement = measurePreviewWindow(win);
-          } catch (error) {
-            measurement = { opened: true, error: error?.message || String(error) };
-          }
+          onSettled?.(win);
           // The real button, as a person would press it, so this is the shipped cancel path.
           const cancel = Array.from(win.document.querySelectorAll('.pr-footer button'))
             .find((button) => button.getAttribute('label') === 'Cancel');
@@ -1395,12 +1339,41 @@ async function probePreviewDialog(rootContext, options, item, { settleMs = PREVI
   watcher.registerNotification(observer);
   let answer;
   try {
-    answer = await rootContext.selectRepairActions(buildPreviewProbePlan(item));
+    answer = await rootContext.selectRepairActions(plan);
   } finally {
     watcher.unregisterNotification(observer);
   }
-  const selectedAfterCancel = Array.from(answer?.selected || []).length;
-  const full = { ...measurement, cancelled, selectedAfterCancel, promptOpened };
+  return { ran: true, cancelled, promptOpened, loadedAfterMs, selected: Array.from(answer?.selected || []) };
+}
+
+/**
+ * Open the probe plan in the preview, measure the window once it has settled, and cancel it.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} options driver options, with `services`
+ * @param {object} item a seeded item for the probe rows
+ * @param {object} [tuning] settleMs
+ * @returns {Promise<object>} ran, measurement, assessment
+ */
+async function probePreviewDialog(rootContext, options, item, { settleMs = PREVIEW_SETTLE_MS } = {}) {
+  let measurement = { opened: false };
+  const opened = await openPreviewThenCancel(rootContext, options, buildPreviewProbePlan(item), {
+    settleMs,
+    onSettled: (win) => {
+      try {
+        measurement = measurePreviewWindow(win);
+      } catch (error) {
+        measurement = { opened: true, error: error?.message || String(error) };
+      }
+    }
+  });
+  if (!opened.ran) return { ran: false };
+  const full = {
+    ...measurement,
+    cancelled: opened.cancelled,
+    selectedAfterCancel: opened.selected.length,
+    promptOpened: opened.promptOpened
+  };
   const assessment = assessPreviewLayout(full);
   debug(rootContext, `preview leg: ${assessment.ok ? 'ok' : assessment.failures.join('; ')}`);
   return { ran: true, measurement: full, assessment };
@@ -1664,29 +1637,6 @@ async function readScanProgressOutcome(rootContext, options, items) {
   if (typeof close?.doCommand === 'function') close.doCommand();
   else progressWindow?.close?.();
   return outcome;
-}
-
-// A pause that does not assume a global setTimeout: a sub-script's sandbox need not have one, which
-// is why bootstrap hands its own to startDisposableE2E. Zotero's own delay is the host's answer.
-function delay(rootContext, ms) {
-  const Zotero = getZotero(rootContext);
-  if (typeof Zotero?.Promise?.delay === 'function') return Zotero.Promise.delay(ms);
-  if (typeof setTimeout === 'function') return new Promise((resolve) => setTimeout(resolve, ms));
-  return Promise.resolve();
-}
-
-// The main window, once Zotero has one, for at most `timeoutMs`. Nothing to wait for without a
-// getMainWindow at all, which is the node fakes.
-async function waitForMainWindow(rootContext, { timeoutMs = 15000, pollMs = 250 } = {}) {
-  const Zotero = getZotero(rootContext);
-  if (typeof Zotero?.getMainWindow !== 'function') return null;
-  if (Zotero.uiReadyPromise) await Promise.race([Zotero.uiReadyPromise, delay(rootContext, timeoutMs)]);
-  for (let waited = 0; waited < timeoutMs; waited += pollMs) {
-    const win = Zotero.getMainWindow();
-    if (win?.document?.readyState === 'complete') return win;
-    await delay(rootContext, pollMs);
-  }
-  return Zotero.getMainWindow();
 }
 
 /**
@@ -2061,6 +2011,7 @@ const api = {
   measurePreviewWindow,
   assessPreviewLayout,
   probePreviewDialog,
+  openPreviewThenCancel,
   seedDisposableTitleCreatorPair,
   readTitleCreatorOutcome,
   seedDisposableSharedValueGroup,

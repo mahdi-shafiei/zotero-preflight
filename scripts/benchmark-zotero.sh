@@ -1,0 +1,324 @@
+#!/usr/bin/env bash
+# Times Scan Current Library in a real Zotero, in a disposable profile, and how long the main
+# thread goes unanswered while it runs. Optionally times applying the changes the preview ticks by
+# default. Never point it at your own profile or library: it refuses anything but an empty profile
+# named paper-reconciler-bench.*, with its data directory inside.
+#
+#   ZOTERO_BIN=/path/to/zotero ZOTERO_PROFILE=$(mktemp -d /tmp/paper-reconciler-bench.XXXXXX) \
+#     BENCH_SIZE=100000 bash scripts/benchmark-zotero.sh
+#
+# Exactly one library source:
+#   BENCH_SIZE=N            seed N synthetic records in the measured shape of a real library
+#                           (plugin/modules/bench-driver.js, LIBRARY_SHAPE), then measure
+#   BENCH_SOURCE_DB=path    copy that zotero.sqlite, and the fulltext.sqlite beside it if there
+#                           is one, into the profile and measure it. Copy a database only while
+#                           the Zotero that owns it is closed.
+# Optional:
+#   BENCH_SEED=1            generator seed for BENCH_SIZE
+#   BENCH_WARM_RUNS=3       timed warm scans after one cold scan and one untimed warm-up; 0 runs
+#                           the cold scan alone, with no warm-up
+#   BENCH_APPLY=1           also apply the preview's default selection after the last scan
+#   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
+#                           compare its timings with an unprofiled run)
+#   BENCH_TIMEOUT=7200      seconds allowed for each Zotero launch
+#   BENCH_MAX_LOAD          the 1-minute load average above which the machine is too busy to
+#                           measure on; defaults to a third of the hardware threads
+#
+# Each launch also writes <mode>.progress beside its result: every step's start, as it happens,
+# so a run that is slow, killed or timed out still shows which step its time went to.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+# shellcheck source=scripts/lib/disposable-zotero.sh
+source scripts/lib/disposable-zotero.sh
+
+: "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 10 executable for the benchmark}"
+: "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable paper-reconciler-bench profile directory}"
+
+if { [[ -n "${BENCH_SIZE:-}" ]] && [[ -n "${BENCH_SOURCE_DB:-}" ]]; } || { [[ -z "${BENCH_SIZE:-}" ]] && [[ -z "${BENCH_SOURCE_DB:-}" ]]; }; then
+  echo "Set exactly one of BENCH_SIZE or BENCH_SOURCE_DB" >&2
+  exit 1
+fi
+if [[ -n "${BENCH_SIZE:-}" && ! "$BENCH_SIZE" =~ ^[1-9][0-9]*$ ]]; then
+  echo "BENCH_SIZE must be a positive integer: $BENCH_SIZE" >&2
+  exit 1
+fi
+# A non-empty write-ahead log or rollback journal means the database is open, or was not closed
+# cleanly, and a copy of the main file alone would miss its latest writes. Zotero keeps its main
+# database in WAL mode and its full-text index with a rollback journal; the check covers both.
+require_closed_database() {
+  local db="$1" pending
+  for pending in "$db-wal" "$db-journal"; do
+    if [[ -s "$pending" ]]; then
+      echo "$db has an unfinished $(basename "$pending"); close the Zotero that owns it first: $pending" >&2
+      exit 1
+    fi
+  done
+}
+
+# A busy machine cannot be measured on, and cannot be corrected for afterwards. Runs launched while
+# another job held 8-12 of this machine's 24 hardware threads came out 2-3x slower, while the
+# kernel's CPU pressure showed tasks waiting for a core only 7% of the time: the cost was shared
+# memory bandwidth, cache and turbo clocks, which no CPU accounting removes. So the benchmark
+# refuses a busy machine, as hyperfine and pyperf ask for a quiet one. The default limit is a third
+# of the hardware threads: today's quiet launches were at load 1.3-6.7 on 24, the busy ones at 17-25.
+max_load="${BENCH_MAX_LOAD:-$(awk -v n="$(nproc)" 'BEGIN { printf "%g", n / 3 }')}"
+if [[ ! "$max_load" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  echo "BENCH_MAX_LOAD must be a number: $max_load" >&2
+  exit 1
+fi
+loadavg_file="${BENCH_LOADAVG_FILE:-/proc/loadavg}"
+
+# The 1-minute load average now.
+current_load() {
+  cut -d' ' -f1 "$loadavg_file"
+}
+
+is_over_limit() {
+  awk -v load="$1" -v max="$max_load" 'BEGIN { exit !(load > max) }'
+}
+
+require_quiet_machine() {
+  local load
+  load="$(current_load)"
+  if is_over_limit "$load"; then
+    echo "The machine is too busy to measure on: 1-minute load $load, limit $max_load. Run it when the machine is quiet." >&2
+    exit 1
+  fi
+}
+
+if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
+  if [[ ! -f "$BENCH_SOURCE_DB" ]]; then
+    echo "BENCH_SOURCE_DB is not a file: $BENCH_SOURCE_DB" >&2
+    exit 1
+  fi
+  require_closed_database "$BENCH_SOURCE_DB"
+  # The full-text index beside it is part of the library a person has: Zotero 10 rebuilds a missing
+  # one for the whole library in the background, in transactions every timed change then waits
+  # behind (fulltext.js, startQueueDrain). Copied with the database when it is there.
+  source_fulltext="$(dirname "$BENCH_SOURCE_DB")/fulltext.sqlite"
+  if [[ -f "$source_fulltext" ]]; then
+    require_closed_database "$source_fulltext"
+  fi
+fi
+
+# The post-upgrade and sync-reminder banners shift the layout and take focus in a fresh profile;
+# Zotero's own defaults for them are in app/omni.ja. Sync stays off, so nothing leaves the machine.
+# Debug logging is off and Zotero runs without -ZoteroDebugText: it writes every SQL statement, so
+# it would be timed along with the scan, and seeding 100,000 records wrote a 1.6 GB log. The driver
+# reports its own failures in the result file instead.
+pr_prepare_disposable_profile paper-reconciler-bench \
+  'user_pref("extensions.zotero.showPostUpgradeBanner", false);' \
+  'user_pref("extensions.zotero.sync.reminder.setUp.enabled", false);' \
+  'user_pref("extensions.zotero.sync.reminder.autoSync.enabled", false);' \
+  'user_pref("extensions.zotero.sync.autoSync", false);' \
+  'user_pref("extensions.zotero.debug.log", false);' \
+  'user_pref("extensions.zotero.debug.store", false);'
+
+require_quiet_machine
+
+results="${BENCH_RESULT_DIR:-$ZOTERO_PROFILE/bench-results}"
+mkdir -p "$results"
+timeout_seconds="${BENCH_TIMEOUT:-7200}"
+
+copy_verified() {
+  cp "$1" "$2"
+  if ! cmp -s "$1" "$2"; then
+    echo "The copy differs from its source: $1" >&2
+    exit 1
+  fi
+}
+
+if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
+  copy_verified "$BENCH_SOURCE_DB" "$zotero_data_dir/zotero.sqlite"
+  if [[ -f "$source_fulltext" ]]; then
+    copy_verified "$source_fulltext" "$zotero_data_dir/fulltext.sqlite"
+  fi
+fi
+
+zotero_install="$(dirname "$(readlink -f "$ZOTERO_BIN")")"
+zotero_version="$(grep -E '^Version=' "$zotero_install/app/application.ini" 2>/dev/null | cut -d= -f2 || true)"
+
+# The resident memory of this run's Zotero and the machine's load, every half second, until it
+# exits. The process is found by its executable and by this profile on its command line, never by a
+# pattern a shell could match.
+sample_rss() {
+  local out="$1" proc exe pid=""
+  while :; do
+    if [[ -z "$pid" ]]; then
+      for proc in /proc/[0-9]*; do
+        exe="$(readlink "$proc/exe" 2>/dev/null)" || continue
+        [[ "$exe" == "$zotero_install"/zotero-bin ]] || continue
+        if tr '\0' ' ' < "$proc/cmdline" 2>/dev/null | grep -qF -- "-profile $ZOTERO_PROFILE"; then
+          pid="${proc#/proc/}"
+          break
+        fi
+      done
+    elif [[ ! -d "/proc/$pid" ]]; then
+      return 0
+    else
+      awk -v t="$(date +%s%3N)" -v load="$(current_load)" '/^VmRSS:/ { print t "\t" $2 "\t" load }' "/proc/$pid/status" >> "$out" 2>/dev/null || true
+    fi
+    sleep 0.5
+  done
+}
+
+# The steps a launch reached, in full: the last line is the step it was in when it stopped.
+show_progress() {
+  if [[ -f "$1" ]]; then
+    echo "Steps reached ($1):" >&2
+    cat "$1" >&2
+  else
+    echo "No progress file was written: $1" >&2
+  fi
+}
+
+run_zotero() {
+  local mode="$1" result="$2" log="$3" sampler status
+  local progress="$results/$mode.progress"
+  : > "$results/rss-$mode.tsv"
+  cat /proc/loadavg > "$results/load-$mode-before.txt"
+  sample_rss "$results/rss-$mode.tsv" &
+  sampler=$!
+  local profiler_env=()
+  if [[ "$mode" == measure && "${BENCH_PROFILE:-0}" == 1 ]]; then
+    profiler_env=(MOZ_PROFILER_STARTUP=1 "MOZ_PROFILER_SHUTDOWN=$results/profile.json" MOZ_PROFILER_STARTUP_ENTRIES=134217728)
+  fi
+  set +e
+  env "${profiler_env[@]}" \
+    PAPER_RECONCILER_BENCH=1 \
+    PAPER_RECONCILER_BENCH_MODE="$mode" \
+    PAPER_RECONCILER_BENCH_PROFILE="$ZOTERO_PROFILE" \
+    PAPER_RECONCILER_BENCH_DATA_DIR="$zotero_data_dir" \
+    PAPER_RECONCILER_BENCH_RESULT="$result" \
+    PAPER_RECONCILER_BENCH_PROGRESS="$progress" \
+    PAPER_RECONCILER_BENCH_SIZE="${BENCH_SIZE:-}" \
+    PAPER_RECONCILER_BENCH_SEED="${BENCH_SEED:-1}" \
+    PAPER_RECONCILER_BENCH_WARM_RUNS="${BENCH_WARM_RUNS:-3}" \
+    PAPER_RECONCILER_BENCH_APPLY="${BENCH_APPLY:-0}" \
+    timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
+  status=$?
+  set -e
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
+  cat /proc/loadavg > "$results/load-$mode-after.txt"
+  if [[ ! -f "$result" ]]; then
+    echo "The benchmark wrote no $mode result (Zotero exit $status): $result" >&2
+    tail -60 "$log" >&2 || true
+    show_progress "$progress"
+    exit 1
+  fi
+  if [[ "$status" -eq 124 ]]; then
+    echo "The $mode run reached the ${timeout_seconds}s timeout" >&2
+    show_progress "$progress"
+    exit 1
+  fi
+}
+
+# Two launches: seeding warms Zotero's caches, so the measured scan must start in a fresh process
+# to be a cold one.
+if [[ -n "${BENCH_SIZE:-}" ]]; then
+  run_zotero seed "$results/seed.json" "$results/seed.log"
+fi
+# Seeding takes minutes; the machine must still be quiet when the measured launch starts.
+require_quiet_machine
+run_zotero measure "$results/measure.json" "$results/measure.log"
+
+MAX_LOAD="$max_load" RESULTS="$results" ZOTERO_VERSION="$zotero_version" SOURCE="${BENCH_SOURCE_DB:+copy of $BENCH_SOURCE_DB}" SIZE="${BENCH_SIZE:-}" node <<'NODE'
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const dir = process.env.RESULTS;
+const read = (name) => (fs.existsSync(path.join(dir, name)) ? JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) : null);
+const rssPeakMB = (mode) => {
+  const file = path.join(dir, `rss-${mode}.tsv`);
+  if (!fs.existsSync(file)) return null;
+  const kb = fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => Number(line.split('\t')[1]));
+  return kb.length ? Math.round(Math.max(...kb) / 1024) : null;
+};
+// The highest 1-minute load the sampler saw while the measured Zotero ran.
+const loadPeak = (mode) => {
+  const file = path.join(dir, `rss-${mode}.tsv`);
+  if (!fs.existsSync(file)) return null;
+  const loads = fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => Number(line.split('\t')[2]));
+  return loads.length ? Math.max(...loads) : null;
+};
+const load = (name) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), 'utf8').trim().split(' ').slice(0, 3).join(' ') : '');
+const seed = read('seed.json');
+const measure = read('measure.json');
+const summary = {
+  conditions: {
+    library: process.env.SIZE ? `synthetic, ${process.env.SIZE} records` : process.env.SOURCE,
+    zotero: process.env.ZOTERO_VERSION,
+    cpu: os.cpus()[0]?.model, threads: os.cpus().length, memoryGB: Math.round(os.totalmem() / 2 ** 30),
+    loadBefore: load('load-measure-before.txt'), loadAfter: load('load-measure-after.txt'),
+    loadPeakDuring: loadPeak('measure'), loadLimit: Number(process.env.MAX_LOAD)
+  },
+  seed: seed && { ok: seed.ok, written: seed.written, seedSeconds: Math.round(seed.seedMs / 1000), rejected: seed.rejected, planted: seed.planted },
+  measure,
+  peakRssMB: { seed: rssPeakMB('seed'), measure: rssPeakMB('measure') }
+};
+fs.writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
+const s = (ms) => (ms / 1000).toFixed(1);
+console.log(`Library: ${summary.conditions.library}; Zotero ${summary.conditions.zotero}; ${summary.conditions.cpu} (${summary.conditions.threads} threads); load ${summary.conditions.loadBefore} -> ${summary.conditions.loadAfter}`);
+if (seed) console.log(`Seeded ${seed.written} records in ${s(seed.seedMs)} s (ok=${seed.ok})`);
+// A run the machine got busy during is not a measurement of the plugin; it is recorded, and fails.
+const quiet = summary.conditions.loadPeakDuring !== null && summary.conditions.loadPeakDuring <= summary.conditions.loadLimit;
+summary.quiet = quiet;
+fs.writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
+console.log(`Load during the measured run: peak ${summary.conditions.loadPeakDuring ?? 'not sampled'}, limit ${summary.conditions.loadLimit}${quiet ? '' : ' -- INVALID: the machine was busy or the load was not sampled'}`);
+if (!measure) { console.log('No measure result'); process.exit(1); }
+if (measure.error) { console.log(`Measure failed: ${measure.error}`); process.exit(1); }
+const c = measure.control;
+console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs} ms busy seen as ${c.busy.maxMs.toFixed(1)} ms -> ${c.passed ? 'passed' : 'FAILED'}`);
+console.log('run      items    total s  ids s  wait s  hydrate s  scan s  preview s  actions  longest stall ms  stalls>100ms  stalls>1s');
+for (const run of measure.runs) {
+  const p = run.phasesMs;
+  console.log([run.label.padEnd(8), String(run.libraryItems).padStart(7), s(run.totalMs).padStart(8), s(p.ids).padStart(6),
+    s(p.wait ?? 0).padStart(7), s(p.hydrate).padStart(10), s(p.scan).padStart(7), s(p.preview).padStart(10), String(run.actions).padStart(8),
+    run.lag.maxMs.toFixed(0).padStart(17), String(run.lag.over100).padStart(13), String(run.lag.over1000).padStart(10),
+    run.valid ? '' : ` INVALID: ${run.invalidReason}`].join(' '));
+}
+if (measure.apply) {
+  const a = measure.apply;
+  console.log(`Apply ${a.selected} default-ticked changes: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
+  const t = a.timing;
+  if (!t?.valid) {
+    console.log(`Apply timing by rule unavailable: ${t?.invalidReason || 'not recorded'}`);
+  } else {
+    // "inside" is the change's own work; "transaction" is what opening and committing its
+    // transaction added. Batching changes into fewer transactions can only save the second.
+    console.log('rule                                              changes  failed  total s  inside s  transaction s  mean ms  slowest ms');
+    for (const r of t.byRule) {
+      console.log([r.rule.padEnd(48), String(r.changes).padStart(8), String(r.failed).padStart(7), s(r.totalMs).padStart(8),
+        s(r.insideMs).padStart(9), s(r.transactionMs).padStart(14), (r.totalMs / r.changes).toFixed(1).padStart(8), r.maxMs.toFixed(0).padStart(11)].join(' '));
+    }
+    console.log(`Between transactions (yields and bookkeeping): ${s(t.betweenMs)} s`);
+    for (const f of t.failures) console.log(`FAILED ${f.count} x ${f.rule}: ${f.error} (e.g. ${f.actionIDs.join(', ')})`);
+  }
+}
+console.log(`Peak resident memory: seed ${summary.peakRssMB.seed ?? '-'} MB, measure ${summary.peakRssMB.measure ?? '-'} MB`);
+// A synthetic library's planted defects are known exactly, so the scan must find exactly them: a
+// run that timed a scan over the wrong records, or over fewer of them, fails here.
+let plantedFound = true;
+if (seed?.planted) {
+  const p = seed.planted;
+  const totals = Object.fromEntries((measure.runs.at(-1)?.byRule || []).map((r) => [r.rule, r.total]));
+  const checks = [
+    ['metadata / Report missing date', p.dateMissing],
+    ['citationKeys / Add citation key', p.size - p.citationKeyField],
+    ['organization / Add to review collection', p.size - p.filed],
+    ['duplicates / Merge duplicate records', p.sharedDoiPairs]
+  ];
+  for (const [rule, planted] of checks) {
+    const found = totals[rule] ?? 0;
+    if (found !== planted) plantedFound = false;
+    console.log(`planted ${String(planted).padStart(7)}  found ${String(found).padStart(7)}  ${found === planted ? 'ok ' : 'MISMATCH'}  ${rule}`);
+  }
+  summary.plantedFound = plantedFound;
+  fs.writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
+}
+console.log(`Full results: ${path.join(dir, 'summary.json')}`);
+process.exit(quiet && measure.ok && (!seed || seed.ok) && plantedFound ? 0 : 1);
+NODE

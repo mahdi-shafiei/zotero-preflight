@@ -1,0 +1,828 @@
+((root) => {
+// Times Scan Current Library in a real Zotero, inside a disposable profile, and how long the
+// main thread goes unanswered while it runs. Started by scripts/benchmark-zotero.sh, which sets
+// PAPER_RECONCILER_BENCH=1; never otherwise. It seeds a synthetic library (seed mode) or measures
+// whatever library the profile holds (measure mode), writes a JSON result, and quits Zotero.
+//
+// What is timed is the command's own code: the same plugin methods Scan Current Library calls, in
+// the same order, ending when the preview window has loaded. Applying uses the runtime the
+// command applies through (repairApplyRuntime). Nothing here re-implements a phase.
+
+const shared = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('./disposable-run')
+  : root;
+const {
+  assertDisposablePaths,
+  disposableGetEnv: getEnv,
+  disposableGetZotero: getZotero,
+  disposableWriteTextFile: writeTextFile,
+  disposableDelay: delay,
+  disposableWaitForMainWindow: waitForMainWindow
+} = shared;
+
+/**
+ * Refuse to run unless the profile is a disposable benchmark one: named
+ * `paper-reconciler-bench[._-]...`, with the Zotero data directory inside it.
+ *
+ * @param {object} [paths] profileDir, dataDir
+ * @returns {boolean} true, or it throws
+ * @throws {Error} when either condition fails
+ */
+function assertDisposableBenchPaths(paths = {}) {
+  return assertDisposablePaths(paths, { prefix: 'paper-reconciler-bench', label: 'Benchmark' });
+}
+
+function debug(rootContext, message) {
+  try {
+    getZotero(rootContext)?.debug?.(`Paper Reconciler benchmark: ${message}`);
+  } catch (_error) {
+    // Debug logging must never make the benchmark fail.
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The synthetic library.
+//
+// The shape is measured, not chosen: every rate below was read on 2026-11-11 from a read-only,
+// integrity-checked copy of the maintainer's zotero.sqlite (184,709 regular items in the user
+// library, not trashed). Counts are allocated exactly rather than sampled, so a library of a given
+// size and seed always holds the same records and every planted defect has a known count.
+
+const LIBRARY_SHAPE = Object.freeze({
+  itemTypes: Object.freeze({
+    journalArticle: 0.4735, preprint: 0.3536, conferencePaper: 0.0775, computerProgram: 0.0443,
+    webpage: 0.0106, thesis: 0.0080, dataset: 0.0067, bookSection: 0.0064, blogPost: 0.0061,
+    book: 0.0060, document: 0.0037, report: 0.0009
+  }),
+  // Share of each type's records carrying a DOI. Types not listed carry none.
+  doiByType: Object.freeze({
+    journalArticle: 0.967, preprint: 0.962, conferencePaper: 0.562, bookSection: 0.937,
+    book: 0.474, thesis: 0.286, dataset: 0.127, computerProgram: 0.016
+  }),
+  // Of the records carrying a DOI: 57,813 upper-case, 18 resolver URLs and 5 invalid of 158,050.
+  doiUpper: 57813 / 158050,
+  doiUrlForm: 18 / 158050,
+  doiInvalid: 5 / 158050,
+  dateMissing: 0.0438,
+  abstractPresent: 0.7864,
+  urlPresent: 0.9394,
+  extraPresent: 0.7622,
+  citationKeyField: 0.0659,
+  creatorsNone: 0.0509,
+  untagged: 0.3560,
+  // 3.19 tags per item over all items; 35.6% have none, so 4.95 per tagged item.
+  tagsPerTaggedItem: Object.freeze([3, 4, 5, 6, 7]),
+  // 73,548 distinct tags over 184,709 items, and 6,004 of them have a case or spacing variant.
+  tagVocabularyPerItem: 73548 / 184709,
+  tagCaseVariantShare: 6004 / 73548,
+  filed: 1 - 0.6892,
+  // 1.16% of items share a DOI with another, 4.74% share a title and year.
+  itemsSharingDoi: 0.0116,
+  itemsSharingTitleYear: 0.0474
+});
+
+const VENUE_FIELD = Object.freeze({
+  journalArticle: 'publicationTitle',
+  conferencePaper: 'proceedingsTitle',
+  preprint: 'repository',
+  bookSection: 'bookTitle'
+});
+
+// mulberry32: a small, well-known 32-bit generator. Used only to order the synthetic records, so
+// statistical quality beyond "deterministic and well mixed" does not matter here.
+function seededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffled(values, random) {
+  const out = values.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/**
+ * Split `total` across `shares` exactly, by largest remainder.
+ *
+ * @param {number} total the count to split
+ * @param {object} shares name -> weight; weights need not sum to 1
+ * @returns {object} name -> count, summing to total
+ */
+function allocate(total, shares) {
+  const names = Object.keys(shares);
+  const sum = names.reduce((acc, name) => acc + shares[name], 0);
+  const exact = names.map((name) => ({ name, value: (total * shares[name]) / sum }));
+  const out = Object.fromEntries(exact.map(({ name, value }) => [name, Math.floor(value)]));
+  let left = total - Object.values(out).reduce((acc, value) => acc + value, 0);
+  const byRemainder = exact.slice().sort((a, b) => (b.value % 1) - (a.value % 1) || a.name.localeCompare(b.name));
+  for (const { name } of byRemainder) {
+    if (left <= 0) break;
+    out[name] += 1;
+    left -= 1;
+  }
+  return out;
+}
+
+const SYLLABLES = ['ka', 'lo', 'mi', 'ner', 'tha', 'vis', 'qua', 'ren', 'sol', 'tri', 'po', 'lux',
+  'dra', 'fen', 'gor', 'hal', 'is', 'jun', 'kel', 'mar', 'nov', 'or', 'pel', 'ru', 'syn', 'tor', 'um',
+  'var', 'wes', 'xen', 'yor', 'zel'];
+
+// A word for every index, built from syllables, so vocabularies of any size need no word list.
+function word(index) {
+  let n = index;
+  let out = '';
+  do {
+    out += SYLLABLES[n % SYLLABLES.length];
+    n = Math.floor(n / SYLLABLES.length);
+  } while (n > 0);
+  return out;
+}
+
+// A title unique to `slot`: its first three words spell the slot index, so no two records share a
+// title by accident and every shared title is a planted one. Titles stay at least three content
+// words long, which the duplicate scoring requires before it weighs a title at all.
+function titleFor(slot, random) {
+  const words = [word(slot % 997), word(1000 + Math.floor(slot / 997) % 997), word(2000 + Math.floor(slot / 994009))];
+  const extra = 3 + Math.floor(random() * 6);
+  for (let i = 0; i < extra; i += 1) words.push(word(3000 + Math.floor(random() * 2000)));
+  return words.join(' ').replace(/^./, (c) => c.toUpperCase());
+}
+
+function abstractFor(random) {
+  const words = [];
+  const length = 170 + Math.floor(random() * 90);
+  for (let i = 0; i < length; i += 1) words.push(word(5000 + Math.floor(random() * 4000)));
+  return `${words.join(' ')}.`;
+}
+
+function pick(slots, count, random) {
+  return new Set(shuffled(slots, random).slice(0, count));
+}
+
+/**
+ * Build a synthetic library of `size` records in the measured shape.
+ *
+ * @param {number} size how many regular items
+ * @param {number} seed the generator seed; the same pair always gives the same library
+ * @returns {{records: object[], planted: object}} records to seed, and what was planted in them
+ */
+function buildSyntheticLibrary(size, seed) {
+  const random = seededRandom(seed);
+  const shape = LIBRARY_SHAPE;
+  const typeCounts = allocate(size, shape.itemTypes);
+  const types = shuffled(Object.entries(typeCounts).flatMap(([type, n]) => Array(n).fill(type)), random);
+  const slots = types.map((_, i) => i);
+
+  // Duplicate copies. Each copy duplicates an original of its own type, both journal articles, so
+  // a copy never changes the type mix.
+  const totalTitleYearPairs = Math.round((size * shape.itemsSharingTitleYear) / 2);
+  const sharedDoiPairs = Math.min(Math.round((size * shape.itemsSharingDoi) / 2), totalTitleYearPairs);
+  const titleYearPairs = totalTitleYearPairs - sharedDoiPairs;
+  const articleSlots = shuffled(slots.filter((i) => types[i] === 'journalArticle'), random);
+  const pairCount = Math.min(sharedDoiPairs + titleYearPairs, Math.floor(articleSlots.length / 2));
+  const pairs = [];
+  for (let p = 0; p < pairCount; p += 1) pairs.push([articleSlots[2 * p], articleSlots[2 * p + 1]]);
+  const paired = new Set(pairs.flat());
+  const free = slots.filter((i) => !paired.has(i));
+
+  // Every exact allocation below is over records whose counted property a pair cannot disturb:
+  // DOI form and date over unpaired records (pairs always carry a clean DOI and a date), and
+  // per-record properties a copy keeps as its own (tags, collection, key) over every record.
+  const doiSlots = new Set();
+  for (const [type, share] of Object.entries(shape.doiByType)) {
+    const ofType = free.filter((i) => types[i] === type);
+    for (const i of pick(ofType, Math.round(ofType.length * share), random)) doiSlots.add(i);
+  }
+  const doiList = [...doiSlots];
+  const urlForm = pick(doiList, Math.round(doiList.length * shape.doiUrlForm), random);
+  const invalidForm = pick(doiList.filter((i) => !urlForm.has(i)), Math.round(doiList.length * shape.doiInvalid), random);
+  const upperForm = pick(doiList.filter((i) => !urlForm.has(i) && !invalidForm.has(i)), Math.round(doiList.length * shape.doiUpper), random);
+  const dateMissing = pick(free, Math.round(size * shape.dateMissing), random);
+  const withAbstract = pick(slots, Math.round(size * shape.abstractPresent), random);
+  const withUrl = pick(slots, Math.round(size * shape.urlPresent), random);
+  const withExtra = pick(slots, Math.round(size * shape.extraPresent), random);
+  const withKey = pick(slots, Math.round(size * shape.citationKeyField), random);
+  const noCreators = pick(slots, Math.round(size * shape.creatorsNone), random);
+  const untagged = pick(slots, Math.round(size * shape.untagged), random);
+  const filed = pick(slots, Math.round(size * shape.filed), random);
+
+  const vocabulary = Math.max(1, Math.round(size * shape.tagVocabularyPerItem));
+  const variantTags = Math.round(vocabulary * shape.tagCaseVariantShare);
+
+  const records = slots.map((i) => {
+    const type = types[i];
+    const year = 1990 + (i % 37);
+    const fields = { title: titleFor(i, random) };
+    if (!dateMissing.has(i)) fields.date = `${year}`;
+    if (doiSlots.has(i) || paired.has(i)) {
+      const doi = `10.5555/bench.${seed}.${i}`;
+      if (urlForm.has(i)) fields.DOI = `https://doi.org/${doi}`;
+      else if (invalidForm.has(i)) fields.DOI = `not-a-doi/${seed}.${i}`;
+      else if (upperForm.has(i)) fields.DOI = doi.toUpperCase();
+      else fields.DOI = doi;
+    }
+    if (withAbstract.has(i)) fields.abstractNote = abstractFor(random);
+    if (withUrl.has(i)) fields.url = `https://example.org/bench/${seed}/${i}`;
+    if (withExtra.has(i)) fields.extra = type === 'preprint' ? `arXiv: ${2000 + (i % 600)}.${String(i).padStart(5, '0')}` : `bench note ${i}`;
+    if (withKey.has(i)) fields.citationKey = `bench${seed}key${i}`;
+    if (VENUE_FIELD[type]) fields[VENUE_FIELD[type]] = `Venue ${word(i % 400)}`;
+    const authors = noCreators.has(i) ? 0 : 1 + (i % 8);
+    const creators = Array.from({ length: authors }, (_, a) => ({
+      firstName: word(7000 + ((i + a) % 500)),
+      lastName: word(8000 + ((i * 7 + a) % 3000)),
+      creatorType: 'author'
+    }));
+    const tagCount = untagged.has(i) ? 0 : shape.tagsPerTaggedItem[i % shape.tagsPerTaggedItem.length];
+    const tags = Array.from({ length: tagCount }, (_, k) => {
+      const t = (i * 31 + k * 7919) % vocabulary;
+      return t < variantTags && (i + k) % 2 === 0 ? `Bench Topic ${t}` : `bench topic ${t}`;
+    });
+    return { itemType: type, fields, creators, tags: [...new Set(tags)], filed: filed.has(i) };
+  });
+
+  // Each copy takes its original's title, date and (for a shared-DOI pair) DOI and abstract.
+  pairs.forEach(([original, copy], p) => {
+    const from = records[original].fields;
+    const into = records[copy].fields;
+    into.title = from.title;
+    into.date = from.date;
+    if (p < sharedDoiPairs) {
+      into.DOI = from.DOI;
+      if (from.abstractNote) into.abstractNote = from.abstractNote;
+      else delete into.abstractNote;
+    }
+  });
+
+  const count = (predicate) => records.filter(predicate).length;
+  const planted = {
+    size,
+    seed,
+    itemTypes: typeCounts,
+    sharedDoiPairs: Math.min(sharedDoiPairs, pairCount),
+    titleYearPairs: Math.max(0, pairCount - sharedDoiPairs),
+    doiUrlForm: urlForm.size,
+    doiInvalid: invalidForm.size,
+    doiUpper: upperForm.size,
+    dateMissing: dateMissing.size,
+    citationKeyField: withKey.size,
+    filed: filed.size,
+    untagged: untagged.size,
+    withDoi: count((r) => Boolean(r.fields.DOI)),
+    tagVocabulary: vocabulary
+  };
+  return { records, planted };
+}
+
+/**
+ * Write a built library into the Zotero the driver runs in, in transactions of `batchSize`.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} built from buildSyntheticLibrary
+ * @param {object} [tuning] batchSize, onYield
+ * @returns {Promise<object>} written, and fields a type does not accept, by name
+ */
+async function seedSyntheticLibrary(rootContext, built, { batchSize = 500, onYield = null } = {}) {
+  const Zotero = getZotero(rootContext);
+  const libraryID = Zotero.Libraries.userLibraryID;
+  const collection = new Zotero.Collection({ libraryID, name: 'Benchmark: filed' });
+  await collection.saveTx();
+  const rejected = {};
+  let written = 0;
+  for (let offset = 0; offset < built.records.length; offset += batchSize) {
+    const batch = built.records.slice(offset, offset + batchSize);
+    await Zotero.DB.executeTransaction(async () => {
+      for (const record of batch) {
+        const item = new Zotero.Item(record.itemType);
+        item.libraryID = libraryID;
+        for (const [field, value] of Object.entries(record.fields)) {
+          if (!value) continue;
+          const fieldID = Zotero.ItemFields.getID(field);
+          if (!fieldID || !Zotero.ItemFields.isValidForType(fieldID, item.itemTypeID)) {
+            rejected[`${record.itemType}.${field}`] = (rejected[`${record.itemType}.${field}`] || 0) + 1;
+            continue;
+          }
+          item.setField(field, value);
+        }
+        if (record.creators.length) item.setCreators(record.creators);
+        for (const tag of record.tags) item.addTag(tag);
+        if (record.filed) item.setCollections([collection.id]);
+        await item.save();
+        written += 1;
+      }
+    });
+    if (typeof onYield === 'function') await onYield();
+  }
+  return { written, rejected };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The stall sampler: how late a short timer on the main thread fires. A timer that should fire
+// every `intervalMs` and fires N ms late means the main thread could not answer anything -- a
+// click, a repaint -- for those N ms. This is the event-loop-lag measure Node exposes as
+// perf_hooks.monitorEventLoopDelay; Gecko has no built-in equivalent for a chrome window, so the
+// sampler is the timer itself.
+
+/**
+ * @param {object} clock now, setTimeout, clearTimeout -- the main window's own
+ * @returns {{start: function, stop: function(): number[]}} stop returns each tick's lateness, ms
+ */
+function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
+  let late = [];
+  let timer = null;
+  let due = 0;
+  const tick = () => {
+    const at = now();
+    late.push(Math.max(0, at - due));
+    due = at + intervalMs;
+    timer = setTimeout(tick, intervalMs);
+  };
+  return {
+    start() {
+      late = [];
+      due = now() + intervalMs;
+      timer = setTimeout(tick, intervalMs);
+    },
+    stop() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      return late.slice();
+    }
+  };
+}
+
+// A stall is any tick more than STALL_MS late: the Long Tasks API and RAIL both draw the line for a
+// task that delays input at 50 ms.
+const STALL_MS = 50;
+
+/**
+ * @param {number[]} late each tick's lateness in ms
+ * @returns {object} samples, p50Ms, p99Ms, maxMs, over100, over1000, stalledMs (total lateness of stalls)
+ */
+function summarizeLateness(late = []) {
+  const sorted = late.slice().sort((a, b) => a - b);
+  const quantile = (q) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * q) - 1)] : 0);
+  return {
+    samples: late.length,
+    p50Ms: quantile(0.5),
+    p99Ms: quantile(0.99),
+    maxMs: sorted.length ? sorted[sorted.length - 1] : 0,
+    over100: late.filter((ms) => ms > 100).length,
+    over1000: late.filter((ms) => ms > 1000).length,
+    stalledMs: late.filter((ms) => ms > STALL_MS).reduce((acc, ms) => acc + ms, 0)
+  };
+}
+
+/**
+ * The positive control's verdict: a busy stretch of `busyMs` must show as a tick at least that
+ * late, less the at most one interval the next tick could already have been due within.
+ *
+ * @returns {boolean} whether the sampler saw the stall it was shown
+ */
+function samplerControlPasses({ busyMs, intervalMs, maxLatenessMs }) {
+  return maxLatenessMs >= busyMs - intervalMs;
+}
+
+/**
+ * Prove the sampler on the thread it will measure, before any measurement: an idle stretch must
+ * read as idle (or the timer is throttled), and a deliberate busy stretch must read as a stall.
+ *
+ * @param {object} clock now, setTimeout, clearTimeout -- the main window's own
+ * @param {object} [tuning] idleMs, busyMs, intervalMs
+ * @returns {Promise<object>} the idle and busy summaries, and whether both checks passed
+ */
+async function runSamplerControl(clock, { idleMs = 1000, busyMs = 500, intervalMs = 20 } = {}) {
+  const wait = (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms));
+  const idle = createLagSampler({ ...clock, intervalMs });
+  idle.start();
+  await wait(idleMs);
+  const idleSummary = summarizeLateness(idle.stop());
+  const busy = createLagSampler({ ...clock, intervalMs });
+  busy.start();
+  await wait(intervalMs * 3);
+  const until = clock.now() + busyMs;
+  while (clock.now() < until) { /* a deliberate stall: the control */ }
+  await wait(intervalMs * 5);
+  const busySummary = summarizeLateness(busy.stop());
+  // A throttled timer -- Gecko clamps the timers of a window it treats as hidden -- makes EVERY
+  // tick late, so it shows in the median. One late idle tick is real main-thread work, not
+  // throttling: the first host run saw a single 50.7 ms tick in an otherwise idle second, on a
+  // machine at load 17, and a maximum-based check failed the sampler for it.
+  const idleOk = idleSummary.p50Ms < intervalMs;
+  const busyOk = samplerControlPasses({ busyMs, intervalMs, maxLatenessMs: busySummary.maxMs });
+  return { intervalMs, idle: idleSummary, busyMs, busy: busySummary, passed: idleOk && busyOk };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The progress file: each step's start, written as it happens. The result is written only once the
+// run is over, so a run that is slow, killed or timed out would otherwise say nothing about where
+// its time went -- the first run over a real library copy spent half an hour in its cold scan and
+// left no trace of which step it was in.
+
+// How often a long step adds a line to the progress file: often enough to see it move, rarely
+// enough that writing the file never shows in what is being timed.
+const PROGRESS_EVERY_MS = 10000;
+
+/**
+ * A log that rewrites its whole file on every note, so the file always holds every step so far.
+ * Notes never wait for the write: they are taken inside timed phases, and the writes are queued in
+ * order behind one another. The first failed write is kept and raised by flushed().
+ *
+ * @param {object} io now (ms, for the elapsed column) and write(text)
+ * @returns {{note: function(string): void, flushed: function(): Promise<void>}}
+ */
+function createProgressLog({ now, write }) {
+  const started = now();
+  const lines = [];
+  let queue = Promise.resolve();
+  let failure = null;
+  return {
+    note(text) {
+      const elapsed = ((now() - started) / 1000).toFixed(1);
+      lines.push(`${new Date().toISOString()}  +${elapsed} s  ${text}`);
+      const snapshot = `${lines.join('\n')}\n`;
+      queue = queue.then(() => write(snapshot)).catch((error) => { failure = failure || error; });
+    },
+    async flushed() {
+      await queue;
+      if (failure) throw failure;
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// One measured scan.
+
+/**
+ * Run Scan Current Library's phases through the plugin's own methods and time each one, ending
+ * when the preview window has loaded and been cancelled.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} tuning libraryID, now, keepPlan (to apply it afterwards), driverOptions, and
+ *   onPhase(name), told each phase's name as it starts and 'done' at the end
+ * @returns {Promise<object>} the run
+ */
+async function measureLibraryScan(rootContext, { libraryID, now, keepPlan = false, driverOptions = {}, onPhase = () => {} }) {
+  const options = rootContext.readHealthOptions();
+  const marks = [];
+  // Each mark ends one phase and starts the next; onPhase hears the name of the one starting.
+  const mark = (next) => {
+    marks.push(now());
+    onPhase(next);
+  };
+  mark('ids');
+  const ids = await rootContext.collectCurrentLibraryItemIDs(libraryID);
+  mark('wait');
+  // The command waits for the library's item data between its search and hydration.
+  await rootContext.waitForLibraryItemData?.(libraryID);
+  mark('hydrate');
+  const { snapshots, itemByRef } = await rootContext.hydrateHealthItemIDs(ids, options);
+  mark('scan');
+  const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
+    items: snapshots,
+    scope: { kind: 'library', libraryID, itemCount: ids.length },
+    options
+  });
+  mark('partition');
+  const { plan } = await rootContext.partitionDeclined(scanned);
+  mark('preview');
+  const preview = await rootContext.openPreviewThenCancel(rootContext, driverOptions, plan, { settleMs: 0, now });
+  mark('done');
+  const [ids0, ids1, waited, hydrated, scannedAt, partitioned, previewed] = marks;
+  const run = {
+    phasesMs: {
+      ids: ids1 - ids0,
+      wait: waited - ids1,
+      hydrate: hydrated - waited,
+      scan: scannedAt - hydrated,
+      partition: partitioned - scannedAt,
+      preview: previewed - partitioned
+    },
+    totalMs: previewed - ids0,
+    libraryItems: ids.length,
+    scannedItems: snapshots.length,
+    actions: plan?.actions?.length || 0,
+    byRule: plan?.summary?.byRule || [],
+    previewLoadedMs: preview?.loadedAfterMs ?? null,
+    previewCancelled: Boolean(preview?.cancelled),
+    valid: true,
+    invalidReason: ''
+  };
+  if (snapshots.length !== ids.length) {
+    run.valid = false;
+    run.invalidReason = `scanned ${snapshots.length} of ${ids.length} library items`;
+  } else if (preview?.ran && !preview.cancelled) {
+    run.valid = false;
+    run.invalidReason = 'the preview was not cancelled';
+  }
+  if (keepPlan) Object.defineProperties(run, {
+    plan: { value: plan, enumerable: false },
+    itemByRef: { value: itemByRef, enumerable: false }
+  });
+  return run;
+}
+
+// Wraps a runtime's transaction runner so each change's outermost transaction is timed, both
+// inside the change and in total; what the transaction adds is the difference. applyRepairPlan
+// opens one transaction per change that writes, and a merge opens more inside it, which join the
+// open one -- so only depth 0 is a change. The command's own runner still does the work.
+function timeTransactions(runtime, { now, onStart = () => {} }) {
+  const timings = [];
+  const runTx = runtime.runTx;
+  let depth = 0;
+  runtime.runTx = async (fn) => {
+    if (depth > 0) return runTx(fn);
+    depth += 1;
+    const timing = { insideMs: 0, totalMs: 0 };
+    timings.push(timing);
+    onStart(timings.length);
+    const began = now();
+    try {
+      return await runTx(async () => {
+        const entered = now();
+        try {
+          return await fn();
+        } finally {
+          timing.insideMs = now() - entered;
+        }
+      });
+    } finally {
+      timing.totalMs = now() - began;
+      depth -= 1;
+    }
+  };
+  return timings;
+}
+
+// Pairs each timed transaction with the apply's result for that change, in order, and totals them
+// by rule. Report-only changes are skipped without a transaction, so they have no timing. Any
+// mismatch in count marks the timing invalid rather than pairing the wrong rows.
+function summarizeApplyTiming(plan, results = [], timings, applyMs) {
+  const ruleOf = new Map((plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
+  const ran = results.filter((result) => result.status !== 'skipped');
+  if (ran.length !== timings.length) {
+    return { valid: false, invalidReason: `${timings.length} transactions for ${ran.length} results that ran`, byRule: [], failures: [], betweenMs: null };
+  }
+  const rows = new Map();
+  const failures = new Map();
+  ran.forEach((result, index) => {
+    const rule = ruleOf.get(result.actionID) || 'unknown rule';
+    const timing = timings[index];
+    if (!rows.has(rule)) rows.set(rule, { rule, changes: 0, applied: 0, failed: 0, totalMs: 0, insideMs: 0, transactionMs: 0, maxMs: 0 });
+    const row = rows.get(rule);
+    row.changes += 1;
+    row[result.status === 'failed' ? 'failed' : 'applied'] += 1;
+    row.totalMs += timing.totalMs;
+    row.insideMs += timing.insideMs;
+    row.transactionMs += timing.totalMs - timing.insideMs;
+    row.maxMs = Math.max(row.maxMs, timing.totalMs);
+    if (result.status === 'failed') {
+      const key = `${rule}\u0000${result.error}`;
+      if (!failures.has(key)) failures.set(key, { rule, error: result.error, count: 0, actionIDs: [] });
+      const failure = failures.get(key);
+      failure.count += 1;
+      if (failure.actionIDs.length < FAILURE_EXAMPLES) failure.actionIDs.push(result.actionID);
+    }
+  });
+  const timedMs = timings.reduce((acc, timing) => acc + timing.totalMs, 0);
+  return {
+    valid: true,
+    invalidReason: '',
+    byRule: [...rows.values()].sort((a, b) => b.totalMs - a.totalMs),
+    failures: [...failures.values()].sort((a, b) => b.count - a.count),
+    // The apply's time outside any transaction: its yields and its bookkeeping between changes.
+    betweenMs: applyMs - timedMs
+  };
+}
+
+// How many of a failure's actions are named in the result; the count says how many there were.
+const FAILURE_EXAMPLES = 5;
+
+/**
+ * Apply what the preview ticks by default -- Tick Safe's selection -- through the command's runtime.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} run a measureLibraryScan run made with keepPlan
+ * @param {object} tuning now, and onProgress(started, selected), told as each change's
+ *   transaction starts
+ * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
+ *   inside the change and in their transaction, and the failures grouped by error
+ */
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null }) {
+  const model = rootContext.createRepairPlanDialogModel(run.plan);
+  const selected = model.groups.flatMap((group) => group.actions)
+    .filter((view) => view.selectedByDefault)
+    .map((view) => view.id);
+  // The runtime the scan command applies through, built by the same method with the same lookup,
+  // so the benchmark times the path a user's apply takes rather than a copy of it.
+  const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
+  // A runtime without a runner is passed through untouched: wrapping it would replace
+  // applyRepairPlan's own default.
+  const timings = typeof runtime.runTx === 'function'
+    ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length) })
+    : null;
+  const started = now();
+  const summary = await rootContext.applyRepairPlan({
+    plan: run.plan,
+    selectedActionIDs: selected,
+    runtime
+  });
+  const totalMs = now() - started;
+  return {
+    selected: selected.length,
+    totalMs,
+    summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
+    timing: timings
+      ? summarizeApplyTiming(run.plan, summary.results, timings, totalMs)
+      : { valid: false, invalidReason: 'the runtime has no transaction runner', byRule: [], failures: [], betweenMs: null }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The run.
+
+function windowClock(win) {
+  return {
+    now: () => win.performance.now(),
+    setTimeout: (fn, ms) => win.setTimeout(fn, ms),
+    clearTimeout: (id) => win.clearTimeout(id)
+  };
+}
+
+// Adds the stall summary to the result object itself rather than to a copy: a scan's plan rides on
+// it as a non-enumerable property, and a spread would drop it (the first host run did exactly that).
+async function sampled(clock, work) {
+  const sampler = createLagSampler(clock);
+  sampler.start();
+  try {
+    const result = await work();
+    return Object.assign(result, { lag: summarizeLateness(sampler.stop()) });
+  } catch (error) {
+    sampler.stop();
+    throw error;
+  }
+}
+
+/**
+ * Seed or measure, write the result the shell script reads, and quit Zotero.
+ *
+ * @param {object} [rootContext] the plugin object
+ * @param {object} [options] env, services and writer overrides
+ * @returns {Promise<object>} the result written
+ */
+async function runDisposableBench(rootContext = root, options = {}) {
+  const env = (key) => getEnv(rootContext, options, key);
+  const profileDir = env('PAPER_RECONCILER_BENCH_PROFILE');
+  const dataDir = env('PAPER_RECONCILER_BENCH_DATA_DIR');
+  const resultPath = env('PAPER_RECONCILER_BENCH_RESULT');
+  assertDisposableBenchPaths({ profileDir, dataDir });
+  if (!resultPath) throw new Error('PAPER_RECONCILER_BENCH_RESULT is required');
+  const Zotero = getZotero(rootContext);
+  const win = await waitForMainWindow(rootContext);
+  const clock = windowClock(win);
+  const libraryID = Zotero.Libraries.userLibraryID;
+  const mode = env('PAPER_RECONCILER_BENCH_MODE') || 'measure';
+  const writer = options.writeTextFile || ((filePath, text) => writeTextFile(rootContext, filePath, text));
+  const progressPath = env('PAPER_RECONCILER_BENCH_PROGRESS');
+  const progress = progressPath
+    ? createProgressLog({ now: clock.now, write: (text) => writer(progressPath, text) })
+    : { note: () => {}, flushed: async () => {} };
+  let result;
+
+  if (mode === 'seed') {
+    const size = Number(env('PAPER_RECONCILER_BENCH_SIZE'));
+    const seed = Number(env('PAPER_RECONCILER_BENCH_SEED') || 1);
+    if (!Number.isInteger(size) || size <= 0) throw new Error('PAPER_RECONCILER_BENCH_SIZE must be a positive integer');
+    const built = buildSyntheticLibrary(size, seed);
+    const started = clock.now();
+    const seeded = await seedSyntheticLibrary(rootContext, built, { onYield: () => delay(rootContext, 0) });
+    const seedMs = clock.now() - started;
+    const libraryItems = (await rootContext.collectCurrentLibraryItemIDs(libraryID)).length;
+    result = {
+      ok: seeded.written === size && Object.keys(seeded.rejected).length === 0,
+      mode, planted: built.planted, seedMs, written: seeded.written, rejected: seeded.rejected, libraryItems
+    };
+  } else {
+    const warmRuns = Number(env('PAPER_RECONCILER_BENCH_WARM_RUNS') || 3);
+    // Zotero runs its own startup work for some seconds after the window appears. A person scans
+    // long after startup, so the cold scan should not share the main thread with it.
+    const settleMs = Number(env('PAPER_RECONCILER_BENCH_SETTLE_MS') || 10000);
+    progress.note('settle');
+    await new Promise((resolve) => clock.setTimeout(resolve, settleMs));
+    // Zotero loads a large library's item data in stages, in the background, after startup
+    // (DataObjects.loadAll). A scan begun before it finishes reads items whose childItems are not
+    // loaded and throws -- the first 100K run did. A person scans a library already on screen, so
+    // wait for the load through Zotero's own API, and say how long that took.
+    progress.note('wait for library data');
+    const loadStarted = clock.now();
+    await Zotero.Libraries.get?.(libraryID)?.waitForDataLoad?.('item');
+    const libraryLoadWaitMs = clock.now() - loadStarted;
+    progress.note('sampler control');
+    const control = await runSamplerControl(clock, options.controlTuning);
+    const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
+      libraryID, now: clock.now, keepPlan, driverOptions: options,
+      onPhase: (phase) => progress.note(`${label} ${phase}`)
+    }));
+    // Labelled in place, never copied, so the last run keeps the plan the apply step needs.
+    const runs = [Object.assign(await scan('cold', warmRuns === 0), { label: 'cold' })];
+    debug(rootContext, `cold scan ${Math.round(runs[0].totalMs)} ms`);
+    // The warm-up exists only to be discarded before warm runs; a cold-only run has none to warm.
+    const warmup = warmRuns > 0 ? await scan('warm-up', false) : null;
+    for (let i = 1; i <= warmRuns; i += 1) {
+      const run = Object.assign(await scan(`warm-${i}`, i === warmRuns), { label: `warm-${i}` });
+      runs.push(run);
+      debug(rootContext, `warm scan ${i}: ${Math.round(run.totalMs)} ms`);
+    }
+    let apply = null;
+    if (env('PAPER_RECONCILER_BENCH_APPLY') === '1') {
+      progress.note('apply');
+      let lastNote = -Infinity;
+      const onProgress = (done, total) => {
+        const at = clock.now();
+        if (done !== 1 && done !== total && at - lastNote < PROGRESS_EVERY_MS) return;
+        lastNote = at;
+        progress.note(`apply ${done} of ${total} changes`);
+      };
+      apply = await sampled(clock, () => applyDefaultSelection(rootContext, runs[runs.length - 1], { now: clock.now, onProgress }));
+      debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
+    }
+    result = {
+      ok: control.passed && runs.every((run) => run.valid) && (!apply || apply.summary.failed === 0),
+      mode,
+      libraryLoadWaitMs,
+      control,
+      warmupTotalMs: warmup ? warmup.totalMs : null,
+      runs,
+      apply
+    };
+  }
+
+  progress.note('write result');
+  await progress.flushed();
+  await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+  debug(rootContext, `completed ${mode} with ok=${result.ok}`);
+  if (env('PAPER_RECONCILER_BENCH_QUIT') !== '0') Zotero.Utilities?.Internal?.quit?.();
+  return result;
+}
+
+/**
+ * Start the benchmark when the environment asks for it, and never otherwise.
+ *
+ * @param {object} [rootContext] the plugin object
+ * @param {object} [options] env, setTimeout and writer overrides
+ * @returns {boolean} whether a run was scheduled
+ */
+function startDisposableBench(rootContext = root, options = {}) {
+  if (getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH') !== '1') return false;
+  const schedule = options.setTimeout || rootContext.setTimeout || ((fn) => fn());
+  schedule(async () => {
+    try {
+      await runDisposableBench(rootContext, options);
+    } catch (error) {
+      debug(rootContext, error?.message || String(error));
+      const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_RESULT');
+      if (resultPath) {
+        try {
+          const writer = options.writeTextFile || ((filePath, text) => writeTextFile(rootContext, filePath, text));
+          await writer(resultPath, `${JSON.stringify({ ok: false, error: error?.message || String(error) }, null, 2)}\n`);
+        } catch (_writeError) {
+          // Keep the original failure visible in the Zotero debug log.
+        }
+      }
+      if (getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_QUIT') !== '0') getZotero(rootContext)?.Utilities?.Internal?.quit?.();
+    }
+  }, 0);
+  return true;
+}
+
+const api = {
+  LIBRARY_SHAPE,
+  assertDisposableBenchPaths,
+  allocate,
+  buildSyntheticLibrary,
+  seedSyntheticLibrary,
+  createLagSampler,
+  createProgressLog,
+  summarizeLateness,
+  samplerControlPasses,
+  runSamplerControl,
+  measureLibraryScan,
+  applyDefaultSelection,
+  runDisposableBench,
+  startDisposableBench
+};
+
+Object.assign(root, api);
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+// `this` at a sub-script's top level is the object Zotero's loadSubScript was given -- bootstrap
+// passes the PaperReconciler object. Do not resolve this as `globalThis` (measured on Zotero
+// 10.0.1: a different object, so exports landed where nothing read them).
+})(typeof module !== 'undefined' && module.exports ? module.exports : this);

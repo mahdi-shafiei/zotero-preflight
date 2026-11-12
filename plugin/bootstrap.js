@@ -104,7 +104,11 @@ var PaperReconciler = {
     'modules/run-progress.js',
     'modules/repair-plan-dialog.js',
     'modules/declined-store.js',
-    'modules/e2e-driver.js'
+    // Before both drivers, which read its helpers at load time.
+    'modules/disposable-run.js',
+    'modules/e2e-driver.js',
+    // After e2e-driver.js, whose preview opener it uses.
+    'modules/bench-driver.js'
   ],
   menuIDs: [],
   preferencePaneIDs: [],
@@ -144,6 +148,7 @@ var PaperReconciler = {
     await this.registerPreferences();
     Zotero.debug('Paper Reconciler started');
     this.startDisposableE2EIfRequested();
+    this.startDisposableBenchIfRequested();
   },
 
   // Names this file reads off `this` or off the shared namespace, which only a loaded module can
@@ -166,6 +171,7 @@ var PaperReconciler = {
     'mergePreviewLabels',
     'previewMergePlans',
     'runBoundedTasks',
+    'startDisposableBench',
     'startDisposableE2E',
     'updateItemsFromOpenAlex'
   ],
@@ -626,17 +632,26 @@ var PaperReconciler = {
     }
   },
 
-  startDisposableE2EIfRequested() {
-    if (typeof this.startDisposableE2E !== 'function') return false;
-    return this.startDisposableE2E(this, {
-      // Hand `Services` in, as the dialog modules are, so the driver does not depend on how a
-      // sub-script reaches it. Reading it off globalThis does in fact work -- measured on Zotero
-      // 10.0.1, the sandbox global holds Services -- so this is consistency, not a fix. What
-      // stopped the driver was that the modules were never on `this` at all; see the module
-      // tails, which now resolve to the loadSubScript target rather than to globalThis.
+  // What both disposable drivers are handed. `Services` is passed in, as the dialog modules are, so
+  // a driver does not depend on how a sub-script reaches it. Reading it off globalThis does in fact
+  // work -- measured on Zotero 10.0.1, the sandbox global holds Services -- so this is consistency,
+  // not a fix. What once stopped the e2e driver was that the modules were never on `this` at all;
+  // see the module tails, which resolve to the loadSubScript target rather than to globalThis.
+  driverOptions() {
+    return {
       services: typeof Services !== 'undefined' ? Services : null,
       setTimeout: typeof setTimeout === 'function' ? setTimeout : null
-    });
+    };
+  },
+
+  startDisposableE2EIfRequested() {
+    if (typeof this.startDisposableE2E !== 'function') return false;
+    return this.startDisposableE2E(this, this.driverOptions());
+  },
+
+  startDisposableBenchIfRequested() {
+    if (typeof this.startDisposableBench !== 'function') return false;
+    return this.startDisposableBench(this, this.driverOptions());
   },
 
   // The second argument is `global`, and it is not optional for a plugin. Zotero's Prefs.get does

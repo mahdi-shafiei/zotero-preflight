@@ -49,7 +49,9 @@ required_files=(
   modules/notice-batcher.js
   modules/notice-delivery.js
   modules/repair-plan-dialog.js
+  modules/disposable-run.js
   modules/e2e-driver.js
+  modules/bench-driver.js
 )
 # A bare grep here ended the script at the first missing file under `set -e`, with no output.
 # Name every missing file, so a packaging rule that drops several shows them all in one run.

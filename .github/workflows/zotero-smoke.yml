@@ -45,7 +45,9 @@ jobs:
           grep -E '^Version=' "$(dirname "$bin")/app/application.ini"
       - name: Create disposable Zotero profile
         id: profile
-        run: echo "path=$(mktemp -d)" >> "$GITHUB_OUTPUT"
+        run: |
+          profile="$(mktemp -d "${RUNNER_TEMP:-/tmp}/paper-reconciler-smoke.XXXXXX")"
+          echo "path=$profile" >> "$GITHUB_OUTPUT"
       - name: Build XPI
         run: npm run package:xpi
       - name: Verify XPI

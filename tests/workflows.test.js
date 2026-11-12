@@ -290,8 +290,10 @@ test('Zotero smoke script is opt-in and bounded by disposable profile variables'
   assertIncludes(script, 'grep');
   assertIncludes(script, 'paper-reconciler-');
   assertIncludes(script, '-ZoteroDebugText');
-  assertIncludes(script, 'empty disposable profile');
-  assertIncludes(script, 'ZOTERO_DATA_DIR must live inside');
+  // The refusals live in the shared library, and tests/zotero-scripts.test.js runs this script
+  // against each input it must refuse; here it is enough that it calls the library for its prefix.
+  assertIncludes(script, 'source scripts/lib/disposable-zotero.sh');
+  assertIncludes(script, 'pr_prepare_disposable_profile paper-reconciler-smoke');
   // The startup marker alone passed while every command was broken; the wiring report is the
   // one further thing this script can check without seeding items or driving a command.
   assertIncludes(script, 'Paper Reconciler wiring check failed');
@@ -350,8 +352,7 @@ test('Zotero e2e script is opt-in and refuses non-disposable paths before launch
   assertIncludes(script, 'PAPER_RECONCILER_E2E_PROFILE');
   assertIncludes(script, 'PAPER_RECONCILER_E2E_DATA_DIR');
   assertIncludes(script, 'PAPER_RECONCILER_E2E_RESULT');
-  assertIncludes(script, 'empty disposable profile');
-  assertIncludes(script, 'ZOTERO_DATA_DIR must live inside');
-  assertIncludes(script, 'paper-reconciler-e2e');
+  assertIncludes(script, 'source scripts/lib/disposable-zotero.sh');
+  assertIncludes(script, 'pr_prepare_disposable_profile paper-reconciler-e2e');
   assertIncludes(script, '-ZoteroDebugText');
 });

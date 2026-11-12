@@ -1,0 +1,476 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  LIBRARY_SHAPE,
+  assertDisposableBenchPaths,
+  buildSyntheticLibrary,
+  allocate,
+  createLagSampler,
+  createProgressLog,
+  summarizeLateness,
+  samplerControlPasses,
+  measureLibraryScan,
+  applyDefaultSelection,
+  runDisposableBench,
+  startDisposableBench
+} = require('../plugin/modules/bench-driver');
+
+// --- the disposable gate --------------------------------------------------------------------
+
+test('the benchmark runs only in a paper-reconciler-bench profile with its data inside', () => {
+  assert.equal(assertDisposableBenchPaths({
+    profileDir: '/tmp/paper-reconciler-bench.abc',
+    dataDir: '/tmp/paper-reconciler-bench.abc/zotero-data'
+  }), true);
+  assert.throws(() => assertDisposableBenchPaths({
+    profileDir: '/home/me/.zotero/zotero/abcd.default',
+    dataDir: '/home/me/.zotero/zotero/abcd.default/zotero-data'
+  }), /disposable/);
+  // An e2e profile is disposable too, but it is not this run's: the names keep the two apart.
+  assert.throws(() => assertDisposableBenchPaths({
+    profileDir: '/tmp/paper-reconciler-e2e.abc',
+    dataDir: '/tmp/paper-reconciler-e2e.abc/zotero-data'
+  }), /disposable/);
+  assert.throws(() => assertDisposableBenchPaths({
+    profileDir: '/tmp/paper-reconciler-bench.abc',
+    dataDir: '/home/me/Zotero'
+  }), /inside the disposable profile/);
+});
+
+// --- the synthetic library ------------------------------------------------------------------
+
+test('allocate splits a total exactly by shares, with largest remainders', () => {
+  assert.deepEqual(allocate(10, { a: 0.5, b: 0.3, c: 0.2 }), { a: 5, b: 3, c: 2 });
+  const split = allocate(7, { a: 1, b: 1, c: 1 });
+  assert.equal(split.a + split.b + split.c, 7);
+  assert.deepEqual(Object.values(split).sort(), [2, 2, 3]);
+});
+
+test('the same size and seed always build the same library', () => {
+  const first = buildSyntheticLibrary(2000, 7);
+  const second = buildSyntheticLibrary(2000, 7);
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.notEqual(JSON.stringify(buildSyntheticLibrary(2000, 8).records), JSON.stringify(first.records));
+});
+
+test('the library has exactly the requested number of records, in the measured type mix', () => {
+  const size = 10000;
+  const { records, planted } = buildSyntheticLibrary(size, 1);
+  assert.equal(records.length, size);
+  const types = {};
+  for (const record of records) types[record.itemType] = (types[record.itemType] || 0) + 1;
+  assert.deepEqual(types, planted.itemTypes);
+  assert.deepEqual(planted.itemTypes, allocate(size, LIBRARY_SHAPE.itemTypes));
+});
+
+test('every planted defect is in the records exactly as often as the plan says', () => {
+  const { records, planted } = buildSyntheticLibrary(10000, 3);
+  const count = (predicate) => records.filter(predicate).length;
+  assert.equal(count((r) => !r.fields.date), planted.dateMissing);
+  assert.equal(count((r) => /^https?:\/\//i.test(r.fields.DOI || '')), planted.doiUrlForm);
+  assert.equal(count((r) => r.fields.DOI && !/^(https?:\/\/|10\.)/i.test(r.fields.DOI)), planted.doiInvalid);
+  assert.equal(count((r) => r.fields.citationKey), planted.citationKeyField);
+  assert.equal(count((r) => r.filed), planted.filed);
+  assert.equal(count((r) => r.tags.length === 0), planted.untagged);
+  assert.ok(planted.dateMissing > 0 && planted.filed > 0 && planted.untagged > 0);
+});
+
+test('duplicate copies share a DOI or a title and year with exactly one other record', () => {
+  const { records, planted } = buildSyntheticLibrary(10000, 5);
+  const byDoi = new Map();
+  for (const record of records) {
+    const doi = (record.fields.DOI || '').toLowerCase();
+    if (doi) byDoi.set(doi, (byDoi.get(doi) || 0) + 1);
+  }
+  const sharedDoiPairs = [...byDoi.values()].filter((n) => n === 2).length;
+  assert.equal(sharedDoiPairs, planted.sharedDoiPairs);
+  assert.equal([...byDoi.values()].filter((n) => n > 2).length, 0, 'no DOI is shared by three records');
+  const byTitleYear = new Map();
+  for (const record of records) {
+    const key = `${record.fields.title}|${record.fields.date || ''}`;
+    byTitleYear.set(key, (byTitleYear.get(key) || 0) + 1);
+  }
+  assert.equal([...byTitleYear.values()].filter((n) => n === 2).length, planted.sharedDoiPairs + planted.titleYearPairs);
+});
+
+test('CONTROL: the planted rates follow the measured shape at a size where rounding is negligible', () => {
+  const size = 100000;
+  const { planted } = buildSyntheticLibrary(size, 1);
+  assert.equal(planted.dateMissing, Math.round(size * LIBRARY_SHAPE.dateMissing));
+  assert.equal(planted.untagged, Math.round(size * LIBRARY_SHAPE.untagged));
+});
+
+// --- the stall sampler -----------------------------------------------------------------------
+
+function fakeClock() {
+  let time = 0;
+  let pending = null;
+  return {
+    now: () => time,
+    setTimeout: (fn, ms) => { pending = { fn, at: time + ms }; return pending; },
+    clearTimeout: () => { pending = null; },
+    // Run the main thread for `ms`, firing the timer whenever it is due and the thread is free.
+    advance(ms, { busyFor = 0 } = {}) {
+      time += busyFor;
+      const end = time + ms;
+      while (pending && pending.at <= end) {
+        time = Math.max(time, pending.at);
+        const { fn } = pending;
+        pending = null;
+        fn();
+      }
+      time = end;
+    }
+  };
+}
+
+test('an idle main thread shows no lateness', () => {
+  const clock = fakeClock();
+  const sampler = createLagSampler({ ...clock, intervalMs: 20 });
+  sampler.start();
+  clock.advance(1000);
+  const late = sampler.stop();
+  assert.equal(late.length, 50);
+  assert.equal(Math.max(...late), 0);
+});
+
+test('a busy main thread shows up as one late tick as long as the busy stretch', () => {
+  const clock = fakeClock();
+  const sampler = createLagSampler({ ...clock, intervalMs: 20 });
+  sampler.start();
+  clock.advance(100);
+  // Ticks fired every 20 ms up to t=100, so the next is due at 120. The thread is then busy until
+  // t=600, and that tick runs 480 ms late: the busy stretch less at most one interval.
+  clock.advance(100, { busyFor: 500 });
+  const summary = summarizeLateness(sampler.stop());
+  assert.equal(summary.maxMs, 480);
+  assert.equal(samplerControlPasses({ busyMs: 500, intervalMs: 20, maxLatenessMs: summary.maxMs }), true);
+});
+
+test('CONTROL: a sampler that saw nothing fails the positive control', () => {
+  assert.equal(samplerControlPasses({ busyMs: 500, intervalMs: 20, maxLatenessMs: 0 }), false);
+});
+
+test('summarizeLateness reports the tail and the stalls over 100 ms and 1 s', () => {
+  const summary = summarizeLateness([0, 0, 5, 120, 0, 1500, 30, 0, 0, 0]);
+  assert.equal(summary.samples, 10);
+  assert.equal(summary.maxMs, 1500);
+  assert.equal(summary.over100, 2);
+  assert.equal(summary.over1000, 1);
+  assert.equal(summary.stalledMs, 1620);
+  assert.equal(summary.p50Ms, 0);
+});
+
+// --- one measured scan through the plugin's own methods -------------------------------------
+
+function fakePlugin({ ids = [1, 2, 3], actions = 4, calls = [] } = {}) {
+  const clock = fakeClock();
+  const plan = {
+    summary: { actionCount: actions, byRule: [{ rule: 'metadata/x', total: actions, shown: actions }] },
+    actions: Array.from({ length: actions }, (_, i) => ({ id: `a${i}`, risk: 'safe', changes: [{ kind: 'setFields' }] }))
+  };
+  return {
+    clock,
+    plan,
+    calls,
+    context: {
+      readHealthOptions: () => ({ batchSize: 500 }),
+      collectCurrentLibraryItemIDs: async () => { calls.push('ids'); clock.advance(10); return ids; },
+      waitForLibraryItemData: async () => { calls.push('wait'); clock.advance(5); },
+      hydrateHealthItemIDs: async (got) => {
+        calls.push('hydrate');
+        clock.advance(30);
+        return { snapshots: got.map((id) => ({ id })), itemByRef: new Map(got.map((id) => [`1/${id}`, id])) };
+      },
+      PaperReconcilerCore: {
+        createHealthScan: async ({ items }) => { calls.push(`scan:${items.length}`); clock.advance(50); return plan; }
+      },
+      partitionDeclined: async (scanned) => { calls.push('partition'); return { plan: scanned, dismissed: null }; },
+      openPreviewThenCancel: async (_root, _options, shown) => {
+        calls.push(`preview:${shown.actions.length}`);
+        clock.advance(40);
+        return { ran: true, cancelled: true, loadedAfterMs: 40, selected: [] };
+      },
+      createRepairPlanDialogModel: (p) => ({ groups: [{ actions: p.actions.map((a, i) => ({ id: a.id, selectedByDefault: i % 2 === 0 })) }] }),
+      getMappedItem: (itemByRef, ref) => itemByRef.get(ref),
+      repairApplyRuntime: (getItemByRef) => ({ getItemByRef, runTx: (fn) => fn() }),
+      // As the real one does: one transaction per action that writes. The last field is the item
+      // the runtime's lookup finds for the scan's third record, so the scan's own map reached it.
+      applyRepairPlan: async ({ selectedActionIDs, runtime }) => {
+        for (const _id of selectedActionIDs) await runtime.runTx(async () => {});
+        calls.push(`apply:${selectedActionIDs.length}:${runtime.getItemByRef('1/3')}`);
+        clock.advance(70);
+        return { applied: selectedActionIDs.length, skipped: 0, failed: 0 };
+      }
+    }
+  };
+}
+
+test('a measured scan runs the command\'s phases in order and times each one', async () => {
+  const { context, clock, calls } = fakePlugin();
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now });
+  // Scan Current Library waits for the library's item data between the search and hydration
+  // (onScanCurrentLibrary in bootstrap.js), so the measured run does too.
+  assert.deepEqual(calls, ['ids', 'wait', 'hydrate', 'scan:3', 'partition', 'preview:4']);
+  assert.deepEqual(run.phasesMs, { ids: 10, wait: 5, hydrate: 30, scan: 50, partition: 0, preview: 40 });
+  assert.equal(run.totalMs, 135);
+  assert.equal(run.libraryItems, 3);
+  assert.equal(run.scannedItems, 3);
+  assert.equal(run.actions, 4);
+  assert.equal(run.previewCancelled, true);
+});
+
+test('a measured scan names each phase as it starts, and says when it is done', async () => {
+  const { context, clock } = fakePlugin();
+  const seen = [];
+  await measureLibraryScan(context, { libraryID: 1, now: clock.now, onPhase: (phase) => seen.push(`${phase}@${clock.now()}`) });
+  assert.deepEqual(seen, ['ids@0', 'wait@10', 'hydrate@15', 'scan@45', 'partition@95', 'preview@95', 'done@135']);
+});
+
+test('the progress log rewrites its file with every line so far, in order', async () => {
+  let t = 0;
+  const files = [];
+  const log = createProgressLog({ now: () => t, write: async (text) => { files.push(text); } });
+  log.note('settle');
+  t = 2500;
+  log.note('cold hydrate');
+  await log.flushed();
+  assert.equal(files.length, 2);
+  const lines = files.at(-1).trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^\S+Z\s+\+0\.0 s\s+settle$/);
+  assert.match(lines[1], /^\S+Z\s+\+2\.5 s\s+cold hydrate$/);
+  assert.equal(files[0].trim().split('\n').length, 1);
+});
+
+test('CONTROL: a progress log whose writes fail says so instead of staying quiet', async () => {
+  const log = createProgressLog({ now: () => 0, write: async () => { throw new Error('disk full'); } });
+  log.note('settle');
+  log.note('cold ids');
+  await assert.rejects(log.flushed(), /disk full/);
+});
+
+test('CONTROL: a scan that saw fewer records than the library holds is marked invalid', async () => {
+  const { context, clock } = fakePlugin();
+  context.hydrateHealthItemIDs = async () => ({ snapshots: [{ id: 1 }], itemByRef: new Map() });
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now });
+  assert.equal(run.valid, false);
+  assert.match(run.invalidReason, /1 of 3/);
+});
+
+test('the apply step ticks what the preview ticks by default, through the command\'s own runtime', async () => {
+  const { context, clock, calls } = fakePlugin();
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now, keepPlan: true });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(calls.at(-1), 'apply:2:3');
+  assert.equal(applied.selected, 2);
+  assert.equal(applied.summary.applied, 2);
+  assert.equal(applied.totalMs, 70);
+});
+
+test('the apply step reports each transaction it starts, without changing what runs it', async () => {
+  const { context, clock } = fakePlugin();
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now, keepPlan: true });
+  const seen = [];
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, onProgress: (done, total) => seen.push(`${done}/${total}`) });
+  assert.deepEqual(seen, ['1/2', '2/2']);
+  assert.equal(applied.summary.applied, 2);
+});
+
+test('CONTROL: a runtime with no transaction runner is applied through untouched', async () => {
+  const { context, clock } = fakePlugin();
+  let runtimeSeen = null;
+  context.repairApplyRuntime = (getItemByRef) => ({ getItemByRef });
+  context.applyRepairPlan = async ({ selectedActionIDs, runtime }) => {
+    runtimeSeen = runtime;
+    return { applied: selectedActionIDs.length, skipped: 0, failed: 0 };
+  };
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now, keepPlan: true });
+  await applyDefaultSelection(context, run, { now: clock.now, onProgress: () => {} });
+  assert.equal('runTx' in runtimeSeen, false);
+});
+
+// The first apply over a real library copy took 838 s for 7,092 changes and reported only that 75
+// failed. The rule each change belongs to, the time inside each change against the time its
+// transaction added, and each failure's error are what say where that time went and why.
+function timedApplyHost({ nestedIn = null, failing = {}, results = null } = {}) {
+  const { context, clock } = fakePlugin();
+  const plan = {
+    summary: { actionCount: 3, byRule: [] },
+    actions: [
+      { id: 'k1', category: 'citationKeys', label: 'Add citation key', changes: [{ kind: 'setFields' }] },
+      { id: 'm1', category: 'duplicates', label: 'Merge duplicate records', changes: [{ kind: 'merge' }] },
+      { id: 'k2', category: 'citationKeys', label: 'Add citation key', changes: [{ kind: 'setFields' }] }
+    ]
+  };
+  const insideMs = { k1: 1, m1: 300, k2: 3 };
+  context.createRepairPlanDialogModel = (p) => ({ groups: [{ actions: p.actions.map((a) => ({ id: a.id, selectedByDefault: true })) }] });
+  // As Zotero's does: the work, then a commit that costs 2 ms. A runner called inside an open
+  // transaction joins it, as runZoteroTransaction does.
+  let open = false;
+  context.repairApplyRuntime = (getItemByRef) => ({
+    getItemByRef,
+    runTx: async (fn) => {
+      if (open) return fn();
+      open = true;
+      try {
+        const value = await fn();
+        clock.advance(2);
+        return value;
+      } finally {
+        open = false;
+      }
+    }
+  });
+  context.applyRepairPlan = async ({ plan: shown, selectedActionIDs, runtime }) => {
+    const out = [];
+    for (const id of selectedActionIDs) {
+      clock.advance(5); // between transactions: the yield and the bookkeeping
+      try {
+        await runtime.runTx(async () => {
+          clock.advance(insideMs[id]);
+          if (id === nestedIn) await runtime.runTx(async () => {});
+          if (failing[id]) throw new Error(failing[id]);
+        });
+        out.push({ actionID: id, status: 'applied' });
+      } catch (error) {
+        out.push({ actionID: id, status: 'failed', error: error.message });
+      }
+    }
+    return { applied: out.filter((r) => r.status === 'applied').length, skipped: 0, failed: out.filter((r) => r.status === 'failed').length, results: results || out, plan: shown };
+  };
+  return { context, clock, run: { plan, itemByRef: new Map() } };
+}
+
+test('the apply step times each change by rule: inside the change, and what its transaction added', async () => {
+  const { context, clock, run } = timedApplyHost();
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.valid, true);
+  const byRule = Object.fromEntries(applied.timing.byRule.map((row) => [row.rule, row]));
+  assert.deepEqual(byRule['citationKeys / Add citation key'], {
+    rule: 'citationKeys / Add citation key', changes: 2, applied: 2, failed: 0,
+    totalMs: 8, insideMs: 4, transactionMs: 4, maxMs: 5
+  });
+  assert.equal(byRule['duplicates / Merge duplicate records'].totalMs, 302);
+  // Slowest rule first: it is the row a reader needs.
+  assert.equal(applied.timing.byRule[0].rule, 'duplicates / Merge duplicate records');
+  assert.equal(applied.timing.betweenMs, 15);
+});
+
+test('a transaction opened inside a change is part of that change, not a change of its own', async () => {
+  const { context, clock, run } = timedApplyHost({ nestedIn: 'm1' });
+  const seen = [];
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, onProgress: (done, total) => seen.push(`${done}/${total}`) });
+  assert.equal(applied.timing.valid, true);
+  assert.equal(applied.timing.byRule.reduce((acc, row) => acc + row.changes, 0), 3);
+  assert.deepEqual(seen, ['1/3', '2/3', '3/3']);
+});
+
+test('failures are grouped by rule and error, with the actions that hit them', async () => {
+  const { context, clock, run } = timedApplyHost({ failing: { k1: 'Item 12 not found', k2: 'Item 12 not found' } });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.deepEqual(applied.timing.failures, [
+    { rule: 'citationKeys / Add citation key', error: 'Item 12 not found', count: 2, actionIDs: ['k1', 'k2'] }
+  ]);
+  assert.equal(applied.timing.byRule.find((row) => row.rule === 'citationKeys / Add citation key').failed, 2);
+});
+
+test('CONTROL: timings that cannot be paired with the apply\'s results are marked invalid, not guessed', async () => {
+  const { context, clock, run } = timedApplyHost({ results: [{ actionID: 'k1', status: 'applied' }] });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.valid, false);
+  assert.match(applied.timing.invalidReason, /3 transactions.*1 result/);
+});
+
+// --- starting it ------------------------------------------------------------------------------
+
+test('the benchmark stays off unless the environment asks for it', () => {
+  let scheduled = false;
+  assert.equal(startDisposableBench({}, { env: {}, setTimeout: () => { scheduled = true; } }), false);
+  assert.equal(scheduled, false);
+  assert.equal(startDisposableBench({}, { env: { PAPER_RECONCILER_BENCH: '1' }, setTimeout: () => { scheduled = true; } }), true);
+  assert.equal(scheduled, true);
+});
+
+function fakeBenchHost() {
+  const { context, calls } = fakePlugin();
+  const host = { context, calls, quit: false, written: {}, waitedFor: null };
+  const win = {
+    document: { readyState: 'complete' },
+    performance: { now: () => performance.now() },
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id)
+  };
+  context.Zotero = {
+    Libraries: { userLibraryID: 1, get: () => ({ waitForDataLoad: async (type) => { host.waitedFor = type; } }) },
+    getMainWindow: () => win,
+    Utilities: { Internal: { quit: () => { host.quit = true; } } }
+  };
+  host.run = (env) => runDisposableBench(context, {
+    env: {
+      PAPER_RECONCILER_BENCH_PROFILE: '/tmp/paper-reconciler-bench.t',
+      PAPER_RECONCILER_BENCH_DATA_DIR: '/tmp/paper-reconciler-bench.t/zotero-data',
+      PAPER_RECONCILER_BENCH_RESULT: '/tmp/paper-reconciler-bench.t/measure.json',
+      PAPER_RECONCILER_BENCH_MODE: 'measure',
+      PAPER_RECONCILER_BENCH_SETTLE_MS: '1',
+      ...env
+    },
+    controlTuning: { idleMs: 30, busyMs: 60, intervalMs: 5 },
+    writeTextFile: async (path, text) => { host.written[path] = text; }
+  });
+  return host;
+}
+
+// Found by the first host run: the plan rode on a non-enumerable property, and two object spreads
+// between the last scan and the apply dropped it, so the apply step received no plan at all. Each
+// piece's own test passed; only the run as a whole could show it.
+test('a measure run applies the plan its last warm scan produced, and quits Zotero', async () => {
+  const host = fakeBenchHost();
+  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '2', PAPER_RECONCILER_BENCH_APPLY: '1' });
+  assert.deepEqual(result.runs.map((run) => run.label), ['cold', 'warm-1', 'warm-2']);
+  assert.equal(host.calls.at(-1), 'apply:2:3');
+  assert.equal(result.apply.selected, 2);
+  assert.equal(typeof result.runs[0].lag.maxMs, 'number');
+  assert.equal(JSON.parse(host.written['/tmp/paper-reconciler-bench.t/measure.json']).apply.selected, 2);
+  assert.equal(host.quit, true);
+  // Found by the first 100K run: Zotero loads a large library's item data in the background after
+  // startup, and a scan that starts before it finishes reads an item whose childItems are not
+  // loaded yet. A person scans a library that is already on screen, so the run waits for it.
+  assert.equal(host.waitedFor, 'item');
+  assert.equal(typeof result.libraryLoadWaitMs, 'number');
+});
+
+// Found by the first run over a real library copy: its cold scan ran for half an hour and the run
+// said nothing, because the result is written only at the end. A cold-only run is one scan and no
+// warm-up, and the progress file names every step as it starts.
+test('a cold-only run scans once, with no warm-up, and writes each step to the progress file as it goes', async () => {
+  const host = fakeBenchHost();
+  const progressPath = '/tmp/paper-reconciler-bench.t/measure.progress';
+  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_PROGRESS: progressPath });
+  assert.deepEqual(result.runs.map((run) => run.label), ['cold']);
+  assert.equal(host.calls.filter((call) => call === 'hydrate').length, 1);
+  assert.equal(result.warmupTotalMs, null);
+  const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
+  assert.deepEqual(steps, [
+    'settle', 'wait for library data', 'sampler control',
+    'cold ids', 'cold wait', 'cold hydrate', 'cold scan', 'cold partition', 'cold preview', 'cold done',
+    'write result'
+  ]);
+});
+
+// The apply over a real library copy is the step whose length is unknown, so the progress file
+// counts its transactions: the first, then one line every ten seconds, then the last.
+test('an apply run writes how many of its changes it has started, as it goes', async () => {
+  const host = fakeBenchHost();
+  const progressPath = '/tmp/paper-reconciler-bench.t/measure.progress';
+  await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_APPLY: '1', PAPER_RECONCILER_BENCH_PROGRESS: progressPath });
+  const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
+  assert.deepEqual(steps.slice(-4), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes', 'write result']);
+});
+
+test('CONTROL: a run without a progress path writes nothing but its result', async () => {
+  const host = fakeBenchHost();
+  await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  assert.deepEqual(Object.keys(host.written), ['/tmp/paper-reconciler-bench.t/measure.json']);
+});
