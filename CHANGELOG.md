@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.2.0 - 2026-11-11
+
 ### Added
 
 - `RELEASING.md` writes down the release process: choosing the version, preparing it in a pull
@@ -43,96 +45,6 @@ All notable project changes are tracked here. The project is still pre-release a
   names the missing collaborators in the debug log and continues: whether to run degraded or
   refuse to work is a decision about someone's library, so it is not made here. The smoke test
   now asserts that report is absent, which is the one further thing it can honestly check.
-
-### Fixed
-
-- The citation-key rule now reads Zotero 10's native Citation Key field and writes new keys into
-  it. It read only a `Citation Key:` line in Extra, so every record keyed natively was offered
-  "Add citation key", and the write it offered put a second, different key into Extra. Zotero's
-  bundled schema has the field on every regular item type and moves such Extra lines into it on
-  a schema update, so the field wins when both are set and Extra is still read when the field is
-  empty. A replacement for a malformed key held in the field is previewed as a replacement. On the
-  maintainer's library copy, 12,430 of 184,924 records carry the field, 155 an Extra line, and 54
-  already hold two different keys. A new end-to-end leg sets the field in a real Zotero, applies
-  the proposed write and reads it back. The `appendExtraLine` change kind had no other producer
-  and is removed; a plan carrying one is refused at validation.
-- Core modules now extend the shared `PaperReconcilerCore` namespace in place instead of
-  rebuilding it. Each of the seven replaced the object with a fresh spread, while ten files read
-  it once into a `const` at load time (twelve sites), so a capture taken before a later core
-  module loaded was frozen and could never gain anything added afterwards. The final namespace was
-  always complete, which is why nothing failed: bootstrap's load order happens to be
-  dependency-correct, and no core module currently needs an api from one loaded after it. A
-  reorder, or one new backwards dependency, would have produced a stale object with no error and a
-  symptom far from the cause. The node tests could not see it either, because they `require()`
-  each module and bypass the shared object entirely.
-- Two tests cover it: a capture taken before `core/duplicates` loads must gain that module's api
-  (identity is the mechanism), and no two core modules may export the same name, which keeps the
-  mutable-shared-state trade explicit rather than discovered later.
-
-
-### Fixed
-
-- Module exports now reach the plugin object, so the plugin does something past startup. Every
-  module resolved its export target as `globalThis`, but a script loaded with
-  `Services.scriptloader.loadSubScript(url, target)` sees `target` as its top-level `this` while
-  `globalThis` remains the plugin's own sandbox global -- a different object. The modules wrote
-  their exports to the sandbox global and `bootstrap.js` read them off the plugin object, so
-  `PaperReconcilerCore`, `applyMergePlans`, `applyRepairPlan`, `updateItemsFromOpenAlex`,
-  `openProgressDialog` and `startDisposableE2E` were all undefined at use. Startup, menu
-  registration and preference-pane registration did not touch them and so succeeded, while every
-  menu command failed on first use and the disposable e2e driver was never entered. The tails now
-  resolve to `this`, which is correct both as the load target in Zotero and as the global in a
-  plain script.
-- The bootstrap test harness aliased `globalThis` to the load target, making the two objects
-  identical in tests -- the one dimension in which they differ in Zotero. Modules therefore
-  resolved correctly under test and incorrectly in production, with a fully green suite and a
-  passing smoke run. The harness now evaluates a module with the target as its `this` inside a
-  context whose global is the bootstrap scope, as Zotero does, so this class of defect fails the
-  suite instead of shipping.
-
-
-### Fixed
-
-- The disposable end-to-end driver never started. It was the only module that reached for
-  `Services` as a property of the global, which does not resolve from a loaded sub-script, so
-  its `PAPER_RECONCILER_E2E` check always read an empty value and returned before logging
-  anything. `Services` is now handed in, as it already is for the dialog modules. No test
-  caught this because they all inject `options.env` and bypass the lookup entirely.
-
-- A library scan no longer freezes Zotero. Five of the six per-item scan phases already handed
-  control back to the event loop, but the metadata phase did not, and it is the heaviest: on a
-  whole-library scan it ran to completion without yielding once. The yield callback now carries
-  the phase name, so "the scan yields" can no longer be true overall while one phase starves
-  the UI for its entire pass.
-- Applying a repair plan no longer blocks the UI for its whole run. It opens one transaction
-  per action, so a large plan was hundreds of them back to back with no yield between; the
-  apply loop now yields on the same preference a scan uses.
-- A failing item-menu command is reported instead of escaping. Zotero 10 invokes menu hooks
-  with no `try`/`catch` of its own (`pluginAPI/menuManager.js`), so an uncaught error surfaces
-  inside menu construction rather than as a failed command. The menu is now built from one
-  table, so a new entry cannot be added without the guard.
-- Shutdown removes every localization link rather than only the first. A stale link breaks
-  `translateFragment` and with it the item context menu, and `insertFTLIfNeeded` appends to the
-  document, so one left behind by a disable/re-enable cycle stayed broken until restart.
-
-- Merging duplicates from a library health scan stalled Zotero for 30 seconds and then failed.
-  `Zotero.DB.executeTransaction` does not nest — it waits on its own transaction id and rejects
-  with a `TimeoutError` after 30 seconds — and a `mergeDuplicateItems` change reaches
-  `applyMergePlans`, which opened a transaction through the same helper from inside the outer
-  one. `runZoteroTransaction` now reuses an already-open transaction, matching Zotero's own
-  guard pattern.
-
-- Attachment full-text checks read a Promise as if it were a string. Zotero defines
-  `attachmentText` as an async getter, so the unresolved value stringified to
-  `[object Promise]` — long enough to look like indexed text and short enough to look
-  truncated. Every PDF therefore reported "short indexed full-text", the "missing indexed
-  full-text" check could never fire, and the PDF text fingerprint always fell through to a
-  hash the snapshot does not carry, so text-based PDF dedupe never ran. No incorrect write
-  resulted: the fingerprint fell back to empty and the dedupe was skipped.
-  The read is now awaited and bounded by `extensions.paperReconciler.attachmentTextTimeoutMs`,
-  which until now had no consumer, because the getter can extract PDF text on demand.
-
-### Added
 
 - Library hygiene now reports correction notices (`Correction`, `Erratum`, `Retraction`,
   `Addendum`) and supplementary deposits (`<doi>.s001`, `<doi>/mm1`) and holds both out of
@@ -210,6 +122,88 @@ All notable project changes are tracked here. The project is still pre-release a
 - Removed the unreferenced `collectCurrentLibraryItems()` and `collectCurrentCollectionItems()`
   bootstrap helpers; the collection scan now calls `collectCollectionItems()` with the one
   selected collection.
+
+### Fixed
+
+- The citation-key rule now reads Zotero 10's native Citation Key field and writes new keys into
+  it. It read only a `Citation Key:` line in Extra, so every record keyed natively was offered
+  "Add citation key", and the write it offered put a second, different key into Extra. Zotero's
+  bundled schema has the field on every regular item type and moves such Extra lines into it on
+  a schema update, so the field wins when both are set and Extra is still read when the field is
+  empty. A replacement for a malformed key held in the field is previewed as a replacement. On the
+  maintainer's library copy, 12,430 of 184,924 records carry the field, 155 an Extra line, and 54
+  already hold two different keys. A new end-to-end leg sets the field in a real Zotero, applies
+  the proposed write and reads it back. The `appendExtraLine` change kind had no other producer
+  and is removed; a plan carrying one is refused at validation.
+- Core modules now extend the shared `PaperReconcilerCore` namespace in place instead of
+  rebuilding it. Each of the seven replaced the object with a fresh spread, while ten files read
+  it once into a `const` at load time (twelve sites), so a capture taken before a later core
+  module loaded was frozen and could never gain anything added afterwards. The final namespace was
+  always complete, which is why nothing failed: bootstrap's load order happens to be
+  dependency-correct, and no core module currently needs an api from one loaded after it. A
+  reorder, or one new backwards dependency, would have produced a stale object with no error and a
+  symptom far from the cause. The node tests could not see it either, because they `require()`
+  each module and bypass the shared object entirely.
+- Two tests cover it: a capture taken before `core/duplicates` loads must gain that module's api
+  (identity is the mechanism), and no two core modules may export the same name, which keeps the
+  mutable-shared-state trade explicit rather than discovered later.
+
+- Module exports now reach the plugin object, so the plugin does something past startup. Every
+  module resolved its export target as `globalThis`, but a script loaded with
+  `Services.scriptloader.loadSubScript(url, target)` sees `target` as its top-level `this` while
+  `globalThis` remains the plugin's own sandbox global -- a different object. The modules wrote
+  their exports to the sandbox global and `bootstrap.js` read them off the plugin object, so
+  `PaperReconcilerCore`, `applyMergePlans`, `applyRepairPlan`, `updateItemsFromOpenAlex`,
+  `openProgressDialog` and `startDisposableE2E` were all undefined at use. Startup, menu
+  registration and preference-pane registration did not touch them and so succeeded, while every
+  menu command failed on first use and the disposable e2e driver was never entered. The tails now
+  resolve to `this`, which is correct both as the load target in Zotero and as the global in a
+  plain script.
+- The bootstrap test harness aliased `globalThis` to the load target, making the two objects
+  identical in tests -- the one dimension in which they differ in Zotero. Modules therefore
+  resolved correctly under test and incorrectly in production, with a fully green suite and a
+  passing smoke run. The harness now evaluates a module with the target as its `this` inside a
+  context whose global is the bootstrap scope, as Zotero does, so this class of defect fails the
+  suite instead of shipping.
+
+- The disposable end-to-end driver never started. It was the only module that reached for
+  `Services` as a property of the global, which does not resolve from a loaded sub-script, so
+  its `PAPER_RECONCILER_E2E` check always read an empty value and returned before logging
+  anything. `Services` is now handed in, as it already is for the dialog modules. No test
+  caught this because they all inject `options.env` and bypass the lookup entirely.
+
+- A library scan no longer freezes Zotero. Five of the six per-item scan phases already handed
+  control back to the event loop, but the metadata phase did not, and it is the heaviest: on a
+  whole-library scan it ran to completion without yielding once. The yield callback now carries
+  the phase name, so "the scan yields" can no longer be true overall while one phase starves
+  the UI for its entire pass.
+- Applying a repair plan no longer blocks the UI for its whole run. It opens one transaction
+  per action, so a large plan was hundreds of them back to back with no yield between; the
+  apply loop now yields on the same preference a scan uses.
+- A failing item-menu command is reported instead of escaping. Zotero 10 invokes menu hooks
+  with no `try`/`catch` of its own (`pluginAPI/menuManager.js`), so an uncaught error surfaces
+  inside menu construction rather than as a failed command. The menu is now built from one
+  table, so a new entry cannot be added without the guard.
+- Shutdown removes every localization link rather than only the first. A stale link breaks
+  `translateFragment` and with it the item context menu, and `insertFTLIfNeeded` appends to the
+  document, so one left behind by a disable/re-enable cycle stayed broken until restart.
+
+- Merging duplicates from a library health scan stalled Zotero for 30 seconds and then failed.
+  `Zotero.DB.executeTransaction` does not nest — it waits on its own transaction id and rejects
+  with a `TimeoutError` after 30 seconds — and a `mergeDuplicateItems` change reaches
+  `applyMergePlans`, which opened a transaction through the same helper from inside the outer
+  one. `runZoteroTransaction` now reuses an already-open transaction, matching Zotero's own
+  guard pattern.
+
+- Attachment full-text checks read a Promise as if it were a string. Zotero defines
+  `attachmentText` as an async getter, so the unresolved value stringified to
+  `[object Promise]` — long enough to look like indexed text and short enough to look
+  truncated. Every PDF therefore reported "short indexed full-text", the "missing indexed
+  full-text" check could never fire, and the PDF text fingerprint always fell through to a
+  hash the snapshot does not carry, so text-based PDF dedupe never ran. No incorrect write
+  resulted: the fingerprint fell back to empty and the dedupe was skipped.
+  The read is now awaited and bounded by `extensions.paperReconciler.attachmentTextTimeoutMs`,
+  which until now had no consumer, because the getter can extract PDF text on demand.
 
 ## 0.1.2 - 2026-05-27
 
