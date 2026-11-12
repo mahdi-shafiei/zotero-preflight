@@ -35,12 +35,17 @@ Paper Reconciler supports **Zotero 10.0** (`strict_min_version` 10.0, `strict_ma
 10.0.\*). Zotero 9 is not supported; [v0.1.1](https://github.com/mahdi-shafiei/paper-reconciler/releases/tag/v0.1.1)
 is the last release built for it.
 
-No Zotero 10 release has been published yet, so build the plugin from source and install the file:
+To install:
 
-1. Run `npm run package:xpi`. It writes `dist/paper-reconciler-<version>.xpi`.
+1. Download `paper-reconciler.xpi` from the
+   [latest release](https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/paper-reconciler.xpi).
+   In Firefox, right-click the link and choose **Save Link As…**, or Firefox tries to install it.
 2. In Zotero, open **Tools → Plugins**, then the gear menu → **Install Plugin From File…**, and pick
    that file.
 3. Right-click any record and open **Paper Reconciler**.
+
+No release for Zotero 10 has been published yet, so for now build the file instead:
+`npm run package:xpi` writes it to `dist/`.
 
 The [setup guide](docs/guides/setup.md) walks through each step with screenshots and explains every
 setting.
@@ -112,7 +117,7 @@ settings, under **Edit → Settings → Paper Reconciler**. The
 
 ```bash
 npm test                        # Node test suite; never launches Zotero
-npm run package:xpi             # dist/paper-reconciler-<version>.xpi, its .sha256 and update.json
+npm run package:xpi             # dist/: the XPI (versioned and fixed-name), .sha256, update.json
 bash scripts/verify-xpi.sh      # checks the built XPI, not just the source
 bash scripts/smoke-zotero.sh    # starts a real Zotero with the plugin (disposable profile only)
 bash scripts/run-zotero-e2e.sh  # seeded end-to-end run in a real Zotero (disposable profile only)
@@ -142,7 +147,10 @@ Layout:
   workflow artifacts for 14 days. It never launches Zotero.
 - `.github/workflows/release.yml` runs only for `v*` tags. It checks that the tag, `package.json`
   and `plugin/manifest.json` versions match, builds and verifies the XPI, and publishes it with its
-  checksum and update manifest as a GitHub Release.
+  checksum and update manifest as a GitHub Release. The XPI is attached twice: under its versioned
+  name, which `update.json` points at, and as `paper-reconciler.xpi`, which the download link above
+  uses. A hyphenated version such as `v0.2.0-beta.1` is published as a prerelease, which keeps it
+  out of `releases/latest`, so neither the download link nor Zotero's update check offers it.
 - `.github/workflows/zotero-smoke.yml` (**Zotero Smoke**) and `.github/workflows/zotero-e2e.yml`
   (**Zotero E2E**) run only when started by hand. Each downloads the current Zotero release onto a
   GitHub-hosted Linux runner, records the version, and runs the matching script against a fresh

@@ -36,6 +36,13 @@ test('package script builds installable XPI from plugin root only', (t) => {
   assert.equal(fs.existsSync(checksumPath), true);
   assert.equal(fs.existsSync(updatePath), true);
 
+  // A release also carries the plugin under a name with no version in it, so one link --
+  // releases/latest/download/paper-reconciler.xpi -- always offers the newest build. It is the
+  // same file, byte for byte, as the versioned one update.json points at.
+  const fixedPath = path.join(distDir, 'paper-reconciler.xpi');
+  assert.equal(fs.existsSync(fixedPath), true, 'the fixed-name XPI is built');
+  assert.ok(fs.readFileSync(fixedPath).equals(fs.readFileSync(xpiPath)), 'and is the versioned XPI');
+
   const archiveList = execFileSync('unzip', ['-l', xpiPath], { encoding: 'utf8' });
   assert.match(archiveList, /\bmanifest\.json\b/);
   assert.match(archiveList, /\bbootstrap\.js\b/);
@@ -98,8 +105,58 @@ test('release workflow is tag-gated and publishes XPI with explicit write permis
   assertIncludes(workflow, 'npm run package:xpi');
   assertIncludes(workflow, 'test "$version" = "$tag"');
   assertIncludes(workflow, 'test -f dist/update.json');
-  assertIncludes(workflow, 'gh release create "$GITHUB_REF_NAME" dist/* --generate-notes');
   assertIncludes(workflow, 'GH_TOKEN: ${{ github.token }}');
+});
+
+/**
+ * The `run:` script of the release workflow's "Publish release" step, dedented, so the test
+ * executes the workflow's own commands rather than a copy of them.
+ */
+function publishStepScript() {
+  const lines = read('.github/workflows/release.yml').split('\n');
+  const start = lines.findIndex((line) => /- name: Publish release\s*$/.test(line));
+  assert.notEqual(start, -1, 'the release workflow has a "Publish release" step');
+  const runLine = lines.findIndex((line, index) => index > start && /^\s+run:/.test(line));
+  assert.notEqual(runLine, -1, 'the publish step has a run command');
+  const inline = lines[runLine].match(/^\s+run:\s*(?!\|)(\S.*)$/);
+  if (inline) return inline[1];
+  const body = [];
+  for (const line of lines.slice(runLine + 1)) {
+    if (line.trim() && !line.startsWith(' '.repeat(10))) break;
+    body.push(line.slice(10));
+  }
+  return body.join('\n');
+}
+
+/** Runs the publish step for a tag with a stand-in `gh` that records its arguments. */
+function publishArgumentsFor(t, tag) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-gh-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const record = path.join(bin, 'args');
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${record}"\n`, { mode: 0o755 });
+  execFileSync('bash', ['-euo', 'pipefail', '-c', publishStepScript()], {
+    cwd: repoRoot,
+    stdio: 'pipe',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REF_NAME: tag }
+  });
+  return fs.readFileSync(record, 'utf8').trim().split('\n');
+}
+
+// releases/latest is "the most recent non-prerelease, non-draft release" (GitHub REST docs), and
+// both update_url and the README's download link go through it. A beta published as an ordinary
+// release would become latest and be offered to every user, so a hyphenated version must be
+// published as a prerelease -- and a plain one must not be.
+test('a plain version tag is published as a full release with every dist file', (t) => {
+  const args = publishArgumentsFor(t, 'v0.2.0');
+  assert.deepEqual(args.slice(0, 3), ['release', 'create', 'v0.2.0']);
+  assert.ok(args.includes('--generate-notes'));
+  assert.ok(!args.includes('--prerelease'), JSON.stringify(args));
+});
+
+test('a hyphenated version tag is published as a prerelease, kept out of releases/latest', (t) => {
+  const args = publishArgumentsFor(t, 'v0.2.0-beta.1');
+  assert.deepEqual(args.slice(0, 3), ['release', 'create', 'v0.2.0-beta.1']);
+  assert.ok(args.includes('--prerelease'), JSON.stringify(args));
 });
 
 test('XPI verifier checks archive layout and update manifest hash', () => {
@@ -122,6 +179,21 @@ test('XPI verifier checks archive layout and update manifest hash', () => {
   assertIncludes(script, 'update_manifest="${dist_dir}/update.json"');
   // The output directory is overridable so the suite never deletes the gate's artifact.
   assertIncludes(script, 'dist_dir="${DIST_DIR:-dist}"');
+});
+
+test('XPI verifier passes a fresh build and refuses a fixed-name XPI that is not the release build', (t) => {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
+  const env = { ...process.env, DIST_DIR: distDir };
+  execFileSync('bash', ['scripts/package-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+  execFileSync('bash', ['scripts/verify-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+
+  // CONTROL: the download link must never serve something other than what update.json hashes.
+  fs.appendFileSync(path.join(distDir, 'paper-reconciler.xpi'), 'tampered');
+  assert.throws(
+    () => execFileSync('bash', ['scripts/verify-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env }),
+    (error) => /paper-reconciler\.xpi/.test(`${error.stderr}`)
+  );
 });
 
 // Asserting the shell source text pinned the implementation: three separate literals in this

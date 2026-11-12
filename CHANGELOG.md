@@ -6,6 +6,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Added
 
+- Each release attaches the plugin a second time as `paper-reconciler.xpi`, so
+  `releases/latest/download/paper-reconciler.xpi` always downloads the newest build without
+  cloning or building. `update.json` still points at the versioned file. `verify-xpi.sh` checks
+  that the two are the same file. The README and setup guide now lead with that download.
+- A release tag with a hyphen (`v0.2.0-beta.1`) is published as a GitHub prerelease. GitHub's
+  `releases/latest` skips prereleases, so a beta is never offered by the download link or by
+  Zotero's update check, which both resolve through it.
 - The repair-plan preview filters by category and by risk, beside the text filter. The category
   list offers only the categories the plan holds; the risk list offers safe, review and report
   only, where safe means a safe change and never a report-only row. Filters only hide rows: a

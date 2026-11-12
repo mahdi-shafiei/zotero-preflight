@@ -1,33 +1,46 @@
 # Setting up Paper Reconciler
 
-Paper Reconciler is a Zotero 10 plugin. This guide builds it, installs it, and shows where its
-settings are. To use it once it is installed, see the [usage guide](usage.md).
+Paper Reconciler is a Zotero 10 plugin. This guide gets the plugin file, installs it, and shows
+where its settings are. To use it once it is installed, see the [usage guide](usage.md).
 
 Nothing in this guide touches your library. Installing the plugin adds a menu and a settings pane;
 the plugin writes to your library only when you tick changes in its preview and press
 **Apply Selected**.
 
-## 1. Build the plugin file
+## 1. Get the plugin file
 
-The plugin ships as one `.xpi` file. The latest published release, v0.1.1, installs only on
-Zotero 9, so on Zotero 10 build the file from source. You need Node.js (CI builds with Node 22 and
-24), `zip` and `sha256sum`.
+The plugin is one `.xpi` file. Download it from a release, or build it from source.
+
+### Download it from a release
+
+Each release carries the plugin as `paper-reconciler.xpi`. Download it from the
+[latest release](https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/paper-reconciler.xpi).
+In Firefox, right-click the link and choose **Save Link As…**; a plain click makes Firefox try to
+install the file as a Firefox add-on.
+
+No release for Zotero 10 has been published yet. The latest release, v0.1.1, installs only on
+Zotero 9, so until a Zotero 10 release is out, build the file from source.
+
+### Build it from source
+
+You need Node.js (CI builds with Node 22 and 24), `zip` and `sha256sum`.
 
 ```bash
 npm run package:xpi
 ```
 
-This writes three files to `dist/`:
+This writes four files to `dist/`:
 
 | file | what it is |
 | --- | --- |
 | `paper-reconciler-<version>.xpi` | the plugin, built from `plugin/` |
+| `paper-reconciler.xpi` | the same file under a fixed name, for the latest-release download link |
 | `paper-reconciler-<version>.xpi.sha256` | its checksum |
 | `update.json` | the manifest Zotero reads to update the plugin |
 
 To check the built file rather than the source, run the artefact check. It confirms that the
-required files are inside the XPI, that nothing from `tests/` leaked in, and that the checksum and
-the update manifest match:
+required files are inside the XPI, that nothing from `tests/` leaked in, that the checksum and the
+update manifest match, and that `paper-reconciler.xpi` is the same file:
 
 ```bash
 bash scripts/verify-xpi.sh
@@ -42,7 +55,7 @@ Open **Tools → Plugins**.
 ![The Zotero Tools menu with Plugins highlighted](images/setup-tools-plugins.png)
 
 In the Plugins Manager, open the gear menu and choose **Install Plugin From File…**, then pick the
-`.xpi` from `dist/`.
+`.xpi` you downloaded or built.
 
 ![The Plugins Manager's gear menu with Install Plugin From File highlighted](images/setup-install-from-file.png)
 

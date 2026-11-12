@@ -45,6 +45,10 @@ xpi_target="$(cd "$(dirname "$xpi")" && pwd)/$(basename "$xpi")"
 (cd plugin && zip -qr "$xpi_target" . -x ".DS_Store" "*/.DS_Store")
 sha256sum "$xpi" > "$xpi.sha256"
 hash="$(cut -d ' ' -f1 "$xpi.sha256")"
+# The same file under a name with no version in it, so a release always offers it at
+# releases/latest/download/paper-reconciler.xpi -- the link the README gives. update.json keeps
+# pointing at the versioned file, which never changes once released.
+cp "$xpi" "${dist_dir}/paper-reconciler.xpi"
 
 DIST_DIR="$dist_dir" \
 ADDON_ID="$addon_id" \

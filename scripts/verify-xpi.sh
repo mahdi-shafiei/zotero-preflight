@@ -8,6 +8,7 @@ version="$(node -p "require('./package.json').version")"
 dist_dir="${DIST_DIR:-dist}"
 xpi="${1:-${dist_dir}/paper-reconciler-${version}.xpi}"
 checksum="${xpi}.sha256"
+fixed_xpi="${dist_dir}/paper-reconciler.xpi"
 update_manifest="${dist_dir}/update.json"
 
 # A bare `test -f` exits 1 with no output, which reads as a broken gate rather than a
@@ -22,6 +23,7 @@ require_build_artifact() {
 
 require_build_artifact "$xpi"
 require_build_artifact "$checksum"
+require_build_artifact "$fixed_xpi"
 require_build_artifact "$update_manifest"
 
 archive_list="$(unzip -l "$xpi")"
@@ -61,6 +63,15 @@ if [[ "$actual_hash" != "$recorded_hash" ]]; then
   echo "XPI checksum mismatch for $xpi" >&2
   echo "  recorded: $recorded_hash" >&2
   echo "  actual:   $actual_hash" >&2
+  exit 1
+fi
+
+# The fixed-name download must be the release build itself, not merely a file of the same name.
+fixed_hash="$(sha256sum "$fixed_xpi" | cut -d ' ' -f1)"
+if [[ "$fixed_hash" != "$actual_hash" ]]; then
+  echo "$fixed_xpi is not the same file as $xpi" >&2
+  echo "  $xpi: $actual_hash" >&2
+  echo "  $fixed_xpi: $fixed_hash" >&2
   exit 1
 fi
 
