@@ -6,6 +6,10 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- A health scan no longer fails on attachment items with `getAttachments() cannot be called on
+  attachment items`. Scan Current Library reads every item in the library, attachments
+  included, and Zotero refuses to list an attachment's own attachments. A selection or a
+  collection holding a standalone attachment failed the same way.
 - Scan Current Library and Scan Current Collection wait for Zotero to finish loading the
   library's items before reading them. Zotero loads item data in the background after startup,
   and on a library of 100,000 records or more a scan started in the first seconds failed with

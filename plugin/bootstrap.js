@@ -1160,8 +1160,7 @@ var PaperReconciler = {
       url: snapshot.url || '',
       extra: snapshot.extra || ''
     }) || '';
-    const attachmentIDs = typeof item.getAttachments === 'function' ? item.getAttachments() || [] : [];
-    for (const attachmentID of attachmentIDs) {
+    for (const attachmentID of this.childAttachmentIDs(item)) {
       const attachment = Zotero.Items?.get?.(attachmentID);
       if (!attachment?.key) continue;
       itemByRef.set(
@@ -1171,6 +1170,16 @@ var PaperReconciler = {
       snapshot.attachments.push(await this.zoteroAttachmentToHealthSnapshot(attachment, options));
     }
     return snapshot;
+  },
+
+  // An attachment has no child attachments, and Zotero says so by throwing: getAttachments() raises
+  // "getAttachments() cannot be called on attachment items" for any item whose isAttachment() is
+  // true (xpcom/data/item.js:4257, Zotero 10.0.6). Scan Current Library meets attachments as items
+  // in their own right, because its search returns every item level, and a selection or a
+  // collection can hold a standalone one. So the item's own type is asked first.
+  childAttachmentIDs(item) {
+    if (typeof item.isAttachment === 'function' && item.isAttachment()) return [];
+    return typeof item.getAttachments === 'function' ? item.getAttachments() || [] : [];
   },
 
   // Zotero defines `attachmentText` as an async getter, so reading it yields a Promise. Stored
