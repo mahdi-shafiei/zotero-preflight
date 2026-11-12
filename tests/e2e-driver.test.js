@@ -12,8 +12,10 @@ const {
   startDisposableE2E,
   seedDisposableCitationKeyRecords,
   readCitationKeyOutcome,
+  supersededLinesOk,
   CITATION_KEY_SEED,
-  CITATION_KEY_CONFLICT
+  CITATION_KEY_CONFLICT,
+  CITATION_KEY_SUPERSEDED
 } = require('../plugin/modules/e2e-driver');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
@@ -1013,8 +1015,8 @@ async function citationKeyHost({ dropNativeField = false } = {}) {
   };
 }
 
-test('the citation-key leg seeds a natively keyed, a keyless and a conflicting record', async () => {
-  const [keyed, keyless, conflicting] = await seedDisposableCitationKeyRecords(seedHost());
+test('the citation-key leg seeds keyed, keyless, conflicting, redundant and malformed records', async () => {
+  const [keyed, keyless, conflicting, redundant, malformed] = await seedDisposableCitationKeyRecords(seedHost());
   assert.equal(keyed.getField('citationKey'), CITATION_KEY_SEED);
   assert.equal(keyed.getField('extra'), '', 'the seeded key lives only in the field, so Extra cannot explain a pass');
   assert.equal(keyless.getField('citationKey'), '');
@@ -1022,6 +1024,12 @@ test('the citation-key leg seeds a natively keyed, a keyless and a conflicting r
   assert.equal(conflicting.getField('citationKey'), CITATION_KEY_CONFLICT.fieldKey);
   assert.equal(conflicting.getField('extra'), `Citation Key: ${CITATION_KEY_CONFLICT.extraKey}`);
   assert.notEqual(CITATION_KEY_CONFLICT.fieldKey, CITATION_KEY_CONFLICT.extraKey);
+  const { redundantKey, malformedKey, keptLine } = CITATION_KEY_SUPERSEDED;
+  assert.equal(redundant.getField('citationKey'), redundantKey);
+  assert.equal(redundant.getField('extra'), `${keptLine}\nCitation Key: ${redundantKey}`);
+  assert.equal(malformed.getField('citationKey'), '', 'the malformed key lives only in Extra');
+  assert.equal(malformed.getField('extra'), `Citation Key: ${malformedKey}\n${keptLine}`);
+  assert.doesNotMatch(malformedKey, /^[A-Za-z0-9:_-]+$/, 'the seed must be one the rule calls malformed');
 });
 
 test('the native key is respected, and the proposed key is written to the field and read back', async () => {
@@ -1033,7 +1041,7 @@ test('the native key is respected, and the proposed key is written to the field 
   assert.equal(outcome.offeredToKeyed, 0, 'a natively keyed record is offered nothing');
   assert.equal(outcome.offeredToKeyless, 1);
   assert.deepEqual(outcome.proposedKinds, ['setFields']);
-  assert.equal(outcome.applied, 1);
+  assert.equal(outcome.applied, 3, 'the keyless, redundant and malformed records each take one action');
   assert.equal(outcome.failed, 0);
   assert.equal(outcome.writtenKey, outcome.proposedKey);
   assert.equal(outcome.extraAfter, '', 'Extra is no longer where the key goes');
@@ -1046,6 +1054,32 @@ test('the native key is respected, and the proposed key is written to the field 
   });
 });
 
+test('a superseded Extra line is removed, and only that line, on the redundant and malformed records', async () => {
+  const seeded = await seedDisposableCitationKeyRecords(seedHost());
+  const outcome = await readCitationKeyOutcome(await citationKeyHost(), seeded, healthRuntime.applyRepairPlan);
+  const { redundantKey, keptLine } = CITATION_KEY_SUPERSEDED;
+
+  assert.equal(outcome.failed, 0);
+  assert.deepEqual(outcome.superseded.redundantKinds, ['removeExtraLines']);
+  assert.deepEqual(outcome.superseded.malformedKinds, ['setFields', 'removeExtraLines']);
+  assert.equal(outcome.superseded.redundantKeyAfter, redundantKey, 'removing the line leaves the field alone');
+  assert.equal(outcome.superseded.redundantExtraAfter, keptLine);
+  assert.match(outcome.superseded.malformedProposedKey, /^[A-Za-z0-9:_-]+$/);
+  assert.equal(outcome.superseded.malformedKeyAfter, outcome.superseded.malformedProposedKey);
+  assert.equal(outcome.superseded.malformedExtraAfter, keptLine);
+  assert.equal(outcome.secondScanWrites, 0, 'nothing is left to remove or rewrite');
+  assert.equal(supersededLinesOk(outcome.superseded), true, 'the host run\'s verdict agrees');
+});
+
+test('CONTROL: the superseded-line verdict fails when a removal left the kept line behind wrongly', async () => {
+  const seeded = await seedDisposableCitationKeyRecords(seedHost());
+  const outcome = await readCitationKeyOutcome(await citationKeyHost(), seeded, healthRuntime.applyRepairPlan);
+  assert.equal(supersededLinesOk({ ...outcome.superseded, redundantExtraAfter: seeded[3].getField('extra') + '\nx' }), false);
+  assert.equal(supersededLinesOk({ ...outcome.superseded, malformedKinds: ['setFields'] }), false,
+    'a replacement that leaves the malformed line is the defect this leg exists to catch');
+  assert.equal(supersededLinesOk(undefined), false);
+});
+
 // The defect the leg exists to catch: a snapshot without the field reads every natively keyed
 // record as keyless. If this ever reports 0, the leg has stopped measuring the read.
 test('CONTROL: without the native field in the snapshot the keyed record is offered a key', async () => {
@@ -1055,6 +1089,7 @@ test('CONTROL: without the native field in the snapshot the keyed record is offe
   assert.equal(outcome.offeredToKeyed, 1);
   assert.equal(outcome.snapshotKey, '');
   assert.equal(outcome.conflict.reported, 0, 'and a conflict cannot be seen without the field');
+  assert.deepEqual(outcome.superseded.redundantKinds, [], 'nor a redundant line, which then reads as the only key');
 });
 
 // The review-collection leg, driven through bootstrap's real snapshot builder, scan, apply runtime

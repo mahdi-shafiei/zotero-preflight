@@ -201,6 +201,7 @@ var PaperReconciler = {
     'extractDoi',
     'extractPreprintContext',
     'extractYear',
+    'extraWithoutLines',
     'fetchJsonWithRetry',
     'fetchOpenAlexMetadata',
     'fetchOpenAlexMetadataForItem',

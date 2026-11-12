@@ -40,6 +40,7 @@ const ALLOWED_ACTION_KINDS = Object.freeze([
   'addTags',
   'removeTags',
   'addToReviewCollection',
+  'removeExtraLines',
   'reportOnly'
 ]);
 const ALLOWED_ACTION_KIND_SET = new Set(ALLOWED_ACTION_KINDS);
@@ -739,6 +740,21 @@ function getCollections(item = {}) {
   return item.collections || [];
 }
 
+const CITATION_KEY_LINE_RX = /^Citation Key:\s*(.+)$/i;
+
+/**
+ * One line of `extra` without the carriage return a CRLF line ending leaves on it.
+ *
+ * Extra is split on "\n" alone, so a line keeps its "\r" when it is written back and the other
+ * lines are stored exactly as they were; the "\r" is dropped only to compare.
+ *
+ * @param {string} line
+ * @returns {string}
+ */
+function extraLineText(line) {
+  return line.replace(/\r$/, '');
+}
+
 /**
  * A citation key stored as a `Citation Key:` line in `extra`; see citationKeyOf for the field.
  *
@@ -749,8 +765,50 @@ function getCollections(item = {}) {
  * @returns {string} the key, or "" when there is none
  */
 function parseCitationKey(extra = '') {
-  const match = `${extra || ''}`.match(/^Citation Key:\s*(.+)$/im);
-  return match ? match[1].trim() : '';
+  for (const line of `${extra || ''}`.split('\n')) {
+    const match = extraLineText(line).match(CITATION_KEY_LINE_RX);
+    if (match) return match[1].trim();
+  }
+  return '';
+}
+
+/**
+ * The `Citation Key:` lines in `extra` that hold `key`, exactly as written.
+ *
+ * Matched with parseCitationKey's rule -- the label begins the line, any case -- and compared
+ * exactly, because BibTeX keys are case-sensitive. The lines are returned verbatim so a removal
+ * can name them in the preview and find them again in the live value.
+ *
+ * @param {string} extra
+ * @param {string} key
+ * @returns {string[]}
+ */
+function extraLinesWithCitationKey(extra, key) {
+  if (!key) return [];
+  return `${extra || ''}`.split('\n').map(extraLineText).filter((line) => {
+    const match = line.match(CITATION_KEY_LINE_RX);
+    return Boolean(match) && match[1].trim() === key;
+  });
+}
+
+/**
+ * `extra` without the named lines, or null when any of them is no longer there.
+ *
+ * The removal is previewed line by line, so it must be applied the same way: against the value
+ * Extra holds when the repair is applied, keeping anything written since the scan. A line that
+ * has gone means the record is not what was previewed, and that is refused rather than reported
+ * as a write.
+ *
+ * @param {string} extra the current value
+ * @param {string[]} lines the lines to remove
+ * @returns {string|null}
+ */
+function extraWithoutLines(extra, lines) {
+  const current = `${extra || ''}`.split('\n');
+  const present = new Set(current.map(extraLineText));
+  if (!lines.every((line) => present.has(line))) return null;
+  const removing = new Set(lines);
+  return current.filter((line) => !removing.has(extraLineText(line))).join('\n');
 }
 
 /**
@@ -811,7 +869,8 @@ function reportConflictingCitationKeys(ref, { fieldKey, extraKey }, issues, acti
  * was the old write, and on a record whose key was native it added a second, different key: on
  * the maintainer's library copy 54 records already hold two. `overwrite` is set only when the
  * field itself held the key being replaced, so the preview says "replace" exactly when a value the
- * record had is discarded; a malformed key held in Extra is left there, since the field now wins.
+ * record had is discarded. A line in Extra holding the replaced key is removed by the same action
+ * (citationKeyLineRemoval), or it would survive as a second, different key.
  *
  * @param {object} ref the item reference
  * @param {string} key the key to write
@@ -820,6 +879,44 @@ function reportConflictingCitationKeys(ref, { fieldKey, extraKey }, issues, acti
  */
 function citationKeyChange(ref, key, replacesField) {
   return { kind: 'setFields', itemRef: ref, fields: { citationKey: key }, overwrite: replacesField };
+}
+
+/**
+ * The change removing superseded `Citation Key:` lines from Extra, as a list of zero or one.
+ *
+ * @param {object} ref the item reference
+ * @param {string[]} lines from extraLinesWithCitationKey
+ * @returns {object[]}
+ */
+function citationKeyLineRemoval(ref, lines) {
+  return lines.length ? [{ kind: 'removeExtraLines', itemRef: ref, lines }] : [];
+}
+
+/**
+ * Offer to remove Extra lines that repeat the record's native citation key.
+ *
+ * Zotero reads the field and leaves the line behind once the field is set
+ * (Zotero.Utilities.Internal.extractExtraFields skips a field that already has a value), so the
+ * line says nothing the field does not. Removing it loses nothing, which is why the action is
+ * `safe`; it is still previewed, line by line. On the maintainer's library copy 55 of the 109
+ * records holding both keys hold the same one twice. A line holding a DIFFERENT key is left to
+ * reportConflictingCitationKeys.
+ *
+ * @param {object} ref the item reference
+ * @param {string} citationKey the field's key
+ * @param {string[]} lines the Extra lines holding that key
+ * @param {object} issues the issue sink
+ * @param {object} actions the action sink
+ * @returns {void}
+ */
+function offerRedundantCitationKeyLineRemoval(ref, citationKey, lines, issues, actions) {
+  if (!lines.length) return;
+  const actionID = `citation-redundant-line-${itemRefKey(ref)}`;
+  actions.push(makeAction(actionID, 'citationKeys', 'safe', 'Remove redundant Citation Key line', [ref],
+    citationKeyLineRemoval(ref, lines)));
+  issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'info', [ref], 'Redundant citation key line',
+    'Extra repeats the key already in the Citation Key field, which is the one Zotero uses.',
+    { citationKey }, [actionID]));
 }
 
 function getExtra(item = {}) {
@@ -1253,6 +1350,11 @@ function validateRepairPlan(plan) {
       for (const field of REF_LIST_FIELDS) {
         if (change[field] === undefined) continue;
         for (const ref of change[field]) assertRefHasKey(ref, `${change.kind}.${field}`);
+      }
+      // A removal with nothing to remove would apply as a successful write of nothing.
+      if (change.kind === 'removeExtraLines'
+        && !(Array.isArray(change.lines) && change.lines.length && change.lines.every((line) => typeof line === 'string'))) {
+        throw new Error(`removeExtraLines requires lines in action ${action.id}`);
       }
     }
   }
@@ -2259,13 +2361,17 @@ async function addCitationKeyIssues(items, issues, actions, options = {}) {
       continue;
     }
     allocator.reserve(citationKey);
+    const supersededLines = extraLinesWithCitationKey(getExtra(item), citationKey);
     if (!/^[A-Za-z0-9:_-]+$/.test(citationKey)) {
       const newKey = makeCitationKey(item, allocator);
       const actionID = `citation-malformed-${itemRefKey(ref)}`;
       actions.push(makeAction(actionID, 'citationKeys', 'review', 'Add replacement citation key', [ref], [
-        citationKeyChange(ref, newKey, source === 'field')
+        citationKeyChange(ref, newKey, source === 'field'),
+        ...citationKeyLineRemoval(ref, supersededLines)
       ]));
       issues.push(makeIssue(`issue-${actionID}`, 'citationKeys', 'warning', [ref], 'Malformed citation key', 'The citation key contains unsupported characters.', { citationKey, source }, [actionID]));
+    } else if (source === 'field') {
+      offerRedundantCitationKeyLineRemoval(ref, citationKey, supersededLines, issues, actions);
     }
     if (!keyGroups.has(citationKey)) keyGroups.set(citationKey, []);
     keyGroups.get(citationKey).push(ref);
@@ -2360,6 +2466,8 @@ const healthApi = {
   planRecordsFromItems,
   createRepairPlan,
   validateRepairPlan,
+  extraLinesWithCitationKey,
+  extraWithoutLines,
   createHealthScan,
   findDuplicateCandidateGroups,
   overFrequentIdentityBuckets,

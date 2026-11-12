@@ -110,24 +110,24 @@ test('a malformed native key is offered a replacement, previewed as one', async 
 test('a malformed key held only in Extra is replaced by filling the empty native field', async () => {
   const { actions } = await citationActions([record('A', { extra: 'Citation Key: bad key!' })]);
   const changes = writes(actions);
-  assert.equal(changes.length, 1);
-  assert.equal(changes[0].kind, 'setFields');
+  // The second change removes the replaced line from Extra (citation-key-extra-line.test.js).
+  assert.deepEqual(changes.map((change) => change.kind), ['setFields', 'removeExtraLines']);
   assert.equal(changes[0].overwrite, false, 'the native field is empty, so nothing is replaced');
 });
 
 test('a key the plugin wrote is not re-proposed on the next scan', async () => {
   const first = await citationActions([record('A'), record('B', { extra: 'Citation Key: bad key!' })]);
-  const written = new Map(first.actions.flatMap((action) => writes([action])
-    .map((change) => [change.itemRef.key, change.fields.citationKey])));
+  const written = new Map(writes(first.actions)
+    .filter((change) => change.kind === 'setFields')
+    .map((change) => [change.itemRef.key, change.fields.citationKey]));
   assert.equal(written.size, 2);
+  // B's malformed line went with the same action that wrote its new key.
   const second = await citationActions([
     record('A', { citationKey: written.get('A') }),
-    record('B', { extra: 'Citation Key: bad key!', citationKey: written.get('B') })
+    record('B', { citationKey: written.get('B') })
   ]);
   assert.deepEqual(writes(second.actions), []);
-  // B keeps its old malformed line beside the key written to the field, and that is reported, not
-  // rewritten: the plugin fills the field and leaves Extra alone.
-  assert.deepEqual(second.issues.map((issue) => [issue.title, issue.itemRefs[0].key]), [['Conflicting citation keys', 'B']]);
+  assert.deepEqual(second.issues, []);
 });
 
 test('a proposed key avoids one already held in the native field elsewhere', async () => {

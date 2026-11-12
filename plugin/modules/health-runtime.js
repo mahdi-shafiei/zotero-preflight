@@ -8,7 +8,7 @@ const { createNoticeBatcher } = typeof require === 'function' && typeof module !
   : root;
 const {
   validateRepairPlan, maybeYield, isBlank, itemIdentity, itemRefKey, saveInsideTransaction,
-  getAttachmentField, setAttachmentField, mergeAttachmentMetadata
+  getAttachmentField, setAttachmentField, mergeAttachmentMetadata, extraWithoutLines
 } = core;
 
 // Fluent message ids for the undo stack entry a repair action leaves behind. Both are defined in
@@ -205,6 +205,16 @@ async function applyChange(change, runtime, touched, tally) {
     for (const tag of change.tags || []) removeTag(item, tag);
     touch(touched, item);
     return (change.tags || []).length;
+  }
+  if (change.kind === 'removeExtraLines') {
+    const item = getItem(runtime, change.itemRef);
+    const remaining = extraWithoutLines(item.getField('extra'), change.lines);
+    if (remaining === null) {
+      throw new Error(`Extra of ${item.key} no longer holds every line previewed for removal: ${change.lines.join(' | ')}`);
+    }
+    item.setField('extra', remaining);
+    touch(touched, item);
+    return change.lines.length;
   }
   if (change.kind === 'addToReviewCollection') {
     // This branch used to call the host only if it offered a hook -- none did -- and return 1

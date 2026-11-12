@@ -164,7 +164,7 @@ test('several changes in one action are all shown', () => {
 });
 
 // A renderer that threw, or printed "undefined", on a kind it did not know would be worse than the
-// kind name it replaces. Two of the eleven allowed kinds are emitted by no planner today.
+// kind name it replaces. Two of the twelve allowed kinds are emitted by no planner today.
 test('CONTROL: an unrecognised kind degrades to its name rather than throwing', () => {
   assert.equal(summaryFor([{ kind: 'trashItems', itemRef: ref('A') }]), 'trashItems');
   assert.equal(summaryFor([{ kind: 'reparentChildren' }]), 'reparentChildren');

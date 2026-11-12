@@ -21,6 +21,14 @@ All notable project changes are tracked here. The project is still pre-release a
   (updates found, unchanged, not supported, failed), each out of every item looked up, and the
   failed lookups with their message. Stop cancels the remaining lookups, as Cancel did. The old
   per-item list window, and the small Zotero progress popup it opened beside it, are gone.
+- A health scan now offers "Remove redundant Citation Key line" for a record whose `Citation Key:`
+  line in Extra repeats the key already in its Citation Key field. Zotero reads the field and
+  leaves the line behind, so the line says nothing the field does not. The action is previewed
+  line by line (`remove "Citation Key: ..." from extra`) and removes only the named lines from
+  Extra as it is when the repair is applied, keeping every other line and anything written since
+  the scan; if a named line has gone, the action fails rather than reporting a write. On the
+  maintainer's library copy, 55 of the 109 records holding both keys hold the same one twice. A
+  line holding a different key is still reported as a conflict and never removed.
 
 ### Changed
 
@@ -56,6 +64,14 @@ All notable project changes are tracked here. The project is still pre-release a
   Library reads every item in the library, and each note and annotation was reported as missing
   a title, a date, a PDF and a citation key, and as unfiled. They are now judged as Zotero
   judges them: not regular items. Their tags are still checked.
+
+- "Add replacement citation key" for a malformed key held in Extra now also removes the line that
+  held it. In 0.2.0 the new key went into the Citation Key field and the old line stayed, so the
+  next scan reported the record as holding two conflicting keys. Records written that way by
+  0.2.0 are still reported as conflicting, and are not rewritten. The end-to-end citation-key leg
+  now seeds a redundant and a malformed record in a real Zotero, applies both removals, and checks
+  that the other Extra line survives and a second scan offers nothing.
+
 - A health scan no longer fails on attachment items with `getAttachments() cannot be called on
   attachment items`. Scan Current Library reads every item in the library, attachments
   included, and Zotero refuses to list an attachment's own attachments. A selection or a

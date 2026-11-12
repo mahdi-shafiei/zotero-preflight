@@ -75,7 +75,8 @@ test('CONTROL: the same key in both places is not a conflict', async () => {
     record('A', { citationKey: 'smith2024', extra: 'PMID: 1\nCitation Key: smith2024' })
   ]);
   assert.deepEqual(conflicts(found), []);
-  assert.equal(found.issues.length, 0);
+  // The repeated line is redundant rather than conflicting (citation-key-extra-line.test.js).
+  assert.deepEqual(found.issues.map((issue) => issue.title), ['Redundant citation key line']);
 });
 
 test('CONTROL: a key in only one place is not a conflict', async () => {

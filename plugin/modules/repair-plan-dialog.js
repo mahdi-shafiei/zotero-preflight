@@ -41,7 +41,7 @@ const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
  * already on the change and already thrown away.
  *
  * An unrecognised kind returns its name rather than throwing or rendering `undefined`: two of the
- * eleven allowed kinds are emitted by no planner today, and a preview that breaks on a new one
+ * twelve allowed kinds are emitted by no planner today, and a preview that breaks on a new one
  * would be worse than the names it replaces.
  *
  * @param {object} change one entry of an action's `changes`
@@ -90,6 +90,8 @@ function changeDescription(change = {}, records = null) {
       return `add tags: ${quoteList(change.tags)}`;
     case 'removeTags':
       return `remove tags: ${quoteList(change.tags)}`;
+    case 'removeExtraLines':
+      return `remove ${quoteList(change.lines)} from extra`;
     case 'addToReviewCollection':
       // Said in the row because the applier creates the collection on first use.
       return `add to collection "${change.collectionName}", creating it if it does not exist`;
