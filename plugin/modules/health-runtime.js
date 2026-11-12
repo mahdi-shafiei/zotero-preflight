@@ -35,6 +35,16 @@ async function defaultRunTx(fn) {
   return fn();
 }
 
+// Work nested inside a transaction applyRepairPlan already opened joins it. Zotero's
+// executeTransaction waits for whichever transaction is open (xpcom/db.js:453-461), so opening a
+// second one from inside the first waits on itself until the 30s timeout. Only the caller that
+// opened a transaction knows that it did: Zotero.DB.inTransaction() is true for ANY open
+// transaction, Zotero's own background ones included (db.js:589), so it cannot tell nesting from a
+// race.
+async function joinOpenTransaction(fn) {
+  return fn();
+}
+
 
 function resolveField(runtime, item, field) {
   return typeof runtime.resolveField === 'function' ? runtime.resolveField(item, field) : field;
@@ -249,14 +259,15 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
     try {
       let appliedChanges = 0;
       await runTx(async () => {
-        const applied = await applyAction(action, runtime);
+        // A delegated merge calls runtime.runTx itself; inside this transaction it must join.
+        const applied = await applyAction(action, { ...runtime, runTx: joinOpenTransaction });
         appliedChanges = applied.appliedChanges;
         // Each action gets its own transaction so one failure cannot roll back the
         // others, and Zotero commits one undo entry per transaction. Staging here --
         // inside the transaction, once, after the writes -- is therefore what turns
         // an action's many item saves into a single labelled undo step.
         //
-        // A delegated merge runs in this same transaction once a nested runTx joins
+        // A delegated merge runs in this same transaction, because its runTx joins
         // it, and stages its own label first. stageAction is last-call-wins, so this
         // call decides what the user reads: an action that merged anything must stay
         // labelled as a merge, counting the merged records as well as any attachment

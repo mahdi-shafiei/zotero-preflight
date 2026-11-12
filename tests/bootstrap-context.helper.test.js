@@ -167,7 +167,8 @@ test('runScript fails loudly on a path that is not there', () => {
 const {
   makeZotero10Pane,
   makeZotero10UndoContext,
-  makeNestingHostileDB,
+  makeZoteroDB,
+  openForeignTransaction,
   wiringContext,
   contextWithPrefs,
   contextWithDeclinedStore,
@@ -197,18 +198,48 @@ test('makeZotero10Pane defaults every selection to empty', () => {
   assert.deepEqual(pane.getSelectedLibraryIDs(), []);
 });
 
-// The real executeTransaction waits on a transaction that can never release, which shows up as a
-// 30-second stall rather than an error. The fake has to fail instead.
-test('makeNestingHostileDB refuses a nested transaction and tracks depth', async () => {
-  const db = makeNestingHostileDB();
+// db.js:589 -- inTransaction() is global, and db.js:609 -- requireTransaction() throws once no
+// transaction is open. A fake that tied either to the caller would hide the race it exists for.
+test('makeZoteroDB reports any open transaction and refuses work outside one', async () => {
+  const db = makeZoteroDB();
 
   assert.equal(db.inTransaction(), false);
-  await db.executeTransaction(async () => {
-    assert.equal(db.inTransaction(), true, 'depth must be visible from inside');
-    await assert.rejects(() => db.executeTransaction(async () => 'nested'), /does not nest/);
-  });
-  assert.equal(db.inTransaction(), false, 'depth must unwind even after the inner rejection');
+  assert.throws(() => db.requireTransaction(), /Not in transaction/);
+  const id = await db.executeTransaction(async () => db.requireTransaction());
+  assert.match(id, /^tx/);
+  assert.equal(db.inTransaction(), false, 'the id must clear on commit');
+  await assert.rejects(() => db.executeTransaction(async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(db.inTransaction(), false, 'the id must clear on rollback');
+});
 
+// db.js:453-461 -- a transaction started while another is open waits for it, and gets its own id.
+test('makeZoteroDB makes a second transaction wait for the open one', async () => {
+  const db = makeZoteroDB();
+  const foreign = await openForeignTransaction(db);
+  const order = [];
+
+  assert.equal(db.inTransaction(), true, 'a foreign transaction is visible to everyone');
+  const second = db.executeTransaction(async () => { order.push(db.requireTransaction()); });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, [], 'the second transaction must not start inside the first');
+
+  foreign.release();
+  await foreign.done;
+  await second;
+  assert.equal(order.length, 1);
+  assert.notEqual(order[0], foreign.id);
+});
+
+// The real wait times out after 30s; a call from inside a transaction's own callback can never be
+// served, so the fake has to fail the same way rather than tolerate nesting.
+test('makeZoteroDB times out a transaction nested in its own callback', async () => {
+  const db = makeZoteroDB({ waitTimeoutMs: 20 });
+
+  await assert.rejects(
+    () => db.executeTransaction(async () => db.executeTransaction(async () => 'nested')),
+    { name: 'TimeoutError' }
+  );
+  assert.equal(db.inTransaction(), false, 'the outer id must clear after the inner rejection');
   assert.equal(await db.executeTransaction(async () => 'value'), 'value', 'it still returns');
 });
 

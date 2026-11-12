@@ -247,22 +247,7 @@ function makeZotero10UndoContext() {
   const undoCalls = [];
   const localizationCalls = [];
 
-  context.Zotero.DB = {
-    _transactionID: null,
-    inTransaction() { return !!this._transactionID; },
-    requireTransaction() {
-      if (!this._transactionID) throw new Error('Not in transaction');
-      return this._transactionID;
-    },
-    async executeTransaction(fn) {
-      this._transactionID = 'tx';
-      try {
-        return await fn();
-      } finally {
-        this._transactionID = null;
-      }
-    }
-  };
+  context.Zotero.DB = makeZoteroDB();
   context.Zotero.UndoHistory = {
     stageAction(action, actionArgs) {
       context.Zotero.DB.requireTransaction();
@@ -281,27 +266,84 @@ function makeZotero10UndoContext() {
   return context;
 }
 
-// Zotero 10's executeTransaction spins on `while (this._transactionID)` and rejects with a
-// TimeoutError after options.waitTimeout || 30000 (xpcom/db.js:439-454). A nested call made
-// from inside the outer transaction's own callback therefore waits for a transaction that can
-// never release. This mock mirrors that rather than tolerating nesting, so the bug fails the
-// test instead of only showing up as a 30-second stall on a real library.
-function makeNestingHostileDB() {
-  let depth = 0;
+// Zotero 10.0.6's transaction gate, modelled on chrome/content/zotero/xpcom/db.js. Three facts
+// from that file are what a test here depends on, and a fake that softens any of them blesses the
+// bug it exists to catch:
+//
+//   - inTransaction() is `!!this._transactionID` (db.js:589). It is GLOBAL: true while ANY
+//     transaction is open, including the ones Zotero opens for itself. It never means "the
+//     caller's own".
+//   - executeTransaction waits while another transaction is open (`while (this._transactionID)`,
+//     db.js:453-461) and rejects with a TimeoutError after options.waitTimeout || 30000. So a call
+//     made from inside a transaction's own callback waits for a transaction that can never
+//     release, and a call made while someone else's is open simply waits its turn.
+//   - requireTransaction() throws "Not in transaction" once no transaction is open (db.js:609),
+//     which is what item.save() and UndoHistory.stageAction() call.
+//
+// The wait timeout is short here so a self-nested call fails a test in milliseconds instead of
+// stalling it for thirty seconds.
+function makeZoteroDB({ waitTimeoutMs = 200 } = {}) {
+  let sequence = 0;
   return {
-    inTransaction: () => depth > 0,
-    executeTransaction: async (fn) => {
-      if (depth > 0) {
-        throw new Error('executeTransaction does not nest: the outer transaction can never release');
-      }
-      depth += 1;
+    _transactionID: null,
+    _transactionPromise: null,
+    inTransaction() { return !!this._transactionID; },
+    requireTransaction() {
+      if (!this._transactionID) throw new Error('Not in transaction');
+      return this._transactionID;
+    },
+    async executeTransaction(fn, options = {}) {
+      sequence += 1;
+      const id = `tx${sequence}`;
+      let release = null;
+      let started = false;
       try {
-        return await fn();
+        while (this._transactionID) {
+          let timer = null;
+          try {
+            await Promise.race([
+              this._transactionPromise,
+              new Promise((_resolve, reject) => {
+                timer = setTimeout(() => {
+                  const error = new Error(`Timed out waiting for transaction ${this._transactionID}`);
+                  error.name = 'TimeoutError';
+                  reject(error);
+                }, options.waitTimeout || waitTimeoutMs);
+              })
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        started = true;
+        this._transactionID = id;
+        this._transactionPromise = new Promise((resolve) => { release = resolve; });
+        const result = await fn();
+        this._transactionID = null;
+        return result;
+      } catch (error) {
+        if (started) this._transactionID = null;
+        throw error;
       } finally {
-        depth -= 1;
+        if (release) release();
       }
     }
   };
+}
+
+// Opens a transaction on `db` the way Zotero's own background work does -- the full-text indexer,
+// a tag purge, a sync -- and holds it open until the test releases it. `id` is its transaction id,
+// so a test can tell whose transaction a write landed in.
+async function openForeignTransaction(db) {
+  let release = null;
+  const held = new Promise((resolve) => { release = resolve; });
+  let id = null;
+  const done = db.executeTransaction(async () => {
+    id = db.requireTransaction();
+    await held;
+  });
+  while (!id) await new Promise((resolve) => setImmediate(resolve));
+  return { id, release, done };
 }
 
 function wiringContext() {
@@ -440,7 +482,8 @@ module.exports = {
   makeZotero10Pane,
   makeZotero10Library,
   makeZotero10UndoContext,
-  makeNestingHostileDB,
+  makeZoteroDB,
+  openForeignTransaction,
   wiringContext,
   contextWithPrefs,
   contextWithDeclinedStore,

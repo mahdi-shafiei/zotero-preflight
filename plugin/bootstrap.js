@@ -624,11 +624,6 @@ var PaperReconciler = {
     };
   },
 
-  // Zotero.DB.executeTransaction does not nest: it spins on its own transaction id and rejects
-  // with a TimeoutError after 30s (xpcom/db.js). A repair plan containing a mergeDuplicateItems
-  // change reaches applyMergePlans, which opens a transaction through this same helper, so an
-  // unguarded call stalled the UI for 30 seconds and then failed the merge. Reuse the open
-  // transaction instead; the work is already atomic inside it.
   // The apply loop yields through the same settings as a scan, so one preference governs how
   // often Zotero gets a turn in both.
   readApplyYieldOptions() {
@@ -636,9 +631,14 @@ var PaperReconciler = {
     return { yieldEvery: options.yieldEvery, onYield: options.onYield };
   },
 
+  // Always opens a transaction of the plugin's own, waiting for any open one to finish first
+  // (xpcom/db.js:453-461). It never joins one: Zotero.DB.inTransaction() is true for ANY open
+  // transaction, Zotero's own background ones included (db.js:589), so joining on it ran a repair
+  // inside someone else's transaction, and once that one committed the remaining saves threw "Not
+  // in transaction". Work nested inside a plugin transaction -- a merge delegated from a repair
+  // action -- is joined by applyRepairPlan, the caller that opened it.
   runZoteroTransaction(fn) {
     if (!Zotero.DB?.executeTransaction) return fn();
-    if (Zotero.DB.inTransaction?.()) return fn();
     return Zotero.DB.executeTransaction(fn);
   },
 

@@ -15,7 +15,8 @@ const {
   makeZotero10Pane,
   makeZotero10Library,
   makeZotero10UndoContext,
-  makeNestingHostileDB,
+  makeZoteroDB,
+  openForeignTransaction,
   wiringContext,
   contextWithPrefs,
   contextWithDeclinedStore,
@@ -1082,24 +1083,31 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
   assert.equal(snapshots[0].attachments[0].text, '');
 });
 
-test('runZoteroTransaction reuses an open transaction instead of nesting', async () => {
+// Zotero's inTransaction() is true for ANY open transaction (db.js:589), including its own
+// background ones. Joining it ran a repair's saves inside someone else's transaction; once that one
+// committed, the remaining saves threw "Not in transaction" and the action was left half-written.
+// Measured on a copy of a 389K-record library: 72 of 7,092 changes failed exactly that way.
+test('runZoteroTransaction waits for a transaction it did not open', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
-  context.Zotero.DB = makeNestingHostileDB();
-  const order = [];
+  const db = makeZoteroDB();
+  context.Zotero.DB = db;
+  const foreign = await openForeignTransaction(db);
+  const ranIn = [];
 
-  await context.PaperReconciler.runZoteroTransaction(async () => {
-    order.push('outer');
-    // applyRepairPlan reaches applyMergePlans for a mergeDuplicateItems change, and that
-    // helper opens a transaction of its own through the same runtime.runTx.
-    await context.PaperReconciler.runZoteroTransaction(async () => {
-      order.push('inner');
-    });
+  const ours = context.PaperReconciler.runZoteroTransaction(async () => {
+    ranIn.push(db.requireTransaction());
   });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(ranIn, [], 'the action must not run inside a transaction the plugin did not open');
 
-  assert.deepEqual(order, ['outer', 'inner']);
+  foreign.release();
+  await foreign.done;
+  await ours;
+  assert.equal(ranIn.length, 1);
+  assert.notEqual(ranIn[0], foreign.id);
 });
 
 test('runZoteroTransaction still opens a transaction when none is open', async () => {
@@ -1127,7 +1135,9 @@ test('a merge action inside a repair plan does not nest transactions', async () 
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
 
-  context.Zotero.DB = makeNestingHostileDB();
+  // A nested executeTransaction waits on its own outer transaction (db.js:453), so a merge that
+  // opened a second one instead of joining would time out here.
+  context.Zotero.DB = makeZoteroDB({ waitTimeoutMs: 50 });
   context.Zotero.Items = { get: () => null };
   const merged = [];
 
@@ -1164,6 +1174,69 @@ test('a merge action inside a repair plan does not nest transactions', async () 
 
   assert.equal(summary.failed, 0);
   assert.deepEqual(merged, [1]);
+});
+
+// The whole apply path through the plugin's own wiring, with Zotero holding a transaction of its
+// own when the apply starts. Every save, and the undo label, must land in a transaction the plugin
+// opened for that action -- one per action -- never in Zotero's.
+test('a repair plan applied while Zotero holds a transaction writes each action in its own', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+
+  const db = context.Zotero.DB;
+  const savedIn = [];
+  const stagedIn = [];
+  context.Zotero.UndoHistory.stageAction = (action) => stagedIn.push([action, db.requireTransaction()]);
+  const makeSavedItem = (key) => ({
+    key,
+    libraryID: 1,
+    setField() {},
+    async save() { savedIn.push([key, db.requireTransaction()]); }
+  });
+  const items = { A: makeSavedItem('A'), B: makeSavedItem('B') };
+  const setDOI = (key) => ({
+    id: `metadata-${key}`,
+    category: 'metadata',
+    risk: 'safe',
+    label: `Normalize DOI on ${key}`,
+    itemRefs: [{ key, libraryID: 1 }],
+    changes: [{ kind: 'setFields', itemRef: { key, libraryID: 1 }, fields: { DOI: '10.1000/x' } }]
+  });
+
+  const foreign = await openForeignTransaction(db);
+  const applying = context.PaperReconciler.applyRepairPlan({
+    plan: {
+      id: 'scan-foreign',
+      scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+      summary: { issueCount: 2, actionCount: 2, byCategory: { metadata: 2 } },
+      actions: [setDOI('A'), setDOI('B')]
+    },
+    selectedActionIDs: ['metadata-A', 'metadata-B'],
+    runtime: {
+      getItemByRef: (ref) => items[ref.key],
+      resolveField: (_item, field) => field,
+      runTx: (fn) => context.PaperReconciler.runZoteroTransaction(fn),
+      stageUndoAction: (action, actionArgs) => context.PaperReconciler.stageUndoAction(action, actionArgs)
+    }
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  foreign.release();
+  await foreign.done;
+  const summary = await applying;
+
+  assert.equal(summary.failed, 0, JSON.stringify(summary.results));
+  assert.equal(summary.applied, 2);
+  assert.deepEqual(savedIn.map(([key]) => key), ['A', 'B']);
+  for (const [key, transactionID] of savedIn) {
+    assert.notEqual(transactionID, foreign.id, `${key} was saved inside Zotero's transaction`);
+  }
+  assert.notEqual(savedIn[0][1], savedIn[1][1], 'each action gets a transaction of its own');
+  assert.deepEqual(
+    stagedIn.map(([, transactionID]) => transactionID),
+    savedIn.map(([, transactionID]) => transactionID),
+    'each undo label is staged in the transaction that wrote its action'
+  );
 });
 
 // Lessons verified in Zotero 10.0.8's own pluginAPI/menuManager.js: onShowing is invoked at

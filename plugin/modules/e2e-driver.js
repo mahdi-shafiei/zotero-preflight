@@ -770,8 +770,8 @@ function makeApplyRuntime(rootContext, itemsByRef) {
     runTx: async (fn) => {
       const Zotero = getZotero(rootContext);
       if (typeof Zotero?.DB?.executeTransaction !== 'function') return fn();
-      // executeTransaction does not nest; join an open one instead.
-      if (Zotero.DB.inTransaction?.()) return fn();
+      // Never joins on Zotero.DB.inTransaction(): that is true for Zotero's own transactions too.
+      // A merge nested in a repair action is joined by applyRepairPlan; see runZoteroTransaction.
       return Zotero.DB.executeTransaction(fn);
     },
     // Without this the driver applies repairs and stages nothing, so undo reads as exercised

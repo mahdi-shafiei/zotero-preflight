@@ -277,6 +277,58 @@ test('applyRepairPlan stages no undo action for report-only actions', async () =
   assert.deepEqual(staged, []);
 });
 
+// applyRepairPlan opens the action's transaction, so it is the one place that knows a delegated
+// merge is nested inside it. The merge must be handed a runTx that joins, not the runtime's own:
+// Zotero's executeTransaction waits for any open transaction (db.js:453), so a second one opened
+// from inside the first waits on itself. Inferring "nested" from Zotero.DB.inTransaction() is not
+// an option either -- that is true for Zotero's own background transactions too (db.js:589).
+test('applyRepairPlan opens one transaction per action and a delegated merge joins it', async () => {
+  const opened = [];
+  const ranInside = [];
+  let open = null;
+  const plan = {
+    id: 'scan-1',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 4 },
+    summary: { issueCount: 2, actionCount: 2, byCategory: { duplicates: 2 } },
+    issues: [],
+    actions: ['1', '2'].map((suffix) => ({
+      id: `duplicates-${suffix}`,
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge duplicate records',
+      itemRefs: [{ key: `A${suffix}`, libraryID: 1 }, { key: `B${suffix}`, libraryID: 1 }],
+      changes: [{
+        kind: 'mergeDuplicateItems',
+        survivor: { key: `A${suffix}`, libraryID: 1 },
+        mergeFrom: [{ key: `B${suffix}`, libraryID: 1 }],
+        updates: {}
+      }]
+    }))
+  };
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: ['duplicates-1', 'duplicates-2'],
+    runtime: {
+      getItemByRef: () => null,
+      runTx: async (fn) => {
+        assert.equal(open, null, 'runtime.runTx must never be called from inside its own transaction');
+        open = `tx${opened.length + 1}`;
+        opened.push(open);
+        try { return await fn(); } finally { open = null; }
+      },
+      applyMergePlans: async (_plans, runtime) => {
+        await runtime.runTx(async () => { ranInside.push(open); });
+        return { savedItemCount: 2 };
+      }
+    }
+  });
+
+  assert.equal(summary.failed, 0, JSON.stringify(summary.results));
+  assert.deepEqual(opened, ['tx1', 'tx2']);
+  assert.deepEqual(ranInside, ['tx1', 'tx2'], 'each merge must run inside its own action\'s transaction');
+});
+
 // Once a nested runTx joins the open transaction instead of opening its own, a duplicates
 // action and the merge it delegates share one transaction, and therefore one undo entry.
 // Zotero's stageAction is last-call-wins, so whatever this path stages last is the label the
