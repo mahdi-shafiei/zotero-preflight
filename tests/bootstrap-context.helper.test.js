@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const {
@@ -55,13 +56,18 @@ test('a module loaded the way Zotero loads one sees the target as this, not as g
 // path segment. That is the only line of the moved code that changed, and this is what says it
 // still names the same directory -- a wrong repoRoot would make every runScript path silently
 // resolve somewhere else.
+//
+// Identity comes from what the root holds, never from the checkout folder's name: a clone or a git
+// worktree may be called anything, and asserting the folder name failed in every worktree.
 test('repoRoot is the repository root, which is what every relative path is resolved against', () => {
   assert.equal(repoRoot, path.resolve(__dirname, '..'));
-  assert.equal(path.basename(repoRoot), 'paper-reconciler');
   // Anchored on files the gate itself names, so this fails if the helper ever points at a subtree.
   for (const marker of ['package.json', 'plugin/bootstrap.js', 'scripts/verify-xpi.sh']) {
-    assert.ok(require('node:fs').existsSync(path.join(repoRoot, marker)), marker);
+    assert.ok(fs.existsSync(path.join(repoRoot, marker)), marker);
   }
+  // And on whose package.json it is, so a root that merely has the same layout does not pass.
+  const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'paper-reconciler');
 });
 
 // ------------------------------------------------------------------ makeBootstrapContext
