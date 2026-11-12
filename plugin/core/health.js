@@ -237,6 +237,51 @@ async function maybeYield(index, options = {}, phase = 'scan') {
   if (index > 0 && index % yieldEvery === 0) await options.onYield(index, phase);
 }
 
+// A whole-library pass that is not a per-item phase -- bucketing every record, scoring every
+// bucket -- is written once, as a generator that yields the units of work each step did, and run
+// by one of the two drivers below. The scan runs it yielding; the exported synchronous helpers run
+// it straight through. Splitting a long loop into steps that hand control back is the standard
+// remedy for a long main-thread task (web.dev, "Optimize long tasks"), and the generator is what
+// lets both callers share one loop rather than keep a synchronous and an asynchronous copy.
+//
+// It exists because two such passes ran unyielded at the head of the duplicate phase. Measured in
+// Node over 50,000 synthetic records: one 9.7 s stretch without a yield, of a 43 s scan, on a
+// machine at load average 19-22. In Zotero 10.0.6 the same library showed one stall of ~20 s.
+
+/**
+ * Run a stepwise pass to the end without handing control back.
+ *
+ * @param {Generator<number, *>} steps
+ * @returns {*} the pass's return value
+ */
+function runSteps(steps) {
+  for (let next = steps.next(); ; next = steps.next()) if (next.done) return next.value;
+}
+
+/**
+ * Run a stepwise pass, calling `onYield` each time another `yieldEvery` units of work are done.
+ *
+ * A step reports how many units it did -- a record bucketed, or every record of a bucket scored --
+ * so control comes back after at most `yieldEvery` units plus the one step that crossed the line.
+ * Counted in units of work, not milliseconds, as `maybeYield` is.
+ *
+ * @param {Generator<number, *>} steps
+ * @param {object} [options] yieldEvery, onYield
+ * @param {string} phase named in the callback
+ * @returns {Promise<*>} the pass's return value
+ */
+async function runStepsYielding(steps, options = {}, phase) {
+  const yieldEvery = Number(options.yieldEvery || DEFAULT_YIELD_EVERY);
+  if (!options.onYield || !yieldEvery || yieldEvery <= 0) return runSteps(steps);
+  let done = 0;
+  for (let next = steps.next(); ; next = steps.next()) {
+    if (next.done) return next.value;
+    const before = done;
+    done += next.value;
+    if (Math.floor(done / yieldEvery) > Math.floor(before / yieldEvery)) await options.onYield(done, phase);
+  }
+}
+
 function isAttachmentLike(item = {}) {
   return item.itemType === 'attachment'
     || item.itemTypeID === 'attachment'
@@ -1707,17 +1752,45 @@ function identityBucketField(bucketKey = '') {
  * @returns {Array<{key: string, field: string, value: string, count: number, items: object[]}>}
  */
 function overFrequentIdentityBuckets(items = [], { bound = MAX_DUPLICATE_SET_SIZE } = {}) {
+  return overFrequentInBuckets(runSteps(bucketDuplicateCandidates(items)), { bound });
+}
+
+/**
+ * Every duplicate candidate filed under each of its bucket keys, one record per step.
+ *
+ * Built once per scan and read twice, by `overFrequentInBuckets` and `scoreDuplicateBuckets`; the
+ * two used to build it separately, so every record's keys -- its abstract normalized and hashed
+ * among them -- were computed twice over.
+ *
+ * @param {object[]} [items] health snapshots
+ * @yields {number} 1 for each record looked at
+ * @returns {Map<string, object[]>} bucket key -> members, in library order
+ */
+function* bucketDuplicateCandidates(items = []) {
   const buckets = new Map();
-  for (const item of items.filter(isDuplicateMergeCandidate)) {
-    for (const key of duplicateBucketKeys(item)) {
-      if (!identityBucketField(key)) continue;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(item);
+  for (const item of items) {
+    if (isDuplicateMergeCandidate(item)) {
+      for (const key of duplicateBucketKeys(item)) {
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(item);
+      }
     }
+    yield 1;
   }
+  return buckets;
+}
+
+/**
+ * The identity buckets holding more records than `bound`, in the order their keys were first met.
+ *
+ * @param {Map<string, object[]>} buckets from `bucketDuplicateCandidates`
+ * @param {object} [options] bound
+ * @returns {Array<{key: string, field: string, value: string, count: number, items: object[]}>}
+ */
+function overFrequentInBuckets(buckets, { bound = MAX_DUPLICATE_SET_SIZE } = {}) {
   const found = [];
   for (const [key, members] of buckets) {
-    if (members.length <= bound) continue;
+    if (!identityBucketField(key) || members.length <= bound) continue;
     const field = identityBucketField(key);
     // The DOI and the arXiv id ARE the key's tail and are worth naming; the abstract key carries a
     // length and a hash, which would tell a reader nothing.
@@ -1793,15 +1866,22 @@ function mergeOffersInsideAnother(groups = [], mergeable = []) {
  * @param {object} [options] maxBucketSize, threshold, weights
  * @returns {object[][]} groups of the original items
  */
-function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_DUPLICATE_BUCKET_SIZE, threshold, weights } = {}) {
-  const buckets = new Map();
-  for (const item of items.filter(isDuplicateMergeCandidate)) {
-    for (const key of duplicateBucketKeys(item)) {
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(item);
-    }
-  }
+function findDuplicateCandidateGroups(items = [], options = {}) {
+  return runSteps(scoreDuplicateBuckets(runSteps(bucketDuplicateCandidates(items)), options));
+}
 
+/**
+ * Score each bucket pairwise and keep each group once, one bucket per step.
+ *
+ * A bucket is the unit: splitting one would change which pairs are compared. Its size is what the
+ * step reports, and `maxBucketSize` bounds it.
+ *
+ * @param {Map<string, object[]>} buckets from `bucketDuplicateCandidates`
+ * @param {object} [options] maxBucketSize, threshold, weights
+ * @yields {number} the number of records in the bucket just scored
+ * @returns {object[][]} groups of the original items
+ */
+function* scoreDuplicateBuckets(buckets, { maxBucketSize = DEFAULT_MAX_DUPLICATE_BUCKET_SIZE, threshold, weights } = {}) {
   const seenGroups = new Set();
   const out = [];
   for (const [bucketKey, bucket] of buckets) {
@@ -1818,15 +1898,20 @@ function findDuplicateCandidateGroups(items = [], { maxBucketSize = DEFAULT_MAX_
       seenGroups.add(signature);
       out.push(bucket.filter((item) => keySet.has(itemRefKey(itemRef(item)))));
     }
+    yield bucket.length;
   }
   return out;
 }
 
 async function addDuplicateIssues(items, issues, actions, options = {}) {
+  // Built once, yielding, and read by both passes below. Each pass used to build it for itself
+  // without yielding, and that was the scan's one multi-second stall.
+  const buckets = await runStepsYielding(bucketDuplicateCandidates(items), options, 'duplicate-buckets');
+
   // The keys that are not keys, reported in their own right. Without this the guard above would
   // make the symptom invisible rather than understood, which is an earlier mistake: a group the scan
   // stops forming and never mentions is a finding the user cannot act on.
-  const overFrequent = overFrequentIdentityBuckets(items);
+  const overFrequent = overFrequentInBuckets(buckets);
   for (let i = 0; i < overFrequent.length; i += 1) {
     const { field, value, count, items: members } = overFrequent[i];
     const refs = members.map(itemRef);
@@ -1839,14 +1924,18 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Impossible shared identifier', detail, { refs: refs.map(itemRefKey), field, value, count }, [actionID]));
   }
 
-  const duplicateGroups = findDuplicateCandidateGroups(items, {
+  const duplicateGroups = await runStepsYielding(scoreDuplicateBuckets(buckets, {
     maxBucketSize: options.maxDuplicateBucketSize,
     threshold: options.duplicateThreshold,
     weights: options.duplicateWeights
-  });
+  }), options, 'duplicate-scoring');
   // Classified up front rather than inside the loop, because the collapse below has to know every
   // group's verdict before it can tell a redundant offer from the only one covering a record.
-  const classifications = duplicateGroups.map((group) => classifyDuplicateGroup(group));
+  const classifications = [];
+  for (let i = 0; i < duplicateGroups.length; i += 1) {
+    await maybeYield(i, options, 'duplicate-classes');
+    classifications.push(classifyDuplicateGroup(duplicateGroups[i]));
+  }
   const alreadyOffered = mergeOffersInsideAnother(duplicateGroups, classifications.map((c) => c.mergeable));
 
   for (let i = 0; i < duplicateGroups.length; i += 1) {

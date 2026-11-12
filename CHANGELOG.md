@@ -11,6 +11,12 @@ All notable project changes are tracked here. The project is still pre-release a
   and on a library of 100,000 records or more a scan started in the first seconds failed with
   `'childItems' not loaded for item (...)`. Scan Selected Items needed no change: Zotero shows
   a library's items only once they have loaded, so a selection cannot be ahead of the load.
+- Scan Current Library no longer freezes Zotero while it looks for duplicates. Before the
+  duplicate phase handed control back once, it bucketed every record twice, normalizing and
+  hashing each abstract both times, without yielding. On 50,000 synthetic records that was one
+  stall of about 20 s in Zotero 10.0.6 and 9.7 s in Node. The bucket map is now built once, and
+  bucketing, scoring and classification all yield every `scanYieldEvery` records. The plan the
+  scan produces is unchanged.
 - A release's `.sha256` file names the XPI alone, so `sha256sum -c` works on a downloaded copy.
   It recorded the build path (`dist/paper-reconciler-<version>.xpi`), and the check failed on
   every download of v0.1.1 and v0.2.0 although the hash itself, and the `update_hash` Zotero
