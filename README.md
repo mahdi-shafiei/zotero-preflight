@@ -151,6 +151,8 @@ Layout:
   name, which `update.json` points at, and as `paper-reconciler.xpi`, which the download link above
   uses. A hyphenated version such as `v0.2.0-beta.1` is published as a prerelease, which keeps it
   out of `releases/latest`, so neither the download link nor Zotero's update check offers it.
+  It also refuses a version that `CHANGELOG.md` does not describe. [RELEASING.md](RELEASING.md)
+  lists the steps before and after the tag.
 - `.github/workflows/zotero-smoke.yml` (**Zotero Smoke**) and `.github/workflows/zotero-e2e.yml`
   (**Zotero E2E**) run only when started by hand. Each downloads the current Zotero release onto a
   GitHub-hosted Linux runner, records the version, and runs the matching script against a fresh

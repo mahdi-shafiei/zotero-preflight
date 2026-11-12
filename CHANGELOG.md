@@ -6,6 +6,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Added
 
+- `RELEASING.md` writes down the release process: choosing the version, preparing it in a pull
+  request, running the hosted Zotero workflows on `main`, tagging, checking what was published,
+  and what to do when a release fails.
+- A release is refused unless `CHANGELOG.md` has exactly one `## <version> - YYYY-MM-DD` section
+  for its version and nothing is left under Unreleased (`scripts/check-changelog.sh`, run by
+  `release.yml` before it builds). The version is matched exactly, so `10.2.0` does not satisfy
+  `0.2.0`.
 - Each release attaches the plugin a second time as `paper-reconciler.xpi`, so
   `releases/latest/download/paper-reconciler.xpi` always downloads the newest build without
   cloning or building. `update.json` still points at the versioned file. `verify-xpi.sh` checks
