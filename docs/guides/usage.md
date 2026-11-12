@@ -62,10 +62,11 @@ first 5,000"*. The setting that sets that number is in the [setup guide](setup.m
 
 ## Scan Selected Items
 
-[![Play the walkthrough: select records, right-click, choose Scan Selected Items, the preview opens with nothing written, narrow it to duplicates, tick the merge, go back to all categories, and Apply Selected reports three updates](images/scan-walkthrough.png)](images/scan-walkthrough.mp4)
+https://github.com/user-attachments/assets/e6aa9766-6843-483a-a761-a0b7c7b35af3
 
-*A 33-second screen recording of a real Zotero 10 with a disposable library (MP4, 0.7 MB). Select
-the picture to play it. The same steps follow as still images.*
+*A 33-second screen recording of a real Zotero 10 with a disposable library: select records, scan
+them, narrow the preview to duplicates, tick the merge, go back to all categories, and apply. GitHub
+plays it in place; elsewhere the link opens it. The same steps follow as still images.*
 
 1. Select the records to check, right-click one, and choose
    **Paper Reconciler → Scan Selected Items**.
