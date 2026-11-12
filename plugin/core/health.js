@@ -1228,6 +1228,39 @@ function recoverableDoi(item = {}) {
   return null;
 }
 
+/**
+ * Report a blank DOI on a type that expects one: recoverable from the item's own url or extra,
+ * or else missing.
+ *
+ * @param {object} item
+ * @param {object} ref
+ * @param {string} refKey
+ * @param {object[]} issues
+ * @param {object[]} actions
+ * @returns {void}
+ */
+function addBlankDoiIssue(item, ref, refKey, issues, actions) {
+  // The item may already carry its DOI in the url or in extra, where a translator left it.
+  // core/preprints.js could always extract it; nothing asked. An identifier taken from the
+  // item's own URL is authoritative, so it is proposed without a corroborating lookup -- only
+  // a title-searched result can silently return the wrong paper. The action is risk "review"
+  // all the same, because it writes a field, and the preview is where the user sees it.
+  const recovered = recoverableDoi(item);
+  if (recovered) {
+    const actionID = `metadata-recover-doi-${refKey}`;
+    actions.push(makeAction(actionID, 'metadata', 'review', 'Fill DOI from the item', [ref], [
+      { kind: 'setFields', itemRef: ref, fields: { DOI: recovered.doi }, overwrite: false }
+    ]));
+    issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'DOI can be recovered', `The item has no DOI, but one appears in its ${recovered.source}.`, { field: 'DOI', recovered: recovered.doi, source: recovered.source }, [actionID]));
+  } else {
+    const actionID = `metadata-missing-doi-${refKey}`;
+    actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
+      { kind: 'reportOnly', itemRef: ref, reason: 'missing DOI' }
+    ]));
+    issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Missing DOI', 'The item has no DOI.', { field: 'DOI' }, [actionID]));
+  }
+}
+
 async function addMetadataIssues(items, issues, actions, options = {}) {
   const doiGroups = new Map();
   const regularItems = items.filter(isRegularItemSnapshot);
@@ -1239,26 +1272,11 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
     const rawDoi = getField(item, 'DOI') || item.DOI || '';
     const normalizedDoi = normalizeDoi(rawDoi);
 
-    if (isBlank(rawDoi) && expectsDoi(item)) {
-      // The item may already carry its DOI in the url or in extra, where a translator left it.
-      // core/preprints.js could always extract it; nothing asked. An identifier taken from the
-      // item's own URL is authoritative, so it is proposed without a corroborating lookup -- only
-      // a title-searched result can silently return the wrong paper. The action is risk "review"
-      // all the same, because it writes a field, and the preview is where the user sees it.
-      const recovered = recoverableDoi(item);
-      if (recovered) {
-        const actionID = `metadata-recover-doi-${refKey}`;
-        actions.push(makeAction(actionID, 'metadata', 'review', 'Fill DOI from the item', [ref], [
-          { kind: 'setFields', itemRef: ref, fields: { DOI: recovered.doi }, overwrite: false }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'DOI can be recovered', `The item has no DOI, but one appears in its ${recovered.source}.`, { field: 'DOI', recovered: recovered.doi, source: recovered.source }, [actionID]));
-      } else {
-        const actionID = `metadata-missing-doi-${refKey}`;
-        actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing DOI', [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: 'missing DOI' }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Missing DOI', 'The item has no DOI.', { field: 'DOI' }, [actionID]));
-      }
+    // A blank DOI is decided here and never reaches the checks below: an empty string does not
+    // match the DOI pattern, so falling through reported every DOI-less webpage and program as
+    // malformed. On a type that does not normally carry a DOI, a blank one is no finding at all.
+    if (isBlank(rawDoi)) {
+      if (expectsDoi(item)) addBlankDoiIssue(item, ref, refKey, issues, actions);
     } else if (normalizedDoi !== cleanString(rawDoi).toLowerCase() && validDoi(normalizedDoi)) {
       const actionID = `metadata-normalize-doi-${refKey}`;
       actions.push(makeAction(actionID, 'metadata', 'safe', 'Normalize DOI', [ref], [

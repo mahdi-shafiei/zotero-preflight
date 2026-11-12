@@ -92,6 +92,40 @@ test('missing DOI is reported only for item types where a DOI is expected', asyn
   assert.deepEqual(reported, ['ART']);
 });
 
+// A type that does not expect a DOI and has none is not a finding of any kind. The blank DOI
+// used to fall through the missing-DOI branch to the malformed-DOI one, because an empty string
+// does not match the DOI pattern: a 1,000-record synthetic library with no planted malformed
+// DOIs reported 64 "Malformed DOI" rows, one per DOI-less record of these types.
+const TYPES_WITHOUT_DOI = ['computerProgram', 'webpage', 'blogPost', 'document', 'presentation'];
+const ANY_DOI_ACTION = /^metadata-(missing|recover|normalize|invalid)-doi-/;
+
+test('a blank DOI on a type that does not expect one yields no DOI finding', async () => {
+  for (const itemType of TYPES_WITHOUT_DOI) {
+    for (const DOI of ['', '   ']) {
+      const plan = await scan([snapshot({ key: 'NODOI', itemType, DOI })]);
+      assert.deepEqual(actionsMatching(plan, ANY_DOI_ACTION).map((action) => action.id), [], `${itemType} with DOI ${JSON.stringify(DOI)}`);
+      assert.deepEqual(plan.issues.filter((issue) => issue.title === 'Malformed DOI').length, 0, itemType);
+    }
+  }
+});
+
+test('CONTROL: a malformed non-blank DOI is still reported invalid on a type without DOIs', async () => {
+  for (const itemType of TYPES_WITHOUT_DOI) {
+    const plan = await scan([snapshot({ key: 'BAD', itemType, DOI: 'not-a-doi' })]);
+    const reported = actionsMatching(plan, ANY_DOI_ACTION);
+    assert.deepEqual(reported.map((action) => action.label), ['Report invalid DOI'], itemType);
+    assert.equal(reported[0].itemRefs[0].key, 'BAD');
+  }
+});
+
+test('CONTROL: a blank DOI on a type that expects one is still reported missing', async () => {
+  for (const itemType of ['journalArticle', 'report']) {
+    const plan = await scan([snapshot({ key: 'MISS', itemType })]);
+    const reported = actionsMatching(plan, ANY_DOI_ACTION);
+    assert.deepEqual(reported.map((action) => action.label), ['Report missing DOI'], itemType);
+  }
+});
+
 test('an item whose type is unknown still reports a missing DOI', async () => {
   const plan = await scan([snapshot({ key: 'NOTYPE', itemType: undefined })]);
   assert.equal(actionsMatching(plan, /^metadata-missing-doi-/).length, 1);

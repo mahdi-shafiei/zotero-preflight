@@ -10,6 +10,13 @@ All notable project changes are tracked here. The project is still pre-release a
   It recorded the build path (`dist/paper-reconciler-<version>.xpi`), and the check failed on
   every download of v0.1.1 and v0.2.0 although the hash itself, and the `update_hash` Zotero
   checks, were right.
+- A health scan no longer reports "Report invalid DOI" / "Malformed DOI" for a record with no
+  DOI whose type does not normally carry one (software, webpage, blog post, document,
+  presentation, ...). The blank DOI skipped the missing-DOI check and fell through to the
+  malformed-DOI check, which an empty string fails. A 1,000-record test library with no
+  malformed DOIs reported 64 such rows, one for each of its DOI-less records of those types. A
+  DOI that is present and malformed is still reported on every type, and a missing DOI on a type
+  that expects one is still reported as missing.
 
 ## 0.2.0 - 2026-11-11
 
