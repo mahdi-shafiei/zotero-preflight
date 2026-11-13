@@ -224,8 +224,9 @@ test('the e2e script fails a result whose preview leg failed, and prints why', (
   assert.match(run.stderr, /Apply Selected lies outside the window/);
 });
 
-// The review-collection leg fails open in node too, so the script insists on it the same way.
-const RAN_REVIEW_COLLECTION = Object.freeze({ outcome: { ran: true } });
+// The review-collection leg fails open in node too, so the script insists on it the same way --
+// including on reading the filed items' stored Date Modified, which only a host can do.
+const RAN_REVIEW_COLLECTION = Object.freeze({ outcome: { ran: true, datesReadable: true } });
 
 test('the e2e script fails a result in which the review-collection leg did not run, whatever ok says', () => {
   const run = runE2EWith({
@@ -235,6 +236,16 @@ test('the e2e script fails a result in which the review-collection leg did not r
   });
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /review-collection leg did not run/);
+});
+
+test('the e2e script fails a review-collection leg that could not read the stored dates', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: { outcome: { ran: true, datesReadable: false } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /did not read the filed items' stored Date Modified/);
 });
 
 // The rollback leg fails open in node too, so the script insists on it the same way.

@@ -19,6 +19,11 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- "Add to review collection" no longer changes the filed item's Date Modified. Zotero's own add
+  to collection leaves it alone, so filing 5,000 unfiled items moved 5,000 records to the top of
+  a list sorted by Date Modified for a change to their collections alone. The item is still
+  marked as changed for sync, so its new collection syncs. A repair that also edits one of the
+  item's fields still updates its Date Modified.
 - A repair that fails no longer leaves its change behind for a later repair to write. Zotero
   rolls back a failed repair's database writes but not the items it had already changed in
   memory, so the next repair that saved the same record wrote the failed change with its own,

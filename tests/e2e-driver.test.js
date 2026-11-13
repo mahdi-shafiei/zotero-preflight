@@ -1067,10 +1067,30 @@ const {
 } = require('../plugin/modules/e2e-driver');
 const { makeCollectionStore, withCollectionMembership } = require('./helpers/zotero-collections');
 
+// Dates a save as Zotero does (item.js:1643-1651, 10.0.6): the seeding save at one time, any later
+// save at the apply's transaction time unless it asks to skip the date. The stored value is what
+// the leg's SQL reads back.
+const FILEABLE_SEEDED_AT = '2026-01-01 09:00:00';
+const FILEABLE_APPLIED_AT = '2026-11-13 20:00:00';
+const fileableDates = new Map();
+let fileableNextID = 500;
+
 class FileableItem extends SeedableItem {
   constructor(itemType) {
     super(itemType);
+    this.id = (fileableNextID += 1);
     withCollectionMembership(this);
+  }
+
+  // A Date Modified the seed gives is kept; without one the save is dated (item.js:1647-1656).
+  async saveTx() {
+    fileableDates.set(this.id, this.dateModified || FILEABLE_SEEDED_AT);
+    return this;
+  }
+
+  async save(options = {}) {
+    if (!options.skipDateModifiedUpdate) fileableDates.set(this.id, FILEABLE_APPLIED_AT);
+    return this;
   }
 
   // Zotero's own put-back after a failed save. This fake keeps no stored copy apart from the loaded
@@ -1087,8 +1107,14 @@ async function reviewCollectionHost({ withLookup = true } = {}) {
   context.Zotero.Collection = collections.Collection;
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  const DB = {
+    async valueQueryAsync(sql, [itemID]) {
+      assert.match(sql, /^SELECT dateModified FROM items WHERE itemID=\?$/);
+      return fileableDates.get(itemID) ?? false;
+    }
+  };
   const host = {
-    Zotero: { ...seedHost().Zotero, Item: FileableItem, Collections: collections.Collections },
+    Zotero: { ...seedHost().Zotero, Item: FileableItem, Collections: collections.Collections, DB },
     PaperReconcilerCore: health,
     zoteroItemToHealthSnapshot: (item, itemByRef, options) => context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options),
     // The plugin object always carries it; without it a failure stops the apply.
@@ -1119,6 +1145,11 @@ test('the unfiled records are filed into one created collection, and a second sc
   assert.equal(outcome.collectionsNamed, 1);
   assert.equal(outcome.filed, REVIEW_COLLECTION_RECORDS);
   assert.equal(outcome.secondScanOffers, 0, 'a filed item is not offered again');
+  assert.equal(outcome.datesReadable, true);
+  // Zotero dates a save to the whole second (db.js, _transactionDate), so a seed and a filing in the
+  // same second would look "kept" either way: the seed carries a Date Modified years in the past.
+  assert.equal(outcome.datesSeededInPast, REVIEW_COLLECTION_RECORDS, 'the seed set the past date');
+  assert.equal(outcome.datesKept, REVIEW_COLLECTION_RECORDS, 'filing left every Date Modified as stored');
 });
 
 // The defect the leg exists to catch: without the lookup, the actions must fail and nothing be

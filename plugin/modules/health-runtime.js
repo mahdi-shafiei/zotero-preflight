@@ -63,13 +63,20 @@ function getItem(runtime, ref) {
 // Which items an action wrote, and with what save options. This was a Set of items; a type change
 // is the first change that needs anything passed to save(), and attaching the options to the item
 // here keeps one save per item however many changes touched it.
+//
+// Options merge, except skipDateModifiedUpdate: it holds for the whole save, so it stays only if
+// every change to the item asked for it -- a field edit alongside a review-collection add still
+// moves the date. Zotero's undo history combines the flag the same way when it coalesces two saves
+// of one item (stageChange, xpcom/undoHistory.js, 10.0.6).
 function touch(touched, item, saveOptions = null) {
+  const seen = touched.has(item);
   const existing = touched.get(item) || null;
-  if (!saveOptions) {
-    if (!touched.has(item)) touched.set(item, null);
-    return;
-  }
-  touched.set(item, { ...(existing || {}), ...saveOptions });
+  const merged = { ...(existing || {}), ...(saveOptions || {}) };
+  const skipDate = (seen ? existing?.skipDateModifiedUpdate === true : true)
+    && saveOptions?.skipDateModifiedUpdate === true;
+  if (skipDate) merged.skipDateModifiedUpdate = true;
+  else delete merged.skipDateModifiedUpdate;
+  touched.set(item, Object.keys(merged).length ? merged : null);
 }
 
 function mergeTag(target, tag) {
@@ -214,7 +221,10 @@ async function applyChange(change, runtime, touched, tally) {
     const collection = await runtime.findOrCreateCollection(item.libraryID, change.collectionName);
     if (!collection?.id) throw new Error(`no collection named "${change.collectionName}" could be found or created`);
     item.addToCollection(collection.id);
-    touch(touched, item);
+    // As Zotero's own Collection.addItems saves (xpcom/data/collection.js:414, 10.0.6): filing an
+    // item leaves its Date Modified alone. The save still marks it unsynced, so the membership
+    // syncs (dataObject.js:1208-1216).
+    touch(touched, item, { skipDateModifiedUpdate: true });
     return 1;
   }
   throw new Error(`unsupported repair action kind: ${change.kind}`);

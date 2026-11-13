@@ -152,6 +152,12 @@ if (!review || review.ran !== true) {
   console.error('The review-collection leg did not run: no item was filed through the host.');
   process.exit(1);
 }
+// The only check that Zotero honours skipDateModifiedUpdate on a filing save: the node fakes cannot
+// read stored dates, so the driver's verdict fails open there and the script insists here.
+if (review.datesReadable !== true) {
+  console.error('The review-collection leg did not read the filed items\' stored Date Modified.');
+  process.exit(1);
+}
 // The rollback leg fails open in the node tests too, and is the only check that Zotero's reload
 // and change-flag clearing really put a live item back after a failed repair.
 const rollback = result.rollback?.outcome;

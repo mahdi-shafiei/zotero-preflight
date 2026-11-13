@@ -265,3 +265,76 @@ test('an unfiled item from a real scan ends up in the review collection, created
   assert.equal(review.name, 'Paper Reconciler Review');
   for (const item of items) assert.deepEqual(item.getCollections(), [review.id]);
 });
+
+// Zotero's own "add to collection" leaves an item's Date Modified alone: Collection.addItems saves
+// with skipDateModifiedUpdate (xpcom/data/collection.js:414, 10.0.6). The flag skips that one
+// column; the save still marks the item unsynced, so the membership syncs (dataObject.js:1208-1216).
+// The item below dates a save as Zotero does (item.js:1643-1651): the transaction's time, unless
+// the save asks to skip it.
+const TRANSACTION_TIME = '2026-11-13 20:00:00';
+const SEEDED_TIME = '2026-01-01 09:00:00';
+
+function datedItem(key) {
+  const item = {
+    key,
+    id: key.charCodeAt(0),
+    libraryID: 1,
+    deleted: false,
+    dateModified: SEEDED_TIME,
+    fields: {},
+    setField(field, value) { this.fields[field] = value; },
+    getField(field) { return this.fields[field] || ''; },
+    async save(options = {}) {
+      if (!options.skipDateModifiedUpdate) this.dateModified = TRANSACTION_TIME;
+    }
+  };
+  return withCollectionMembership(item);
+}
+
+function fileInto(collectionID) {
+  return async (libraryID, name) => ({ id: collectionID, name, libraryID });
+}
+
+test('filing an item into the review collection leaves its Date Modified as it was', async () => {
+  const item = datedItem('A');
+  const ref = { key: 'A', libraryID: 1 };
+  const plan = reviewPlan([ref]);
+
+  const summary = await applyRepairPlan({
+    plan,
+    selectedActionIDs: plan.actions.map((action) => action.id),
+    runtime: txRuntime([], { getItemByRef: () => item, findOrCreateCollection: fileInto(77) })
+  });
+
+  assert.equal(summary.applied, 1);
+  assert.deepEqual(item.getCollections(), [77]);
+  assert.equal(item.dateModified, SEEDED_TIME);
+});
+
+// The flag skips the date for the whole save, so it may only ride on a save that every change asked
+// it for -- as Zotero's undo history combines it when one item is saved twice (stageChange,
+// xpcom/undoHistory.js). An action that both edits a field and files the item made a real edit:
+// its date moves, in either order.
+test('an action that edits a field of the item it files still updates its Date Modified', async () => {
+  for (const order of [['setFields', 'addToReviewCollection'], ['addToReviewCollection', 'setFields']]) {
+    const item = datedItem('A');
+    const ref = { key: 'A', libraryID: 1 };
+    const changes = {
+      setFields: { kind: 'setFields', itemRef: ref, fields: { title: 'Corrected title' } },
+      addToReviewCollection: { kind: 'addToReviewCollection', itemRef: ref, collectionName: 'Paper Reconciler Review' }
+    };
+    const plan = reviewPlan([ref]);
+    plan.actions[0].changes = order.map((kind) => changes[kind]);
+
+    const summary = await applyRepairPlan({
+      plan,
+      selectedActionIDs: plan.actions.map((action) => action.id),
+      runtime: txRuntime([], { getItemByRef: () => item, findOrCreateCollection: fileInto(77) })
+    });
+
+    assert.equal(summary.applied, 1, order.join(' then '));
+    assert.equal(item.getField('title'), 'Corrected title');
+    assert.deepEqual(item.getCollections(), [77]);
+    assert.equal(item.dateModified, TRANSACTION_TIME, `${order.join(' then ')}: a real edit moves the date`);
+  }
+});

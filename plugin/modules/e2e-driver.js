@@ -716,6 +716,11 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
 // with it, that Zotero accepts the item's membership change on save(), and that the membership
 // reads back through the snapshot builder so a second scan offers nothing.
 const REVIEW_COLLECTION_RECORDS = 2;
+// Zotero dates a save to the whole second (db.js, _transactionDate), so a seed and a filing in the
+// same second would read as "kept" whatever the filing did. The seed gives each record a Date
+// Modified years in the past, which only a filing that leaves it alone can still show. Zotero
+// keeps a Date Modified a save is given (item.js:1652-1656, 10.0.6).
+const REVIEW_COLLECTION_SEEDED_AT = '2020-01-01 00:00:00';
 
 /**
  * Seed unfiled journal articles for the review-collection leg.
@@ -732,6 +737,7 @@ async function seedDisposableUnfiledRecords(rootContext) {
     item.libraryID = Zotero.Libraries?.userLibraryID || 1;
     item.setField('title', `Paper Reconciler E2E Unfiled Record ${index + 1}`);
     item.setField('date', '2026');
+    item.dateModified = REVIEW_COLLECTION_SEEDED_AT;
     await item.saveTx();
     items.push(item);
   }
@@ -770,12 +776,20 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
     .filter((change) => change.kind === 'addToReviewCollection')
     .map((change) => `${change.collectionName}`)))];
   const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), item]));
+  const Zotero = getZotero(rootContext);
+  // Filing an item leaves its stored Date Modified alone, as Zotero's own add-to-collection does
+  // (collection.js:414, 10.0.6). Read from the database, not the loaded item, before and after.
+  const datesReadable = typeof Zotero?.DB?.valueQueryAsync === 'function';
+  const storedDates = () => Promise.all(items.map((item) => (datesReadable
+    ? Zotero.DB.valueQueryAsync('SELECT dateModified FROM items WHERE itemID=?', [item.id])
+    : null)));
+  const datesBefore = await storedDates();
   const summary = await applyPlan({
     plan: first.plan,
     selectedActionIDs: first.actions.map((action) => action.id),
     runtime: makeApplyRuntime(rootContext, byRef)
   });
-  const Zotero = getZotero(rootContext);
+  const datesAfter = await storedDates();
   const libraryID = items[0]?.libraryID ?? null;
   const named = names.length === 1 && typeof Zotero?.Collections?.getByLibrary === 'function'
     ? Zotero.Collections.getByLibrary(libraryID).filter((collection) => collection.name === names[0])
@@ -791,7 +805,14 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
     errors: (summary.results || []).filter((result) => result.status === 'failed').map((result) => `${result.error}`),
     collectionsNamed: named.length,
     filed: items.filter((item) => collectionID !== null && (item.getCollections?.() || []).includes(collectionID)).length,
-    secondScanOffers: second.actions.length
+    secondScanOffers: second.actions.length,
+    datesReadable,
+    datesSeededInPast: datesReadable
+      ? datesBefore.filter((date) => `${date}` === REVIEW_COLLECTION_SEEDED_AT).length
+      : null,
+    datesKept: datesReadable
+      ? datesBefore.filter((date, index) => date !== false && date !== null && `${date}` === `${datesAfter[index]}`).length
+      : null
   };
 }
 
@@ -1546,7 +1567,10 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && reviewCollectionOutcome.applied === REVIEW_COLLECTION_RECORDS
     && reviewCollectionOutcome.collectionsNamed === 1
     && reviewCollectionOutcome.filed === REVIEW_COLLECTION_RECORDS
-    && reviewCollectionOutcome.secondScanOffers === 0);
+    && reviewCollectionOutcome.secondScanOffers === 0
+    // Filing leaves Date Modified alone; run-zotero-e2e.sh refuses a host result without the dates.
+    && (reviewCollectionOutcome.datesReadable !== true || (reviewCollectionOutcome.datesSeededInPast === REVIEW_COLLECTION_RECORDS
+      && reviewCollectionOutcome.datesKept === REVIEW_COLLECTION_RECORDS)));
 
   // The rollback. Fails open only where the host cannot put items back or read stored fields (the
   // node fakes); run-zotero-e2e.sh refuses a host result in which it did not run.
