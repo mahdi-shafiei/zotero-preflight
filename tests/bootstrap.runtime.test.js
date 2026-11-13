@@ -374,7 +374,10 @@ test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through pr
     ['fetcher', 'function'],
     ['tx']
   ]);
-  assert.deepEqual(alerts, [['Paper Reconciler', 'OpenAlex metadata update complete.\nUpdated: 1\nSkipped: 0\nFailed: 0']]);
+  // The apply's window says how it went; with it open, no alert repeats that.
+  const applyWindow = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress').at(-1);
+  assert.equal(applyWindow[1].io.view.message, 'OpenAlex update complete. Updated: 1; skipped: 0; failed: 0.');
+  assert.deepEqual(alerts, []);
 });
 
 test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying selected actions', async () => {
@@ -422,7 +425,10 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
     ['apply', 'openalex', ['action-1']],
     ['tx']
   ]);
-  assert.deepEqual(alerts, [['Paper Reconciler', 'OpenAlex metadata update complete.\nUpdated: 1\nSkipped: 0\nFailed: 0']]);
+  // The apply's window says how it went; with it open, no alert repeats that.
+  const applyWindow = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress').at(-1);
+  assert.equal(applyWindow[1].io.view.message, 'OpenAlex update complete. Updated: 1; skipped: 0; failed: 0.');
+  assert.deepEqual(alerts, []);
 });
 
 test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and reports item status', async () => {
@@ -527,7 +533,10 @@ test('onUpdateSelectedItemsFromOpenAlex reports when OpenAlex finds no metadata 
 
   await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
 
-  assert.deepEqual(alerts, [['Paper Reconciler', 'No OpenAlex metadata updates found for the selected items.']]);
+  // The lookups' window says so; with it open, no alert repeats that.
+  const lookups = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress');
+  assert.equal(lookups[1].io.view.message, 'No OpenAlex metadata updates found.');
+  assert.deepEqual(alerts, []);
 });
 
 test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before prompt fallback', async () => {

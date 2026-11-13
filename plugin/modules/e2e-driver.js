@@ -1427,6 +1427,12 @@ async function readApplyProgressOutcome(rootContext, options, items) {
     }
     return runTx(fn);
   };
+  // With its window open, the apply ends on the window's last line and raises no alert. Counted
+  // rather than shown: a real alert is modal and would hold the leg until someone dismissed it.
+  const Zotero = getZotero(rootContext);
+  const alert = Zotero.alert;
+  let alerts = 0;
+  Zotero.alert = () => { alerts += 1; };
   watcher.registerNotification(observer);
   let summary;
   try {
@@ -1440,6 +1446,7 @@ async function readApplyProgressOutcome(rootContext, options, items) {
     });
   } finally {
     watcher.unregisterNotification(observer);
+    Zotero.alert = alert;
   }
   await delay(rootContext, PROGRESS_REDRAW_MS);
   const doc = progressWindow?.document || null;
@@ -1454,7 +1461,8 @@ async function readApplyProgressOutcome(rootContext, options, items) {
     ruleRows: read('groups')?.children?.length ?? null,
     messageText: read('message')?.getAttribute('value') ?? '',
     stopHidden: read('stop')?.hidden === true,
-    closeShown: read('close') ? read('close').hidden !== true : false
+    closeShown: read('close') ? read('close').hidden !== true : false,
+    alerts
   };
   const close = button('Close');
   if (typeof close?.doCommand === 'function') close.doCommand();
@@ -1867,7 +1875,8 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && progressOutcome.ruleRows === 1
     && /^Stopped\./.test(progressOutcome.messageText)
     && progressOutcome.stopHidden === true
-    && progressOutcome.closeShown === true);
+    && progressOutcome.closeShown === true
+    && progressOutcome.alerts === 0);
 
   // A scan's progress window, and its Stop. Fails open only where no window can be watched for
   // (the node fakes); run-zotero-e2e.sh refuses a host result in which it did not run. The metadata

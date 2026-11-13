@@ -56,7 +56,10 @@ function openRunProgressWindow(io) {
   const win = {
     arguments: [io],
     document,
-    close: () => windowCalls.push('close'),
+    // A real Window reads `closed` false while it is up and true once it is gone; the plugin
+    // reads it to decide whether a run's last line is on screen.
+    closed: false,
+    close: () => { windowCalls.push('close'); win.closed = true; },
     minimize: () => windowCalls.push('minimize'),
     setTimeout: (fn) => setImmediate(fn),
     addEventListener: (type, handler) => { if (type === 'load') setImmediate(handler); }

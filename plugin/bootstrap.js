@@ -850,7 +850,6 @@ var PaperReconciler = {
       done: 'Duplicate repairs complete'
     });
     Zotero.debug(`Paper Reconciler duplicate repairs: ${JSON.stringify(summary)}`);
-    Zotero.alert(null, 'Paper Reconciler', `Duplicate repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
   },
 
   async onUpdateSelectedItemsFromOpenAlex() {
@@ -925,13 +924,11 @@ var PaperReconciler = {
     const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
     const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scannedOpenAlex);
     if (runtime.isCancelled()) {
-      progress?.finish('OpenAlex metadata lookup cancelled.');
-      Zotero.alert(null, 'Paper Reconciler', 'OpenAlex metadata update cancelled.');
+      this.endRun(progress, 'OpenAlex metadata lookup cancelled.');
       return;
     }
     if (!plan.actions?.length) {
-      progress?.finish('No OpenAlex metadata updates found.');
-      Zotero.alert(null, 'Paper Reconciler', 'No OpenAlex metadata updates found for the selected items.');
+      this.endRun(progress, 'No OpenAlex metadata updates found.');
       return;
     }
     // The preview takes over; the apply opens its own window.
@@ -952,11 +949,6 @@ var PaperReconciler = {
     });
 
     Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
-    Zotero.alert(
-      null,
-      'Paper Reconciler',
-      `OpenAlex metadata update complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`
-    );
   },
 
   async onScanSelectedItems() {
@@ -1149,7 +1141,6 @@ var PaperReconciler = {
       title: 'Applying repairs',
       done: 'Library health repairs complete'
     });
-    Zotero.alert(null, 'Paper Reconciler', `Library health repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
     return summary;
   },
 
@@ -1197,10 +1188,25 @@ var PaperReconciler = {
         : runtime
     });
     const stopped = (summary.results || []).some((result) => /stopped/.test(result.reason || ''));
-    progress?.finish(stopped
+    this.endRun(progress, stopped
       ? `Stopped. Updated: ${summary.applied}; not applied: ${summary.skipped}; failed: ${summary.failed}.`
       : `${done}. Updated: ${summary.applied}; skipped: ${summary.skipped}; failed: ${summary.failed}.`);
     return summary;
+  },
+
+  /**
+   * End a run on its progress window's last line. Only when no window is on screen to say it --
+   * one that never opened, or one the person closed before the run ended -- does the same line go
+   * out as an alert, so a run never ends in silence and never says it twice.
+   *
+   * @param {object|null} progress openRunProgressWindow's handle, or null where there is none
+   * @param {string} message how the run ended
+   * @returns {void}
+   */
+  endRun(progress, message) {
+    progress?.finish(message);
+    const shown = progress?.opened?.window;
+    if (!shown || shown.closed === true) Zotero.alert(null, 'Paper Reconciler', message);
   },
 
   getMappedItem(itemByRef, ref) {

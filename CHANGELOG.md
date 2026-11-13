@@ -34,6 +34,10 @@ All notable project changes are tracked here. The project is still pre-release a
   re-sorts every row when told about several at once; collection and tag changes go out together.
   Nothing is announced while a repair's transaction is open, so the window never shows a change
   that later rolls back.
+- An apply, and OpenAlex's lookups when they find nothing or are stopped, end on the progress
+  window's last line, with no alert repeating it. The alert still appears, with the same words,
+  when no window is on screen to say it: one that could not open, or one closed before the run
+  ended.
 
 ### Fixed
 

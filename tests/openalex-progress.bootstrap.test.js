@@ -38,5 +38,5 @@ test('a failed lookup is listed with its message, and Stop cancels the rest with
   ]);
   assert.equal(view.summary, '1 of 3 checked · 0 with updates · 0 unchanged · 1 failed', 'cancelled lookups are not counted as checked');
   assert.equal(view.message, 'OpenAlex metadata lookup cancelled.');
-  assert.deepEqual(alerts, ['OpenAlex metadata update cancelled.']);
+  assert.deepEqual(alerts, [], 'the window says the lookups were cancelled; no alert repeats it');
 });

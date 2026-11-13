@@ -1473,6 +1473,7 @@ test('the progress window opens, counts every change, and its Stop ends the appl
   assert.match(outcome.messageText, /^Stopped\./);
   assert.equal(outcome.stopHidden, true);
   assert.equal(outcome.closeShown, true);
+  assert.equal(outcome.alerts, 0, 'the window says how the apply ended; no alert repeats it');
 });
 
 test('a host that cannot watch for windows does not run the apply-progress leg', async () => {
