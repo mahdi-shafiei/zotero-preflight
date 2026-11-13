@@ -223,6 +223,40 @@ test('XPI verifier passes a fresh build and refuses a fixed-name XPI that is not
   );
 });
 
+// A build missing a required file must be refused with that file named. The check used to end the
+// script at the first failing grep under `set -e`, so the gate exited 1 with no output at all.
+function verifyWithout(t, entries) {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
+  const env = { ...process.env, DIST_DIR: distDir };
+  execFileSync('bash', ['scripts/package-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+  const version = require('../package.json').version;
+  execFileSync('zip', ['-qd', path.join(distDir, `paper-reconciler-${version}.xpi`), ...entries], { stdio: 'pipe' });
+  try {
+    execFileSync('bash', ['scripts/verify-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+  } catch (error) {
+    return { status: error.status, stderr: `${error.stderr}` };
+  }
+  return { status: 0, stderr: '' };
+}
+
+test('XPI verifier names a required file missing from the build', (t) => {
+  const { status, stderr } = verifyWithout(t, ['modules/run-progress.js']);
+
+  assert.notEqual(status, 0);
+  assert.match(stderr, /^XPI is missing required file: modules\/run-progress\.js$/m);
+});
+
+// A broken packaging rule usually drops several files; one run names the whole set rather than one
+// per rerun.
+test('XPI verifier names every required file missing from the build in one run', (t) => {
+  const { status, stderr } = verifyWithout(t, ['bootstrap.js', 'modules/run-progress.js']);
+
+  assert.notEqual(status, 0);
+  assert.match(stderr, /^XPI is missing required file: bootstrap\.js$/m);
+  assert.match(stderr, /^XPI is missing required file: modules\/run-progress\.js$/m);
+});
+
 // Asserting the shell source text pinned the implementation: three separate literals in this
 // file broke on one refactor of the same script. This proves the behaviour the name claims,
 // and exercises DIST_DIR, so it survives any rewrite that keeps the contract.

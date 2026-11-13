@@ -78,6 +78,9 @@ All notable project changes are tracked here. The project is still pre-release a
   malformed DOIs reported 64 such rows, one for each of its DOI-less records of those types. A
   DOI that is present and malformed is still reported on every type, and a missing DOI on a type
   that expects one is still reported as missing.
+- `verify-xpi.sh` names each required file a build is missing, one line per file, before it
+  fails. It used to stop at the first missing file and exit 1 with no output, so a broken
+  packaging rule read as a broken check.
 
 ## 0.2.0 - 2026-11-11
 

@@ -51,9 +51,18 @@ required_files=(
   modules/repair-plan-dialog.js
   modules/e2e-driver.js
 )
+# A bare grep here ended the script at the first missing file under `set -e`, with no output.
+# Name every missing file, so a packaging rule that drops several shows them all in one run.
+missing_count=0
 for required_file in "${required_files[@]}"; do
-  grep -E "[[:space:]]${required_file//./\\.}$" <<<"$archive_list" >/dev/null
+  if ! grep -E "[[:space:]]${required_file//./\\.}$" <<<"$archive_list" >/dev/null; then
+    echo "XPI is missing required file: $required_file" >&2
+    missing_count=$((missing_count + 1))
+  fi
 done
+if [[ "$missing_count" -gt 0 ]]; then
+  exit 1
+fi
 if grep -E '[[:space:]]plugin/manifest\.json$|[[:space:]]tests/' <<<"$archive_list" >/dev/null; then
   echo "XPI contains files outside plugin root layout" >&2
   exit 1
