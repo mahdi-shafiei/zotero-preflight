@@ -251,12 +251,28 @@ test('the e2e script fails a result in which the rollback leg did not run, and s
   assert.match(run.stderr, /rollback leg did not run: the host offers no discardUnsavedChanges/);
 });
 
-test('CONTROL: the e2e script passes a result whose preview, review-collection and rollback legs ran and passed', () => {
+// The notice-batching leg fails open in node too, so the script insists on it the same way.
+const RAN_NOTICE_BATCHING = Object.freeze({ outcome: { ran: true } });
+
+test('the e2e script fails a result in which the notice-batching leg did not run, and says why', () => {
   const run = runE2EWith({
     ok: true,
     previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
     reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK
+    rollback: RAN_ROLLBACK,
+    noticeBatching: { outcome: { ran: false, reason: 'this host holds no notices' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /notice-batching leg did not run: this host holds no notices/);
+});
+
+test('CONTROL: the e2e script passes a result whose preview, review-collection, rollback and notice legs ran and passed', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING
   });
   assert.equal(run.status, 0, run.stderr);
 });

@@ -4,6 +4,19 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Changed
+
+- Applying a repair plan tells Zotero's window about its changes in batches instead of after
+  every repair. Each repair still commits in its own transaction, with its own undo entry, and
+  fails on its own; only when the item list and tag selector hear about it moves. Every commit
+  used to make the tag selector search the whole library again, so on a large library most of an
+  apply's time went to refreshing the window rather than to the repairs. A batch is sent once the
+  work since the last one reaches nine times what that last one cost, and at least every 10 s.
+  Changed records are announced one at a time, each when Zotero is idle, because the item list
+  re-sorts every row when told about several at once; collection and tag changes go out together.
+  Nothing is announced while a repair's transaction is open, so the window never shows a change
+  that later rolls back.
+
 ### Fixed
 
 - A repair that fails no longer leaves its change behind for a later repair to write. Zotero

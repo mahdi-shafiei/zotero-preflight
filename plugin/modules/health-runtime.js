@@ -2,6 +2,10 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
+// Loaded before this module by bootstrap's `scripts` list, onto the same object.
+const { createNoticeBatcher } = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('./notice-batcher')
+  : root;
 const {
   validateRepairPlan, maybeYield, isBlank, itemIdentity, itemRefKey, saveInsideTransaction,
   getAttachmentField, setAttachmentField, mergeAttachmentMetadata
@@ -216,6 +220,46 @@ async function applyChange(change, runtime, touched, tally) {
   throw new Error(`unsupported repair action kind: ${change.kind}`);
 }
 
+// A change's saves carry its notice queue when there is one, so Zotero holds the notices instead
+// of firing them at the commit. Without one the save options are passed as they were, or not at all.
+function withNoticeQueue(saveOptions, runtime) {
+  if (!runtime.noticeSaveOptions) return saveOptions;
+  return { ...(saveOptions || {}), ...runtime.noticeSaveOptions };
+}
+
+/**
+ * Hold each change's notices in a queue of its own and deliver them in batches.
+ *
+ * Every change still commits in its own transaction, with its own undo entry and its own failure;
+ * only when the UI hears about it moves. Null when the host offers no notice queues: the apply then
+ * notifies at each commit, as it always did -- the same result, slower.
+ *
+ * @param {object} runtime createNotifierQueue, deliverNotices(queues, trigger) -> optional
+ *   {mergedMs, ...}, and optionally now and onNoticeDelivery for the benchmark, told
+ *   {trigger, changes, ms} plus whatever the host reported
+ * @returns {object|null}
+ */
+function noticeBatching(runtime) {
+  if (typeof runtime.createNotifierQueue !== 'function' || typeof runtime.deliverNotices !== 'function') return null;
+  const now = typeof runtime.now === 'function' ? runtime.now : Date.now;
+  const batcher = createNoticeBatcher({
+    now,
+    deliver: async (queues, trigger) => {
+      const started = now();
+      const reported = await runtime.deliverNotices(queues, trigger);
+      runtime.onNoticeDelivery?.({ ...(reported || {}), trigger, changes: queues.length, ms: now() - started });
+      return reported;
+    }
+  });
+  return {
+    now,
+    queue: () => runtime.createNotifierQueue(),
+    committed: (queue, workMs) => batcher.committed(queue, workMs),
+    failed: (workMs) => batcher.failed(workMs),
+    finish: () => batcher.finish()
+  };
+}
+
 async function applyAction(action, runtime) {
   const touched = new Map();
   const tally = { hasMerge: false, mergedIdentities: new Set(), uncountedMergedItems: 0 };
@@ -223,7 +267,9 @@ async function applyAction(action, runtime) {
   for (const change of action.changes || []) {
     appliedChanges += await applyChange(change, runtime, touched, tally);
   }
-  for (const [item, saveOptions] of touched) await saveInsideTransaction(item, undefined, saveOptions);
+  for (const [item, saveOptions] of touched) {
+    await saveInsideTransaction(item, undefined, withNoticeQueue(saveOptions, runtime));
+  }
 
   // One set of identities across both paths, so an item written by the merge and again by a
   // sibling change in the same action counts once.
@@ -311,7 +357,9 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   const results = [];
   // Set once a failed change's items could not be put back; nothing after it is attempted.
   let stopReason = null;
+  const notices = noticeBatching(runtime);
 
+  try {
   for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
     const action = selected[actionIndex];
     await maybeYield(actionIndex, runtime, 'apply');
@@ -326,11 +374,18 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
       continue;
     }
     const recorder = fetchRecorder(runtime);
+    const queue = notices?.queue() || null;
+    const started = notices?.now();
     try {
       let appliedChanges = 0;
       await runTx(async () => {
         // A delegated merge calls runtime.runTx itself; inside this transaction it must join.
-        const applied = await applyAction(action, { ...runtime, ...recorder.lookups, runTx: joinOpenTransaction });
+        const applied = await applyAction(action, {
+          ...runtime,
+          ...recorder.lookups,
+          runTx: joinOpenTransaction,
+          ...(queue ? { noticeSaveOptions: { notifierQueue: queue } } : {})
+        });
         appliedChanges = applied.appliedChanges;
         // Each action gets its own transaction so one failure cannot roll back the
         // others, and Zotero commits one undo entry per transaction. Staging here --
@@ -351,10 +406,19 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
         }
       });
       results.push({ actionID: action.id, status: 'applied', appliedChanges });
+      // Awaited: the next change's transaction must not open while this batch's listeners still
+      // query the shared connection.
+      if (notices) await notices.committed(queue, notices.now() - started);
     } catch (error) {
       results.push({ actionID: action.id, status: 'failed', error: error?.message || String(error) });
       stopReason = await putBackFailedChange(runtime, recorder.fetched);
+      // Its queue is dropped with its transaction: the UI never hears of a change that did not happen.
+      if (notices) await notices.failed(notices.now() - started);
     }
+  }
+  } finally {
+    // Whatever was committed is heard, even when the apply ends early.
+    if (notices) await notices.finish();
   }
 
   return {

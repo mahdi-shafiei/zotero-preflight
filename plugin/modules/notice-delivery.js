@@ -1,0 +1,140 @@
+((root) => {
+
+// Zotero's own delivery order for one commit (xpcom/notifier.js:382-383, 10.0.6). A batch is
+// delivered in this order so the UI hears it as it would have heard one big commit -- the tag
+// selector, for one, relies on an `item` notice clearing the view's cache before it searches.
+const TYPE_ORDER = ['collection', 'search', 'item', 'collection-item', 'item-tag', 'tag'];
+const EVENT_ORDER = ['add', 'modify', 'remove', 'move', 'delete', 'trash'];
+const rank = (order, value) => (order.includes(value) ? order.indexOf(value) : 100);
+// The two notices the items view answers with a full re-sort when they name several items
+// (collectionViewItemTree.js:923, :990), but with a one-row re-sort when they name one.
+const ONE_AT_A_TIME_EVENTS = new Set(['add', 'modify']);
+// One-item notices wait for an idle period with room for one (W3C requestIdleCallback; Zotero hands
+// plugins Timer.sys.mjs's, which is thread-level, not tied to a window). Room means the last
+// one-item delivery's cost, up to 50 ms -- RAIL's budget for a chunk of work, so a period never
+// waits for more than it can promise. The timeout guarantees progress on a window that never
+// idles: 100 ms is RAIL's budget for answering input, so even then a delivery comes at that pace.
+const MAX_IDLE_BUDGET_MS = 50;
+const IDLE_TIMEOUT_MS = 100;
+
+/**
+ * Deliver held notifier queues to Zotero's UI, as one commit would have.
+ *
+ * Reads and writes `Zotero.Notifier.Queue`'s `_queue[type][event] = {ids, data}` -- the structure
+ * Notifier.commit itself reads (notifier.js:343-358). No public API splits a queue; the e2e leg pins
+ * the structure, so a Zotero release that changes it fails the gate.
+ *
+ * @param {object} host Notifier (Zotero.Notifier), requestIdleCallback, now
+ * @returns {object} createQueue(), deliver(queues) -> {mergedMs, items, longestItemMs}
+ */
+function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
+  // The measured cost of the most recent one-item delivery: the room an idle period must have.
+  let itemMs = 0;
+
+  function entriesOf(queue) {
+    const entries = [];
+    for (const type of Object.keys(queue._queue || {})) {
+      for (const event of Object.keys(queue._queue[type])) entries.push({ type, event, ...queue._queue[type][event] });
+    }
+    return entries;
+  }
+
+  function newQueue(options, parts) {
+    const queue = new Notifier.Queue(options || {});
+    for (const { type, event, ids, data } of parts) {
+      queue._queue[type] = queue._queue[type] || {};
+      queue._queue[type][event] = { ids: [...ids], data: { ...data } };
+      queue.size += 1;
+    }
+    return queue;
+  }
+
+  // Every queue's entries that `keep` selects, as new queues with the same options, in queue order.
+  function select(queues, keep) {
+    return queues
+      .map((queue) => newQueue(queue.options, entriesOf(queue).filter(keep)))
+      .filter((queue) => queue.size > 0);
+  }
+
+  // Each id the batch names for one item event, once, as a queue of its own: in first-seen order,
+  // with the per-item data of the last change that had any for it -- what Notifier.commit's merge
+  // would keep (notifier.js:214-252, 379-405). Event-level options belong to a queue entry, so an
+  // item carries those of every change that named it, later over earlier, and of no other change:
+  // they only ever ask Zotero to do less (skipAutoSync, autoSyncDelay).
+  function oneItemQueues(queues, event) {
+    const byID = new Map();
+    for (const queue of queues) {
+      const entry = queue._queue?.item?.[event];
+      if (!entry) continue;
+      for (const id of entry.ids) {
+        const seen = byID.get(id) || { queueOptions: {}, options: {}, itemData: undefined };
+        Object.assign(seen.queueOptions, queue.options || {});
+        for (const option of Notifier.EVENT_LEVEL_OPTIONS || []) {
+          if (entry.data?.[option] !== undefined) seen.options[option] = entry.data[option];
+        }
+        if (entry.data?.[id] !== undefined) seen.itemData = entry.data[id];
+        byID.set(id, seen);
+      }
+    }
+    return [...byID].map(([id, { queueOptions, options, itemData }]) => newQueue(queueOptions, [{
+      type: 'item',
+      event,
+      ids: [id],
+      data: { ...options, ...(itemData !== undefined ? { [id]: itemData } : {}) }
+    }]));
+  }
+
+  async function idlePeriodWithRoom() {
+    const room = Math.min(itemMs, MAX_IDLE_BUDGET_MS);
+    for (;;) {
+      const deadline = await new Promise((resolve) => requestIdleCallback(resolve, { timeout: IDLE_TIMEOUT_MS }));
+      if (deadline.didTimeout || deadline.timeRemaining() >= room) return;
+    }
+  }
+
+  async function commitMerged(queues) {
+    if (!queues.length) return 0;
+    const started = now();
+    await Notifier.commit(queues);
+    return now() - started;
+  }
+
+  return {
+    createQueue: () => new Notifier.Queue(),
+
+    async deliver(queues) {
+      let mergedMs = 0;
+      let items = 0;
+      let longestItemMs = 0;
+      const itemRank = rank(TYPE_ORDER, 'item');
+      mergedMs += await commitMerged(select(queues, ({ type }) => rank(TYPE_ORDER, type) < itemRank));
+
+      const itemEvents = [...new Set(queues.flatMap((queue) => Object.keys(queue._queue?.item || {})))]
+        .sort((a, b) => rank(EVENT_ORDER, a) - rank(EVENT_ORDER, b));
+      for (const event of itemEvents) {
+        if (!ONE_AT_A_TIME_EVENTS.has(event)) {
+          mergedMs += await commitMerged(select(queues, (entry) => entry.type === 'item' && entry.event === event));
+          continue;
+        }
+        for (const queue of oneItemQueues(queues, event)) {
+          await idlePeriodWithRoom();
+          const started = now();
+          await Notifier.commit(queue);
+          itemMs = now() - started;
+          longestItemMs = Math.max(longestItemMs, itemMs);
+          items += 1;
+        }
+      }
+
+      mergedMs += await commitMerged(select(queues, ({ type }) => type !== 'item' && rank(TYPE_ORDER, type) > itemRank));
+      return { mergedMs, items, longestItemMs };
+    }
+  };
+}
+
+const noticeDeliveryApi = { createNoticeDelivery };
+Object.assign(root, noticeDeliveryApi);
+if (typeof module !== 'undefined' && module.exports) module.exports = noticeDeliveryApi;
+// `this` at a sub-script's top level is the object Zotero's loadSubScript was given; see
+// health-runtime.js's tail.
+})(typeof module !== 'undefined' && module.exports ? module.exports : this);

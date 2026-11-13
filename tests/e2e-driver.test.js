@@ -1266,3 +1266,113 @@ test('a host without a way to put items back does not run the leg', async () => 
   assert.equal(outcome.ran, false);
   assert.match(outcome.reason, /discardUnsavedChanges/);
 });
+
+// The notice leg. A Zotero-shaped host: a save queues its item's `modify` notice into the queue it
+// is handed (item.js:1679, 10.0.6), or else into its transaction's own queue, which is committed at
+// the transaction's end (zotero.js:543-545). Delivery is bootstrap's own, over the shared notifier
+// model; what the leg checks in a real Zotero is whether the queue looks as that model says and
+// whether the UI hears each record once, alone, and never while a transaction of the apply is open.
+const {
+  seedDisposableNoticeRecords,
+  readNoticeBatchingOutcome,
+  NOTICE_RECORDS
+} = require('../plugin/modules/e2e-driver');
+const { zoteroNotifier, idleScheduler } = require('./helpers/zotero-notifier');
+
+async function noticeHost({ delivery = 'bootstrap' } = {}) {
+  const context = makeBootstrapContext();
+  const Notifier = zoteroNotifier();
+  context.Zotero.Notifier = Notifier;
+  context.requestIdleCallback = idleScheduler(Notifier).requestIdleCallback;
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  let nextID = 0;
+  let transactionQueue = null;
+  const loaded = new Map();
+  class Item {
+    constructor(itemType) { this.itemType = itemType; this.fields = {}; this.libraryID = 1; this.id = null; }
+    setField(field, value) { this.fields[field] = value; }
+    getField(field) { return this.fields[field] || ''; }
+    getAttachments() { return []; }
+    isRegularItem() { return true; }
+    isTopLevelItem() { return true; }
+    async save(options = {}) {
+      if (!transactionQueue) throw new Error('save() outside a transaction');
+      if (this.id === null) { this.id = (nextID += 1); this.key = `NOTICE${this.id}`; loaded.set(this.id, this); }
+      Notifier.queue('modify', 'item', [this.id], null, options.notifierQueue || transactionQueue);
+    }
+    async saveTx() { return Zotero.DB.executeTransaction(() => this.save()); }
+  }
+  const Zotero = {
+    ...context.Zotero,
+    Item,
+    Notifier,
+    Libraries: { userLibraryID: 1 },
+    Items: { get: (id) => loaded.get(id) || null },
+    DB: {
+      inTransaction: () => transactionQueue !== null,
+      async executeTransaction(fn) {
+        transactionQueue = new Notifier.Queue();
+        let committed;
+        try {
+          const result = await fn();
+          committed = transactionQueue;
+          return result;
+        } finally {
+          transactionQueue = null;
+          if (committed) await Notifier.commit(committed);
+        }
+      }
+    }
+  };
+  const host = { Zotero };
+  if (delivery === 'bootstrap') host.noticeDeliveryRuntime = () => context.PaperReconciler.noticeDeliveryRuntime();
+  // CONTROL host: delivers each batch as one merged commit, the full re-sort the split avoids.
+  if (delivery === 'merged') {
+    host.noticeDeliveryRuntime = () => ({
+      createNotifierQueue: () => new Notifier.Queue(),
+      deliverNotices: async (queues) => { await Notifier.commit(queues); },
+      now: () => Date.now()
+    });
+  }
+  return host;
+}
+
+test('the notice leg seeds records it can retitle', async () => {
+  const host = await noticeHost();
+  const seeded = await seedDisposableNoticeRecords(host);
+  assert.equal(seeded.length, NOTICE_RECORDS);
+  assert.ok(seeded.every((item) => Number.isInteger(item.id)), 'saved, so each has an id to be heard by');
+});
+
+test('each retitled record is heard once, alone, in change order, and never inside the apply\'s transaction', async () => {
+  const host = await noticeHost();
+  const seeded = await seedDisposableNoticeRecords(host);
+  const outcome = await readNoticeBatchingOutcome(host, seeded, healthRuntime.applyRepairPlan);
+
+  assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
+  assert.equal(outcome.queueStructureOk, true);
+  assert.equal(outcome.applied, NOTICE_RECORDS, outcome.errors.join('; '));
+  assert.deepEqual(outcome.batchSizes, [1, NOTICE_RECORDS - 1], 'the first change alone, the rest as one batch');
+  assert.deepEqual(outcome.heardOrder, Array.from({ length: NOTICE_RECORDS }, (_, index) => index));
+  assert.equal(outcome.oneItemPerNotice, true);
+  assert.equal(outcome.heardInsideApplyTransaction, 0);
+});
+
+// What the split exists to prevent: one notice naming several records. A host that delivers each
+// batch as one merged commit must fail the leg, or the leg does not measure the split.
+test('CONTROL: a host that delivers each batch merged fails the one-item check', async () => {
+  const host = await noticeHost({ delivery: 'merged' });
+  const seeded = await seedDisposableNoticeRecords(host);
+  const outcome = await readNoticeBatchingOutcome(host, seeded, healthRuntime.applyRepairPlan);
+  assert.equal(outcome.ran, true);
+  assert.equal(outcome.oneItemPerNotice, false);
+});
+
+test('a host that holds no notices does not run the notice leg', async () => {
+  const host = await noticeHost({ delivery: 'none' });
+  const seeded = await seedDisposableNoticeRecords(host);
+  const outcome = await readNoticeBatchingOutcome(host, seeded, healthRuntime.applyRepairPlan);
+  assert.equal(outcome.ran, false);
+  assert.match(outcome.reason, /holds no notices/);
+});

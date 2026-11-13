@@ -163,9 +163,9 @@ async function dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime,
       keepChanged = mergeAttachmentMetadata(keep, duplicate) || keepChanged;
       duplicate.deleted = true;
     }
-    if (keepChanged) await saveInsideTransaction(keep, savedItems);
+    if (keepChanged) await saveInsideTransaction(keep, savedItems, runtime.noticeSaveOptions || null);
     for (const duplicate of group) {
-      if (duplicate !== keep) await saveInsideTransaction(duplicate, savedItems);
+      if (duplicate !== keep) await saveInsideTransaction(duplicate, savedItems, runtime.noticeSaveOptions || null);
     }
   }
 }
@@ -198,7 +198,7 @@ async function reparentDuplicateChildren(duplicates, survivor, runtime, savedIte
   for (const duplicate of duplicates) {
     for (const child of await getChildItems(duplicate, runtime)) {
       child.parentItemID = survivor.id;
-      await saveInsideTransaction(child, savedItems);
+      await saveInsideTransaction(child, savedItems, runtime.noticeSaveOptions || null);
       movedChildren.push(child);
     }
   }
@@ -207,6 +207,9 @@ async function reparentDuplicateChildren(duplicates, survivor, runtime, savedIte
 
 /**
  * Apply merge plans inside one transaction.
+ *
+ * Every save carries `runtime.noticeSaveOptions` when the caller holds its notices in a queue
+ * (applyRepairPlan's notice batching), so a merge is heard with its change, not at its commit.
  *
  * @returns {Promise<{savedItemCount: number, savedItemKeys: string[]}>} the distinct items
  *   written, by identity, so a caller that owns the surrounding transaction can label the shared
@@ -238,14 +241,14 @@ async function applyMergePlans(plans, runtime) {
       for (const [field, value] of Object.entries(plan.updates || {})) {
         survivor.setField(field, value);
       }
-      await saveInsideTransaction(survivor, savedItems);
+      await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
       const movedChildren = await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
       await dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime, savedItems);
 
       for (const dup of duplicates) {
         dup.deleted = true;
-        await saveInsideTransaction(dup, savedItems);
+        await saveInsideTransaction(dup, savedItems, runtime.noticeSaveOptions || null);
       }
     }
 

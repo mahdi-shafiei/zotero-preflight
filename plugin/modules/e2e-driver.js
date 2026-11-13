@@ -890,6 +890,140 @@ async function readRollbackOutcome(rootContext, item, applyPlan) {
   };
 }
 
+// Notice batching. An apply holds each change's notices in a Zotero.Notifier.Queue and
+// delivers them in batches, item changes one record per notice. What only a host can settle: that
+// a real Queue keeps the `_queue[type][event] = {ids, data}` the delivery reads and rewrites, and
+// that the UI then hears each changed record exactly once, alone, in change order -- never while
+// one of the apply's transactions is open, when a listener's queries would read an uncommitted
+// change.
+const NOTICE_RECORDS = 4;
+
+/**
+ * Seed the records the notice leg retitles.
+ *
+ * @param {object} rootContext the plugin object, or a host carrying `Zotero`
+ * @returns {Promise<object[]>} NOTICE_RECORDS saved journal articles
+ */
+async function seedDisposableNoticeRecords(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const items = [];
+  for (let index = 0; index < NOTICE_RECORDS; index += 1) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+    item.setField('title', `Paper Reconciler E2E Notice Record ${index + 1}`);
+    await item.saveTx();
+    items.push(item);
+  }
+  return items;
+}
+
+function noticeProbePlan(items) {
+  const actions = items.map((item, index) => {
+    const ref = itemRef(item);
+    return {
+      id: `notice-retitle-${index}`,
+      category: 'metadata',
+      risk: 'safe',
+      label: `Retitle notice record ${index + 1}`,
+      itemRefs: [ref],
+      changes: [{ kind: 'setFields', itemRef: ref, fields: { title: `Paper Reconciler E2E Notice Record ${index + 1} (retitled)` } }]
+    };
+  });
+  return {
+    id: 'e2e-notice-probe',
+    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length },
+    summary: { issueCount: 0, actionCount: actions.length, byCategory: { metadata: actions.length } },
+    issues: [],
+    actions
+  };
+}
+
+// Whether a fresh Zotero.Notifier.Queue, given one item notice through the public queue(), holds
+// it in the structure the delivery reads. Nothing is committed: the probe queue is dropped.
+function noticeQueueStructureOk(Zotero, item) {
+  const probe = new Zotero.Notifier.Queue();
+  Zotero.Notifier.queue('modify', 'item', [item.id], { [item.id]: { paperReconcilerProbe: true } }, probe);
+  const entry = probe._queue?.item?.modify;
+  return probe.size === 1
+    && Array.isArray(entry?.ids) && entry.ids.length === 1 && entry.ids[0] === item.id
+    && entry.data?.[item.id]?.paperReconcilerProbe === true;
+}
+
+/**
+ * Retitle the seeded records through an apply that batches its notices, and listen to what the UI
+ * is told.
+ *
+ * @param {object} rootContext the plugin object: `Zotero` and noticeDeliveryRuntime
+ * @param {object[]} items the records seedDisposableNoticeRecords returned
+ * @param {Function} applyPlan applyRepairPlan
+ * @returns {Promise<object>} what was heard, with `ran` false when the host holds no notices
+ */
+async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
+  const Zotero = getZotero(rootContext);
+  const runtime = makeApplyRuntime(rootContext, new Map(items.map((item) => [itemRefKey(itemRef(item)), item])));
+  if (typeof runtime.createNotifierQueue !== 'function' || typeof runtime.deliverNotices !== 'function') {
+    return { ran: false, reason: 'this host holds no notices' };
+  }
+  if (typeof Zotero?.Notifier?.registerObserver !== 'function') {
+    return { ran: false, reason: 'this host cannot be listened to' };
+  }
+  const queueStructureOk = noticeQueueStructureOk(Zotero, items[0]);
+  // The leg is about how a batch is delivered, not when: on a fast host every delivery costs ~0 ms,
+  // the schedule then delivers each change alone, and no batch would ever hold two -- passing
+  // whether the split works or not. So the leg's clock moves only while notices are delivered:
+  // the first change is delivered alone, the rest as one batch when the apply ends.
+  let clock = 0;
+  runtime.now = () => clock;
+  const batchSizes = [];
+  runtime.onNoticeDelivery = ({ changes }) => batchSizes.push(changes);
+  const deliverNotices = runtime.deliverNotices;
+  // The schedule times a batch by the merged cost a delivery reports, so the leg
+  // reports one that leaves room for every change after the first.
+  runtime.deliverNotices = async (queues, trigger) => {
+    const reported = await deliverNotices(queues, trigger);
+    clock += 1000;
+    return { ...(reported || {}), mergedMs: 1000 };
+  };
+  // The apply's own transactions only: Zotero.DB.inTransaction() is true for Zotero's background
+  // transactions too, which say nothing about this apply.
+  let applyTransactionOpen = false;
+  const runTx = runtime.runTx;
+  runtime.runTx = async (fn) => {
+    applyTransactionOpen = true;
+    try { return await runTx(fn); } finally { applyTransactionOpen = false; }
+  };
+  const indexByID = new Map(items.map((item, index) => [item.id, index]));
+  const heard = [];
+  const observerID = Zotero.Notifier.registerObserver({
+    notify(event, type, ids) {
+      if (event !== 'modify' || type !== 'item') return;
+      const ours = ids.filter((id) => indexByID.has(id));
+      if (ours.length) heard.push({ ours, total: ids.length, insideApplyTransaction: applyTransactionOpen });
+    }
+  }, ['item'], 'paper-reconciler-e2e-notices');
+  let summary;
+  try {
+    const plan = noticeProbePlan(items);
+    summary = await applyPlan({ plan, selectedActionIDs: plan.actions.map((action) => action.id), runtime });
+  } finally {
+    Zotero.Notifier.unregisterObserver(observerID);
+  }
+  const results = summary.results || [];
+  return {
+    ran: true,
+    queueStructureOk,
+    applied: summary.applied,
+    failed: summary.failed,
+    errors: results.filter((result) => result.status === 'failed').map((result) => `${result.error}`),
+    // The corpus: a batch of one proves nothing about the split.
+    batchSizes,
+    heardOrder: heard.flatMap((notice) => notice.ours.map((id) => indexByID.get(id))),
+    oneItemPerNotice: heard.every((notice) => notice.total === 1),
+    heardInsideApplyTransaction: heard.filter((notice) => notice.insideApplyTransaction).length
+  };
+}
+
 // What the merge was supposed to carry, read back off the survivor in the host rather than from
 // the plan. The plan saying it would write a field and Zotero accepting that write are two
 // different claims, and only the second one matters here.
@@ -975,7 +1109,9 @@ function makeApplyRuntime(rootContext, itemsByRef) {
       const apply = rootContext.applyMergePlans || rootContext.PaperReconciler?.applyMergePlans;
       if (typeof apply !== 'function') throw new Error('applyMergePlans is unavailable');
       return apply(plans, runtime);
-    }
+    },
+    // Bootstrap's own notice batching, so every leg's apply is heard as a user's would be.
+    ...(typeof rootContext.noticeDeliveryRuntime === 'function' ? rootContext.noticeDeliveryRuntime() : {})
   };
 }
 
@@ -1422,6 +1558,18 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && rollbackOutcome.storedTitle === ROLLBACK_SEED.retitle
     && rollbackOutcome.hasChanged === false);
 
+  // Notice batching. Fails open only where the host holds no notices (the node fakes);
+  // run-zotero-e2e.sh refuses a host result in which it did not run.
+  const noticeItems = await seedDisposableNoticeRecords(rootContext);
+  const noticeOutcome = await readNoticeBatchingOutcome(rootContext, noticeItems, applyPlan);
+  const noticeOk = !noticeOutcome.ran || (noticeOutcome.queueStructureOk === true
+    && noticeOutcome.applied === NOTICE_RECORDS
+    && noticeOutcome.failed === 0
+    && noticeOutcome.batchSizes.some((size) => size > 1)
+    && noticeOutcome.heardOrder.join(',') === Array.from({ length: NOTICE_RECORDS }, (_, index) => index).join(',')
+    && noticeOutcome.oneItemPerNotice === true
+    && noticeOutcome.heardInsideApplyTransaction === 0);
+
   // Last, so a failure here cannot mask any leg above. It needs the main window up: the driver
   // starts with the plugin, and a modal preview opens over the main window.
   await waitForMainWindow(rootContext);
@@ -1432,7 +1580,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
 
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && previewOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && noticeOk && previewOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -1461,6 +1609,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     citationKey: { outcome: citationKeyOutcome, citationKeyOk },
     reviewCollection: { outcome: reviewCollectionOutcome, reviewCollectionOk },
     rollback: { outcome: rollbackOutcome, rollbackOk },
+    noticeBatching: { outcome: noticeOutcome, noticeOk },
     previewDialog,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
@@ -1529,6 +1678,9 @@ const api = {
   seedDisposableRollbackRecord,
   readRollbackOutcome,
   ROLLBACK_SEED,
+  seedDisposableNoticeRecords,
+  readNoticeBatchingOutcome,
+  NOTICE_RECORDS,
   SHARED_VALUE_RECORDS,
   startDisposableE2E
 };

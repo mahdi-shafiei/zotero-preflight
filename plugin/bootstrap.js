@@ -33,6 +33,9 @@ var PaperReconciler = {
     'modules/arxiv.js',
     'modules/duplicates.js',
     'modules/duplicates-runtime.js',
+    // Before health-runtime.js, which reads createNoticeBatcher off this object at load time.
+    'modules/notice-batcher.js',
+    'modules/notice-delivery.js',
     'modules/health-runtime.js',
     'modules/dialog-utils.js',
     'modules/openalex-update.js',
@@ -88,6 +91,7 @@ var PaperReconciler = {
     'applyRepairPlan',
     'buildMergePlans',
     'collectDuplicateEnrichment',
+    'createNoticeDelivery',
     'createOpenAlexUpdateRepairPlan',
     'enrichArxivMetadata',
     'findDuplicateGroups',
@@ -822,7 +826,8 @@ var PaperReconciler = {
       resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
       runTx: (fn) => this.runZoteroTransaction(fn),
       stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
-      discardUnsavedChanges: (items) => this.discardUnsavedChanges(items)
+      discardUnsavedChanges: (items) => this.discardUnsavedChanges(items),
+      ...this.noticeDeliveryRuntime()
     };
 
     const progress = typeof this.openProgressDialog === 'function'
@@ -1053,7 +1058,30 @@ var PaperReconciler = {
       runTx: (fn) => this.runZoteroTransaction(fn),
       stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
       discardUnsavedChanges: (items) => this.discardUnsavedChanges(items),
-      applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, runtime)
+      applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, runtime),
+      ...this.noticeDeliveryRuntime()
+    };
+  },
+
+  /**
+   * The host side of notice batching: Zotero notifier queues, and their delivery.
+   *
+   * Empty -- so the apply notifies at each commit, as it always did -- where this Zotero offers no
+   * notifier queues or the plugin scope no requestIdleCallback (Zotero passes Timer.sys.mjs's to
+   * plugins, xpcom/plugins.js:180). The clock is Date.now: deliveries are timed in whole
+   * milliseconds, which is finer than any decision the schedule makes.
+   *
+   * @returns {object} createNotifierQueue, deliverNotices and now, or nothing
+   */
+  noticeDeliveryRuntime() {
+    const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : null;
+    if (!idle || typeof Zotero.Notifier?.Queue !== 'function' || typeof Zotero.Notifier?.commit !== 'function') return {};
+    const now = () => Date.now();
+    const delivery = this.createNoticeDelivery({ Notifier: Zotero.Notifier, requestIdleCallback: idle, now });
+    return {
+      createNotifierQueue: () => delivery.createQueue(),
+      deliverNotices: (queues) => delivery.deliver(queues),
+      now
     };
   },
 
