@@ -152,6 +152,13 @@ if (!review || review.ran !== true) {
   console.error('The review-collection leg did not run: no item was filed through the host.');
   process.exit(1);
 }
+// The rollback leg fails open in the node tests too, and is the only check that Zotero's reload
+// and change-flag clearing really put a live item back after a failed repair.
+const rollback = result.rollback?.outcome;
+if (!rollback || rollback.ran !== true) {
+  console.error(`The rollback leg did not run: ${rollback?.reason || 'no result'}.`);
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then

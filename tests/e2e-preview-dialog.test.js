@@ -237,11 +237,26 @@ test('the e2e script fails a result in which the review-collection leg did not r
   assert.match(run.stderr, /review-collection leg did not run/);
 });
 
-test('CONTROL: the e2e script passes a result whose preview and review-collection legs ran and passed', () => {
+// The rollback leg fails open in node too, so the script insists on it the same way.
+const RAN_ROLLBACK = Object.freeze({ outcome: { ran: true } });
+
+test('the e2e script fails a result in which the rollback leg did not run, and says why', () => {
   const run = runE2EWith({
     ok: true,
     previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: { outcome: { ran: false, reason: 'the host offers no discardUnsavedChanges' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /rollback leg did not run: the host offers no discardUnsavedChanges/);
+});
+
+test('CONTROL: the e2e script passes a result whose preview, review-collection and rollback legs ran and passed', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK
   });
   assert.equal(run.status, 0, run.stderr);
 });

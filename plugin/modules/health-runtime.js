@@ -237,6 +237,57 @@ async function applyAction(action, runtime) {
 }
 
 /**
+ * The runtime's item lookups, wrapped to record every item one action fetches.
+ *
+ * Recorded as fetched, before anything modifies it, so an item a change modified and never saved
+ * is on the list even when the change threw halfway through it. A merge reaches a duplicate's
+ * children by id; the host's lookup may be synchronous (Zotero.Items.get) or not, and is passed
+ * through in whichever form it has.
+ *
+ * @param {object} runtime
+ * @returns {{fetched: Set<object>, lookups: object}} the record, and getItemByRef/getItemByID
+ */
+function fetchRecorder(runtime) {
+  const fetched = new Set();
+  const record = (item) => {
+    if (item) fetched.add(item);
+    return item;
+  };
+  const lookups = { getItemByRef: (ref) => record(runtime.getItemByRef(ref)) };
+  if (typeof runtime.getItemByID === 'function') {
+    lookups.getItemByID = (id) => {
+      const found = runtime.getItemByID(id);
+      return typeof found?.then === 'function' ? found.then(record) : record(found);
+    };
+  }
+  return { fetched, lookups };
+}
+
+/**
+ * Put back the loaded items a failed change touched, as the database holds them.
+ *
+ * The transaction rolled back, but Zotero does not restore loaded items (undoHistory.js:394,
+ * 10.0.6): one saved before the throw holds values the database never kept, and one modified but
+ * not yet saved is still dirty, so the next save of it -- by any later change -- would write this
+ * failed change without a word, while the summary calls it failed. A host that cannot put them
+ * back therefore stops the apply.
+ *
+ * @param {object} runtime
+ * @param {Set<object>} items every item the failed change fetched
+ * @returns {Promise<string|null>} why the apply must stop, or null to carry on
+ */
+async function putBackFailedChange(runtime, items) {
+  const cannot = (why) => `not applied: the apply stopped, because the items a failed change touched could not be put back (${why})`;
+  if (typeof runtime.discardUnsavedChanges !== 'function') return cannot('this host offers no way to reload them');
+  try {
+    await runtime.discardUnsavedChanges([...items]);
+    return null;
+  } catch (error) {
+    return cannot(error?.message || String(error));
+  }
+}
+
+/**
  * Apply exactly the actions the user ticked, and nothing else.
  *
  * THE product rule lives in one line here: the work list is built from `selectedActionIDs`, so
@@ -258,6 +309,8 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   const actions = actionByID(plan);
   const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
   const results = [];
+  // Set once a failed change's items could not be put back; nothing after it is attempted.
+  let stopReason = null;
 
   for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
     const action = selected[actionIndex];
@@ -268,11 +321,16 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
       results.push({ actionID: action.id, status: 'skipped', reason: 'report only' });
       continue;
     }
+    if (stopReason) {
+      results.push({ actionID: action.id, status: 'skipped', reason: stopReason });
+      continue;
+    }
+    const recorder = fetchRecorder(runtime);
     try {
       let appliedChanges = 0;
       await runTx(async () => {
         // A delegated merge calls runtime.runTx itself; inside this transaction it must join.
-        const applied = await applyAction(action, { ...runtime, runTx: joinOpenTransaction });
+        const applied = await applyAction(action, { ...runtime, ...recorder.lookups, runTx: joinOpenTransaction });
         appliedChanges = applied.appliedChanges;
         // Each action gets its own transaction so one failure cannot roll back the
         // others, and Zotero commits one undo entry per transaction. Staging here --
@@ -295,6 +353,7 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
       results.push({ actionID: action.id, status: 'applied', appliedChanges });
     } catch (error) {
       results.push({ actionID: action.id, status: 'failed', error: error?.message || String(error) });
+      stopReason = await putBackFailedChange(runtime, recorder.fetched);
     }
   }
 

@@ -1072,6 +1072,12 @@ class FileableItem extends SeedableItem {
     super(itemType);
     withCollectionMembership(this);
   }
+
+  // Zotero's own put-back after a failed save. This fake keeps no stored copy apart from the loaded
+  // one, so there is nothing to reload from; the rollback leg's fake is the one that models it.
+  async reload() {}
+
+  _clearChanged() {}
 }
 
 async function reviewCollectionHost({ withLookup = true } = {}) {
@@ -1084,7 +1090,9 @@ async function reviewCollectionHost({ withLookup = true } = {}) {
   const host = {
     Zotero: { ...seedHost().Zotero, Item: FileableItem, Collections: collections.Collections },
     PaperReconcilerCore: health,
-    zoteroItemToHealthSnapshot: (item, itemByRef, options) => context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options)
+    zoteroItemToHealthSnapshot: (item, itemByRef, options) => context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options),
+    // The plugin object always carries it; without it a failure stops the apply.
+    discardUnsavedChanges: (items) => context.PaperReconciler.discardUnsavedChanges(items)
   };
   if (withLookup) host.findOrCreateCollection = (libraryID, name) => context.PaperReconciler.findOrCreateCollection(libraryID, name);
   return { host, collections };
@@ -1127,4 +1135,134 @@ test('CONTROL: without the collection lookup the leg reports failures and files 
   assert.equal(outcome.filed, 0);
   assert.equal(collections.created.length, 0);
   assert.equal(outcome.secondScanOffers, REVIEW_COLLECTION_RECORDS);
+});
+
+// The rollback leg. A Zotero-shaped host whose transactions roll back the database but leave
+// loaded items as the failed change left them -- what real Zotero does (xpcom/undoHistory.js:394,
+// 10.0.6). Saves write every changed field, so a dirty item left behind is written by the next save
+// of it. `reload(null, true)` and `_clearChanged()` restore an item from the stored rows, and the
+// stored rows are read back through the SQL the leg itself uses. Bootstrap's own
+// discardUnsavedChanges is handed in, as the plugin object carries it in the host.
+const {
+  seedDisposableRollbackRecord,
+  readRollbackOutcome,
+  ROLLBACK_SEED
+} = require('../plugin/modules/e2e-driver');
+
+function rollbackZotero() {
+  const FIELD_IDS = { title: 1, DOI: 2 };
+  const stored = new Map();
+  const loaded = new Map();
+  let pending = null;
+  let nextID = 0;
+  class Item {
+    constructor(itemType) {
+      this.itemType = itemType;
+      this.libraryID = 1;
+      this.fields = {};
+      this.changed = new Set();
+      this.id = null;
+    }
+    setField(field, value) {
+      if (this.fields[field] === value) return;
+      this.fields[field] = value;
+      this.changed.add(field);
+    }
+    getField(field) { return this.fields[field] ?? ''; }
+    hasChanged() { return this.changed.size > 0; }
+    async save() {
+      if (!pending) throw new Error('save() called without a wrapping transaction');
+      if (this.id === null) {
+        this.id = (nextID += 1);
+        this.key = `ROLLBK${this.id}`;
+        stored.set(this.id, {});
+        loaded.set(this.id, this);
+      }
+      const written = pending.get(this.id) || {};
+      for (const field of this.changed) written[field] = this.fields[field];
+      pending.set(this.id, written);
+      this.changed.clear();
+      return this.id;
+    }
+    async saveTx() { return Zotero.DB.executeTransaction(() => this.save()); }
+    async reload(dataTypes, reloadUnchanged) {
+      if (dataTypes !== null || reloadUnchanged !== true) throw new Error('only a full reload restores the item');
+      this.fields = { ...stored.get(this.id) };
+    }
+    _clearChanged() { this.changed.clear(); }
+  }
+  const Zotero = {
+    Item,
+    Libraries: { userLibraryID: 1 },
+    Items: { get: (id) => loaded.get(id) || null },
+    ItemFields: { getID: (field) => FIELD_IDS[field] || null },
+    debug() {},
+    DB: {
+      async executeTransaction(fn) {
+        pending = new Map();
+        try {
+          const result = await fn();
+          for (const [id, written] of pending) Object.assign(stored.get(id), written);
+          return result;
+        } finally {
+          pending = null;
+        }
+      },
+      async valueQueryAsync(sql, [itemID, fieldID]) {
+        assert.match(sql, /FROM itemData JOIN itemDataValues USING \(valueID\) WHERE itemID=\? AND fieldID=\?/);
+        const field = Object.keys(FIELD_IDS).find((name) => FIELD_IDS[name] === fieldID);
+        return stored.get(itemID)?.[field] ?? false;
+      }
+    }
+  };
+  return Zotero;
+}
+
+async function rollbackHost({ discard = 'bootstrap' } = {}) {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  const host = { Zotero: rollbackZotero() };
+  if (discard === 'bootstrap') host.discardUnsavedChanges = (items) => context.PaperReconciler.discardUnsavedChanges(items);
+  if (discard === 'nothing') host.discardUnsavedChanges = async () => {};
+  return host;
+}
+
+test('the rollback leg seeds one saved record carrying the DOI it must keep', async () => {
+  const host = await rollbackHost();
+  const item = await seedDisposableRollbackRecord(host);
+  assert.equal(item.getField('DOI'), ROLLBACK_SEED.doi);
+  assert.equal(item.hasChanged(), false, 'saved, so only the probe can dirty it');
+});
+
+test('a failed change leaves the record as stored, and a later save of it writes only its own change', async () => {
+  const host = await rollbackHost();
+  const item = await seedDisposableRollbackRecord(host);
+  const outcome = await readRollbackOutcome(host, item, healthRuntime.applyRepairPlan);
+
+  assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
+  assert.deepEqual(outcome.statuses, ['failed', 'applied'], outcome.errors.join('; '));
+  assert.equal(outcome.storedDOI, ROLLBACK_SEED.doi, 'the failed change never reached the database');
+  assert.equal(outcome.loadedDOI, ROLLBACK_SEED.doi, 'nor does the loaded record still show it');
+  assert.equal(outcome.storedTitle, ROLLBACK_SEED.retitle, 'the change after it was written');
+  assert.equal(outcome.hasChanged, false);
+});
+
+// The defect the leg exists to catch: a host that "puts back" nothing lets the next save write the
+// failed DOI. If this ever reports the stored DOI unchanged, the leg has stopped measuring it.
+test('CONTROL: a put-back that does nothing lets the retitle write the failed DOI', async () => {
+  const host = await rollbackHost({ discard: 'nothing' });
+  const item = await seedDisposableRollbackRecord(host);
+  const outcome = await readRollbackOutcome(host, item, healthRuntime.applyRepairPlan);
+
+  assert.deepEqual(outcome.statuses, ['failed', 'applied']);
+  assert.equal(outcome.storedDOI, ROLLBACK_SEED.failedDOI, 'the change reported as failed is in the database');
+});
+
+test('a host without a way to put items back does not run the leg', async () => {
+  const host = await rollbackHost({ discard: 'none' });
+  const item = await seedDisposableRollbackRecord(host);
+  const outcome = await readRollbackOutcome(host, item, healthRuntime.applyRepairPlan);
+  assert.equal(outcome.ran, false);
+  assert.match(outcome.reason, /discardUnsavedChanges/);
 });

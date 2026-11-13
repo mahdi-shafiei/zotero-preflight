@@ -6,6 +6,12 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- A repair that fails no longer leaves its change behind for a later repair to write. Zotero
+  rolls back a failed repair's database writes but not the items it had already changed in
+  memory, so the next repair that saved the same record wrote the failed change with its own,
+  while the summary reported it as failed. A failed repair's records are now reloaded from the
+  database, as Zotero does after a failed save, merge children included. If a record cannot be
+  reloaded, the apply stops there and reports every repair after it as skipped, with the reason.
 - A health scan no longer treats notes and annotations as bibliographic records. Scan Current
   Library reads every item in the library, and each note and annotation was reported as missing
   a title, a date, a PDF and a citation key, and as unfiled. They are now judged as Zotero

@@ -107,15 +107,20 @@ test('applyRepairPlan isolates per-action failures and continues later actions',
     ]
   };
 
+  // Every real runtime can put a failed change's items back; without that the apply stops at the
+  // failure instead of continuing (tests/apply-rollback.test.js), so the runtime here offers it.
+  const putBack = [];
   const summary = await applyRepairPlan({
     plan,
     selectedActionIDs: ['bad', 'good'],
     runtime: {
       getItemByRef: (ref) => ({ BAD: bad, GOOD: good }[ref.key]),
-      runTx: async (fn) => fn()
+      runTx: async (fn) => fn(),
+      discardUnsavedChanges: async (items) => { putBack.push(...items.map((item) => item.key)); }
     }
   });
 
+  assert.deepEqual(putBack, ['BAD'], 'only the failed action\'s item is put back');
   assert.equal(summary.applied, 1);
   assert.equal(summary.failed, 1);
   assert.equal(summary.results[0].status, 'failed');

@@ -795,6 +795,101 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
   };
 }
 
+// The rollback. A repair action that throws rolls its transaction back, but Zotero leaves loaded
+// items as the action left them (xpcom/undoHistory.js:394, 10.0.6), and the next save of one
+// writes whatever it still has changed. The probe modifies a record's DOI, then fails on a ref
+// that resolves to nothing; a second action retitles the same record. What only a host can settle:
+// that bootstrap's discardUnsavedChanges -- Zotero's own reload and flag clearing -- really puts a
+// live item back, so the retitle writes the title alone. The stored rows are read with SQL rather
+// than off the loaded item, which is the thing under test.
+const ROLLBACK_SEED = Object.freeze({
+  title: 'Paper Reconciler E2E Rollback Record',
+  retitle: 'Paper Reconciler E2E Rollback Record (retitled)',
+  doi: '10.5555/paper-reconciler-rollback-kept',
+  failedDOI: '10.5555/paper-reconciler-rollback-failed'
+});
+// A key no item can have: Zotero keys are eight characters from an alphabet without these letters.
+const ROLLBACK_MISSING_KEY = 'NOSUCHITEM';
+
+/**
+ * Seed the record the rollback leg probes.
+ *
+ * @param {object} rootContext the plugin object, or a host carrying `Zotero`
+ * @returns {Promise<object>} one saved journal article
+ */
+async function seedDisposableRollbackRecord(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const item = new Zotero.Item('journalArticle');
+  item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+  item.setField('title', ROLLBACK_SEED.title);
+  item.setField('DOI', ROLLBACK_SEED.doi);
+  await item.saveTx();
+  return item;
+}
+
+function rollbackProbePlan(item) {
+  const ref = itemRef(item);
+  const action = (id, label, changes) => ({ id, category: 'metadata', risk: 'safe', label, itemRefs: [ref], changes });
+  return {
+    id: 'e2e-rollback-probe',
+    scope: { kind: 'selection', libraryID: ref.libraryID, itemCount: 1 },
+    summary: { issueCount: 0, actionCount: 2, byCategory: { metadata: 2 } },
+    issues: [],
+    actions: [
+      action('rollback-fails', 'Modifies the record, then fails', [
+        { kind: 'setFields', itemRef: ref, fields: { DOI: ROLLBACK_SEED.failedDOI } },
+        { kind: 'setFields', itemRef: { key: ROLLBACK_MISSING_KEY, libraryID: ref.libraryID }, fields: { DOI: ROLLBACK_SEED.failedDOI } }
+      ]),
+      action('rollback-retitles', 'Retitles the same record', [
+        { kind: 'setFields', itemRef: ref, fields: { title: ROLLBACK_SEED.retitle } }
+      ])
+    ]
+  };
+}
+
+async function storedField(Zotero, item, field) {
+  const value = await Zotero.DB.valueQueryAsync(
+    'SELECT value FROM itemData JOIN itemDataValues USING (valueID) WHERE itemID=? AND fieldID=?',
+    [item.id, Zotero.ItemFields.getID(field)]
+  );
+  return value === false || value === null || value === undefined ? '' : `${value}`;
+}
+
+/**
+ * Apply the rollback probe and read the record back, from the database and as loaded.
+ *
+ * @param {object} rootContext the plugin object: `Zotero` and discardUnsavedChanges
+ * @param {object} item the record seedDisposableRollbackRecord returned
+ * @param {Function} applyPlan applyRepairPlan
+ * @returns {Promise<object>} what was measured, with `ran` false when the host cannot put items back
+ */
+async function readRollbackOutcome(rootContext, item, applyPlan) {
+  const Zotero = getZotero(rootContext);
+  if (typeof rootContext.discardUnsavedChanges !== 'function') {
+    return { ran: false, reason: 'the host offers no discardUnsavedChanges' };
+  }
+  if (typeof Zotero?.DB?.valueQueryAsync !== 'function' || typeof Zotero?.ItemFields?.getID !== 'function') {
+    return { ran: false, reason: 'the stored fields cannot be read back' };
+  }
+  const plan = rollbackProbePlan(item);
+  const summary = await applyPlan({
+    plan,
+    selectedActionIDs: plan.actions.map((action) => action.id),
+    runtime: makeApplyRuntime(rootContext, new Map([[itemRefKey(itemRef(item)), item]]))
+  });
+  const results = summary.results || [];
+  return {
+    ran: true,
+    statuses: results.map((result) => result.status),
+    errors: results.filter((result) => result.status !== 'applied').map((result) => `${result.error || result.reason}`),
+    storedDOI: await storedField(Zotero, item, 'DOI'),
+    storedTitle: await storedField(Zotero, item, 'title'),
+    loadedDOI: `${item.getField('DOI') || ''}`,
+    hasChanged: typeof item.hasChanged === 'function' ? item.hasChanged() : null
+  };
+}
+
 // What the merge was supposed to carry, read back off the survivor in the host rather than from
 // the plan. The plan saying it would write a field and Zotero accepting that write are two
 // different claims, and only the second one matters here.
@@ -868,10 +963,18 @@ function makeApplyRuntime(rootContext, itemsByRef) {
       if (typeof rootContext.findOrCreateCollection !== 'function') throw new Error('findOrCreateCollection is unavailable');
       return rootContext.findOrCreateCollection(libraryID, name);
     },
+    // Bootstrap's own, as findOrCreateCollection is. Throwing where it is missing makes
+    // applyRepairPlan stop at a failure rather than carry on over dirty items.
+    discardUnsavedChanges: (items) => {
+      if (typeof rootContext.discardUnsavedChanges !== 'function') throw new Error('discardUnsavedChanges is unavailable');
+      return rootContext.discardUnsavedChanges(items);
+    },
+    // The runtime it is handed already carries a getItemByID -- applyRepairPlan's, which records
+    // what the merge fetches -- so it is passed through as it is.
     applyMergePlans: (plans, runtime) => {
       const apply = rootContext.applyMergePlans || rootContext.PaperReconciler?.applyMergePlans;
       if (typeof apply !== 'function') throw new Error('applyMergePlans is unavailable');
-      return apply(plans, { ...runtime, getItemByID: itemByID });
+      return apply(plans, runtime);
     }
   };
 }
@@ -1309,6 +1412,16 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && reviewCollectionOutcome.filed === REVIEW_COLLECTION_RECORDS
     && reviewCollectionOutcome.secondScanOffers === 0);
 
+  // The rollback. Fails open only where the host cannot put items back or read stored fields (the
+  // node fakes); run-zotero-e2e.sh refuses a host result in which it did not run.
+  const rollbackItem = await seedDisposableRollbackRecord(rootContext);
+  const rollbackOutcome = await readRollbackOutcome(rootContext, rollbackItem, applyPlan);
+  const rollbackOk = !rollbackOutcome.ran || (rollbackOutcome.statuses.join(',') === 'failed,applied'
+    && rollbackOutcome.storedDOI === ROLLBACK_SEED.doi
+    && rollbackOutcome.loadedDOI === ROLLBACK_SEED.doi
+    && rollbackOutcome.storedTitle === ROLLBACK_SEED.retitle
+    && rollbackOutcome.hasChanged === false);
+
   // Last, so a failure here cannot mask any leg above. It needs the main window up: the driver
   // starts with the plugin, and a modal preview opens over the main window.
   await waitForMainWindow(rootContext);
@@ -1319,7 +1432,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
 
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && previewOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && previewOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -1347,6 +1460,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     publishedLinkage: { outcome: linkageOutcome, linkageOk },
     citationKey: { outcome: citationKeyOutcome, citationKeyOk },
     reviewCollection: { outcome: reviewCollectionOutcome, reviewCollectionOk },
+    rollback: { outcome: rollbackOutcome, rollbackOk },
     previewDialog,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
@@ -1412,6 +1526,9 @@ const api = {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
   REVIEW_COLLECTION_RECORDS,
+  seedDisposableRollbackRecord,
+  readRollbackOutcome,
+  ROLLBACK_SEED,
   SHARED_VALUE_RECORDS,
   startDisposableE2E
 };

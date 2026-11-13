@@ -821,7 +821,8 @@ var PaperReconciler = {
       resolveField: (item, field) => this.resolveZoteroField(item, field),
       resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
       runTx: (fn) => this.runZoteroTransaction(fn),
-      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs)
+      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
+      discardUnsavedChanges: (items) => this.discardUnsavedChanges(items)
     };
 
     const progress = typeof this.openProgressDialog === 'function'
@@ -1046,13 +1047,38 @@ var PaperReconciler = {
       resolveField: (item, field) => this.resolveZoteroField(item, field),
       resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
       findOrCreateCollection: (libraryID, name) => this.findOrCreateCollection(libraryID, name),
+      // Offered here, not inside the merge, so applyRepairPlan can record what a merge fetches by
+      // id: the merge is handed the recorded lookup and uses it as it is.
+      getItemByID: (id) => Zotero.Items.get(id),
       runTx: (fn) => this.runZoteroTransaction(fn),
       stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
-      applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, {
-        ...runtime,
-        getItemByID: (id) => Zotero.Items.get(id)
-      })
+      discardUnsavedChanges: (items) => this.discardUnsavedChanges(items),
+      applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, runtime)
     };
+  },
+
+  /**
+   * Put loaded items back as the database holds them, after a repair's transaction rolled back.
+   *
+   * A rollback leaves loaded items as the failed change left them (xpcom/undoHistory.js:394,
+   * 10.0.6), and the next save of one writes whatever it still has changed. This is Zotero's own
+   * recovery after a failed save, step for step: reload from the database, then clear the change
+   * flags (Zotero.DataObject.prototype._recoverFromSaveError, xpcom/data/dataObject.js:1326-1329).
+   * `_clearChanged` is internal to Zotero; the e2e leg checks the result on real items, so a
+   * Zotero release that changes it fails the gate. An item that cannot do both is refused rather
+   * than half put back -- applyRepairPlan then stops the apply.
+   *
+   * @param {object[]} items the Zotero items a failed change fetched
+   * @returns {Promise<void>}
+   */
+  async discardUnsavedChanges(items) {
+    for (const item of items) {
+      if (typeof item?.reload !== 'function' || typeof item._clearChanged !== 'function') {
+        throw new Error(`item ${item?.key || ''} cannot be reloaded: this Zotero offers no reload or change-flag clearing`);
+      }
+      await item.reload(null, true);
+      item._clearChanged();
+    }
   },
 
   /**
