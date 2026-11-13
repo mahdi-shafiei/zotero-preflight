@@ -34,10 +34,10 @@ required_files=(
   preferences.xhtml
   locale/en-US/paper-reconciler.ftl
   icons/paper-reconciler.svg
-  chrome/content/progress-dialog.xhtml
+  chrome/content/run-progress.xhtml
   chrome/content/repair-plan-dialog.xhtml
   chrome/content/repair-plan-dialog.css
-  chrome/content/progress-dialog.css
+  chrome/content/run-progress.css
   chrome/content/dialog-tree.css
   chrome/content/dialog-tree.js
   core/health.js
@@ -45,7 +45,9 @@ required_files=(
   core/duplicate-classes.js
   modules/health-runtime.js
   modules/dialog-utils.js
-  modules/progress-dialog.js
+  modules/run-progress.js
+  modules/notice-batcher.js
+  modules/notice-delivery.js
   modules/repair-plan-dialog.js
   modules/e2e-driver.js
 )

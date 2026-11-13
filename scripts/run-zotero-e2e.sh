@@ -180,6 +180,13 @@ if (!applyProgress || applyProgress.ran !== true) {
   console.error(`The apply-progress leg did not run: ${applyProgress?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The scan-progress leg fails open in the node tests too, and is the only check that a scan's
+// progress window opens over Zotero and that its Stop ends the scan before any preview.
+const scanProgress = result.scanProgress?.outcome;
+if (!scanProgress || scanProgress.ran !== true) {
+  console.error(`The scan-progress leg did not run: ${scanProgress?.reason || 'no result'}.`);
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then

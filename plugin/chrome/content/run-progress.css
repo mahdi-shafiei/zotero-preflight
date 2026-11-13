@@ -58,3 +58,12 @@
 .rp-failure-reason {
   max-width: 50%;
 }
+
+.rp-active .rp-rule {
+  font-weight: 600;
+}
+
+.rp-done .rp-rule,
+.rp-done .rp-rule-count {
+  color: var(--fill-secondary, GrayText);
+}

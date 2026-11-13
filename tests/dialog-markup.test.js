@@ -22,7 +22,6 @@ const path = require('node:path');
 
 const DIALOGS = Object.freeze([
   { file: 'plugin/chrome/content/repair-plan-dialog.xhtml', scroller: 'actions' },
-  { file: 'plugin/chrome/content/progress-dialog.xhtml', scroller: 'rows' },
   { file: 'plugin/chrome/content/run-progress.xhtml', scroller: 'failures' }
 ]);
 

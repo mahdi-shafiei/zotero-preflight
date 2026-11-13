@@ -93,3 +93,54 @@ test('a finished run hides Stop, shows its summary, and can be closed', () => {
   dialog.minimize();
   assert.deepEqual(windowCalls, ['close', 'minimize']);
 });
+
+// A scan's window: phases rather than rules. A phase without a count draws an indeterminate bar --
+// an HTML progress element with no value -- and says what it is doing instead of "N / M"; the phase
+// under way is marked, so a person can tell which bar is moving.
+function scanView() {
+  const scan = createRunProgress({
+    title: 'Scanning the library',
+    groups: [
+      { id: 'metadata', label: 'Checking metadata', total: 100 },
+      { id: 'duplicates', label: 'Checking for duplicates', total: null },
+      { id: 'tags', label: 'Checking tags', total: 100 }
+    ],
+    estimate: false,
+    phased: true,
+    describe: () => '100 records'
+  });
+  scan.progress('duplicates', 0);
+  return scan.view();
+}
+
+test('a phase without a count draws an indeterminate bar and says it is checking', () => {
+  const { byID } = runWindow(scanView());
+  const [metadata, duplicates, tags] = byID('groups').children;
+  const parts = (row) => flatten(row).filter((node) => node !== row);
+  const bar = (row) => parts(row).find((node) => node.tag === 'progress');
+  const label = (row) => value(parts(row).find((node) => node.getAttribute('class') === 'rp-rule-count'));
+
+  assert.equal(bar(duplicates).getAttribute('value'), undefined, 'no value: the bar is indeterminate');
+  assert.equal(label(duplicates), 'Checking…');
+  assert.match(duplicates.getAttribute('class'), /\brp-active\b/);
+  assert.deepEqual([bar(metadata).getAttribute('value'), label(metadata)], ['100', 'Done']);
+  assert.equal(label(tags), '', 'a phase still to come shows no count');
+  assert.equal(value(byID('summary')), '100 records');
+});
+
+test('the plugin side can close the window, as when a scan hands over to its preview', () => {
+  const opened = runWindow(scanView());
+  opened.io.closeRequested = true;
+  opened.io.updatedAt += 1;
+  opened.poll();
+  assert.deepEqual(opened.windowCalls, ['close']);
+});
+
+// Moved here with the old progress window's tests: every dialog builds from the shared tree.
+test('both dialogs are built from the same tree: one script and one stylesheet, loaded by each', () => {
+  for (const file of ['repair-plan-dialog.xhtml', 'run-progress.xhtml']) {
+    const text = read(file);
+    assert.match(text, /<script type="application\/javascript" src="dialog-tree\.js"\/>/, `${file} loads the shared helpers`);
+    assert.match(text, /<\?xml-stylesheet href="dialog-tree\.css" type="text\/css"\?>/, `${file} loads the shared sheet`);
+  }
+});

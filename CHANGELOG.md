@@ -12,6 +12,15 @@ All notable project changes are tracked here. The project is still pre-release a
   repairs that failed, each with its reason. "Stop after this change" lets the repair in progress
   finish, with its own undo entry, and applies nothing after it; those are reported as not
   applied, never as failed. The apply used to show nothing until its closing alert.
+- A health scan opens the same progress window: one bar per phase, from loading the records to
+  checking collections, the phase under way marked, and the duplicate check as a moving bar with
+  no count, since it counts buckets and pairs rather than records. A scan shows no time left. Stop
+  ends the scan at its next step; no preview opens and nothing is written. The scan used to show
+  nothing until its preview.
+- Update Metadata from OpenAlex shows its lookups in that window too: one bar per outcome
+  (updates found, unchanged, not supported, failed), each out of every item looked up, and the
+  failed lookups with their message. Stop cancels the remaining lookups, as Cancel did. The old
+  per-item list window, and the small Zotero progress popup it opened beside it, are gone.
 
 ### Changed
 

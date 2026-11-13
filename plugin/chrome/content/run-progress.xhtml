@@ -47,18 +47,35 @@
         return `About ${Math.round(etaMs / 60000)} min left`;
       },
 
-      bar(max, value, className) {
+      // An HTML progress element with no value is indeterminate: it moves without claiming a count.
+      bar(max, value, className, indeterminate = false) {
         const bar = document.createElementNS(this.HTML, 'progress');
         bar.setAttribute('class', className);
+        if (indeterminate) return bar;
         bar.setAttribute('max', Math.max(max, 1));
         bar.setAttribute('value', value);
         return bar;
+      },
+
+      // What a group's count says. A rule always shows "N / M"; a phase still to come shows nothing,
+      // one under way its count -- or, with no count to give, what it is doing -- and one over, Done.
+      countText(view, group) {
+        const tree = PaperReconcilerDialogTree;
+        if (view.phased && group.state === 'waiting') return '';
+        if (view.phased && group.state === 'done') return 'Done';
+        if (group.indeterminate) return group.state === 'active' ? 'Checking…' : '';
+        return `${tree.count(group.done)} / ${tree.count(group.total)}`;
       },
 
       render() {
         const tree = PaperReconcilerDialogTree;
         const view = this.io?.view || {};
         this.renderedAt = this.io?.updatedAt;
+        // The plugin side closes the window by asking, as when a scan hands over to its preview.
+        if (this.io?.closeRequested) {
+          window.close();
+          return;
+        }
         const total = view.total || 0;
 
         document.getElementById('title').setAttribute('value', view.title || 'Paper Reconciler');
@@ -66,21 +83,18 @@
         const bar = document.getElementById('bar');
         bar.setAttribute('max', Math.max(total, 1));
         bar.setAttribute('value', view.done || 0);
-        document.getElementById('summary').setAttribute(
-          'value',
-          `${tree.count(view.done)} of ${tree.count(total)} changes · ${tree.count(view.applied)} applied · ${tree.count(view.failed)} failed`
-            + (view.skipped ? ` · ${tree.count(view.skipped)} skipped` : '')
-        );
+        document.getElementById('summary').setAttribute('value', view.summary || '');
         const stopping = this.io?.stopRequested && !view.finished;
         document.getElementById('message').setAttribute('value', stopping ? 'Stopping after this change…' : (view.message || ''));
 
         const groups = document.getElementById('groups');
         tree.clear(groups);
         for (const group of view.groups || []) {
-          const row = tree.node('hbox', { class: 'rp-rule-row', align: 'center', 'data-rule-id': group.id });
+          const state = group.state === 'active' ? ' rp-active' : group.state === 'done' ? ' rp-done' : '';
+          const row = tree.node('hbox', { class: `rp-rule-row${state}`, align: 'center', 'data-rule-id': group.id });
           row.appendChild(tree.node('label', { class: 'rp-rule', crop: 'end' }, group.label));
-          row.appendChild(this.bar(group.total, group.done, 'rp-rule-bar'));
-          row.appendChild(tree.node('label', { class: 'rp-rule-count' }, `${tree.count(group.done)} / ${tree.count(group.total)}`));
+          row.appendChild(this.bar(group.total, group.done, 'rp-rule-bar', group.indeterminate && group.state !== 'done'));
+          row.appendChild(tree.node('label', { class: 'rp-rule-count' }, this.countText(view, group)));
           groups.appendChild(row);
         }
 

@@ -1462,6 +1462,120 @@ async function readApplyProgressOutcome(rootContext, options, items) {
   return outcome;
 }
 
+// A scan's progress window. A real scan of a few records ends in milliseconds, before its
+// window has even loaded, and a scan that finishes opens the modal preview. So the leg drives
+// scanWithProgress with its own loading step: it loads the seeded records through bootstrap's real
+// hydrateHealthItems -- which yields and reports as a user's scan does -- then waits for the window
+// and presses its real Stop button. The scan then stops at its first phase yield. What only a host
+// settles: the window opens and draws the phases, and Stop ends the scan with no preview.
+const SCAN_RECORDS = 25;
+const REPAIR_PLAN_WINDOW_TYPE = 'paper-reconciler:repair-plan';
+
+/**
+ * Seed the records the scan-progress leg scans: enough that each phase yields at least once.
+ *
+ * @param {object} rootContext the plugin object, or a host carrying `Zotero`
+ * @returns {Promise<object[]>} SCAN_RECORDS saved journal articles
+ */
+async function seedDisposableScanRecords(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const items = [];
+  for (let index = 0; index < SCAN_RECORDS; index += 1) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+    item.setField('title', `Paper Reconciler E2E Scan Record ${index + 1}`);
+    await item.saveTx();
+    items.push(item);
+  }
+  return items;
+}
+
+/**
+ * Scan the seeded records with the progress window open, press its Stop once they are loaded, and
+ * read what the window shows at the end.
+ *
+ * @param {object} rootContext the plugin object: scanWithProgress, hydrateHealthItems and `Zotero`
+ * @param {object} options driver options, with `services`
+ * @param {object[]} items the records seedDisposableScanRecords returned
+ * @returns {Promise<object>} what was measured, with `ran` false when no window can be watched for
+ */
+async function readScanProgressOutcome(rootContext, options, items) {
+  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
+  const services = options.services || rootContext.Services || globalServices;
+  const watcher = services?.ww;
+  if (typeof rootContext.scanWithProgress !== 'function' || typeof rootContext.hydrateHealthItems !== 'function'
+    || typeof watcher?.registerNotification !== 'function') {
+    return { ran: false, reason: 'no scanWithProgress or no window watcher' };
+  }
+  let progressWindow = null;
+  let previewOpened = false;
+  const observer = {
+    observe(subject, topic) {
+      if (topic !== 'domwindowopened') return;
+      subject.addEventListener('load', () => {
+        const type = subject.document?.documentElement?.getAttribute?.('windowtype');
+        if (type === RUN_PROGRESS_WINDOW_TYPE) progressWindow = subject;
+        // A preview means Stop did not stop the scan. Close it, so the run is not left on a modal.
+        if (type === REPAIR_PLAN_WINDOW_TYPE) {
+          previewOpened = true;
+          subject.close?.();
+        }
+      }, { once: true });
+    }
+  };
+  const button = (label) => (progressWindow
+    ? Array.from(progressWindow.document.querySelectorAll('.pr-footer button')).find((node) => node.getAttribute('label') === label)
+    : null);
+  let stopPressed = false;
+  const hydrate = async (hydrateOptions) => {
+    const loaded = await rootContext.hydrateHealthItems(items, hydrateOptions);
+    await waitUntil(rootContext, () => progressWindow?.document?.readyState === 'complete');
+    const stop = button('Stop after this change');
+    if (typeof stop?.doCommand === 'function') {
+      stop.doCommand();
+      stopPressed = true;
+    }
+    return loaded;
+  };
+  watcher.registerNotification(observer);
+  let result;
+  try {
+    result = await rootContext.scanWithProgress(items.length, {
+      kind: 'selection',
+      libraryID: items[0]?.libraryID ?? null,
+      itemCount: items.length
+    }, hydrate);
+  } finally {
+    watcher.unregisterNotification(observer);
+  }
+  await delay(rootContext, PROGRESS_REDRAW_MS);
+  const doc = progressWindow?.document || null;
+  const read = (id) => doc?.getElementById(id) || null;
+  const text = (node) => `${node?.getAttribute?.('value') ?? node?.textContent ?? ''}`;
+  // Each phase row: its label, its count, and whether it is the phase under way.
+  const rows = Array.from(read('groups')?.children || [], (row) => {
+    const [label, , count] = Array.from(row.children || []);
+    const active = /\brp-active\b/.test(row.getAttribute('class') || '');
+    return `${text(label)}:${text(count)}${active ? ':active' : ''}`;
+  });
+  const outcome = {
+    ran: true,
+    opened: Boolean(progressWindow),
+    stopPressed,
+    result: result ?? null,
+    previewOpened,
+    rows,
+    messageText: text(read('message')),
+    stopHidden: read('stop')?.hidden === true,
+    closeShown: read('close') ? read('close').hidden !== true : false
+  };
+  const close = button('Close');
+  if (typeof close?.doCommand === 'function') close.doCommand();
+  else progressWindow?.close?.();
+  return outcome;
+}
+
 // A pause that does not assume a global setTimeout: a sub-script's sandbox need not have one, which
 // is why bootstrap hands its own to startDisposableE2E. Zotero's own delay is the host's answer.
 function delay(rootContext, ms) {
@@ -1755,9 +1869,25 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     && progressOutcome.stopHidden === true
     && progressOutcome.closeShown === true);
 
+  // A scan's progress window, and its Stop. Fails open only where no window can be watched for
+  // (the node fakes); run-zotero-e2e.sh refuses a host result in which it did not run. The metadata
+  // count depends on scanYieldEvery, so only its shape is required.
+  const scanItems = await seedDisposableScanRecords(rootContext);
+  const scanOutcome = await readScanProgressOutcome(rootContext, options, scanItems);
+  const scanProgressOk = !scanOutcome.ran || (scanOutcome.opened === true
+    && scanOutcome.stopPressed === true
+    && scanOutcome.result === null
+    && scanOutcome.previewOpened === false
+    && scanOutcome.rows[0] === 'Loading records:Done'
+    && new RegExp(`^Checking metadata:[\\d,]+ / ${SCAN_RECORDS}:active$`).test(scanOutcome.rows[1] || '')
+    && /^Stopped\. The scan ended before it finished; nothing was written\.$/.test(scanOutcome.messageText)
+    && scanOutcome.stopHidden === true
+    && scanOutcome.closeShown === true);
+
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && noticeOk && previewOk && progressOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && noticeOk && previewOk && progressOk
+      && scanProgressOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -1788,6 +1918,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     rollback: { outcome: rollbackOutcome, rollbackOk },
     noticeBatching: { outcome: noticeOutcome, noticeOk },
     applyProgress: { outcome: progressOutcome, progressOk },
+    scanProgress: { outcome: scanOutcome, scanProgressOk },
     previewDialog,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
@@ -1860,6 +1991,9 @@ const api = {
   readNoticeBatchingOutcome,
   seedDisposableProgressRecords,
   readApplyProgressOutcome,
+  seedDisposableScanRecords,
+  readScanProgressOutcome,
+  SCAN_RECORDS,
   PROGRESS_RECORDS,
   NOTICE_RECORDS,
   SHARED_VALUE_RECORDS,

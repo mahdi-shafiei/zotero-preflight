@@ -8,6 +8,68 @@ const MULTI_LIBRARY_SCAN_MESSAGE =
 // How many actions the text-prompt fallback lists. It is also the most that prompt can apply.
 const PROMPT_PREVIEW_LIMIT = 50;
 
+// A scan's phases as its progress window shows them, in the order createHealthScan runs them
+// (core/health.js). The duplicate check counts buckets and pairs rather than records, so it has
+// no honest count and is one indeterminate bar for all four of its sub-phases.
+const SCAN_PHASES = Object.freeze([
+  { id: 'load', label: 'Loading records', counted: true },
+  { id: 'metadata', label: 'Checking metadata', counted: true },
+  { id: 'duplicates', label: 'Checking for duplicates', counted: false },
+  { id: 'attachments', label: 'Checking attachments', counted: true },
+  { id: 'tags', label: 'Checking tags', counted: true },
+  { id: 'citation-keys', label: 'Checking citation keys', counted: true },
+  { id: 'organization', label: 'Checking collections', counted: true }
+]);
+// The phase names the scan yields with (maybeYield and runStepsYielding, core/health.js), by group.
+const SCAN_PHASE_GROUP = Object.freeze({
+  load: 'load',
+  metadata: 'metadata',
+  'duplicate-buckets': 'duplicates',
+  'duplicate-scoring': 'duplicates',
+  'duplicate-classes': 'duplicates',
+  duplicates: 'duplicates',
+  attachments: 'attachments',
+  tags: 'tags',
+  'citation-keys': 'citation-keys',
+  organization: 'organization'
+});
+
+// Thrown from a scan's yield when its progress window asked to stop; caught where the scan began.
+class ScanStopped extends Error {
+  constructor() {
+    super('the scan was stopped');
+    this.name = 'ScanStopped';
+  }
+}
+
+// The outcomes of an OpenAlex lookup, as openalex-update.js reports them, each with a bar.
+const OPENALEX_OUTCOMES = Object.freeze([
+  { id: 'updates', label: 'Updates found' },
+  { id: 'unchanged', label: 'Unchanged' },
+  { id: 'unsupported', label: 'Not supported' },
+  { id: 'failed', label: 'Failed' }
+]);
+
+// "N of M checked": the lookups that ended in an outcome, not those cancelled before they ran.
+function describeOpenAlexLookups(view) {
+  const count = (n) => Number(n || 0).toLocaleString('en-US');
+  const by = Object.fromEntries(view.groups.map((group) => [group.id, group.done]));
+  const checked = OPENALEX_OUTCOMES.reduce((sum, { id }) => sum + (by[id] || 0), 0);
+  return `${count(checked)} of ${count(view.total)} checked · ${count(by.updates)} with updates · ${count(by.unchanged)} unchanged · ${count(by.failed)} failed`;
+}
+
+function openAlexItemTitle(item) {
+  if (typeof item?.getDisplayTitle === 'function' && item.getDisplayTitle()) return item.getDisplayTitle();
+  if (typeof item?.getField === 'function' && item.getField('title')) return item.getField('title');
+  return item?.key || 'Untitled record';
+}
+
+function scanTitle(scope = {}) {
+  if (scope.kind === 'library') return 'Scanning the library';
+  if (scope.kind === 'collection') return 'Scanning the collection';
+  return 'Scanning the selected items';
+}
+
 function emptyScanMessage(scope = {}) {
   const count = Number(scope.itemCount) || 0;
   const scanned = count === 1 ? 'the 1 scanned item' : `the ${count.toLocaleString('en-US')} scanned items`;
@@ -39,7 +101,6 @@ var PaperReconciler = {
     'modules/health-runtime.js',
     'modules/dialog-utils.js',
     'modules/openalex-update.js',
-    'modules/progress-dialog.js',
     'modules/run-progress.js',
     'modules/repair-plan-dialog.js',
     'modules/declined-store.js',
@@ -96,7 +157,6 @@ var PaperReconciler = {
     'createOpenAlexUpdateRepairPlan',
     'enrichArxivMetadata',
     'findDuplicateGroups',
-    'openProgressDialog',
     'openRunProgressWindow',
     'createRepairPlanDialogModel',
     'forgetDeclinedKeys',
@@ -834,11 +894,15 @@ var PaperReconciler = {
       ...this.noticeDeliveryRuntime()
     };
 
-    const progress = typeof this.openProgressDialog === 'function'
-      ? this.openProgressDialog({
-        id: `openalex-${Date.now()}`,
+    // The lookups' progress window: one bar per outcome, each out of every item looked up,
+    // and the failed lookups listed with their message. Its Stop is the lookups' cancel.
+    const progress = typeof this.openRunProgressWindow === 'function'
+      ? this.openRunProgressWindow({
         title: 'Checking OpenAlex metadata',
-        items,
+        groups: OPENALEX_OUTCOMES.map(({ id, label }) => ({ id, label, total: items.length })),
+        total: items.length,
+        estimate: false,
+        describe: describeOpenAlexLookups,
         rootURI: this.rootURI,
         chromeURI: this.chromeURI,
         windowServices: {
@@ -847,8 +911,16 @@ var PaperReconciler = {
         }
       })
       : null;
-    runtime.reportProgress = (event) => progress?.update(event);
-    runtime.isCancelled = () => progress?.isCancelled?.() === true;
+    runtime.reportProgress = ({ item, status, message } = {}) => {
+      if (!progress) return;
+      if (status === 'checking') {
+        progress.setMessage(message || '');
+        return;
+      }
+      const outcome = OPENALEX_OUTCOMES.find((candidate) => candidate.id === status);
+      progress.finished(outcome ? outcome.id : null, { status, title: openAlexItemTitle(item), reason: message || '' });
+    };
+    runtime.isCancelled = () => progress?.isStopRequested() === true;
 
     const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
     const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scannedOpenAlex);
@@ -862,20 +934,23 @@ var PaperReconciler = {
       Zotero.alert(null, 'Paper Reconciler', 'No OpenAlex metadata updates found for the selected items.');
       return;
     }
-    progress?.finish('OpenAlex preview ready.');
+    // The preview takes over; the apply opens its own window.
+    progress?.close();
     const { selected: selectedActionIDs, dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
     await this.rememberDismissed(plan, dismissed);
     await this.restoreDismissed(dismissedPlan, restored);
-    if (!selectedActionIDs.length) {
-      progress?.finish('No OpenAlex repair actions selected.');
-      return;
-    }
-    const summary = await this.applyRepairPlan({ plan, selectedActionIDs, runtime: {
-      ...runtime,
-      getItemByRef: (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref))
-    } });
+    if (!selectedActionIDs.length) return;
+    const summary = await this.applyWithProgress({
+      plan,
+      selectedActionIDs,
+      runtime: {
+        ...runtime,
+        getItemByRef: (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref))
+      },
+      title: 'Applying OpenAlex updates',
+      done: 'OpenAlex update complete'
+    });
 
-    progress?.finish(`OpenAlex update complete. Updated: ${summary.applied}; Skipped: ${summary.skipped}; Failed: ${summary.failed}.`);
     Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
     Zotero.alert(
       null,
@@ -993,25 +1068,72 @@ var PaperReconciler = {
   },
 
   async runHealthScanForItems(items, scope) {
-    const { snapshots, itemByRef } = await this.hydrateHealthItems(items, this.readHealthOptions());
-    return this.runHealthScanForSnapshots({ snapshots, itemByRef, scope });
+    return this.scanWithProgress(items.length, scope, (options) => this.hydrateHealthItems(items, options));
   },
 
   async runHealthScanForItemIDs(itemIDs, scope) {
-    const { snapshots, itemByRef } = await this.hydrateHealthItemIDs(itemIDs, this.readHealthOptions());
-    return this.runHealthScanForSnapshots({ snapshots, itemByRef, scope });
+    return this.scanWithProgress(itemIDs.length, scope, (options) => this.hydrateHealthItemIDs(itemIDs, options));
   },
 
-  async runHealthScanForSnapshots({ snapshots, itemByRef, scope }) {
+  /**
+   * Run a health scan with the progress window open: loading the records, then each of
+   * the scan's phases, driven by the yields the scan already makes. Stop is read at every yield and
+   * ends the scan there: no preview opens and nothing is written. The window closes before the
+   * preview opens; an apply opens its own.
+   *
+   * @param {number} count how many records the scan reads
+   * @param {object} scope the scan's scope
+   * @param {Function} hydrate (options) => {snapshots, itemByRef}, loading the records
+   * @returns {Promise<object|null>} the apply's summary, or null when nothing was applied
+   */
+  async scanWithProgress(count, scope, hydrate) {
+    const base = this.readHealthOptions();
+    const progress = typeof this.openRunProgressWindow === 'function'
+      ? this.openRunProgressWindow({
+        title: scanTitle(scope),
+        groups: SCAN_PHASES.map(({ id, label, counted }) => ({ id, label, total: counted ? count : null })),
+        estimate: false,
+        phased: true,
+        describe: () => `${Number(count).toLocaleString('en-US')} records`,
+        rootURI: this.rootURI,
+        chromeURI: this.chromeURI,
+        windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero }
+      })
+      : null;
+    const options = {
+      ...base,
+      onYield: async (index, phase) => {
+        const group = SCAN_PHASE_GROUP[phase];
+        if (group) progress?.progress(group, index);
+        if (progress?.isStopRequested()) throw new ScanStopped();
+        await base.onYield(index, phase);
+      }
+    };
+    try {
+      progress?.progress('load', 0);
+      const { snapshots, itemByRef } = await hydrate(options);
+      return await this.runHealthScanForSnapshots({ snapshots, itemByRef, scope, options, beforePreview: () => progress?.close() });
+    } catch (error) {
+      if (!(error instanceof ScanStopped)) {
+        progress?.finish(`The scan failed: ${error?.message || error}`);
+        throw error;
+      }
+      progress?.finish('Stopped. The scan ended before it finished; nothing was written.');
+      return null;
+    }
+  },
+
+  async runHealthScanForSnapshots({ snapshots, itemByRef, scope, options = this.readHealthOptions(), beforePreview = () => {} }) {
     const scanned = await this.PaperReconcilerCore.createHealthScan({
       items: snapshots,
       scope,
-      options: this.readHealthOptions()
+      options
     });
     const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
     // Said out loud, as the OpenAlex and duplicate commands already do: an empty scan used to end
     // with no window and no message, which reads as a command that never ran. A plan whose every
     // finding was dismissed still opens, because those findings can be restored there.
+    beforePreview();
     if (!plan.actions?.length && !dismissedPlan?.actions?.length) {
       Zotero.alert(null, 'Paper Reconciler', emptyScanMessage(scope));
       return null;
@@ -1221,13 +1343,15 @@ var PaperReconciler = {
       const batch = typeof Zotero.Items?.getAsync === 'function'
         ? await Zotero.Items.getAsync(batchIDs)
         : batchIDs.map((id) => Zotero.Items?.get?.(id));
+      // The inner loop counts within its batch; the offset makes its report a count of the run.
       const hydrated = await this.hydrateHealthItems((batch || []).filter(Boolean), {
         ...options,
-        storeLiveItems: false
+        storeLiveItems: false,
+        onYield: typeof options.onYield === 'function' ? (index) => options.onYield(offset + index, 'load') : undefined
       });
       snapshots.push(...hydrated.snapshots);
       for (const [key, value] of hydrated.itemByRef.entries()) itemByRef.set(key, value);
-      if (typeof options.onYield === 'function') await options.onYield();
+      if (typeof options.onYield === 'function') await options.onYield(Math.min(offset + batchSize, ids.length), 'load');
     }
     return { snapshots, itemByRef };
   },
@@ -1244,7 +1368,8 @@ var PaperReconciler = {
       );
       const snapshot = await this.zoteroItemToHealthSnapshot(item, itemByRef, options);
       snapshots.push(snapshot);
-      if (typeof options.onYield === 'function' && index > 0 && index % (options.yieldEvery || 10) === 0) await options.onYield();
+      // Says how many records are loaded, as a scan phase does, so a progress window can count them.
+      if (typeof options.onYield === 'function' && index > 0 && index % (options.yieldEvery || 10) === 0) await options.onYield(index, 'load');
     }
     return { snapshots, itemByRef };
   },

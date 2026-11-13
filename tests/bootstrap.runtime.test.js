@@ -39,7 +39,7 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.equal(typeof context.PaperReconciler.applyMergePlans, 'function');
   assert.equal(typeof context.PaperReconciler.updateItemsFromOpenAlex, 'function');
   assert.equal(typeof context.PaperReconciler.openRepairPlanDialog, 'function');
-  assert.equal(typeof context.PaperReconciler.openProgressDialog, 'function');
+  assert.equal(typeof context.PaperReconciler.openRunProgressWindow, 'function');
   assert.equal(typeof context.PaperReconciler.runDisposableE2E, 'function');
   assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.fetchOpenAlexMetadataForItem, 'function');
   assert.equal(context.menuCalls.filter((call) => call[0] === 'register').length, 1);
@@ -451,14 +451,23 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
 
   await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
 
-  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-progress-dialog');
-  assert.ok(progressWindow);
-  assert.equal(progressWindow[1].url, 'chrome://paper-reconciler/content/progress-dialog.xhtml');
-  assert.equal(progressWindow[1].features, 'chrome,dialog=no,centerscreen,resizable=yes,width=760,height=420');
-  assert.equal(progressWindow[1].io.model.title, 'Checking OpenAlex metadata');
-  assert.equal(progressWindow[1].io.model.rows[0].status, 'updates');
-  assert.equal(progressWindow[1].io.model.rows[0].message, '1 metadata change available');
-  assert.equal(progressWindow[1].io.model.message, 'OpenAlex update complete. Updated: 1; Skipped: 0; Failed: 0.');
+  // The lookups have a window of their own, a bar per outcome out of every item looked up; it
+  // closes when the preview opens, and the apply then opens one of its own.
+  const windows = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress');
+  assert.equal(windows.length, 2, 'one window for the lookups, one for the apply');
+  const [lookups, apply] = windows.map((call) => call[1]);
+  assert.equal(lookups.url, 'chrome://paper-reconciler/content/run-progress.xhtml');
+  assert.equal(lookups.io.view.title, 'Checking OpenAlex metadata');
+  assert.deepEqual(JSON.parse(JSON.stringify(lookups.io.view.groups.map(({ label, done, total }) => [label, done, total]))), [
+    ['Updates found', 1, 1],
+    ['Unchanged', 0, 1],
+    ['Not supported', 0, 1],
+    ['Failed', 0, 1]
+  ]);
+  assert.equal(lookups.io.view.summary, '1 of 1 checked · 1 with updates · 0 unchanged · 0 failed');
+  assert.equal(lookups.io.closeRequested, true, 'handed over to the preview');
+  assert.equal(apply.io.view.title, 'Applying OpenAlex updates');
+  assert.equal(apply.io.view.message, 'OpenAlex update complete. Updated: 1; skipped: 0; failed: 0.');
   assert.deepEqual(calls, []);
 });
 
@@ -489,7 +498,7 @@ test('onUpdateSelectedItemsFromOpenAlex still opens progress if the legacy updat
 
   await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
 
-  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-progress-dialog');
+  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress');
   assert.ok(progressWindow);
 });
 

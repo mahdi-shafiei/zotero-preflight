@@ -42,7 +42,7 @@ test('each rule has a bar of its own: its label, how many of its changes are don
   change('review', 'applied', 100);
   change('doi', 'failed', 50, { title: 'Paper 9', reason: 'unknown field' });
 
-  assert.deepEqual(run.view().groups, [
+  assert.deepEqual(run.view().groups.map(({ id, label, done, total }) => ({ id, label, done, total })), [
     { id: 'review', label: 'Add to review collection', done: 2, total: 3 },
     { id: 'doi', label: 'Normalize DOI', done: 1, total: 2 }
   ]);
@@ -121,4 +121,53 @@ test('the opened window\'s io carries a fresh view after every update, and its S
   assert.equal(handle.isStopRequested(), true);
   handle.finish('Done.');
   assert.equal(handle.io.view.finished, true);
+});
+
+// The summary line is the model's, so each command says what it counts: an apply its changes
+// (applied, failed, and skipped when there are any), OpenAlex its lookups by outcome.
+test('the summary line is an apply\'s count by default, and a command may describe its own', () => {
+  const { run, change } = progress();
+  change('review', 'applied', 100);
+  change('review', 'failed', 100, { title: 'Paper 2', reason: 'x' });
+  assert.equal(run.view().summary, '2 of 5 changes · 1 applied · 1 failed');
+  change('doi', 'skipped', 0, { reason: 'report only' });
+  assert.equal(run.view().summary, '3 of 5 changes · 1 applied · 1 failed · 1 skipped');
+
+  const lookups = createRunProgress({
+    title: 'Checking OpenAlex metadata',
+    groups: [{ id: 'updates', label: 'Updates found', total: 9 }, { id: 'failed', label: 'Failed', total: 9 }],
+    total: 9,
+    describe: (view) => `${view.done} of ${view.total} checked · ${view.groups[0].done} with updates`
+  });
+  lookups.started('updates');
+  lookups.finished('updates', { status: 'updates' });
+  assert.equal(lookups.view().total, 9, 'one item per lookup, whatever the bars add up to');
+  assert.equal(lookups.view().done, 1);
+  assert.equal(lookups.view().summary, '1 of 9 checked · 1 with updates');
+});
+
+// A scan moves through phases rather than through changes: each phase reports how far it has got,
+// the one under way is active and every phase before it done. A phase without an honest count --
+// the duplicate check, which counts buckets and pairs -- is indeterminate. And a scan shows no time
+// left: its phases cost very different amounts, so any estimate before they run would be a guess.
+const SCAN_PHASES = [
+  { id: 'load', label: 'Loading records', total: 100 },
+  { id: 'metadata', label: 'Checking metadata', total: 100 },
+  { id: 'duplicates', label: 'Checking for duplicates', total: null },
+  { id: 'tags', label: 'Checking tags', total: 100 }
+];
+
+test('a scan\'s phases advance in order, the duplicate check without a count, and no time left', () => {
+  const scan = createRunProgress({ title: 'Scanning the library', groups: SCAN_PHASES, estimate: false });
+  const states = () => scan.view().groups.map(({ id, state, done, indeterminate }) => `${id}:${state}:${indeterminate ? '?' : done}`);
+  assert.deepEqual(states(), ['load:waiting:0', 'metadata:waiting:0', 'duplicates:waiting:?', 'tags:waiting:0']);
+
+  scan.progress('load', 60);
+  assert.deepEqual(states(), ['load:active:60', 'metadata:waiting:0', 'duplicates:waiting:?', 'tags:waiting:0']);
+  scan.progress('metadata', 30);
+  assert.deepEqual(states(), ['load:done:100', 'metadata:active:30', 'duplicates:waiting:?', 'tags:waiting:0'],
+    'a phase that is over is shown complete, whatever its last report said');
+  scan.progress('duplicates', 4000);
+  assert.deepEqual(states(), ['load:done:100', 'metadata:done:100', 'duplicates:active:?', 'tags:waiting:0']);
+  assert.equal(scan.view().etaMs, null);
 });

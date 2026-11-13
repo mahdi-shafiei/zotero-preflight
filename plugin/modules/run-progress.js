@@ -5,16 +5,30 @@
  *
  * Plain data in and out, so the window's script only renders and the rules live here.
  *
- * @param {object} options title; groups, each {id, label, total}; now, the clock in ms
+ * @param {object} options title; groups, each {id, label, total}; total, the run's own count when it
+ *   is not the sum of the groups' (one lookup per item, whatever its outcome bar); describe(view),
+ *   the summary line, an apply's count of changes when absent; estimate, false for a run whose
+ *   time left would be a guess; phased, true when the groups run one after another; now, the clock
  * @returns {object} started(groupID), finished(groupID, outcome), requestStop(), stopRequested(),
  *   setMessage(text), finish(summary), view()
  */
-function createRunProgress({ title, groups = [], now = Date.now }) {
+function createRunProgress({ title, groups = [], total: runTotal = null, describe = describeApply, estimate = true, phased = false, now = Date.now }) {
   const counts = { applied: 0, failed: 0, skipped: 0 };
-  const total = groups.reduce((sum, group) => sum + (Number(group.total) || 0), 0);
+  let done = 0;
+  const total = runTotal ?? groups.reduce((sum, group) => sum + (Number(group.total) || 0), 0);
+  // A group without a total -- a phase that has no honest count -- is indeterminate.
   const byID = new Map(groups.map((group) => [group.id, {
-    id: group.id, label: group.label, total: Number(group.total) || 0, done: 0, measured: 0, measuredMs: 0, startedAt: null
+    id: group.id,
+    label: group.label,
+    indeterminate: group.total === null || group.total === undefined,
+    total: Number(group.total) || 0,
+    done: 0,
+    state: 'waiting',
+    measured: 0,
+    measuredMs: 0,
+    startedAt: null
   }]));
+  const order = groups.map((group) => group.id);
   const failures = [];
   let stopRequested = false;
   let finished = false;
@@ -47,12 +61,29 @@ function createRunProgress({ title, groups = [], now = Date.now }) {
       finished = true;
       message = `${summary || ''}`;
     },
+    // A phase reporting how far it has got: it is the one under way, and every phase before it is
+    // over -- complete, whatever its last report said.
+    progress(groupID, groupDone) {
+      const at = order.indexOf(groupID);
+      if (at < 0) return;
+      for (const [index, id] of order.entries()) {
+        const group = byID.get(id);
+        if (index < at) {
+          group.state = 'done';
+          if (!group.indeterminate) group.done = group.total;
+        }
+      }
+      const group = byID.get(groupID);
+      group.state = 'active';
+      if (!group.indeterminate) group.done = Math.min(Number(groupDone) || 0, group.total);
+    },
     started(groupID) {
       const group = byID.get(groupID);
       if (group) group.startedAt = now();
     },
     finished(groupID, { status, title: recordTitle = '', reason = '' } = {}) {
-      if (status in counts) counts[status] += 1;
+      done += 1;
+      counts[status] = (counts[status] || 0) + 1;
       const group = byID.get(groupID);
       if (group) {
         group.done += 1;
@@ -65,21 +96,33 @@ function createRunProgress({ title, groups = [], now = Date.now }) {
       if (status === 'failed') failures.push({ title: recordTitle, reason });
     },
     view() {
-      const done = counts.applied + counts.failed + counts.skipped;
-      return {
+      const view = {
         title,
         done,
         total,
         ...counts,
-        groups: [...byID.values()].map(({ id, label, done: groupDone, total: groupTotal }) => ({ id, label, done: groupDone, total: groupTotal })),
+        groups: [...byID.values()].map(({ id, label, done: groupDone, total: groupTotal, state, indeterminate }) => ({
+          id, label, done: groupDone, total: groupTotal, state, indeterminate
+        })),
         failures: failures.map((failure) => ({ ...failure })),
-        etaMs: finished ? null : etaMs(),
+        etaMs: finished || !estimate ? null : etaMs(),
+        // Phases run one after another, so one still to come shows no count; rules run interleaved.
+        phased,
         stopRequested,
         finished,
         message
       };
+      return { ...view, summary: describe(view) };
     }
   };
+}
+
+const count = (n) => Number(n || 0).toLocaleString('en-US');
+
+// An apply's summary line: its changes, applied and failed, and skipped when there are any.
+function describeApply(view) {
+  return `${count(view.done)} of ${count(view.total)} changes · ${count(view.applied)} applied · ${count(view.failed)} failed`
+    + (view.skipped ? ` · ${count(view.skipped)} skipped` : '');
 }
 
 function dialogUtils() {
@@ -93,13 +136,17 @@ function dialogUtils() {
  * `updatedAt`, which its poll watches; its Stop button sets `io.stopRequested`. A host that cannot
  * open a window still gets a working handle -- the model runs, and nothing is shown.
  *
- * @param {object} options title, groups, rootURI, chromeURI, windowServices, now
- * @returns {object} io, opened, started, finished, setMessage, finish, isStopRequested, view
+ * @param {object} options title, groups, total, describe, estimate, phased (as createRunProgress
+ *   takes them), rootURI, chromeURI, windowServices, now
+ * @returns {object} io, opened, progress, started, finished, setMessage, finish, isStopRequested,
+ *   close, view
  */
-function openRunProgressWindow({ title, groups = [], rootURI = '', chromeURI = '', windowServices = null, now = Date.now } = {}) {
-  const run = createRunProgress({ title, groups, now });
+function openRunProgressWindow({
+  title, groups = [], total = null, describe, estimate, phased, rootURI = '', chromeURI = '', windowServices = null, now = Date.now
+} = {}) {
+  const run = createRunProgress({ title, groups, total, ...(describe ? { describe } : {}), estimate, phased, now });
   let stamp = 0;
-  const io = { view: run.view(), updatedAt: stamp, stopRequested: false, closed: false };
+  const io = { view: run.view(), updatedAt: stamp, stopRequested: false, closeRequested: false, closed: false };
   io.wrappedJSObject = io;
   const refresh = () => {
     io.view = run.view();
@@ -118,11 +165,14 @@ function openRunProgressWindow({ title, groups = [], rootURI = '', chromeURI = '
   return {
     io,
     opened,
+    progress(groupID, done) { run.progress(groupID, done); refresh(); },
     started(groupID) { run.started(groupID); refresh(); },
     finished(groupID, outcome) { run.finished(groupID, outcome); refresh(); },
     setMessage(text) { run.setMessage(text); refresh(); },
     finish(summary) { run.finish(summary); refresh(); },
     isStopRequested: () => io.stopRequested === true || run.stopRequested(),
+    // The window closes itself on its next poll.
+    close() { io.closeRequested = true; refresh(); },
     view: () => run.view()
   };
 }

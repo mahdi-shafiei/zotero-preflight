@@ -1449,6 +1449,7 @@ async function progressHost({ withWatcher = true } = {}) {
     discardUnsavedChanges: (items) => context.PaperReconciler.discardUnsavedChanges(items)
   };
   if (withWatcher) host.Services = { ww: watcher };
+  host.context = context;
   return host;
 }
 
@@ -1479,4 +1480,49 @@ test('a host that cannot watch for windows does not run the apply-progress leg',
   const seeded = await seedDisposableProgressRecords(host);
   const outcome = await readApplyProgressOutcome(host, {}, seeded);
   assert.equal(outcome.ran, false);
+});
+
+// The scan-progress leg. The host is the real plugin object, with the scan's record loading and its
+// phases stubbed to yield as the real ones do (bootstrap's hydrateHealthItems reports 'load',
+// createHealthScan each phase). What a real Zotero settles: the window opens over it, shows the
+// phases, and its Stop ends the scan before any preview opens.
+const {
+  seedDisposableScanRecords,
+  readScanProgressOutcome,
+  SCAN_RECORDS
+} = require('../plugin/modules/e2e-driver');
+
+async function scanProgressHost() {
+  const host = await progressHost();
+  const context = host.context;
+  context.PaperReconciler.hydrateHealthItems = async (items, options) => {
+    for (let index = 10; index < items.length; index += 10) await options.onYield(index, 'load');
+    return { snapshots: items.map((item) => ({ key: item.key })), itemByRef: new Map() };
+  };
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ options }) => {
+    for (const phase of ['metadata', 'duplicate-buckets', 'attachments', 'tags', 'citation-keys', 'organization']) await options.onYield(10, phase);
+    return { id: 'scan', scope: { kind: 'selection', libraryID: 1, itemCount: SCAN_RECORDS }, summary: { issueCount: 0, actionCount: 0, byCategory: {} }, issues: [], actions: [] };
+  };
+  host.previewOpened = false;
+  context.PaperReconciler.selectRepairActions = async () => { host.previewOpened = true; return { selected: [], dismissed: [] }; };
+  host.scanWithProgress = (...args) => context.PaperReconciler.scanWithProgress(...args);
+  host.hydrateHealthItems = (...args) => context.PaperReconciler.hydrateHealthItems(...args);
+  return host;
+}
+
+test('Stop pressed in a scan\'s window ends the scan at its next phase, with no preview, and the window says so', async () => {
+  const host = await scanProgressHost();
+  const seeded = await seedDisposableScanRecords(host);
+  const outcome = await readScanProgressOutcome(host, {}, seeded);
+
+  assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
+  assert.equal(seeded.length, SCAN_RECORDS);
+  assert.equal(outcome.opened, true);
+  assert.equal(outcome.stopPressed, true);
+  assert.equal(outcome.result, null);
+  assert.equal(host.previewOpened, false);
+  assert.deepEqual(outcome.rows.slice(0, 3), ['Loading records:Done', 'Checking metadata:10 / 25:active', 'Checking for duplicates:']);
+  assert.match(outcome.messageText, /^Stopped\. The scan ended before it finished; nothing was written\.$/);
+  assert.equal(outcome.stopHidden, true);
+  assert.equal(outcome.closeShown, true);
 });
