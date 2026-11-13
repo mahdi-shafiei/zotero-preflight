@@ -277,13 +277,30 @@ test('the e2e script fails a result in which the notice-batching leg did not run
   assert.match(run.stderr, /notice-batching leg did not run: this host holds no notices/);
 });
 
-test('CONTROL: the e2e script passes a result whose preview, review-collection, rollback and notice legs ran and passed', () => {
+// The apply-progress leg fails open in node too, so the script insists on it the same way.
+const RAN_APPLY_PROGRESS = Object.freeze({ outcome: { ran: true } });
+
+test('the e2e script fails a result in which the apply-progress leg did not run, and says why', () => {
   const run = runE2EWith({
     ok: true,
     previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
     reviewCollection: RAN_REVIEW_COLLECTION,
     rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: { outcome: { ran: false, reason: 'no applyWithProgress or no window watcher' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /apply-progress leg did not run: no applyWithProgress or no window watcher/);
+});
+
+test('CONTROL: the e2e script passes a result whose preview, review-collection, rollback, notice and progress legs ran and passed', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS
   });
   assert.equal(run.status, 0, run.stderr);
 });

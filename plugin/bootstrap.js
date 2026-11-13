@@ -40,6 +40,7 @@ var PaperReconciler = {
     'modules/dialog-utils.js',
     'modules/openalex-update.js',
     'modules/progress-dialog.js',
+    'modules/run-progress.js',
     'modules/repair-plan-dialog.js',
     'modules/declined-store.js',
     'modules/e2e-driver.js'
@@ -96,6 +97,7 @@ var PaperReconciler = {
     'enrichArxivMetadata',
     'findDuplicateGroups',
     'openProgressDialog',
+    'openRunProgressWindow',
     'createRepairPlanDialogModel',
     'forgetDeclinedKeys',
     'readDeclinedKeys',
@@ -780,10 +782,12 @@ var PaperReconciler = {
     if (!selectedActionIDs.length) return;
 
     const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
-    const summary = await this.applyRepairPlan({
+    const summary = await this.applyWithProgress({
       plan,
       selectedActionIDs,
-      runtime: this.repairApplyRuntime((ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref)))
+      runtime: this.repairApplyRuntime((ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref))),
+      title: 'Applying duplicate repairs',
+      done: 'Duplicate repairs complete'
     });
     Zotero.debug(`Paper Reconciler duplicate repairs: ${JSON.stringify(summary)}`);
     Zotero.alert(null, 'Paper Reconciler', `Duplicate repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
@@ -1016,12 +1020,64 @@ var PaperReconciler = {
     await this.rememberDismissed(plan, dismissed);
     await this.restoreDismissed(dismissedPlan, restored);
     if (!selectedActionIDs.length) return null;
+    const summary = await this.applyWithProgress({
+      plan,
+      selectedActionIDs,
+      runtime: this.repairApplyRuntime((ref) => this.getMappedItem(itemByRef, ref)),
+      title: 'Applying repairs',
+      done: 'Library health repairs complete'
+    });
+    Zotero.alert(null, 'Paper Reconciler', `Library health repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
+    return summary;
+  },
+
+  /**
+   * Apply a plan with the progress window open: a bar per repair rule of the ticked
+   * changes, every outcome reported as it happens, and the window's Stop read between changes.
+   *
+   * @param {object} options plan, selectedActionIDs, runtime, title, done (the closing summary's
+   *   opening words)
+   * @returns {Promise<object>} applyRepairPlan's summary
+   */
+  async applyWithProgress({ plan, selectedActionIDs, runtime, title, done }) {
+    const ruleOf = (action) => `${action?.label || 'Repair'}`;
+    const actions = new Map((plan.actions || []).map((action) => [action.id, action]));
+    const totals = new Map();
+    for (const id of selectedActionIDs) {
+      const action = actions.get(id);
+      if (action) totals.set(ruleOf(action), (totals.get(ruleOf(action)) || 0) + 1);
+    }
+    const progress = typeof this.openRunProgressWindow === 'function'
+      ? this.openRunProgressWindow({
+        title,
+        groups: [...totals].map(([label, total]) => ({ id: label, label, total })),
+        rootURI: this.rootURI,
+        chromeURI: this.chromeURI,
+        windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero }
+      })
+      : null;
+    const recordTitle = (action) => {
+      const item = action?.itemRefs?.[0] ? runtime.getItemByRef(action.itemRefs[0]) : null;
+      return (typeof item?.getDisplayTitle === 'function' && item.getDisplayTitle()) || 'Untitled record';
+    };
     const summary = await this.applyRepairPlan({
       plan,
       selectedActionIDs,
-      runtime: this.repairApplyRuntime((ref) => this.getMappedItem(itemByRef, ref))
+      runtime: progress
+        ? {
+          ...runtime,
+          reportProgress: ({ phase, action, result }) => {
+            if (phase === 'started') progress.started(ruleOf(action));
+            else progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action), reason: result.error || result.reason || '' });
+          },
+          isStopRequested: () => progress.isStopRequested()
+        }
+        : runtime
     });
-    Zotero.alert(null, 'Paper Reconciler', `Library health repairs complete.\nUpdated: ${summary.applied}\nSkipped: ${summary.skipped}\nFailed: ${summary.failed}`);
+    const stopped = (summary.results || []).some((result) => /stopped/.test(result.reason || ''));
+    progress?.finish(stopped
+      ? `Stopped. Updated: ${summary.applied}; not applied: ${summary.skipped}; failed: ${summary.failed}.`
+      : `${done}. Updated: ${summary.applied}; skipped: ${summary.skipped}; failed: ${summary.failed}.`);
     return summary;
   },
 

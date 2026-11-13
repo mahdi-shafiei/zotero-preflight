@@ -1324,6 +1324,144 @@ async function probePreviewDialog(rootContext, options, item, { settleMs = PREVI
   return { ran: true, measurement: full, assessment };
 }
 
+// The apply's progress window. Seeded records are retitled through bootstrap's own
+// applyWithProgress, the route a user's apply takes; just before the second change starts writing,
+// the window's real Stop button is pressed. Stop is read between changes, so the second change
+// completes and the two after it are not applied. What only a host can settle: that the window
+// opens, draws its bars and its count from the apply, honours Stop, and offers Close at the end.
+const PROGRESS_RECORDS = 4;
+const RUN_PROGRESS_WINDOW_TYPE = 'paper-reconciler:run-progress';
+// Two of the window's 250 ms polls, so what the apply last wrote is drawn before it is read.
+const PROGRESS_REDRAW_MS = 600;
+
+/**
+ * Seed the records the apply-progress leg retitles.
+ *
+ * @param {object} rootContext the plugin object, or a host carrying `Zotero`
+ * @returns {Promise<object[]>} PROGRESS_RECORDS saved journal articles
+ */
+async function seedDisposableProgressRecords(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
+  const items = [];
+  for (let index = 0; index < PROGRESS_RECORDS; index += 1) {
+    const item = new Zotero.Item('journalArticle');
+    item.libraryID = Zotero.Libraries?.userLibraryID || 1;
+    item.setField('title', `Paper Reconciler E2E Progress Record ${index + 1}`);
+    await item.saveTx();
+    items.push(item);
+  }
+  return items;
+}
+
+function progressProbePlan(items) {
+  const actions = items.map((item, index) => {
+    const ref = itemRef(item);
+    return {
+      id: `progress-retitle-${index}`,
+      category: 'metadata',
+      risk: 'safe',
+      label: 'Retitle progress record',
+      itemRefs: [ref],
+      changes: [{ kind: 'setFields', itemRef: ref, fields: { title: `Paper Reconciler E2E Progress Record ${index + 1} (retitled)` } }]
+    };
+  });
+  return {
+    id: 'e2e-progress-probe',
+    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length },
+    summary: { issueCount: 0, actionCount: actions.length, byCategory: { metadata: actions.length } },
+    issues: [],
+    actions
+  };
+}
+
+async function waitUntil(rootContext, predicate, { timeoutMs = 10000, pollMs = 50 } = {}) {
+  for (let waited = 0; waited < timeoutMs; waited += pollMs) {
+    if (predicate()) return true;
+    await delay(rootContext, pollMs);
+  }
+  return predicate();
+}
+
+/**
+ * Apply the progress probe through applyWithProgress, press the window's Stop during the second
+ * change, and read what the window shows at the end.
+ *
+ * @param {object} rootContext the plugin object: applyWithProgress and `Zotero`
+ * @param {object} options driver options, with `services`
+ * @param {object[]} items the records seedDisposableProgressRecords returned
+ * @returns {Promise<object>} what was measured, with `ran` false when no window can be watched for
+ */
+async function readApplyProgressOutcome(rootContext, options, items) {
+  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
+  const services = options.services || rootContext.Services || globalServices;
+  const watcher = services?.ww;
+  if (typeof rootContext.applyWithProgress !== 'function' || typeof watcher?.registerNotification !== 'function') {
+    return { ran: false, reason: 'no applyWithProgress or no window watcher' };
+  }
+  let progressWindow = null;
+  const observer = {
+    observe(subject, topic) {
+      if (topic !== 'domwindowopened') return;
+      subject.addEventListener('load', () => {
+        if (subject.document?.documentElement?.getAttribute?.('windowtype') === RUN_PROGRESS_WINDOW_TYPE) progressWindow = subject;
+      }, { once: true });
+    }
+  };
+  const button = (label) => (progressWindow
+    ? Array.from(progressWindow.document.querySelectorAll('.pr-footer button')).find((node) => node.getAttribute('label') === label)
+    : null);
+  const runtime = makeApplyRuntime(rootContext, new Map(items.map((item) => [itemRefKey(itemRef(item)), item])));
+  let transactions = 0;
+  let stopPressed = false;
+  const runTx = runtime.runTx;
+  runtime.runTx = async (fn) => {
+    transactions += 1;
+    if (transactions === 2) {
+      await waitUntil(rootContext, () => progressWindow?.document?.readyState === 'complete');
+      const stop = button('Stop after this change');
+      if (typeof stop?.doCommand === 'function') {
+        stop.doCommand();
+        stopPressed = true;
+      }
+    }
+    return runTx(fn);
+  };
+  watcher.registerNotification(observer);
+  let summary;
+  try {
+    const plan = progressProbePlan(items);
+    summary = await rootContext.applyWithProgress({
+      plan,
+      selectedActionIDs: plan.actions.map((action) => action.id),
+      runtime,
+      title: 'Applying repairs',
+      done: 'Progress probe complete'
+    });
+  } finally {
+    watcher.unregisterNotification(observer);
+  }
+  await delay(rootContext, PROGRESS_REDRAW_MS);
+  const doc = progressWindow?.document || null;
+  const read = (id) => doc?.getElementById(id) || null;
+  const outcome = {
+    ran: true,
+    opened: Boolean(progressWindow),
+    stopPressed,
+    statuses: Array.from(summary.results || [], (result) => result.status),
+    barValue: read('bar')?.getAttribute('value') ?? null,
+    barMax: read('bar')?.getAttribute('max') ?? null,
+    ruleRows: read('groups')?.children?.length ?? null,
+    messageText: read('message')?.getAttribute('value') ?? '',
+    stopHidden: read('stop')?.hidden === true,
+    closeShown: read('close') ? read('close').hidden !== true : false
+  };
+  const close = button('Close');
+  if (typeof close?.doCommand === 'function') close.doCommand();
+  else progressWindow?.close?.();
+  return outcome;
+}
+
 // A pause that does not assume a global setTimeout: a sub-script's sandbox need not have one, which
 // is why bootstrap hands its own to startDisposableE2E. Zotero's own delay is the host's answer.
 function delay(rootContext, ms) {
@@ -1602,9 +1740,24 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   // always runs, and run-zotero-e2e.sh refuses a result in which it did not.
   const previewOk = !previewDialog.ran || previewDialog.assessment.ok;
 
+  // The apply's progress window, after the preview, with the main window up: it opens over it.
+  // Fails open only where no window can be watched for (the node fakes); run-zotero-e2e.sh refuses
+  // a host result in which it did not run.
+  const progressItems = await seedDisposableProgressRecords(rootContext);
+  const progressOutcome = await readApplyProgressOutcome(rootContext, options, progressItems);
+  const progressOk = !progressOutcome.ran || (progressOutcome.opened === true
+    && progressOutcome.stopPressed === true
+    && progressOutcome.statuses.join(',') === 'applied,applied,skipped,skipped'
+    && progressOutcome.barValue === `${PROGRESS_RECORDS}`
+    && progressOutcome.barMax === `${PROGRESS_RECORDS}`
+    && progressOutcome.ruleRows === 1
+    && /^Stopped\./.test(progressOutcome.messageText)
+    && progressOutcome.stopHidden === true
+    && progressOutcome.closeShown === true);
+
   const result = {
     ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && noticeOk && previewOk,
+      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && noticeOk && previewOk && progressOk,
     seededItems: 1,
     plannedActions: plan.actions.length,
     selectedActionIDs,
@@ -1634,6 +1787,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     reviewCollection: { outcome: reviewCollectionOutcome, reviewCollectionOk },
     rollback: { outcome: rollbackOutcome, rollbackOk },
     noticeBatching: { outcome: noticeOutcome, noticeOk },
+    applyProgress: { outcome: progressOutcome, progressOk },
     previewDialog,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
@@ -1704,6 +1858,9 @@ const api = {
   ROLLBACK_SEED,
   seedDisposableNoticeRecords,
   readNoticeBatchingOutcome,
+  seedDisposableProgressRecords,
+  readApplyProgressOutcome,
+  PROGRESS_RECORDS,
   NOTICE_RECORDS,
   SHARED_VALUE_RECORDS,
   startDisposableE2E

@@ -1,0 +1,60 @@
+/* What only the apply's progress window needs; the shared pieces are in dialog-tree.css. The
+   heading, bar and message reuse the progress window's own classes. */
+
+.pp-heading {
+  font-size: 1.15em;
+  font-weight: 600;
+  margin: 0;
+}
+
+.pp-bar {
+  margin: 0 8px 4px;
+  height: 8px;
+}
+
+.pp-message {
+  margin: 0 8px 6px;
+}
+
+.rp-groups {
+  margin: 4px 8px 8px;
+}
+
+.rp-rule-row {
+  margin-bottom: 6px;
+}
+
+.rp-rule {
+  width: 16em;
+  margin: 0 8px 0 0;
+}
+
+.rp-rule-bar {
+  flex: 1;
+  height: 6px;
+}
+
+.rp-rule-count {
+  width: 9em;
+  text-align: end;
+  margin: 0 0 0 8px;
+}
+
+.rp-failures-heading {
+  margin: 6px 8px 4px;
+  font-weight: 600;
+}
+
+.rp-failures {
+  margin: 0 8px;
+  border-top: 1px solid var(--fill-quinary, rgba(0, 0, 0, 0.1));
+}
+
+.rp-failure {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--fill-quinary, rgba(0, 0, 0, 0.1));
+}
+
+.rp-failure-reason {
+  max-width: 50%;
+}

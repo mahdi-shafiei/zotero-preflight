@@ -1407,3 +1407,76 @@ test('a host that holds no notices does not run the notice leg', async () => {
   assert.equal(outcome.ran, false);
   assert.match(outcome.reason, /holds no notices/);
 });
+
+// The apply-progress leg. The host is the real plugin object: its applyWithProgress opens the
+// progress window through the main window's openDialog, which here runs the window's real script
+// (tests/helpers/run-progress-window.js) and tells the window watcher it opened, as Zotero does.
+// What only a real Zotero settles is whether the window opens, draws and closes as a window.
+const {
+  seedDisposableProgressRecords,
+  readApplyProgressOutcome,
+  PROGRESS_RECORDS
+} = require('../plugin/modules/e2e-driver');
+const { openRunProgressWindow: openFakeRunProgressWindow } = require('./helpers/run-progress-window');
+
+async function progressHost({ withWatcher = true } = {}) {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  const observers = new Set();
+  const watcher = { registerNotification: (observer) => observers.add(observer), unregisterNotification: (observer) => observers.delete(observer) };
+  context.Zotero.getMainWindow = () => ({
+    openDialog(url, name, features, io) {
+      const opened = openFakeRunProgressWindow(io);
+      for (const observer of observers) observer.observe(opened.win, 'domwindowopened');
+      return opened.win;
+    }
+  });
+  let nextID = 0;
+  class Item {
+    constructor(itemType) { this.itemType = itemType; this.fields = {}; this.libraryID = 1; }
+    setField(field, value) { this.fields[field] = value; }
+    getField(field) { return this.fields[field] || ''; }
+    getDisplayTitle() { return this.fields.title || ''; }
+    async save() { return this; }
+    async saveTx() { this.id = (nextID += 1); this.key = `PROGRESS${this.id}`; return this; }
+  }
+  context.Zotero.Item = Item;
+  context.Zotero.Libraries = { userLibraryID: 1 };
+  const host = {
+    Zotero: context.Zotero,
+    applyWithProgress: (options) => context.PaperReconciler.applyWithProgress(options),
+    discardUnsavedChanges: (items) => context.PaperReconciler.discardUnsavedChanges(items)
+  };
+  if (withWatcher) host.Services = { ww: watcher };
+  return host;
+}
+
+test('the apply-progress leg seeds records it can retitle', async () => {
+  const host = await progressHost();
+  const seeded = await seedDisposableProgressRecords(host);
+  assert.equal(seeded.length, PROGRESS_RECORDS);
+});
+
+test('the progress window opens, counts every change, and its Stop ends the apply after the change under way', async () => {
+  const host = await progressHost();
+  const seeded = await seedDisposableProgressRecords(host);
+  const outcome = await readApplyProgressOutcome(host, {}, seeded);
+
+  assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
+  assert.equal(outcome.opened, true);
+  assert.equal(outcome.stopPressed, true);
+  assert.deepEqual(outcome.statuses, ['applied', 'applied', 'skipped', 'skipped'], 'Stop pressed during the second change');
+  assert.deepEqual([outcome.barValue, outcome.barMax], [`${PROGRESS_RECORDS}`, `${PROGRESS_RECORDS}`]);
+  assert.equal(outcome.ruleRows, 1);
+  assert.match(outcome.messageText, /^Stopped\./);
+  assert.equal(outcome.stopHidden, true);
+  assert.equal(outcome.closeShown, true);
+});
+
+test('a host that cannot watch for windows does not run the apply-progress leg', async () => {
+  const host = await progressHost({ withWatcher: false });
+  const seeded = await seedDisposableProgressRecords(host);
+  const outcome = await readApplyProgressOutcome(host, {}, seeded);
+  assert.equal(outcome.ran, false);
+});

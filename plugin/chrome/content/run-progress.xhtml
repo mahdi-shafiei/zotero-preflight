@@ -1,0 +1,139 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
+<?xml-stylesheet href="dialog-tree.css" type="text/css"?>
+<?xml-stylesheet href="run-progress.css" type="text/css"?>
+<window
+  xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+  xmlns:html="http://www.w3.org/1999/xhtml"
+  title="Paper Reconciler Progress"
+  windowtype="paper-reconciler:run-progress"
+  width="640"
+  height="460"
+  style="min-width: 520px; min-height: 360px; display: flex;"
+  persist="screenX screenY width height"
+  onload="PaperReconcilerRunProgress.init();"
+  onunload="PaperReconcilerRunProgress.shutdown();">
+  <script type="application/javascript" src="dialog-tree.js"/>
+  <script type="application/javascript"><![CDATA[
+    // The progress window of an apply, in the shape of Zotero's own window for long
+    // per-item jobs (progressQueueDialog.xhtml): a heading with the time left, one bar for the
+    // whole run and one per repair rule, the failures alone with their reasons, and Stop and
+    // Minimize. Everything it shows is the view the plugin side writes on `io`; the rules behind
+    // it live in modules/run-progress.js. Stop only sets a flag the apply reads between changes.
+    var PaperReconcilerRunProgress = {
+      HTML: 'http://www.w3.org/1999/xhtml',
+      io: null,
+      timer: null,
+      renderedAt: null,
+
+      init() {
+        this.io = window.arguments?.[0]?.wrappedJSObject || window.arguments?.[0] || {};
+        this.render();
+        // Polled, because the view is written from the plugin's side of the window boundary.
+        this.timer = setInterval(() => {
+          if (this.io?.updatedAt !== this.renderedAt) this.render();
+        }, 250);
+      },
+
+      shutdown() {
+        if (this.timer) clearInterval(this.timer);
+      },
+
+      // Minutes in words; nothing until the model has an estimate it can stand behind.
+      timeLeft(etaMs) {
+        if (etaMs === null || etaMs === undefined || !Number.isFinite(etaMs)) return '';
+        if (etaMs < 60 * 1000) return 'Less than a minute left';
+        return `About ${Math.round(etaMs / 60000)} min left`;
+      },
+
+      bar(max, value, className) {
+        const bar = document.createElementNS(this.HTML, 'progress');
+        bar.setAttribute('class', className);
+        bar.setAttribute('max', Math.max(max, 1));
+        bar.setAttribute('value', value);
+        return bar;
+      },
+
+      render() {
+        const tree = PaperReconcilerDialogTree;
+        const view = this.io?.view || {};
+        this.renderedAt = this.io?.updatedAt;
+        const total = view.total || 0;
+
+        document.getElementById('title').setAttribute('value', view.title || 'Paper Reconciler');
+        document.getElementById('eta').setAttribute('value', view.finished ? '' : this.timeLeft(view.etaMs));
+        const bar = document.getElementById('bar');
+        bar.setAttribute('max', Math.max(total, 1));
+        bar.setAttribute('value', view.done || 0);
+        document.getElementById('summary').setAttribute(
+          'value',
+          `${tree.count(view.done)} of ${tree.count(total)} changes · ${tree.count(view.applied)} applied · ${tree.count(view.failed)} failed`
+            + (view.skipped ? ` · ${tree.count(view.skipped)} skipped` : '')
+        );
+        const stopping = this.io?.stopRequested && !view.finished;
+        document.getElementById('message').setAttribute('value', stopping ? 'Stopping after this change…' : (view.message || ''));
+
+        const groups = document.getElementById('groups');
+        tree.clear(groups);
+        for (const group of view.groups || []) {
+          const row = tree.node('hbox', { class: 'rp-rule-row', align: 'center', 'data-rule-id': group.id });
+          row.appendChild(tree.node('label', { class: 'rp-rule', crop: 'end' }, group.label));
+          row.appendChild(this.bar(group.total, group.done, 'rp-rule-bar'));
+          row.appendChild(tree.node('label', { class: 'rp-rule-count' }, `${tree.count(group.done)} / ${tree.count(group.total)}`));
+          groups.appendChild(row);
+        }
+
+        const failures = view.failures || [];
+        document.getElementById('failures-section').hidden = failures.length === 0;
+        document.getElementById('failures-heading').setAttribute('value', `${tree.count(failures.length)} failed`);
+        const list = document.getElementById('failures');
+        tree.clear(list);
+        for (const failure of failures) {
+          const row = tree.node('hbox', { class: 'rp-failure', align: 'center' });
+          row.appendChild(tree.node('label', { class: 'rp-failure-title', crop: 'end', flex: '1' }, failure.title || 'Untitled record'));
+          row.appendChild(tree.node('label', { class: 'pr-muted rp-failure-reason', crop: 'end' }, failure.reason || ''));
+          list.appendChild(row);
+        }
+
+        document.getElementById('stop').hidden = Boolean(view.finished);
+        document.getElementById('close').hidden = !view.finished;
+      },
+
+      stop() {
+        this.io.stopRequested = true;
+        this.render();
+      },
+
+      minimize() {
+        window.minimize();
+      },
+
+      closeWindow() {
+        this.io.closed = true;
+        window.close();
+      }
+    };
+  ]]></script>
+  <vbox flex="1" style="min-height: 0;">
+    <hbox class="pr-header" align="center">
+      <label id="title" class="pp-heading" value="Paper Reconciler" flex="1"/>
+      <label id="eta" class="pr-muted" value=""/>
+    </hbox>
+    <html:progress id="bar" class="pp-bar" max="1" value="0"/>
+    <label id="summary" class="pr-muted pp-message" value=""/>
+    <vbox id="groups" class="rp-groups"/>
+    <label id="message" class="pr-muted pp-message" value=""/>
+    <vbox id="failures-section" flex="1" style="min-height: 0;" hidden="true">
+      <label id="failures-heading" class="rp-failures-heading" value=""/>
+      <vbox id="failures" class="rp-failures" flex="1" style="overflow: auto; min-height: 0;"/>
+    </vbox>
+    <spacer flex="1"/>
+    <hbox class="pr-footer" align="center">
+      <button id="stop" label="Stop after this change" oncommand="PaperReconcilerRunProgress.stop();"/>
+      <spacer flex="1"/>
+      <button id="minimize" label="Minimize" oncommand="PaperReconcilerRunProgress.minimize();"/>
+      <button id="close" label="Close" hidden="true" oncommand="PaperReconcilerRunProgress.closeWindow();"/>
+    </hbox>
+  </vbox>
+</window>

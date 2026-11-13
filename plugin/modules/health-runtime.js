@@ -368,6 +368,11 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   // Set once a failed change's items could not be put back; nothing after it is attempted.
   let stopReason = null;
   const notices = noticeBatching(runtime);
+  // One place a result is kept, so the progress window hears every outcome the summary counts.
+  const record = (action, result) => {
+    results.push(result);
+    runtime.reportProgress?.({ phase: 'finished', action, result });
+  };
 
   try {
   for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
@@ -375,12 +380,18 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
     await maybeYield(actionIndex, runtime, 'apply');
     // One transaction per action, so a large plan is hundreds of them back to back. Without a
     // yield here the UI gets no turn for the whole apply.
+    // "Stop after this change": read only between changes, so the one in progress always
+    // completes with its own transaction and undo entry; what is left is not applied, not failed.
+    if (!stopReason && runtime.isStopRequested?.() === true) {
+      stopReason = 'not applied: the apply was stopped before this change';
+    }
+    runtime.reportProgress?.({ phase: 'started', action });
     if ((action.changes || []).every((change) => change.kind === 'reportOnly')) {
-      results.push({ actionID: action.id, status: 'skipped', reason: 'report only' });
+      record(action, { actionID: action.id, status: 'skipped', reason: 'report only' });
       continue;
     }
     if (stopReason) {
-      results.push({ actionID: action.id, status: 'skipped', reason: stopReason });
+      record(action, { actionID: action.id, status: 'skipped', reason: stopReason });
       continue;
     }
     const recorder = fetchRecorder(runtime);
@@ -415,12 +426,12 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
           );
         }
       });
-      results.push({ actionID: action.id, status: 'applied', appliedChanges });
+      record(action, { actionID: action.id, status: 'applied', appliedChanges });
       // Awaited: the next change's transaction must not open while this batch's listeners still
       // query the shared connection.
       if (notices) await notices.committed(queue, notices.now() - started);
     } catch (error) {
-      results.push({ actionID: action.id, status: 'failed', error: error?.message || String(error) });
+      record(action, { actionID: action.id, status: 'failed', error: error?.message || String(error) });
       stopReason = await putBackFailedChange(runtime, recorder.fetched);
       // Its queue is dropped with its transaction: the UI never hears of a change that did not happen.
       if (notices) await notices.failed(notices.now() - started);

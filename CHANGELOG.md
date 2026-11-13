@@ -4,6 +4,15 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Added
+
+- Applying a health scan's or the duplicate command's repairs opens a progress window. It shows
+  one bar for the whole apply with a count of what was applied, failed and skipped, one bar per
+  repair rule, the time left once every remaining rule has a measured change, and only the
+  repairs that failed, each with its reason. "Stop after this change" lets the repair in progress
+  finish, with its own undo entry, and applies nothing after it; those are reported as not
+  applied, never as failed. The apply used to show nothing until its closing alert.
+
 ### Changed
 
 - Applying a repair plan tells Zotero's window about its changes in batches instead of after

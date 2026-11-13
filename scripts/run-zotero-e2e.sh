@@ -173,6 +173,13 @@ if (!notices || notices.ran !== true) {
   console.error(`The notice-batching leg did not run: ${notices?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The apply-progress leg fails open in the node tests too, and is the only check that the
+// progress window really opens over Zotero, draws the apply, and stops it when asked.
+const applyProgress = result.applyProgress?.outcome;
+if (!applyProgress || applyProgress.ran !== true) {
+  console.error(`The apply-progress leg did not run: ${applyProgress?.reason || 'no result'}.`);
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then

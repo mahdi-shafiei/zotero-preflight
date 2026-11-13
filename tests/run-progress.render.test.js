@@ -1,0 +1,95 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createRunProgress } = require('../plugin/modules/run-progress');
+
+// The progress window an apply opens, modelled on Zotero's own progress window for long
+// per-item jobs (progressQueueDialog.xhtml: a label, a bar, Cancel, Minimize, Close, a list). This
+// runs the real window script, after dialog-tree.js as the window loads it, against a fake document
+// and the view the plugin side writes.
+const { openRunProgressWindow, read } = require('./helpers/run-progress-window');
+
+const flatten = (node) => [node, ...node.children.flatMap(flatten)];
+const value = (node) => node.getAttribute('value') ?? node.textContent;
+
+function runWindow(view) {
+  const io = { view, updatedAt: 1, stopRequested: false };
+  return { io, ...openRunProgressWindow(io) };
+}
+
+function runningView() {
+  let time = 0;
+  const run = createRunProgress({
+    title: 'Applying repairs',
+    groups: [
+      { id: 'review', label: 'Add to review collection', total: 5000 },
+      { id: 'tags', label: 'Merge tag case variants', total: 1196 }
+    ],
+    now: () => time
+  });
+  for (let index = 0; index < 2981; index += 1) {
+    run.started('review');
+    time += 100;
+    run.finished('review', index === 7 ? { status: 'failed', title: 'Deep Residual Learning', reason: 'item not found' } : { status: 'applied' });
+  }
+  return run.view();
+}
+
+test('the overall bar and count say how far the apply has got, in words', () => {
+  const { byID } = runWindow(runningView());
+  assert.equal(value(byID('title')), 'Applying repairs');
+  assert.equal(byID('bar').getAttribute('max'), '6196');
+  assert.equal(byID('bar').getAttribute('value'), '2981');
+  assert.equal(value(byID('summary')), '2,981 of 6,196 changes · 2,980 applied · 1 failed');
+});
+
+test('each rule has its own bar, its label and how many of its changes are done', () => {
+  const { byID } = runWindow(runningView());
+  const rows = byID('groups').children;
+  assert.equal(rows.length, 2);
+  const parts = (row) => flatten(row).filter((node) => node !== row);
+  const review = parts(rows[0]);
+  assert.equal(value(review.find((node) => node.getAttribute('class') === 'rp-rule')), 'Add to review collection');
+  const bar = review.find((node) => node.tag === 'progress');
+  assert.deepEqual([bar.getAttribute('max'), bar.getAttribute('value')], ['5000', '2981']);
+  assert.equal(value(review.find((node) => node.getAttribute('class') === 'rp-rule-count')), '2,981 / 5,000');
+});
+
+test('time left appears only once the model has one, as minutes in words', () => {
+  const known = runWindow(runningView());
+  assert.equal(value(known.byID('eta')), '', 'Merge tag case variants has no measured change yet');
+  const view = { ...runningView(), etaMs: 6.4 * 60 * 1000 };
+  assert.equal(value(runWindow(view).byID('eta')), 'About 6 min left');
+  assert.equal(value(runWindow({ ...view, etaMs: 40 * 1000 }).byID('eta')), 'Less than a minute left');
+});
+
+test('only failures are listed, each record with its reason, and the list hides when there are none', () => {
+  const { byID } = runWindow(runningView());
+  assert.equal(byID('failures-section').hidden, false);
+  assert.equal(value(byID('failures-heading')), '1 failed');
+  const texts = flatten(byID('failures')).map(value).filter(Boolean);
+  assert.ok(texts.includes('Deep Residual Learning') && texts.includes('item not found'), texts.join(' | '));
+
+  const clean = runWindow({ ...runningView(), failed: 0, failures: [] });
+  assert.equal(clean.byID('failures-section').hidden, true);
+});
+
+test('Stop asks the apply to stop after the change in progress, and says so', () => {
+  const { byID, io, dialog } = runWindow(runningView());
+  // The label is markup, which the fake document does not parse: read it there.
+  assert.match(read('run-progress.xhtml'), /<button id="stop" label="Stop after this change"/);
+  dialog.stop();
+  assert.equal(io.stopRequested, true);
+  assert.equal(value(byID('message')), 'Stopping after this change…');
+});
+
+test('a finished run hides Stop, shows its summary, and can be closed', () => {
+  const view = { ...runningView(), finished: true, etaMs: null, message: 'Library health repairs complete. Updated: 2,980; failed: 1.' };
+  const { byID, windowCalls, dialog } = runWindow(view);
+  assert.equal(byID('stop').hidden, true);
+  assert.equal(byID('close').hidden, false);
+  assert.equal(value(byID('message')), 'Library health repairs complete. Updated: 2,980; failed: 1.');
+  dialog.closeWindow();
+  dialog.minimize();
+  assert.deepEqual(windowCalls, ['close', 'minimize']);
+});
