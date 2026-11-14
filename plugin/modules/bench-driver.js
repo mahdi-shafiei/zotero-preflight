@@ -394,6 +394,8 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null }) {
       mergedMs: reported?.mergedMs ?? null,
       items: reported?.items ?? null,
       longestItemMs: reported?.longestItemMs ?? null,
+      itemsMs: reported?.itemsMs ?? null,
+      waitMs: reported?.waitMs ?? null,
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
     });
     return reported;
@@ -425,7 +427,19 @@ function summarizeDeliveries(collected, betweenMs) {
     overlapsTransaction: betweenMs !== null && betweenMs - noticeMs < 0,
     itemDeliveries: rows.reduce((acc, row) => acc + (row.items || 0), 0),
     longestItemMs: rows.reduce((acc, row) => Math.max(acc, row.longestItemMs || 0), 0),
-    longestStallMs: rows.reduce((acc, row) => Math.max(acc, row.stallMs || 0), 0),
+    itemsMs: rows.reduce((acc, row) => acc + (row.itemsMs || 0), 0),
+    waitMs: rows.reduce((acc, row) => acc + (row.waitMs || 0), 0),
+    // Stated, not left to the reader's arithmetic: what the delivery's own fields do not cover.
+    unexplainedMs: rows.reduce(
+      (acc, row) => acc + row.ms - (row.mergedMs || 0) - (row.itemsMs || 0) - (row.waitMs || 0),
+      0
+    ),
+    // A stall no sampler was given to measure is not a stall of zero. The run path went a whole
+    // leg without threading one, and the report read "longest stall: 0 ms" while the run's own
+    // sampler had seen 2.9 s.
+    longestStallMs: rows.some((row) => row.stallMs !== null)
+      ? rows.reduce((acc, row) => Math.max(acc, row.stallMs || 0), 0)
+      : null,
     byTrigger,
     rows
   };
@@ -785,11 +799,23 @@ function windowClock(win) {
 
 // Adds the stall summary to the result object itself rather than to a copy: a scan's plan rides on
 // it as a non-enumerable property, and a spread would drop it (the first host run did exactly that).
+/**
+ * Run `work` with a stall sampler going, and attach its summary to what the work returned.
+ *
+ * The sampler is handed to the work so a window inside it can be read off this one; a second
+ * sampler would perturb the thread it measures and would miss the stalls between the windows.
+ *
+ * @param {object} clock now, setTimeout, clearTimeout -- the measured window's own
+ * @param {Function} work told the sampler, resolving to the object the summary is added to
+ * @returns {Promise<object>} what the work returned, with `lag` added in place
+ */
 async function sampled(clock, work) {
   const sampler = createLagSampler(clock);
   sampler.start();
   try {
-    const result = await work();
+    // The work is handed the sampler so a window inside it -- one notice delivery --
+    // can be read off this one rather than starting a second that would perturb the thread.
+    const result = await work(sampler);
     return Object.assign(result, { lag: summarizeLateness(sampler.stop()) });
   } catch (error) {
     sampler.stop();
@@ -907,7 +933,9 @@ async function runDisposableBench(rootContext = root, options = {}) {
         progress.note(`apply ${done} of ${total} changes`);
       };
       const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
-      apply = await sampled(clock, () => applyDefaultSelection(rootContext, runs[runs.length - 1], { now: clock.now, onProgress, limit: applyLimit }));
+      apply = await sampled(clock, (sampler) => applyDefaultSelection(
+        rootContext, runs[runs.length - 1], { now: clock.now, onProgress, limit: applyLimit, sampler }
+      ));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
     }
     result = {
@@ -976,6 +1004,7 @@ const api = {
   measureLibraryScan,
   applyDefaultSelection,
   summarizeApplyTiming,
+  sampled,
   runDisposableBench,
   startDisposableBench
 };

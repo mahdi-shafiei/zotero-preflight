@@ -25,7 +25,9 @@ const IDLE_TIMEOUT_MS = 100;
  * the structure, so a Zotero release that changes it fails the gate.
  *
  * @param {object} host Notifier (Zotero.Notifier), requestIdleCallback, now
- * @returns {object} createQueue(), deliver(queues) -> {mergedMs, items, longestItemMs}
+ * @returns {object} createQueue(), deliver(queues) -> {mergedMs, items, longestItemMs, itemsMs,
+ *   waitMs} -- the merged commits' time, how many one-item deliveries, the longest and the total
+ *   of those, and the time spent waiting for idle periods before them
  */
 function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
   // The measured cost of the most recent one-item delivery: the room an idle period must have.
@@ -106,6 +108,12 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       let mergedMs = 0;
       let items = 0;
       let longestItemMs = 0;
+      // The waiting is timed because it is the term that dominates: a refused real-library leg
+      // put 97% of a delivery's time in neither the merged commits nor the one-item ones, which
+      // left it to be inferred by subtraction. A dominant term that is only inferred is not
+      // measured. `itemsMs` is their total, where longestItemMs is the worst single one.
+      let itemsMs = 0;
+      let waitMs = 0;
       const itemRank = rank(TYPE_ORDER, 'item');
       mergedMs += await commitMerged(select(queues, ({ type }) => rank(TYPE_ORDER, type) < itemRank));
 
@@ -117,17 +125,20 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
           continue;
         }
         for (const queue of oneItemQueues(queues, event)) {
+          const askedAt = now();
           await idlePeriodWithRoom();
+          waitMs += now() - askedAt;
           const started = now();
           await Notifier.commit(queue);
           itemMs = now() - started;
+          itemsMs += itemMs;
           longestItemMs = Math.max(longestItemMs, itemMs);
           items += 1;
         }
       }
 
       mergedMs += await commitMerged(select(queues, ({ type }) => type !== 'item' && rank(TYPE_ORDER, type) > itemRank));
-      return { mergedMs, items, longestItemMs };
+      return { mergedMs, items, longestItemMs, itemsMs, waitMs };
     }
   };
 }

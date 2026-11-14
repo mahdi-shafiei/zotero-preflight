@@ -122,3 +122,41 @@ test('the reported longest one-item cost is the measured one', async () => {
   assert.equal(result.items, 2);
   assert.equal(result.longestItemMs, 20);
 });
+
+// The refused real-library leg of 2026-11-14 reported 20 deliveries costing 752.5 s between them,
+// of which the merged commits were 0 ms and the longest one-item commits summed to 21.4 s: 97% of
+// the time was in neither field, so it sat in the one place a delivery does not time, the await on
+// an idle period. Inferring the dominant term by subtraction is not measuring it.
+test('a delivery reports the time it spent waiting for idle periods, not only its commits', async () => {
+  const Notifier = zoteroNotifier();
+  let clock = 1_000;
+  // Every idle request costs wall clock before the callback arrives -- a window that is not idling.
+  const requestIdleCallback = (callback) => {
+    clock += 250;
+    setImmediate(() => callback({ timeRemaining: () => 50, didTimeout: false }));
+  };
+  const commit = Notifier.commit;
+  Notifier.commit = async (queues) => { clock += 20; return commit([].concat(queues)); };
+  const api = createNoticeDelivery({ Notifier, requestIdleCallback, now: () => clock });
+  const queue = api.createQueue();
+  Notifier.queue('modify', 'item', [1, 2], null, queue);
+
+  const reported = await api.deliver([queue]);
+  assert.equal(reported.items, 2, 'two one-item deliveries');
+  assert.equal(reported.waitMs, 500, '250 ms of waiting before each');
+  assert.equal(reported.itemsMs, 40, 'and 20 ms of commit in each');
+  assert.equal(reported.longestItemMs, 20);
+  // The decomposition closes: a delivery's total is its merged commits, its one-item commits and
+  // its waiting, with nothing left to infer.
+  assert.equal(reported.mergedMs + reported.itemsMs + reported.waitMs, 540);
+});
+
+test('a delivery that never waits reports no waiting, rather than omitting the field', async () => {
+  const { api, Notifier } = delivery({ idleScript: [{ timeRemaining: 50, didTimeout: false }] });
+  const queue = api.createQueue();
+  Notifier.queue('add', 'collection', [7], null, queue);
+  const reported = await api.deliver([queue]);
+  assert.equal(reported.waitMs, 0, 'a merged-only delivery waits for nothing');
+  assert.equal(reported.itemsMs, 0);
+  assert.equal(reported.items, 0);
+});

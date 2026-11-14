@@ -321,7 +321,10 @@ if (measure.apply) {
       const triggers = Object.entries(d.byTrigger).map(([name, n]) => `${name} ${n}`).join(', ');
       console.log(`  of which notice deliveries: ${s(d.noticeMs)} s over ${d.deliveries} deliveries (${triggers})`);
       console.log(`  one-item deliveries: ${d.itemDeliveries}, longest ${d.longestItemMs.toFixed(0)} ms${d.longestItemMs > 100 ? '  <-- FINDING: over 100 ms' : ''}`);
-      console.log(`  longest stall inside a delivery: ${d.longestStallMs.toFixed(0)} ms`);
+      // Where a delivery's time goes, broken out rather than left to be subtracted.
+      console.log(`  inside the deliveries: ${s(d.waitMs)} s waiting for idle periods, ${s(d.itemsMs)} s in one-item commits, ${s(d.noticeMs - d.waitMs - d.itemsMs)} s merged`);
+      if (Math.abs(d.unexplainedMs) > 1) console.log(`  unexplained inside the deliveries: ${s(d.unexplainedMs)} s`);
+      console.log(`  longest stall inside a delivery: ${d.longestStallMs === null ? 'not measured (no sampler was given to the apply)' : `${d.longestStallMs.toFixed(0)} ms`}`);
       console.log(`  unaccounted (idle waits, progress window, bookkeeping): ${s(d.unaccountedMs)} s`
         + (d.overlapsTransaction ? '  <-- FINDING: the deliveries cost more than the gap between transactions, so one ran inside a transaction, which the design forbids' : ''));
       const worst = [...d.rows].sort((a2, b2) => b2.ms - a2.ms).slice(0, 5);

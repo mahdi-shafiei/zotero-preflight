@@ -15,6 +15,7 @@ const {
   measureLibraryScan,
   applyDefaultSelection,
   summarizeApplyTiming,
+  sampled,
   runDisposableBench,
   startDisposableBench
 } = require('../plugin/modules/bench-driver');
@@ -582,6 +583,37 @@ test('CONTROL: deliveries that cost more than the gap between transactions are f
   const summarized = summarizeApplyTiming(run.plan, [], [], 0, impossible);
   assert.equal(summarized.deliveries.unaccountedMs < 0, true);
   assert.equal(summarized.deliveries.overlapsTransaction, true);
+});
+
+test('a delivery carries its waiting and its one-item total, so nothing is left to subtract', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 900, reported: { mergedMs: 0, items: 1, longestItemMs: 20, itemsMs: 20, waitMs: 880 } }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  const d = applied.timing.deliveries;
+  assert.equal(d.waitMs, 880);
+  assert.equal(d.itemsMs, 20);
+  // What the fields do not account for, stated rather than inferred by whoever reads the table.
+  assert.equal(d.unexplainedMs, 0);
+});
+
+test('CONTROL: a stall nothing measured is reported as not measured, never as zero', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: {} }]
+  });
+  // No sampler passed: the run path forgot to thread one for a whole leg, and the report then
+  // read "longest stall inside a delivery: 0 ms" while the run's own sampler had seen 2.9 s.
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.deliveries.rows[0].stallMs, null);
+  assert.equal(applied.timing.deliveries.longestStallMs, null, 'absence, not zero');
+});
+
+test('sampled hands its sampler to the work, so a delivery can be read off the run\'s own sampler', async () => {
+  const clock = fakeClock();
+  let given = null;
+  await sampled({ ...clock, intervalMs: 20 }, (sampler) => { given = sampler; return Promise.resolve({}); });
+  assert.equal(typeof given?.mark, 'function', 'the work is handed the sampler');
+  assert.equal(typeof given?.since, 'function');
 });
 
 test('CONTROL: a host that holds no notices reports the instrument as absent, not zero deliveries', async () => {
