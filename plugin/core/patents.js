@@ -120,10 +120,10 @@ function patentMetadataFromUspto(response) {
  * reads as absence.
  *
  * @param {string} patentNumber as the item stores it
- * @param {object} [options] fetchImpl, apiKey, retries, baseDelayMs
+ * @param {object} [options] fetchImpl, apiKey, retries, baseDelayMs, timeoutMs
  * @returns {Promise<object|null>} mapped metadata, or null when not asked or not found
  */
-async function fetchUsptoPatentMetadata(patentNumber, { fetchImpl = fetch, apiKey = '', retries = 3, baseDelayMs = 50 } = {}) {
+async function fetchUsptoPatentMetadata(patentNumber, { fetchImpl = fetch, apiKey = '', retries = 3, baseDelayMs = 50, timeoutMs } = {}) {
   const key = `${apiKey ?? ''}`.trim();
   if (!key) return null;
   const number = usptoSearchNumber(patentNumber);
@@ -133,7 +133,7 @@ async function fetchUsptoPatentMetadata(patentNumber, { fetchImpl = fetch, apiKe
   // The retry layer's second argument is a request init, not the signal. This wrapper merges into
   // it rather than rebuilding it, which is what keeps the timeout attached; see withRequestHeaders.
   const withKey = withRequestHeaders(fetchImpl, { [USPTO_API_KEY_HEADER]: key, accept: 'application/json' });
-  const data = await fetchJsonWithRetry(url, { fetchImpl: withKey, retries, baseDelayMs });
+  const data = await fetchJsonWithRetry(url, { fetchImpl: withKey, retries, baseDelayMs, timeoutMs });
   if (!data) return null;
   const mapped = patentMetadataFromUspto(data);
   return Object.keys(mapped).length ? mapped : null;

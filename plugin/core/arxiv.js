@@ -189,13 +189,13 @@ function parseArxivAtomMetadata(xml, arxivId) {
  * `fetchTextWithRetry` -- no answer is not the same as no record.
  *
  * @param {string} arxivId
- * @param {object} [options] fetchImpl
+ * @param {object} [options] fetchImpl, timeoutMs
  * @returns {Promise<object|null>} parsed metadata, or null for an empty body
  * @throws {ServiceUnavailableError} when arXiv never answered
  */
-async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {
+async function fetchArxivMetadata(arxivId, { fetchImpl = fetch, timeoutMs } = {}) {
   const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}&max_results=1`;
-  const xml = await fetchTextWithRetry(url, { fetchImpl, retries: 3, baseDelayMs: 50 });
+  const xml = await fetchTextWithRetry(url, { fetchImpl, retries: 3, baseDelayMs: 50, timeoutMs });
   if (!xml) return null;
   return parseArxivAtomMetadata(xml, arxivId);
 }
@@ -207,12 +207,12 @@ async function fetchArxivMetadata(arxivId, { fetchImpl = fetch } = {}) {
  * is a work with one title and alternates.
  *
  * @param {string} doi
- * @param {object} [options] fetchImpl
+ * @param {object} [options] fetchImpl, timeoutMs
  * @returns {Promise<object|null>} title, year, url and DOI, or null for an empty body
  * @throws {ServiceUnavailableError} when Crossref never answered
  */
-async function fetchCrossrefMetadata(doi, { fetchImpl = fetch } = {}) {
-  const data = await fetchJsonWithRetry(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { fetchImpl, retries: 3, baseDelayMs: 50 });
+async function fetchCrossrefMetadata(doi, { fetchImpl = fetch, timeoutMs } = {}) {
+  const data = await fetchJsonWithRetry(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { fetchImpl, retries: 3, baseDelayMs: 50, timeoutMs });
   if (!data) return null;
   const work = data.message || data;
   const year = work?.issued?.['date-parts']?.[0]?.[0];
@@ -267,10 +267,11 @@ function publishedDoiFrom(value) {
  *   * Cost a request for a record that is not a preprint. The whole selection runs through this.
  *
  * @param {object} base the item's own metadata: url, DOI, extra
- * @param {object} [resolvers] fetchArxiv / fetchOpenAlex overrides
+ * @param {object} [resolvers] fetchArxiv / fetchOpenAlex overrides, plus the request options
+ *   (fetchImpl, timeoutMs, apiKey) every resolver is called with
  * @returns {Promise<string>} a normalized published DOI, or ''
  */
-async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
+async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMetadata, fetchOpenAlex = fetchOpenAlexMetadata, ...request } = {}) {
   const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
   const ownDoi = normalizePreprintDoi(`${base.DOI || ''}`) || '';
   // No preprint context and no preprint DOI means there is nothing to ask about, and asking would
@@ -283,7 +284,7 @@ async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMe
   // already holding the published DOI. Requiring the stated DOI to differ from the item's own made
   // this yield nothing for exactly those groups.
   if (context?.source === 'arxiv' && context.arxivId) {
-    const fromArxiv = publishedDoiFrom((await safeResolve(fetchArxiv, context.arxivId))?.DOI);
+    const fromArxiv = publishedDoiFrom((await safeResolve((id) => fetchArxiv(id, request), context.arxivId))?.DOI);
     if (fromArxiv) return fromArxiv;
   }
 
@@ -293,7 +294,7 @@ async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMe
   // preprint to link from, and asking would spend a request to learn nothing.
   const queryDoi = isPreprintDoi(ownDoi) ? ownDoi : (isPreprintDoi(context?.doi || '') ? context.doi : '');
   if (!queryDoi) return '';
-  return publishedDoiFrom((await safeResolve(fetchOpenAlex, queryDoi))?.DOI);
+  return publishedDoiFrom((await safeResolve((doi) => fetchOpenAlex(doi, request), queryDoi))?.DOI);
 }
 
 /**
@@ -308,20 +309,29 @@ async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMe
  * overwrites and a preprint in a class-A group generally already holds the published DOI, so
  * there would be no blank to fill.
  *
+ * Anything in `resolvers` that is not one of the three overrides is the request options every
+ * resolver is called with -- `fetchImpl`, `timeoutMs`, `apiKey`. They are bound here rather than
+ * threaded through `fetchPreprintMetadata`, which calls a resolver with the identifier alone, so
+ * binding is what lets a caller's timeout reach arXiv and Crossref through that dispatch.
+ *
  * @param {object} base the item's own metadata
- * @param {object} [resolvers] fetchArxiv / fetchCrossref / fetchOpenAlex overrides
+ * @param {object} [resolvers] fetchArxiv / fetchCrossref / fetchOpenAlex overrides, plus the
+ *   request options every resolver is called with
  * @returns {Promise<object>} the merged metadata, plus `publishedDoi`
  */
-async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetadata, fetchCrossref = fetchCrossrefMetadata, fetchOpenAlex = fetchOpenAlexMetadata } = {}) {
+async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetadata, fetchCrossref = fetchCrossrefMetadata, fetchOpenAlex = fetchOpenAlexMetadata, ...request } = {}) {
+  const askArxiv = (id) => fetchArxiv(id, request);
+  const askCrossref = (doi) => fetchCrossref(doi, request);
+  const askOpenAlex = (doi) => fetchOpenAlex(doi, request);
   let merged = { ...base };
   const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
-  const preprintData = await safeResolve((ctx) => fetchPreprintMetadata(ctx, { fetchArxiv, fetchCrossref }), context);
+  const preprintData = await safeResolve((ctx) => fetchPreprintMetadata(ctx, { fetchArxiv: askArxiv, fetchCrossref: askCrossref }), context);
   merged = mergeArxivMetadata(merged, preprintData);
   if (base.DOI && (!preprintData || preprintData.DOI?.toLowerCase() !== base.DOI.toLowerCase())) {
-    merged = mergeArxivMetadata(merged, await safeResolve(fetchCrossref, base.DOI));
+    merged = mergeArxivMetadata(merged, await safeResolve(askCrossref, base.DOI));
   }
   if (base.DOI && (!merged.title || !merged.year)) {
-    merged = mergeArxivMetadata(merged, await safeResolve(fetchOpenAlex, base.DOI));
+    merged = mergeArxivMetadata(merged, await safeResolve(askOpenAlex, base.DOI));
   }
   // Beside the merged metadata rather than in it. This enrichment fills blanks and never overrules
   // the library, so a preprint already carrying `10.48550/arXiv…` keeps it and a published DOI
@@ -338,7 +348,7 @@ async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetada
   // conflict). The condition was dead as well as wrong -- the fallback below supplied the linkage
   // anyway -- so the rule now lives in exactly one place.
   merged.publishedDoi = publishedDoiFrom(preprintData?.DOI)
-    || await publishedDoiFromRegistries(base, { fetchArxiv: async () => preprintData, fetchOpenAlex });
+    || await publishedDoiFromRegistries(base, { fetchArxiv: async () => preprintData, fetchOpenAlex, ...request });
   return merged;
 }
 

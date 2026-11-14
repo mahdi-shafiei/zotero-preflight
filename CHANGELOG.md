@@ -85,6 +85,13 @@ All notable project changes are tracked here. The project is still pre-release a
 - `verify-xpi.sh` names each required file a build is missing, one line per file, before it
   fails. It used to stop at the first missing file and exit 1 with no output, so a broken
   packaging rule read as a broken check.
+- The request timeout setting now governs the registry lookups it names. It was declared, given
+  a number input in Settings, and read into the scan's options, but no network call ever received
+  it: every lookup used the fetch layer's own 10-second default, so raising the setting for a slow
+  connection or lowering it to fail faster changed nothing. Nothing misbehaved while the setting
+  sat at its default, because that default was the same 10 seconds. It now reaches all six
+  lookups - arXiv, Crossref, the two OpenAlex queries and the USPTO patent search - and a value of
+  zero or less still means no timeout, as it always did at the fetch layer.
 
 ## 0.2.0 - 2026-11-11
 

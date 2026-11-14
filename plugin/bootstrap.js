@@ -668,6 +668,21 @@ var PaperReconciler = {
     return fallback;
   },
 
+  // How long any one registry request may take before it counts as unanswered. The single reader,
+  // because the value has to reach three separate commands: the duplicate command's arXiv and
+  // Crossref lookups, the OpenAlex updater, and the USPTO patent fetch.
+  //
+  // It was declared in prefs.js, given a number input in Settings with min="1000", read here into
+  // readHealthOptions() -- and consumed by nothing. Every call used fetchBodyWithRetry's own
+  // parameter default of 10000 instead, so raising it for a slow connection or lowering it to fail
+  // faster changed nothing, invisibly, because the preference's default equalled that one.
+  //
+  // The default is repeated here rather than imported from common.js because bootstrap reads every
+  // preference the same way; the two are asserted equal by tests/request-timeout.test.js.
+  readRequestTimeoutMs() {
+    return this.getNumericPref('requestTimeoutMs', 10000);
+  },
+
   readHealthOptions() {
     return {
       duplicateThreshold: this.getNumericPref('duplicateThreshold', 10),
@@ -679,7 +694,7 @@ var PaperReconciler = {
         year: this.getNumericPref('weightYear', 2),
         abstract: this.getNumericPref('weightAbstract', 10)
       },
-      requestTimeoutMs: this.getNumericPref('requestTimeoutMs', 10000),
+      requestTimeoutMs: this.readRequestTimeoutMs(),
       attachmentTextTimeoutMs: this.getNumericPref('attachmentTextTimeoutMs', 5000),
       batchSize: this.getNumericPref('scanBatchSize', 500),
       yieldEvery: this.getNumericPref('scanYieldEvery', 10),
@@ -806,7 +821,9 @@ var PaperReconciler = {
     // The loop itself is modules/arxiv.js's, so the e2e driver can run the same supplier over live
     // items -- it was inline here, where neither the driver nor a unit test could reach it.
     const { enrichment, confirmedPublishedDois } = await this.collectDuplicateEnrichment(items, {
-      enrich: (item) => this.enrichArxivMetadata(item),
+      // The timeout rides on the resolver options: enrichMetadataFromResolvers binds whatever is
+      // not one of its three overrides onto every registry call it makes.
+      enrich: (item) => this.enrichArxivMetadata(item, { timeoutMs: this.readRequestTimeoutMs() }),
       runTasks: (tasks, worker, options) => this.runBoundedTasks(tasks, worker, options),
       concurrency: this.getNumericPref('arxivConcurrency', 1),
       onError: (item, error) => Zotero.debug(
@@ -869,7 +886,8 @@ var PaperReconciler = {
       // A free OpenAlex key raises the daily budget tenfold and the rate limit from 10 to 30
       // requests a second; blank is still a working, slower request.
       fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata, {
-        apiKey: this.getPref('openAlexApiKey', '')
+        apiKey: this.getPref('openAlexApiKey', ''),
+        timeoutMs: this.readRequestTimeoutMs()
       }),
       // Only supplied when there is a USPTO key, so without one a patent takes the OpenAlex path
       // exactly as it did before: no request to USPTO, and no finding implying one failed.
@@ -877,7 +895,7 @@ var PaperReconciler = {
         ? {
           fetchPatentMetadataForItem: (item) => this.PaperReconcilerCore.fetchUsptoPatentMetadata(
             this.PaperReconcilerCore.getField(item, 'patentNumber') || this.PaperReconcilerCore.patentNumberFrom(item),
-            { apiKey: this.getPref('usptoApiKey', '') }
+            { apiKey: this.getPref('usptoApiKey', ''), timeoutMs: this.readRequestTimeoutMs() }
           )
         }
         : {}),

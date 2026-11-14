@@ -355,9 +355,9 @@ function withOpenAlexKey(fetchImpl, apiKey) {
  * @returns {Promise<object|null>} comparison metadata, or null when OpenAlex knows no such work
  * @throws {ServiceUnavailableError} when OpenAlex never answered
  */
-async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey } = {}) {
+async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey, timeoutMs } = {}) {
   const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
-  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs });
   if (!data) return null;
   const work = data?.results?.[0];
   if (!work) return null;
@@ -375,15 +375,15 @@ async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey } = {}) {
  * preview can say so.
  *
  * @param {object} [itemMetadata]
- * @param {object} [options] fetchImpl, apiKey
+ * @param {object} [options] fetchImpl, apiKey, timeoutMs
  * @returns {Promise<object|null>} Zotero fields plus matchSource, or null for no confident match
  * @throws {ServiceUnavailableError} when OpenAlex never answered
  */
-async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, apiKey } = {}) {
+async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, apiKey, timeoutMs } = {}) {
   const doi = doiIdentityKey(itemMetadata.DOI || itemMetadata.doi || '');
   if (doi) {
     const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
-      const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
+      const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs });
     const work = data?.results?.[0];
     if (!work) return null;
     const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
@@ -399,7 +399,7 @@ async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fet
   if (!title) return null;
   const year = extractYear(itemMetadata.year || itemMetadata.date || '');
   const filters = year ? `&filter=publication_year:${encodeURIComponent(year)}` : '';
-  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50 });
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs });
   const work = (data?.results || []).find((candidate) => isHighConfidenceTitleMatch(itemMetadata, candidate));
   if (!work) return null;
   const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
