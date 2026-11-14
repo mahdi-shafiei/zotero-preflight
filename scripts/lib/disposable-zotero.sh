@@ -150,3 +150,28 @@ pr_prepare_disposable_profile() {
   pr_write_user_js "$@"
   pr_set_runner
 }
+
+# Wait for the 1-minute load average to come back under the limit, for at most `quiet_wait_s`.
+#
+# The gate before any work refuses an already-busy machine immediately, which costs nothing. This
+# one runs AFTER the benchmark has copied its library, and that copy is itself the load: a run
+# launched at load 2.05 was refused at 15.97 before Zotero started, by the harness's own setup
+# work. A load raised by the setup decays on its own, so the honest move is to wait for it rather
+# than to refuse -- and never to raise the limit, which is the detector.
+#
+# Reads `loadavg_file`, `max_load`, `quiet_wait_s` and `quiet_poll_s` from the caller.
+wait_for_quiet_machine() {
+  local waited=0 load
+  while :; do
+    load="$(cut -d' ' -f1 "$loadavg_file")"
+    if ! awk -v load="$load" -v max="$max_load" 'BEGIN { exit !(load > max) }'; then
+      return 0
+    fi
+    if [ "$waited" -ge "${quiet_wait_s:-300}" ]; then
+      echo "The machine did not go quiet: 1-minute load $load, limit $max_load after ${waited}s. Run it when the machine is quiet." >&2
+      exit 1
+    fi
+    sleep "${quiet_poll_s:-10}"
+    waited=$(( waited + ${quiet_poll_s:-10} ))
+  done
+}

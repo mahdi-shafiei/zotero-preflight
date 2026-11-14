@@ -235,7 +235,7 @@ if [[ -n "${BENCH_SIZE:-}" ]]; then
   run_zotero seed "$results/seed.json" "$results/seed.log"
 fi
 # Seeding takes minutes; the machine must still be quiet when the measured launch starts.
-require_quiet_machine
+quiet_wait_s="${BENCH_QUIET_WAIT:-300}" quiet_poll_s="${BENCH_QUIET_POLL:-10}" wait_for_quiet_machine
 run_zotero measure "$results/measure.json" "$results/measure.log"
 
 MAX_LOAD="$max_load" RESULTS="$results" ZOTERO_VERSION="$zotero_version" SOURCE="${BENCH_SOURCE_DB:+copy of $BENCH_SOURCE_DB}" SIZE="${BENCH_SIZE:-}" node <<'NODE'

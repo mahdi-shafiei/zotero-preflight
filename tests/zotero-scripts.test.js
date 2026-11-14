@@ -262,3 +262,49 @@ test('the benchmark refuses a load limit that is not a number', (t) => {
   });
   assert.match(stderr, /BENCH_MAX_LOAD must be a number/);
 });
+
+// The benchmark's own 5.2 GB library copy drives the 1-minute load average up, and the gate that
+// runs AFTER the copy then read that inflated load and refused the run: launched at load 2.05,
+// refused at 15.97 before Zotero ever started. The gate's purpose is "do not measure while the
+// machine is busy", and a load raised by the setup decays on its own, so after the copy it waits
+// for the machine to come back rather than refusing the instant it is over. The gate BEFORE the
+// copy still refuses immediately: an already-busy machine should cost nothing.
+test('after the copy, an over-limit load is waited out rather than refused', (t) => {
+  const file = path.join(tempDir(t), 'loadavg');
+  fs.writeFileSync(file, '15.97 4.00 2.00 1/100 1\n');
+  // Drop it under the limit shortly after the wait starts.
+  const dropper = spawn('bash', ['-c', `sleep 1; printf '1.00 1.00 1.00 1/100 1\\n' > ${file}`]);
+  t.after(() => dropper.kill());
+  const out = execFileSync('bash', ['-c',
+    `set -e; source scripts/lib/disposable-zotero.sh; loadavg_file=${file}; max_load=8; quiet_wait_s=10; quiet_poll_s=1; `
+    + 'wait_for_quiet_machine; echo PROCEEDED'],
+  { cwd: repoRoot, encoding: 'utf8' });
+  assert.match(out, /PROCEEDED/);
+});
+
+test('a load that never comes down is refused after the wait, naming the wait', (t) => {
+  const file = path.join(tempDir(t), 'loadavg');
+  fs.writeFileSync(file, '15.97 4.00 2.00 1/100 1\n');
+  let stderr = '';
+  assert.throws(() => {
+    execFileSync('bash', ['-c',
+      `set -e; source scripts/lib/disposable-zotero.sh; loadavg_file=${file}; max_load=8; quiet_wait_s=2; quiet_poll_s=1; `
+      + 'wait_for_quiet_machine; echo PROCEEDED'],
+    { cwd: repoRoot, encoding: 'utf8', stdio: 'pipe' });
+  }, (error) => { stderr = `${error.stderr}`; return true; });
+  assert.match(stderr, /did not go quiet/);
+  assert.match(stderr, /15\.97/);
+  assert.doesNotMatch(stderr, /PROCEEDED/);
+});
+
+test('CONTROL: a quiet machine proceeds without waiting', (t) => {
+  const file = path.join(tempDir(t), 'loadavg');
+  fs.writeFileSync(file, '1.00 1.00 1.00 1/100 1\n');
+  const started = Date.now();
+  const out = execFileSync('bash', ['-c',
+    `set -e; source scripts/lib/disposable-zotero.sh; loadavg_file=${file}; max_load=8; quiet_wait_s=30; quiet_poll_s=5; `
+    + 'wait_for_quiet_machine; echo PROCEEDED'],
+  { cwd: repoRoot, encoding: 'utf8' });
+  assert.match(out, /PROCEEDED/);
+  assert.ok(Date.now() - started < 3000, 'a quiet machine must not sleep');
+});
