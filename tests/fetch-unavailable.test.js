@@ -1,8 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { fetchJsonWithRetry, fetchTextWithRetry } = require('../plugin/core/common');
+const { fetchJsonWithRetry, fetchTextWithRetry, resetCircuitBreakers } = require('../plugin/core/common');
 const { createOpenAlexUpdateRepairPlan } = require('../plugin/modules/openalex-update');
+
+// The circuit breaker in core/common.js keeps its state per host for the life of the
+// process, and these tests drive consecutive failures against one host on purpose. Without
+// this the breaker opens partway through the file and the later tests measure the breaker
+// instead of what they were written for -- which is what happened when it was added:
+// three tests here failed on 'is not being called' rather than on their own subject.
+// `node --test` isolates files from each other, so only within-file state needs clearing.
+test.beforeEach(() => resetCircuitBreakers());
 
 // fetchBodyWithRetry never looked at the status: `if (res.ok) return body`, and
 // anything else fell through the retry loop to null. So an offline, rate-limited or erroring
@@ -61,6 +69,10 @@ test('a terminal status returns null on the first attempt, without retrying', as
 // A rate limit or a server error is not an absence, and saying so is the whole point.
 test('a transient status is retried and then reported as unavailable', async () => {
   for (const status of [408, 425, 500, 502, 503, 504]) {
+    // Six consecutive failures against one host, which is more than the breaker's threshold, so
+    // each status is its own scenario rather than the sixth measuring the breaker the first five
+    // opened. The subject here is how ONE call is classified.
+    resetCircuitBreakers();
     const fetcher = countingFetch(status);
     await assert.rejects(
       () => fetchJsonWithRetry('https://api.openalex.org/works', { fetchImpl: fetcher.impl, retries: 3, baseDelayMs: 1 }),

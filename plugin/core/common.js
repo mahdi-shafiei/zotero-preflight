@@ -454,12 +454,95 @@ const RATE_LIMITED_HTTP_STATUS = 429;
 // looking at, which is a lead, not the warrant.
 const UNAUTHORIZED_HTTP_STATUSES = Object.freeze(new Set([401, 402, 403]));
 
+// Which unavailability, because the circuit breaker below must count some of these and never
+// count others, and one error class carries all four. Without the tag the breaker would have to
+// read the message text, and an expired key would trip it.
+//
+/** Every attempt failed, or the response could not be classified: the host is not answering. */
+const UNAVAILABLE_UNREACHABLE = 'unreachable';
+/** HTTP 429. Unavailability the service asked for, and the one retrying makes worse. */
+const UNAVAILABLE_RATE_LIMITED = 'rateLimited';
+/** HTTP 401/402/403. One account's problem, not the host's -- never a breaker signal. */
+const UNAVAILABLE_CREDENTIALS = 'credentials';
+/** The breaker is open, so no request was made. Not itself evidence about the host. */
+const UNAVAILABLE_CIRCUIT_OPEN = 'circuitOpen';
+
 /** The service could not be reached or would not answer; the record's absence is not established. */
 class ServiceUnavailableError extends Error {
-  constructor(message) {
+  constructor(message, kind = UNAVAILABLE_UNREACHABLE) {
     super(message);
     this.name = 'ServiceUnavailableError';
+    this.kind = kind;
   }
+}
+
+// --- circuit breaker -------------------------------------------------------------------------
+//
+// A host that hangs rather than refusing costs about 30 s per item serially at
+// the shipped `retries: 3` / `timeoutMs: 10000` / `arxivConcurrency: 1` -- roughly 50 minutes for a
+// 100-item selection -- and each item reports its own "lookup failed" row where one would say more.
+//
+// WHY NO PACKAGE. `nodeshift/opossum` is the maintained JS implementation of this state machine
+// (v10.0.0, default branch tip 2026-08-21, read from a local clone rather than from its README),
+// and it is NOT a dependency here: this repository has no dependencies at all, runtime or dev,
+// ships no third-party code in the XPI, and has no bundler, so taking it would mean adopting a
+// build step for the whole plugin to save about forty lines of state. Its state machine is the
+// reference instead, and two of its ideas are used directly:
+//
+//   * three states -- closed, open, half-open -- with `resetTimeout` between open and half-open,
+//     one trial call in half-open, success closing and failure reopening (lib/circuit.js:9-11,
+//     319-345, 350-351). `DEFAULT_CIRCUIT_RESET_MS` below is its own documented default of 30000
+//     (lib/circuit.js:180) rather than a number chosen here.
+//   * `options.errorFilter`, its first-class notion that some errors must not count toward
+//     tripping (lib/circuit.js:79, 190). That is exactly the credentials rule: 401/402/403 throw
+//     the same class as a dead host, and counting them means one expired USPTO key -- ODP deletes
+//     a key unused for 90 days -- reports EVERY patent as unavailable.
+//
+// WHERE IT DEPARTS, and why: opossum trips on an error PERCENTAGE over a rolling window, gated by
+// a minimum request volume (lib/circuit.js:181-183, 238-239, 992-995). That shape needs concurrent
+// traffic to measure, and this plugin issues one request at a time; a percentage over a window
+// holding one or two calls is noise. Consecutive failures per host is the measurable form here,
+// and it is also what the project this capability was ported from used.
+const DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 5;
+const DEFAULT_CIRCUIT_RESET_MS = 30000;
+
+// Keyed by host, which is already the unit every message here names. Module-level, so
+// `resetCircuitBreakers` exists for the tests: `node --test` gives each file its own process
+// (measured), so this cannot leak between files, but it leaks freely between tests in one file.
+const circuitsByHost = new Map();
+
+function circuitFor(host) {
+  let circuit = circuitsByHost.get(host);
+  if (!circuit) {
+    circuit = { failures: 0, openedAt: 0 };
+    circuitsByHost.set(host, circuit);
+  }
+  return circuit;
+}
+
+/**
+ * Forget every host's breaker state.
+ *
+ * For tests, and for a caller that knows the network changed underneath it.
+ *
+ * @returns {void}
+ */
+function resetCircuitBreakers() {
+  circuitsByHost.clear();
+}
+
+/**
+ * One host's breaker, for tests and diagnostics.
+ *
+ * `open` means tripped, whether or not the reset window has elapsed; the half-open trial is an
+ * internal step and not a third thing a caller has to reason about.
+ *
+ * @param {string} host as `requestHost` reports it
+ * @returns {{host: string, open: boolean, failures: number}}
+ */
+function circuitBreakerState(host) {
+  const circuit = circuitsByHost.get(host);
+  return { host, open: Boolean(circuit?.openedAt), failures: circuit?.failures || 0 };
 }
 
 // The host only. A query string here can carry the user's mailto, and an error message travels
@@ -514,29 +597,81 @@ function withRequestHeaders(fetchImpl, headers = {}) {
  * @returns {Promise<unknown|null>} the body, or null when the service answered that there is none
  * @throws {ServiceUnavailableError} when the service could not be reached or would not answer
  */
-async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 2, baseDelayMs = 100, timeoutMs = 10000 } = {}) {
+async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 2, baseDelayMs = 100, timeoutMs = 10000, circuit = null } = {}) {
+  const host = requestHost(url);
+  const breaker = circuitFor(host);
+  const threshold = Number(circuit?.failureThreshold) > 0
+    ? Number(circuit.failureThreshold)
+    : DEFAULT_CIRCUIT_FAILURE_THRESHOLD;
+  const resetMs = Number(circuit?.resetMs) >= 0 ? Number(circuit.resetMs) : DEFAULT_CIRCUIT_RESET_MS;
+  const now = typeof circuit?.now === 'function' ? circuit.now : Date.now;
+
+  // Open, and still inside the reset window: fail fast, and fail as UNAVAILABILITY. Returning
+  // null here would make an open breaker read as "this record is not in the registry", which is
+  // the defect this repository spent a change removing -- the user would be told their
+  // library needs nothing because the plugin had stopped asking.
+  const isTrial = Boolean(breaker.openedAt);
+  if (isTrial && now() - breaker.openedAt < resetMs) {
+    throw new ServiceUnavailableError(
+      `${host} is not being called: ${threshold} consecutive failures, retrying in ${Math.max(0, Math.ceil((resetMs - (now() - breaker.openedAt)) / 1000))}s`,
+      UNAVAILABLE_CIRCUIT_OPEN
+    );
+  }
+
+  // A host that answers -- with a record, with nothing, or with a status that settles the
+  // question -- is a healthy host. Closing on an answered absence matters: a scan over records a
+  // registry genuinely lacks would otherwise trip the breaker on its own.
+  const answered = () => {
+    breaker.failures = 0;
+    breaker.openedAt = 0;
+  };
+  // opossum's errorFilter, as a switch: the credentials class is never a verdict about the host,
+  // and the breaker's own rejection must not feed itself.
+  const failed = (error) => {
+    if (error.kind === UNAVAILABLE_CREDENTIALS || error.kind === UNAVAILABLE_CIRCUIT_OPEN) return error;
+    if (isTrial) {
+      // The half-open trial failed, so the window starts again rather than letting every
+      // subsequent call through.
+      breaker.openedAt = now();
+      return error;
+    }
+    breaker.failures += 1;
+    if (breaker.failures >= threshold) breaker.openedAt = now();
+    return error;
+  };
+
   let lastFailure = 'no response';
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
       const res = await withTimeout((signal) => fetchImpl(url, signal ? { signal } : undefined), timeoutMs);
-      if (res.ok) return await withTimeout(() => readBody(res), timeoutMs);
+      if (res.ok) {
+        const body = await withTimeout(() => readBody(res), timeoutMs);
+        answered();
+        return body;
+      }
       if (res.status === RATE_LIMITED_HTTP_STATUS) {
-        throw new ServiceUnavailableError(
-          `${requestHost(url)} unavailable: HTTP ${RATE_LIMITED_HTTP_STATUS}, rate limited, not retried`
-        );
+        throw failed(new ServiceUnavailableError(
+          `${host} unavailable: HTTP ${RATE_LIMITED_HTTP_STATUS}, rate limited, not retried`,
+          UNAVAILABLE_RATE_LIMITED
+        ));
       }
       if (UNAUTHORIZED_HTTP_STATUSES.has(res.status)) {
-        throw new ServiceUnavailableError(
-          `${requestHost(url)} unavailable: HTTP ${res.status}, credentials or budget refused, not retried`
-        );
+        throw failed(new ServiceUnavailableError(
+          `${host} unavailable: HTTP ${res.status}, credentials or budget refused, not retried`,
+          UNAVAILABLE_CREDENTIALS
+        ));
       }
       // Only a status we can read establishes absence. A response that reports failure without
       // one cannot be classified, so it is retried and then reported as unavailable -- the same
       // treatment as a network error, and the conservative direction.
-      if (Number.isFinite(res.status) && !TRANSIENT_HTTP_STATUSES.has(res.status)) return null;
+      if (Number.isFinite(res.status) && !TRANSIENT_HTTP_STATUSES.has(res.status)) {
+        answered();
+        return null;
+      }
       lastFailure = Number.isFinite(res.status) ? `HTTP ${res.status}` : 'response not ok';
     } catch (error) {
-      // The rate-limit verdict above is final; it must not be swallowed into another attempt.
+      // The rate-limit and credentials verdicts above are final; they must not be swallowed into
+      // another attempt, and `failed` has already counted them.
       if (error instanceof ServiceUnavailableError) throw error;
       // A network failure or an unreadable body is worth another attempt, and is unavailability
       // rather than absence if the attempts run out.
@@ -544,9 +679,10 @@ async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 
     }
     if (attempt < retries - 1) await sleep(baseDelayMs * (attempt + 1));
   }
-  throw new ServiceUnavailableError(
-    `${requestHost(url)} unavailable after ${retries} attempt${retries === 1 ? '' : 's'}: ${lastFailure}`
-  );
+  throw failed(new ServiceUnavailableError(
+    `${host} unavailable after ${retries} attempt${retries === 1 ? '' : 's'}: ${lastFailure}`,
+    UNAVAILABLE_UNREACHABLE
+  ));
 }
 
 /**
@@ -577,7 +713,7 @@ async function fetchTextWithRetry(url, options = {}) {
   return fetchBodyWithRetry(url, (res) => res.text(), options);
 }
 
-const commonApi = { isBlank, itemIdentity, ServiceUnavailableError, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, withRequestHeaders, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
+const commonApi = { isBlank, itemIdentity, ServiceUnavailableError, resetCircuitBreakers, circuitBreakerState, saveInsideTransaction, ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeTags, mergeAttachmentMetadata, sanitizeFieldText, normalizeComparisonText, hashText, mergeNonBlank, safeResolve, sleep, withTimeout, withRequestHeaders, fetchBodyWithRetry, fetchJsonWithRetry, fetchTextWithRetry };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = commonApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

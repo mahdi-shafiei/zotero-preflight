@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { patentMetadataFromUspto, fetchUsptoPatentMetadata, usptoSearchNumber } = require('../plugin/core/patents');
+const { resetCircuitBreakers } = require('../plugin/core/common');
 
 // The USPTO half of patent support, behind a key.
 //
@@ -262,6 +263,14 @@ test('a 404 is the absence the live API sends, and costs exactly one request', a
 // ------------------------------------------------------------------ the gate, where it shows
 
 const { createOpenAlexUpdateRepairPlan } = require('../plugin/modules/openalex-update');
+
+// The circuit breaker in core/common.js keeps its state per host for the life of the
+// process, and these tests drive consecutive failures against one host on purpose. Without
+// this the breaker opens partway through the file and the later tests measure the breaker
+// instead of what they were written for -- which is what happened when it was added:
+// three tests here failed on 'is not being called' rather than on their own subject.
+// `node --test` isolates files from each other, so only within-file state needs clearing.
+test.beforeEach(() => resetCircuitBreakers());
 
 const patentItem = (fields = {}) => ({
   key: 'AAAAAAAA',

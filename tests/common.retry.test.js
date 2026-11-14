@@ -1,7 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { fetchJsonWithRetry } = require('../plugin/core/common');
+const { fetchJsonWithRetry, resetCircuitBreakers } = require('../plugin/core/common');
+
+// The circuit breaker in core/common.js keeps its state per host for the life of the
+// process, and these tests drive consecutive failures against one host on purpose. Without
+// this the breaker opens partway through the file and the later tests measure the breaker
+// instead of what they were written for -- which is what happened when it was added:
+// three tests here failed on 'is not being called' rather than on their own subject.
+// `node --test` isolates files from each other, so only within-file state needs clearing.
+test.beforeEach(() => resetCircuitBreakers());
 
 test('fetchJsonWithRetry retries until success', async () => {
   let n = 0;

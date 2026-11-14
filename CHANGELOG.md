@@ -29,6 +29,17 @@ All notable project changes are tracked here. The project is still pre-release a
   the scan; if a named line has gone, the action fails rather than reporting a write. On the
   maintainer's library copy, 55 of the 109 records holding both keys hold the same one twice. A
   line holding a different, well-formed key is still reported as a conflict and never removed.
+- A registry that stops answering is left alone until it recovers, instead of being asked once per
+  record. After five consecutive failures against one host - arXiv, Crossref, OpenAlex or the
+  USPTO, each counted separately - calls to that host fail immediately for thirty seconds, then one
+  trial call decides whether to resume or wait another thirty. Before this, a host that hung rather
+  than refusing cost about thirty seconds per record, so a hundred selected records spent roughly
+  fifty minutes waiting on a service that was never going to answer. Two things it deliberately
+  does not do: a refused key or an exhausted budget (HTTP 401, 402, 403) never counts, because that
+  is one account's problem and not the host's, so an expired USPTO key cannot make every patent
+  look unreachable; and a host that is being left alone is reported as a failed lookup, never as
+  "nothing found", so a preview never says a record is absent because the plugin had stopped
+  asking.
 
 ### Changed
 
