@@ -97,9 +97,24 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.equal(exeOf(child.pid), running, 'the fake Zotero never became the running executable');
+    // The guard's own logic, run from here against the same /proc, immediately before the script
+    // runs. This separates "the scan cannot see the child" from "the script never scanned": on a
+    // runner where the guard did not fire, only one of the two can be true.
+    const scan = execFileSync('bash', ['-c', `
+      install="$(dirname "$(readlink -f "$1")")"
+      for proc in /proc/[0-9]*; do
+        exe="$(readlink "$proc/exe" 2>/dev/null)" || continue
+        case "$exe" in "$install"/zotero*) echo "\${proc#/proc/}" ;; esac
+      done
+    `, '--', bin], { encoding: 'utf8' }).trim();
+    assert.equal(scan, `${child.pid}`, `the guard's own scan did not see the child: ${JSON.stringify(scan)}`);
     const { stderr, stdout } = refusal(file, { ...env, ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `${prefix}.busy`) });
-    // What the guard had to work with, for a failure on a machine that is not this one.
-    const saw = `pid ${child.pid} exe ${exeOf(child.pid)}; install ${path.dirname(fs.realpathSync(bin))}; stdout ${JSON.stringify(stdout)}`;
+    // What the guard had to work with, for a failure on a machine that is not this one. The
+    // child's exit status is the discriminator: a signal names a killer, an exit code says the
+    // copied binary refused to run.
+    const fate = child.signalCode ? `killed by ${child.signalCode}`
+      : child.exitCode === null ? 'still running' : `exited ${child.exitCode}`;
+    const saw = `pid ${child.pid} ${fate}, exe now ${exeOf(child.pid)}; scan before the run saw ${JSON.stringify(scan)}; install ${path.dirname(fs.realpathSync(bin))}; stdout ${JSON.stringify(stdout)}`;
     assert.match(stderr, /running/, saw);
     assert.match(stderr, new RegExp(`${child.pid}`), saw);
     assert.doesNotMatch(stdout, /LAUNCHED/, saw);
