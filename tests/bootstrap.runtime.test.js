@@ -1966,7 +1966,13 @@ test('the scan command applies through repairApplyRuntime, looking items up in t
     scope: { kind: 'library', libraryID: 1, itemCount: 0 }
   });
 
-  assert.equal(seen, marker);
+  // Not reference equality: the apply extends the scan's runtime with the hooks its progress
+  // window needs, so `seen` is the scan's runtime plus `isStopRequested` and `reportProgress`.
+  // What this test is about is in its name -- the runtime the apply uses is the one the scan
+  // built, with the scan's item map -- and that is what the marker and the lookup settle.
+  assert.equal(seen.marker, true, 'the apply used a runtime the scan did not build');
+  assert.equal(typeof seen.isStopRequested, 'function', 'the apply needs Stop to be readable');
+  assert.equal(typeof seen.reportProgress, 'function', 'the apply needs to report progress');
   assert.equal(lookup({ libraryID: 1, key: 'A' }), item);
 });
 
