@@ -98,23 +98,35 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
     }
     assert.equal(exeOf(child.pid), running, 'the fake Zotero never became the running executable');
     // The guard's own logic, run from here against the same /proc, immediately before the script
-    // runs. This separates "the scan cannot see the child" from "the script never scanned": on a
-    // runner where the guard did not fire, only one of the two can be true.
-    const scan = execFileSync('bash', ['-c', `
+    // runs -- and reporting every step of it, because node reading /proc/<pid>/exe for one known
+    // pid and bash enumerating /proc/[0-9]* are not the same measurement, and on a runner where
+    // the guard did not fire the first succeeded while the second came back empty.
+    const probe = execFileSync('bash', ['-c', `
       install="$(dirname "$(readlink -f "$1")")"
+      direct="$(readlink "/proc/$2/exe" 2>&1 || echo UNREADABLE)"
+      entries=0
+      matched=""
       for proc in /proc/[0-9]*; do
+        entries=$((entries + 1))
         exe="$(readlink "$proc/exe" 2>/dev/null)" || continue
-        case "$exe" in "$install"/zotero*) echo "\${proc#/proc/}" ;; esac
+        case "$exe" in "$install"/zotero*) matched="$matched \${proc#/proc/}" ;; esac
       done
-    `, '--', bin], { encoding: 'utf8' }).trim();
-    assert.equal(scan, `${child.pid}`, `the guard's own scan did not see the child: ${JSON.stringify(scan)}`);
+      case "$direct" in "$install"/zotero*) hit=yes ;; *) hit=no ;; esac
+      printf 'install=%s\ndirect=%s\nentries=%s\ncase_on_direct=%s\nmatched=%s\n' \
+        "$install" "$direct" "$entries" "$hit" "$matched"
+    `, '--', bin, String(child.pid)], { encoding: 'utf8' });
+    const scanned = Object.fromEntries(probe.trim().split('\n').map((line) => {
+      const at = line.indexOf('=');
+      return [line.slice(0, at), line.slice(at + 1).trim()];
+    }));
+    assert.equal(scanned.matched, `${child.pid}`, `the guard's own scan missed the child: ${JSON.stringify(scanned)}`);
     const { stderr, stdout } = refusal(file, { ...env, ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `${prefix}.busy`) });
     // What the guard had to work with, for a failure on a machine that is not this one. The
     // child's exit status is the discriminator: a signal names a killer, an exit code says the
     // copied binary refused to run.
     const fate = child.signalCode ? `killed by ${child.signalCode}`
       : child.exitCode === null ? 'still running' : `exited ${child.exitCode}`;
-    const saw = `pid ${child.pid} ${fate}, exe now ${exeOf(child.pid)}; scan before the run saw ${JSON.stringify(scan)}; install ${path.dirname(fs.realpathSync(bin))}; stdout ${JSON.stringify(stdout)}`;
+    const saw = `pid ${child.pid} ${fate}, exe now ${exeOf(child.pid)}; the scan before the run saw ${JSON.stringify(scanned)}; stdout ${JSON.stringify(stdout)}`;
     assert.match(stderr, /running/, saw);
     assert.match(stderr, new RegExp(`${child.pid}`), saw);
     assert.doesNotMatch(stdout, /LAUNCHED/, saw);
