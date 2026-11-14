@@ -644,11 +644,17 @@ const FAILURE_EXAMPLES = 5;
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0 }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
-  const selected = model.groups.flatMap((group) => group.actions)
+  const everything = model.groups.flatMap((group) => group.actions)
     .filter((view) => view.selectedByDefault)
     .map((view) => view.id);
+  // A bounded apply answers a question about per-change cost in minutes rather than the hours a
+  // full default selection takes. The FIRST n in plan order on purpose: that is the same prefix a
+  // timed-out full run gets through, so a bounded run and a killed one are comparable. A limit of
+  // 0, or one past the end, applies everything.
+  const bound = Number(limit) > 0 ? Math.min(Number(limit), everything.length) : everything.length;
+  const selected = everything.slice(0, bound);
   // The runtime the scan command applies through, built by the same method with the same lookup,
   // so the benchmark times the path a user's apply takes rather than a copy of it.
   const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
@@ -808,7 +814,8 @@ async function runDisposableBench(rootContext = root, options = {}) {
         lastNote = at;
         progress.note(`apply ${done} of ${total} changes`);
       };
-      apply = await sampled(clock, () => applyDefaultSelection(rootContext, runs[runs.length - 1], { now: clock.now, onProgress }));
+      const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
+      apply = await sampled(clock, () => applyDefaultSelection(rootContext, runs[runs.length - 1], { now: clock.now, onProgress, limit: applyLimit }));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
     }
     result = {

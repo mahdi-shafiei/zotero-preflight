@@ -18,6 +18,8 @@
 #   BENCH_WARM_RUNS=3       timed warm scans after one cold scan and one untimed warm-up; 0 runs
 #                           the cold scan alone, with no warm-up
 #   BENCH_APPLY=1           also apply the preview's default selection after the last scan
+#   BENCH_APPLY_LIMIT=N     apply only the first N of that selection, in plan order -- the same
+#                           prefix a timed-out full run gets through, so the two are comparable
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
 #                           compare its timings with an unprofiled run)
 #   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
@@ -207,6 +209,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_SEED="${BENCH_SEED:-1}" \
     PAPER_RECONCILER_BENCH_WARM_RUNS="${BENCH_WARM_RUNS:-3}" \
     PAPER_RECONCILER_BENCH_APPLY="${BENCH_APPLY:-0}" \
+    PAPER_RECONCILER_BENCH_APPLY_LIMIT="${BENCH_APPLY_LIMIT:-0}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e

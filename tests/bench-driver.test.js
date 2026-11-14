@@ -329,6 +329,26 @@ test('the apply step reports each transaction it starts, without changing what r
   assert.equal(applied.summary.applied, 2);
 });
 
+// A bounded apply, so a question about per-change cost can be answered in minutes instead of the
+// hours a full default selection takes. It takes the FIRST n in plan order on purpose: that is the
+// same prefix a timed-out full run gets through, so the two are comparable.
+test('the apply can be bounded to the first n of the default selection', async () => {
+  const { context, clock } = fakePlugin();
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now, keepPlan: true });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, limit: 1 });
+  assert.equal(applied.selected, 1, 'only the first change should be selected');
+  assert.equal(applied.summary.applied, 1);
+});
+
+test('CONTROL: no limit, a limit of 0 and a limit past the end all apply everything', async () => {
+  for (const limit of [undefined, 0, null, 99]) {
+    const { context, clock } = fakePlugin();
+    const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now, keepPlan: true });
+    const applied = await applyDefaultSelection(context, run, { now: clock.now, limit });
+    assert.equal(applied.selected, 2, `limit ${limit} should leave the selection alone`);
+  }
+});
+
 test('CONTROL: a runtime with no transaction runner is applied through untouched', async () => {
   const { context, clock } = fakePlugin();
   let runtimeSeen = null;
