@@ -103,7 +103,8 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
     // the guard did not fire the first succeeded while the second came back empty.
     const probe = execFileSync('bash', ['-c', `
       install="$(dirname "$(readlink -f "$1")")"
-      direct="$(readlink "/proc/$2/exe" 2>&1 || echo UNREADABLE)"
+      pid_dir=$([ -d "/proc/$2" ] && echo present || echo absent)
+      direct="$(readlink -v "/proc/$2/exe" 2>&1)" || direct="failed: $direct"
       entries=0
       matched=""
       for proc in /proc/[0-9]*; do
@@ -112,21 +113,26 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
         case "$exe" in "$install"/zotero*) matched="$matched \${proc#/proc/}" ;; esac
       done
       case "$direct" in "$install"/zotero*) hit=yes ;; *) hit=no ;; esac
-      printf 'install=%s\ndirect=%s\nentries=%s\ncase_on_direct=%s\nmatched=%s\n' \
-        "$install" "$direct" "$entries" "$hit" "$matched"
+      printf 'install=%s\npid_dir=%s\ndirect=%s\nentries=%s\ncase_on_direct=%s\nmatched=%s\n' \
+        "$install" "$pid_dir" "$direct" "$entries" "$hit" "$matched"
     `, '--', bin, String(child.pid)], { encoding: 'utf8' });
     const scanned = Object.fromEntries(probe.trim().split('\n').map((line) => {
       const at = line.indexOf('=');
       return [line.slice(0, at), line.slice(at + 1).trim()];
     }));
-    assert.equal(scanned.matched, `${child.pid}`, `the guard's own scan missed the child: ${JSON.stringify(scanned)}`);
+    const fateOf = () => (child.signalCode ? `killed by ${child.signalCode}`
+      : child.exitCode === null ? 'still running' : `exited ${child.exitCode}`);
+    assert.equal(
+      scanned.matched,
+      `${child.pid}`,
+      `the guard's own scan missed the child: ${JSON.stringify(scanned)}; `
+        + `the child is ${fateOf()}, node now reads its exe as ${exeOf(child.pid)}`
+    );
     const { stderr, stdout } = refusal(file, { ...env, ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `${prefix}.busy`) });
     // What the guard had to work with, for a failure on a machine that is not this one. The
     // child's exit status is the discriminator: a signal names a killer, an exit code says the
     // copied binary refused to run.
-    const fate = child.signalCode ? `killed by ${child.signalCode}`
-      : child.exitCode === null ? 'still running' : `exited ${child.exitCode}`;
-    const saw = `pid ${child.pid} ${fate}, exe now ${exeOf(child.pid)}; the scan before the run saw ${JSON.stringify(scanned)}; stdout ${JSON.stringify(stdout)}`;
+    const saw = `pid ${child.pid} ${fateOf()}, exe now ${exeOf(child.pid)}; the scan before the run saw ${JSON.stringify(scanned)}; stdout ${JSON.stringify(stdout)}`;
     assert.match(stderr, /running/, saw);
     assert.match(stderr, new RegExp(`${child.pid}`), saw);
     assert.doesNotMatch(stdout, /LAUNCHED/, saw);
