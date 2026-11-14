@@ -22,17 +22,26 @@ async function deliveryRuntime({ idleScript = [] } = {}) {
 const simple = ({ event, type, ids }) => `${event} ${type} ${ids.join(',')}`;
 
 // Listeners that take main-thread time, as Zotero's do: a commit holding one item notice costs
-// `itemMs`, any other `mergedMs`. Busy waits, because bootstrap times deliveries with the real clock.
+// `itemMs`, any other `mergedMs`. Busy waits, because bootstrap times deliveries with the real
+// clock -- so `itemMs` is a FLOOR on what the delivery is measured to cost, never the value.
+// `itemCosts` records what each one-item commit actually took, which is what the schedule's
+// decisions are made against; an assertion that needs the exact figure belongs in
+// tests/notice-delivery.schedule.test.js, where the clock is injected.
 function withListenerCost(Notifier, { itemMs = 0, mergedMs = 0 } = {}) {
+  const itemCosts = [];
   const commit = Notifier.commit;
   Notifier.commit = async (queues) => {
     const list = [].concat(queues);
     const oneItem = list.length === 1 && Object.keys(list[0]._queue).join() === 'item'
       && Object.values(list[0]._queue.item).every((entry) => entry.ids.length === 1);
-    const until = Date.now() + (oneItem ? itemMs : mergedMs);
+    const started = Date.now();
+    const until = started + (oneItem ? itemMs : mergedMs);
     while (Date.now() < until) { /* the listener's work */ }
-    return commit(list);
+    const result = await commit(list);
+    if (oneItem) itemCosts.push(Date.now() - started);
+    return result;
   };
+  return { itemCosts };
 }
 
 function itemQueue(runtime, Notifier, ids) {
@@ -105,9 +114,17 @@ test('each one-item delivery waits for an idle period of its own', async () => {
   assert.ok(idle.periods.every((period) => period.timeout === 100), 'each asks to be run within RAIL\'s 100 ms');
 });
 
-// The room a period must have is what the last one-item delivery took. Item 1 takes ~20 ms; a
-// period with 5 ms left is passed over, one with 30 ms is used, and one that timed out is used
-// whatever it has left -- progress on a window that never idles.
+// The room a period must have is what the last one-item delivery took, so through bootstrap --
+// where the clock is Date.now and a listener cost is a busy wait -- the threshold is whatever the
+// machine measured, not the 20 ms asked for.
+//
+// This test used to assert the whole schedule, [0, 1, 1, 2], which needed the measured cost to
+// land in (5, 30]: above 5 so the 5 ms period is passed over, at most 30 so the 30 ms one is used.
+// The lower bound holds by construction; the upper bound is a wall-clock race, and it was lost
+// once at a load average of 27, when a 20 ms busy wait overshot 30 and the 30 ms period was
+// passed over too. The window was not widened: the exact schedule moved to
+// tests/notice-delivery.schedule.test.js, which injects the clock, and what is asserted here are
+// the parts that hold at ANY measured cost.
 test('an idle period too short for the last item is passed over, unless it timed out', async () => {
   const { runtime, Notifier, idle } = await deliveryRuntime({
     idleScript: [
@@ -117,12 +134,49 @@ test('an idle period too short for the last item is passed over, unless it timed
       { timeRemaining: 0, didTimeout: true }
     ]
   });
-  withListenerCost(Notifier, { itemMs: 20 });
+  const { itemCosts } = withListenerCost(Notifier, { itemMs: 20 });
 
   await runtime.deliverNotices([itemQueue(runtime, Notifier, [1, 2, 3])], 'k');
 
+  // Progress, whatever the schedule did: every item is delivered, once, in order.
   assert.deepEqual(Notifier.triggers.map(simple), ['modify item 1', 'modify item 2', 'modify item 3']);
-  assert.deepEqual(idle.periods.map((period) => period.triggersBefore), [0, 1, 1, 2], 'the 5 ms period delivered nothing');
+  assert.ok(itemCosts.length === 3 && itemCosts.every((cost) => cost >= 20), `one-item costs were ${itemCosts}`);
+
+  // The 5 ms period is passed over at any measured cost, because the busy wait can only overshoot
+  // its 20 ms floor and 5 is below it. This is what the test's name claims, and the only part of
+  // the old sequence that did not depend on the machine.
+  const fiveMs = idle.periods.findIndex((period) => period.timeRemaining === 5);
+  assert.ok(fiveMs > 0, 'the scripted 5 ms period should have been reached');
+  assert.equal(
+    idle.periods[fiveMs].triggersBefore,
+    idle.periods[fiveMs - 1].triggersBefore + 1,
+    'the 5 ms period delivered nothing: the count before it is the one before it plus the first delivery'
+  );
+
+  // A period that timed out delivers whatever room it reports -- progress on a window that never
+  // idles. Independent of the clock.
+  const timedOut = idle.periods.filter((period) => period.didTimeout);
+  assert.equal(timedOut.length, 1, 'the scripted timeout should have been reached');
+  assert.equal(
+    Notifier.triggers.length,
+    timedOut[0].triggersBefore + 1,
+    'the timed-out period delivered the last item'
+  );
+
+  // And nothing was delivered in a period that had less room than the delivery before it cost.
+  let room = 0;
+  let delivered = 0;
+  for (const period of idle.periods) {
+    const deliveredHere = period.triggersBefore > delivered;
+    if (deliveredHere) {
+      assert.ok(
+        period.didTimeout || period.timeRemaining >= room,
+        `a period with ${period.timeRemaining} ms delivered although the last item cost ${room} ms`
+      );
+      room = Math.min(itemCosts[period.triggersBefore - 1] ?? room, 50);
+      delivered = period.triggersBefore;
+    }
+  }
 });
 
 // Only the merged part is shared by a batch, so only it may time the next batch: three

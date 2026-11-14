@@ -85,7 +85,12 @@ function idleScheduler(Notifier, script = []) {
   return {
     periods,
     requestIdleCallback(callback, options) {
-      const spec = remaining.length ? remaining.shift() : { timeRemaining: 50, didTimeout: false };
+      // Once the script runs out, the window has stopped idling and the timeout fires. The default
+      // used to be a roomy period that never timed out, which made a delivery demanding more room
+      // than a period can ever offer loop forever: removing the 50 ms budget cap from
+      // notice-delivery.js hung the suite until the harness killed it at 300 s instead of failing
+      // an assertion. A test that hangs is a worse detector than one that fails.
+      const spec = remaining.length ? remaining.shift() : { timeRemaining: 50, didTimeout: true };
       setImmediate(() => {
         periods.push({ ...spec, timeout: options?.timeout, triggersBefore: Notifier.triggers.length });
         callback({ timeRemaining: () => spec.timeRemaining, didTimeout: spec.didTimeout });
