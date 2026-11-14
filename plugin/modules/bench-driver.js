@@ -392,6 +392,29 @@ function samplerControlPasses({ busyMs, intervalMs, maxLatenessMs }) {
 }
 
 /**
+ * Wait until the main thread goes a whole window with no stall (no tick more than STALL_MS late),
+ * so nothing is timed while the host is still doing its own work. Gives up after `maxWaitMs`.
+ *
+ * @param {object} clock now, setTimeout, clearTimeout -- the main window's own
+ * @param {object} [tuning] windowMs, intervalMs, maxWaitMs
+ * @returns {Promise<object>} whether it went quiet, how long that took, and each window's summary
+ */
+async function waitForQuietThread(clock, { windowMs = 1000, intervalMs = 20, maxWaitMs = 120000 } = {}) {
+  const started = clock.now();
+  const windowSummaries = [];
+  for (;;) {
+    const sampler = createLagSampler({ ...clock, intervalMs });
+    sampler.start();
+    await new Promise((resolve) => clock.setTimeout(resolve, windowMs));
+    const summary = summarizeLateness(sampler.stop());
+    windowSummaries.push(summary);
+    const waitedMs = clock.now() - started;
+    if (summary.maxMs <= STALL_MS) return { quiet: true, waitedMs, windows: windowSummaries.length, windowSummaries };
+    if (waitedMs >= maxWaitMs) return { quiet: false, waitedMs, windows: windowSummaries.length, windowSummaries };
+  }
+}
+
+/**
  * Prove the sampler on the thread it will measure, before any measurement: an idle stretch must
  * read as idle (or the timer is throttled), and a deliberate busy stretch must read as a stall.
  *
@@ -412,11 +435,16 @@ async function runSamplerControl(clock, { idleMs = 1000, busyMs = 500, intervalM
   while (clock.now() < until) { /* a deliberate stall: the control */ }
   await wait(intervalMs * 5);
   const busySummary = summarizeLateness(busy.stop());
-  // A throttled timer -- Gecko clamps the timers of a window it treats as hidden -- makes EVERY
-  // tick late, so it shows in the median. One late idle tick is real main-thread work, not
-  // throttling: the first host run saw a single 50.7 ms tick in an otherwise idle second, on a
-  // machine at load 17, and a maximum-based check failed the sampler for it.
-  const idleOk = idleSummary.p50Ms < intervalMs;
+  // Two ways an idle stretch fails to read as idle, and each needs its own check:
+  // - a throttled timer -- Gecko clamps the timers of a window it treats as hidden -- makes EVERY
+  //   tick late, so it shows in the median;
+  // - host work on the thread is a stall, which the median cannot see: a stall eats the very ticks
+  //   the median is taken over. A 5.4 s stall in the idle second of a real-copy run left three
+  //   ticks, whose median of 12.5 ms passed. The control then vouches for an idle reading it never
+  //   took, so a stall fails it by the same STALL_MS line the quiet-thread wait draws.
+  // A maximum-only check once failed a run for one 50.7 ms tick at load 17; runs at that load are
+  // now refused before they start, so that case no longer reaches the control.
+  const idleOk = idleSummary.p50Ms < intervalMs && idleSummary.maxMs <= STALL_MS;
   const busyOk = samplerControlPasses({ busyMs, intervalMs, maxLatenessMs: busySummary.maxMs });
   return { intervalMs, idle: idleSummary, busyMs, busy: busySummary, passed: idleOk && busyOk };
 }
@@ -725,6 +753,35 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const loadStarted = clock.now();
     await Zotero.Libraries.get?.(libraryID)?.waitForDataLoad?.('item');
     const libraryLoadWaitMs = clock.now() - loadStarted;
+    // Once the library is loaded, the main window's items view builds and sorts a row for every item
+    // -- 5-9 s in one stretch at 389,224 items, after more than a quiet second. Its own
+    // waitForLoad() promise cannot be the signal: Zotero replaces it only when that refresh starts
+    // (itemTree.js, _setRowProviderUpdateHandler), so read any earlier it is the one resolved when
+    // the window mounted -- measured at 0.2 ms, with the sort still to come. The refresh is run by
+    // startup's collection selection, which awaits the same library load and then loads the view
+    // (zoteroPane.js, onCollectionSelected). Zotero runs selections one at a time (Zotero.serial, a
+    // one-at-a-time queue), so a call queued behind startup's resolves only once the view is loaded;
+    // with the selection unchanged it returns without doing anything. A window without these is not
+    // the Zotero a person scans in: fail rather than skip the wait.
+    progress.note('wait for the items view');
+    const pane = win.ZoteroPane;
+    if (typeof pane?.onCollectionSelected !== 'function') {
+      throw new Error('the main window has no collection selection to wait for');
+    }
+    const itemsView = pane.itemsView;
+    if (typeof itemsView?.waitForLoad !== 'function') throw new Error('the main window has no items view to wait for');
+    const viewStarted = clock.now();
+    await pane.onCollectionSelected();
+    if (!itemsView.collectionTreeRows?.length) {
+      throw new Error('the items view shows no collection once the collection selection settled');
+    }
+    await itemsView.waitForLoad();
+    const itemsViewWaitMs = clock.now() - viewStarted;
+    // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
+    // stall at 100K records, one second after the load ended), so wait for the thread itself.
+    progress.note('wait for a quiet main thread');
+    const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
+    const quietThread = await waitForQuietThread(clock, { maxWaitMs: quietMaxWaitMs });
     progress.note('sampler control');
     const control = await runSamplerControl(clock, options.controlTuning);
     const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
@@ -755,9 +812,11 @@ async function runDisposableBench(rootContext = root, options = {}) {
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
     }
     result = {
-      ok: control.passed && runs.every((run) => run.valid) && (!apply || apply.summary.failed === 0),
+      ok: quietThread.quiet && control.passed && runs.every((run) => run.valid) && (!apply || apply.summary.failed === 0),
       mode,
       libraryLoadWaitMs,
+      itemsViewWaitMs,
+      quietThread,
       control,
       warmupTotalMs: warmup ? warmup.totalMs : null,
       runs,
@@ -814,6 +873,7 @@ const api = {
   summarizeLateness,
   samplerControlPasses,
   runSamplerControl,
+  waitForQuietThread,
   measureLibraryScan,
   applyDefaultSelection,
   runDisposableBench,

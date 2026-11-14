@@ -10,6 +10,8 @@ const {
   createProgressLog,
   summarizeLateness,
   samplerControlPasses,
+  waitForQuietThread,
+  runSamplerControl,
   measureLibraryScan,
   applyDefaultSelection,
   runDisposableBench,
@@ -150,6 +152,55 @@ test('a busy main thread shows up as one late tick as long as the busy stretch',
 
 test('CONTROL: a sampler that saw nothing fails the positive control', () => {
   assert.equal(samplerControlPasses({ busyMs: 500, intervalMs: 20, maxLatenessMs: 0 }), false);
+});
+
+// Found by the 100K run of 2026-11-12: the sampler control's idle second, taken one second after
+// Zotero finished loading the library, held a 2.5 s stall -- Zotero's own work on the main thread,
+// which a fixed settle delay does not outlast at that size. A person scans a library Zotero has
+// finished with, so nothing is timed until the main thread has gone a whole window without a stall.
+// Real timers: the sampler and the wait each hold a timer, which the one-slot fake clock cannot.
+function realClock() {
+  return { now: () => performance.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) };
+}
+
+function blockFor(ms) {
+  const until = performance.now() + ms;
+  while (performance.now() < until) { /* a stall on this thread */ }
+}
+
+test('the wait for a quiet main thread returns at the first window with no stall in it', async () => {
+  setTimeout(() => blockFor(120), 10);
+  const quiet = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, maxWaitMs: 2000 });
+  assert.equal(quiet.quiet, true);
+  assert.equal(quiet.windows, 2, 'the window holding the stall is not quiet; the next one is');
+  assert.ok(quiet.windowSummaries[0].maxMs > 50);
+});
+
+test('CONTROL: a main thread that never goes a window without a stall is reported as never quiet', async () => {
+  const stalls = setInterval(() => blockFor(70), 15);
+  try {
+    const quiet = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, maxWaitMs: 300 });
+    assert.equal(quiet.quiet, false);
+    assert.ok(quiet.waitedMs >= 300);
+  } finally {
+    clearInterval(stalls);
+  }
+});
+
+test('the sampler control passes on a quiet thread', async () => {
+  const control = await runSamplerControl(realClock(), { idleMs: 200, busyMs: 60, intervalMs: 5 });
+  assert.equal(control.passed, true);
+});
+
+// Found by the real-copy runs of 2026-11-13: a 5.4 s stall in the idle second left three ticks, and
+// the median of three -- 12.5 ms against a 20 ms interval -- passed the control. A stall eats the
+// very ticks a median is taken over. An idle stretch holding a stall was not idle.
+test('CONTROL: an idle stretch holding a stall fails the sampler control, whatever its median', async () => {
+  setTimeout(() => blockFor(150), 100);
+  const control = await runSamplerControl(realClock(), { idleMs: 600, busyMs: 60, intervalMs: 5 });
+  assert.ok(control.idle.p50Ms < 5, 'the median alone reads as idle');
+  assert.ok(control.idle.maxMs > 100);
+  assert.equal(control.passed, false);
 });
 
 test('summarizeLateness reports the tail and the stalls over 100 ms and 1 s', () => {
@@ -395,8 +446,14 @@ test('the benchmark stays off unless the environment asks for it', () => {
 
 function fakeBenchHost() {
   const { context, calls } = fakePlugin();
-  const host = { context, calls, quit: false, written: {}, waitedFor: null };
+  const host = { context, calls, quit: false, written: {}, waitedFor: null, startupSelection: Promise.resolve() };
   const win = {
+    // Zotero's onCollectionSelected is a one-at-a-time queue (Zotero.serial): a call made while
+    // startup's selection is loading resolves only once that load is done.
+    ZoteroPane: {
+      onCollectionSelected: async () => { await host.startupSelection; host.selectionSettled = true; },
+      itemsView: { collectionTreeRows: [{ id: 'L1' }], waitForLoad: async () => { host.itemsViewWaited = true; } }
+    },
     document: { readyState: 'complete' },
     performance: { now: () => performance.now() },
     setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -439,6 +496,64 @@ test('a measure run applies the plan its last warm scan produced, and quits Zote
   // loaded yet. A person scans a library that is already on screen, so the run waits for it.
   assert.equal(host.waitedFor, 'item');
   assert.equal(typeof result.libraryLoadWaitMs, 'number');
+  assert.equal(result.quietThread.quiet, true);
+  assert.equal(typeof result.quietThread.waitedMs, 'number');
+  // Found by the real-copy runs of 2026-11-13: after a quiet second, the main window's items view
+  // built and sorted a row for each of 389,224 items in one 9 s stretch (collectionViewItemTree
+  // _refresh), inside the sampler control. Zotero marks its UI ready only once that view has loaded
+  // (zoteroPane.js, itemsView.waitForLoad), so the run waits on the same promise.
+  assert.equal(host.itemsViewWaited, true);
+  assert.equal(typeof result.itemsViewWaitMs, 'number');
+});
+
+test('CONTROL: a main window with no items view to wait on fails the run instead of skipping the wait', async () => {
+  const host = fakeBenchHost();
+  host.context.Zotero.getMainWindow().ZoteroPane.itemsView = false;
+  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' }), /items view/);
+});
+
+// Found by the real-copy runs of 2026-11-13, after the run began awaiting itemsView.waitForLoad():
+// the wait took 0.2 ms and the 5.4 s sort of 389,224 rows still landed in the sampler control.
+// Zotero replaces that promise only when the selected library's refresh starts, which comes after
+// the library data has loaded, so the run read the promise left over from when the window mounted.
+// Startup's collection selection is what loads the view, so the run queues behind it.
+test('the run times nothing until the pane\'s in-flight collection selection has loaded the view', async () => {
+  const host = fakeBenchHost();
+  let finishStartup;
+  host.startupSelection = new Promise((resolve) => { finishStartup = resolve; });
+  const run = host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(host.selectionSettled, undefined);
+  assert.equal(host.calls.includes('ids'), false, 'no scan starts while the view is still loading');
+  finishStartup();
+  const result = await run;
+  assert.equal(host.selectionSettled, true);
+  assert.equal(result.runs.length, 1);
+});
+
+test('CONTROL: a main window with no collection selection to queue behind fails the run', async () => {
+  const host = fakeBenchHost();
+  delete host.context.Zotero.getMainWindow().ZoteroPane.onCollectionSelected;
+  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' }), /collection selection/);
+});
+
+test('CONTROL: an items view showing no collection once the selection settles fails the run', async () => {
+  const host = fakeBenchHost();
+  host.context.Zotero.getMainWindow().ZoteroPane.itemsView.collectionTreeRows = [];
+  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' }), /no collection/);
+});
+
+test('CONTROL: a run whose main thread never went quiet is not ok, and says so', async () => {
+  const host = fakeBenchHost();
+  const stalls = setInterval(() => blockFor(70), 15);
+  let result;
+  try {
+    result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS: '200' });
+  } finally {
+    clearInterval(stalls);
+  }
+  assert.equal(result.quietThread.quiet, false);
+  assert.equal(result.ok, false);
 });
 
 // Found by the first run over a real library copy: its cold scan ran for half an hour and the run
@@ -453,7 +568,7 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
   assert.equal(result.warmupTotalMs, null);
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
   assert.deepEqual(steps, [
-    'settle', 'wait for library data', 'sampler control',
+    'settle', 'wait for library data', 'wait for the items view', 'wait for a quiet main thread', 'sampler control',
     'cold ids', 'cold wait', 'cold hydrate', 'cold scan', 'cold partition', 'cold preview', 'cold done',
     'write result'
   ]);

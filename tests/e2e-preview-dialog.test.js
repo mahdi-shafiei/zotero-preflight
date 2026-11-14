@@ -204,10 +204,13 @@ function runE2EWith(result) {
   const fake = path.join(bin, 'zotero');
   fs.writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s' '${JSON.stringify(result)}' > "$PAPER_RECONCILER_E2E_RESULT"\n`);
   fs.chmodSync(fake, 0o755);
-  const profile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-e2e-parent.')), 'paper-reconciler-e2e.fake');
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-e2e-parent.'));
+  const profile = path.join(parent, 'paper-reconciler-e2e.fake');
+  // Its own build directory: test files run in parallel, and sharing dist/ let another file's
+  // rebuild delete this one's XPI mid-way.
   return spawnSync('bash', ['scripts/run-zotero-e2e.sh'], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, ZOTERO_BIN: fake, ZOTERO_PROFILE: profile, ZOTERO_E2E_TIMEOUT: '20' },
+    env: { ...process.env, ZOTERO_BIN: fake, ZOTERO_PROFILE: profile, ZOTERO_E2E_TIMEOUT: '20', DIST_DIR: path.join(parent, 'dist') },
     encoding: 'utf8'
   });
 }

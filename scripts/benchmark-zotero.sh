@@ -20,6 +20,8 @@
 #   BENCH_APPLY=1           also apply the preview's default selection after the last scan
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
 #                           compare its timings with an unprofiled run)
+#   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
+#                           (mozStorage's own trace; it slows the run like BENCH_PROFILE)
 #   BENCH_TIMEOUT=7200      seconds allowed for each Zotero launch
 #   BENCH_MAX_LOAD          the 1-minute load average above which the machine is too busy to
 #                           measure on; defaults to a third of the hardware threads
@@ -185,8 +187,16 @@ run_zotero() {
   if [[ "$mode" == measure && "${BENCH_PROFILE:-0}" == 1 ]]; then
     profiler_env=(MOZ_PROFILER_STARTUP=1 "MOZ_PROFILER_SHUTDOWN=$results/profile.json" MOZ_PROFILER_STARTUP_ENTRIES=134217728)
   fi
+  # mozStorage traces each statement (TRACE_STMT) and its time (TRACE_TIME) at debug level, which a
+  # main-thread profile cannot show: the statements run on the storage thread.
+  # Otherwise both are removed from the environment, not set empty: Gecko names a child process's
+  # log after MOZ_LOG_FILE, so an empty one wrote `.child-1.moz_log` into the working directory.
+  local sql_log_env=()
+  if [[ "$mode" == measure && "${BENCH_SQL_LOG:-0}" == 1 ]]; then
+    sql_log_env=(MOZ_LOG=timestamp,mozStorage:5 "MOZ_LOG_FILE=$results/sql.log")
+  fi
   set +e
-  env "${profiler_env[@]}" \
+  env -u MOZ_LOG -u MOZ_LOG_FILE "${profiler_env[@]}" "${sql_log_env[@]}" \
     PAPER_RECONCILER_BENCH=1 \
     PAPER_RECONCILER_BENCH_MODE="$mode" \
     PAPER_RECONCILER_BENCH_PROFILE="$ZOTERO_PROFILE" \
@@ -270,6 +280,9 @@ fs.writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(summary, null
 console.log(`Load during the measured run: peak ${summary.conditions.loadPeakDuring ?? 'not sampled'}, limit ${summary.conditions.loadLimit}${quiet ? '' : ' -- INVALID: the machine was busy or the load was not sampled'}`);
 if (!measure) { console.log('No measure result'); process.exit(1); }
 if (measure.error) { console.log(`Measure failed: ${measure.error}`); process.exit(1); }
+console.log(`Waited ${s(measure.itemsViewWaitMs)} s for Zotero's items view to load`);
+const q = measure.quietThread;
+console.log(`Zotero's main thread went quiet after ${s(q.waitedMs)} s (${q.windows} window${q.windows === 1 ? '' : 's'})${q.quiet ? '' : ' -- INVALID: it never went a whole window without a stall'}`);
 const c = measure.control;
 console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs} ms busy seen as ${c.busy.maxMs.toFixed(1)} ms -> ${c.passed ? 'passed' : 'FAILED'}`);
 console.log('run      items    total s  ids s  wait s  hydrate s  scan s  preview s  actions  longest stall ms  stalls>100ms  stalls>1s');

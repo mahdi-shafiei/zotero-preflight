@@ -77,10 +77,13 @@ pr_refuse_if_zotero_running() {
 # zero occurrences of it. The gate's corpus here is the packaged artefact, so the artefact has to be
 # built from the tree the run is about. Rebuilding also keeps the .sha256 and update.json that
 # package-xpi.sh writes in step with it, which is what verify-xpi.sh checks.
+#
+# DIST_DIR is package-xpi.sh's own output directory, read here too: the build went there, so the
+# install must come from there. Reading dist/ regardless installed whatever stale XPI was left in it.
 pr_install_xpi() {
   local version xpi
   version="$(node -p "require('./package.json').version")"
-  xpi="dist/paper-reconciler-${version}.xpi"
+  xpi="${DIST_DIR:-dist}/paper-reconciler-${version}.xpi"
   bash scripts/package-xpi.sh >/dev/null
   mkdir -p "$ZOTERO_PROFILE/extensions" "$zotero_data_dir"
   cp "$xpi" "$ZOTERO_PROFILE/extensions/paper-reconciler@example.com.xpi"

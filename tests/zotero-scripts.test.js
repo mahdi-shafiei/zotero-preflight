@@ -24,20 +24,26 @@ function tempDir(t, name) {
   return name ? path.join(parent, name) : parent;
 }
 
-// A stand-in Zotero install: an executable that would only print if it were ever launched.
-function fakeZotero(t) {
+// A stand-in Zotero install: an executable that would only print if it were ever launched, plus
+// whatever `body` adds.
+function fakeZotero(t, body = '') {
   const dir = tempDir(t, 'zotero-install');
   fs.mkdirSync(dir);
   const bin = path.join(dir, 'zotero');
-  fs.writeFileSync(bin, '#!/usr/bin/env bash\necho LAUNCHED\n', { mode: 0o755 });
+  fs.writeFileSync(bin, `#!/usr/bin/env bash\necho LAUNCHED\n${body}\n`, { mode: 0o755 });
   return { dir, bin };
 }
 
+// Some refusals come after the profile is prepared, which builds the XPI, so each run builds into a
+// directory of its own rather than the repository's dist/ (see runBenchmark).
 function refusal(script, env) {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
   try {
-    execFileSync('bash', [script], { cwd: repoRoot, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe' });
+    execFileSync('bash', [script], { cwd: repoRoot, env: { ...process.env, DIST_DIR: distDir, ...env }, encoding: 'utf8', stdio: 'pipe' });
   } catch (error) {
     return { stderr: `${error.stderr}`, stdout: `${error.stdout}` };
+  } finally {
+    fs.rmSync(distDir, { recursive: true, force: true });
   }
   assert.fail(`${script} accepted inputs it must refuse`);
 }
@@ -105,11 +111,14 @@ test('the benchmark needs exactly one of BENCH_SIZE and BENCH_SOURCE_DB', (t) =>
 // always fails after its launch -- by which point everything copied into the profile is in place.
 // A run that reaches its launch must not depend on how busy the machine running the tests is, so it
 // reads a quiet load unless the test supplies one.
+// It builds the XPI into a directory of its own: test files run in parallel, and two of them
+// rebuilding the repository's dist/ at once deleted each other's build mid-way (2026-11-13).
 function runBenchmark(env) {
   const quiet = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-load-')), 'loadavg');
   fs.writeFileSync(quiet, '0.10 0.10 0.10 1/500 12345\n');
+  const distDir = path.join(path.dirname(quiet), 'dist');
   try {
-    execFileSync('bash', ['scripts/benchmark-zotero.sh'], { cwd: repoRoot, env: { ...process.env, BENCH_LOADAVG_FILE: quiet, ...env }, encoding: 'utf8', stdio: 'pipe' });
+    execFileSync('bash', ['scripts/benchmark-zotero.sh'], { cwd: repoRoot, env: { ...process.env, BENCH_LOADAVG_FILE: quiet, DIST_DIR: distDir, ...env }, encoding: 'utf8', stdio: 'pipe' });
     return { status: 0, stderr: '', stdout: '' };
   } catch (error) {
     return { status: error.status, stderr: `${error.stderr}`, stdout: `${error.stdout}` };
@@ -139,6 +148,25 @@ test('the benchmark copies the full-text index that sits beside the source datab
   assert.equal(fs.readFileSync(path.join(profile, 'zotero-data', 'fulltext.sqlite'), 'utf8'), 'content index');
 });
 
+test('the scripts that launch Zotero build and install the XPI from DIST_DIR, leaving dist/ alone', (t) => {
+  const { bin } = fakeZotero(t);
+  const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
+  const profile = tempDir(t, 'paper-reconciler-bench.distdir');
+  const distDir = tempDir(t, 'own-dist');
+  const repoDist = path.join(repoRoot, 'dist');
+  const before = fs.existsSync(repoDist) ? fs.statSync(repoDist).mtimeMs : null;
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'), DIST_DIR: distDir });
+  assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
+  const version = require('../package.json').version;
+  const built = path.join(distDir, `paper-reconciler-${version}.xpi`);
+  assert.ok(fs.existsSync(built), 'built into DIST_DIR');
+  // Byte-equal, not merely present: an install path still reading dist/ copies whatever stale XPI
+  // an earlier build left there, and a presence check passed against exactly that.
+  const installed = path.join(profile, 'extensions', 'paper-reconciler@example.com.xpi');
+  assert.ok(fs.readFileSync(installed).equals(fs.readFileSync(built)), 'installed the XPI built into DIST_DIR');
+  assert.equal(fs.existsSync(repoDist) ? fs.statSync(repoDist).mtimeMs : null, before, 'dist/ untouched');
+});
+
 test('CONTROL: a source with no full-text index beside it is copied alone', (t) => {
   const { bin } = fakeZotero(t);
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
@@ -146,6 +174,30 @@ test('CONTROL: a source with no full-text index beside it is copied alone', (t) 
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite') });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   assert.equal(fs.existsSync(path.join(profile, 'zotero-data', 'fulltext.sqlite')), false);
+});
+
+// Found 2026-11-13: on a 389,224-item copy every change's commit took 380 ms to 2.5 s, growing with
+// the library, while the main thread sat idle -- the time is in SQL, which a profile of the main
+// thread cannot name. mozStorage logs each statement and its time when asked, for the measure run.
+test('the benchmark asks mozStorage for each statement and its time when BENCH_SQL_LOG is set', (t) => {
+  const { bin } = fakeZotero(t, 'echo "sql log: [$MOZ_LOG] [$MOZ_LOG_FILE]"');
+  const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
+  const profile = tempDir(t, 'paper-reconciler-bench.sqllog');
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'), BENCH_SQL_LOG: '1' });
+  assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
+  assert.match(run.stderr, new RegExp(`sql log: \\[timestamp,mozStorage:5\\] \\[${profile}/bench-results/sql\\.log\\]`));
+});
+
+// Unset, not empty: Gecko names a child process's log after MOZ_LOG_FILE, so an empty value wrote
+// `.child-1.moz_log` into the working directory of every run without BENCH_SQL_LOG (found
+// 2026-11-13 in the worktree). The caller's own values are set here to show they are removed too.
+test('CONTROL: without BENCH_SQL_LOG the measure run is launched with no SQL log variables at all', (t) => {
+  const { bin } = fakeZotero(t, 'echo "sql log: [${MOZ_LOG-unset}] [${MOZ_LOG_FILE-unset}]"');
+  const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
+  const profile = tempDir(t, 'paper-reconciler-bench.nosqllog');
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'), MOZ_LOG: 'timestamp,mozStorage:5', MOZ_LOG_FILE: '/tmp/inherited.log' });
+  assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
+  assert.match(run.stderr, /sql log: \[unset\] \[unset\]/);
 });
 
 test('the benchmark refuses a full-text index with an unfinished write-ahead log or journal', (t) => {
