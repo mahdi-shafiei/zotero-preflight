@@ -164,7 +164,9 @@ wait_for_quiet_machine() {
   local waited=0 load
   while :; do
     load="$(cut -d' ' -f1 "$loadavg_file")"
-    if ! awk -v load="$load" -v max="$max_load" 'BEGIN { exit !(load > max) }'; then
+    # `load` is a gawk builtin, so naming an awk variable that is fatal there and fine in mawk:
+    # it cost two CI legs that passed on a mawk machine. The shell variable keeps the name.
+    if ! awk -v cur="$load" -v max="$max_load" 'BEGIN { exit !(cur > max) }'; then
       return 0
     fi
     if [ "$waited" -ge "${quiet_wait_s:-300}" ]; then

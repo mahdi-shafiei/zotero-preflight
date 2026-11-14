@@ -86,11 +86,23 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
     fs.chmodSync(running, 0o755);
     const child = spawn(running, ['30'], { stdio: 'ignore' });
     t.after(() => child.kill());
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The guard reads each process's /proc/<pid>/exe, so wait for the child to BE that executable
+    // rather than for a fixed delay: a child that has not exec'd yet and a guard that never fires
+    // are the same failure otherwise. Locally exec lands in about 1 ms.
+    const exeOf = (pid) => {
+      try { return fs.readlinkSync(`/proc/${pid}/exe`); } catch (error) { return `unreadable (${error.code})`; }
+    };
+    const until = Date.now() + 2000;
+    while (exeOf(child.pid) !== running && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(exeOf(child.pid), running, 'the fake Zotero never became the running executable');
     const { stderr, stdout } = refusal(file, { ...env, ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `${prefix}.busy`) });
-    assert.match(stderr, /running/);
-    assert.match(stderr, new RegExp(`${child.pid}`));
-    assert.doesNotMatch(stdout, /LAUNCHED/);
+    // What the guard had to work with, for a failure on a machine that is not this one.
+    const saw = `pid ${child.pid} exe ${exeOf(child.pid)}; install ${path.dirname(fs.realpathSync(bin))}; stdout ${JSON.stringify(stdout)}`;
+    assert.match(stderr, /running/, saw);
+    assert.match(stderr, new RegExp(`${child.pid}`), saw);
+    assert.doesNotMatch(stdout, /LAUNCHED/, saw);
   });
 }
 
@@ -307,4 +319,42 @@ test('CONTROL: a quiet machine proceeds without waiting', (t) => {
   { cwd: repoRoot, encoding: 'utf8' });
   assert.match(out, /PROCEEDED/);
   assert.ok(Date.now() - started < 3000, 'a quiet machine must not sleep');
+});
+
+// gawk refuses its own builtin and keyword names as `-v` variables, fatally, while mawk accepts
+// them: `-v load=` passed every local run and killed two CI legs. Any awk variable the scripts
+// pass is checked against that list here, so the next collision fails in `npm test`.
+
+// gawk 5 keywords and builtin function names (gawk manual, "Reserved names").
+const GAWK_RESERVED = new Set([
+  'load', 'include', 'namespace', 'func', 'function', 'BEGIN', 'END', 'BEGINFILE', 'ENDFILE',
+  'and', 'asort', 'asorti', 'bindtextdomain', 'compl', 'dcgettext', 'dcngettext', 'extension',
+  'fflush', 'gensub', 'intdiv', 'isarray', 'lshift', 'mkbool', 'mktime', 'or', 'patsplit',
+  'rshift', 'strftime', 'strtonum', 'systime', 'typeof', 'xor'
+]);
+
+// One scanner for both the check and its control, so the control cannot drift from what the
+// check actually runs.
+function reservedAwkVars(text) {
+  return [...text.matchAll(/awk[^\n]*?-v\s+([A-Za-z_][A-Za-z_0-9]*)=/g)]
+    .map((match) => match[1])
+    .filter((name) => GAWK_RESERVED.has(name));
+}
+
+test('no awk variable the scripts pass is a name gawk reserves', () => {
+  const found = [];
+  for (const entry of fs.readdirSync('scripts', { recursive: true })) {
+    const full = path.join('scripts', entry);
+    if (!full.endsWith('.sh') || !fs.statSync(full).isFile()) continue;
+    for (const name of reservedAwkVars(fs.readFileSync(full, 'utf8'))) found.push(`${full}: -v ${name}=`);
+  }
+  assert.deepEqual(found, [], 'awk variables gawk will refuse');
+});
+
+test('CONTROL: the same scanner sees the name that cost the two CI legs', () => {
+  assert.deepEqual(
+    reservedAwkVars(`awk -v load="$x" -v max="$y" 'BEGIN { exit !(load > max) }'`),
+    ['load']
+  );
+  assert.deepEqual(reservedAwkVars(`awk -v cur="$x" -v max="$y" 'BEGIN { exit !(cur > max) }'`), []);
 });

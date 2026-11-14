@@ -80,7 +80,7 @@ current_load() {
 }
 
 is_over_limit() {
-  awk -v load="$1" -v max="$max_load" 'BEGIN { exit !(load > max) }'
+  awk -v cur="$1" -v max="$max_load" 'BEGIN { exit !(cur > max) }'
 }
 
 require_quiet_machine() {
@@ -162,7 +162,7 @@ sample_rss() {
     elif [[ ! -d "/proc/$pid" ]]; then
       return 0
     else
-      awk -v t="$(date +%s%3N)" -v load="$(current_load)" '/^VmRSS:/ { print t "\t" $2 "\t" load }' "/proc/$pid/status" >> "$out" 2>/dev/null || true
+      awk -v t="$(date +%s%3N)" -v cur="$(current_load)" '/^VmRSS:/ { print t "\t" $2 "\t" cur }' "/proc/$pid/status" >> "$out" 2>/dev/null || true
     fi
     sleep 0.5
   done
