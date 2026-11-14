@@ -310,7 +310,30 @@ if (measure.apply) {
       console.log([r.rule.padEnd(48), String(r.changes).padStart(8), String(r.failed).padStart(7), s(r.totalMs).padStart(8),
         s(r.insideMs).padStart(9), s(r.transactionMs).padStart(14), (r.totalMs / r.changes).toFixed(1).padStart(8), r.maxMs.toFixed(0).padStart(11)].join(' '));
     }
-    console.log(`Between transactions (yields and bookkeeping): ${s(t.betweenMs)} s`);
+    console.log(`Between transactions (notices, idle waits and bookkeeping): ${s(t.betweenMs)} s`);
+    // Per-delivery cost. `betweenMs` is a residual, so the deliveries are what can be taken out of it by
+    // name; what is left over is still the idle waits, the progress window and the bookkeeping
+    // together. A one-item delivery over 100 ms is a finding to report, not a tuning target.
+    const d = t.deliveries;
+    if (!d?.instrumented) {
+      console.log(`  notice deliveries: not measured -- ${d?.reason || 'not recorded'}`);
+    } else {
+      const triggers = Object.entries(d.byTrigger).map(([name, n]) => `${name} ${n}`).join(', ');
+      console.log(`  of which notice deliveries: ${s(d.noticeMs)} s over ${d.deliveries} deliveries (${triggers})`);
+      console.log(`  one-item deliveries: ${d.itemDeliveries}, longest ${d.longestItemMs.toFixed(0)} ms${d.longestItemMs > 100 ? '  <-- FINDING: over 100 ms' : ''}`);
+      console.log(`  longest stall inside a delivery: ${d.longestStallMs.toFixed(0)} ms`);
+      console.log(`  unaccounted (idle waits, progress window, bookkeeping): ${s(d.unaccountedMs)} s`
+        + (d.overlapsTransaction ? '  <-- FINDING: the deliveries cost more than the gap between transactions, so one ran inside a transaction, which the design forbids' : ''));
+      const worst = [...d.rows].sort((a2, b2) => b2.ms - a2.ms).slice(0, 5);
+      if (worst.length) {
+        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   one-item   longest item ms   stall ms');
+        for (const r of worst) {
+          console.log(['                     ', String(r.trigger).padEnd(9), String(r.changes).padStart(7),
+            r.ms.toFixed(0).padStart(10), String(r.mergedMs ?? '-').padStart(11), String(r.items ?? '-').padStart(10),
+            String(r.longestItemMs ?? '-').padStart(17), String(r.stallMs ?? '-').padStart(10)].join(' '));
+        }
+      }
+    }
     for (const f of t.failures) console.log(`FAILED ${f.count} x ${f.rule}: ${f.error} (e.g. ${f.actionIDs.join(', ')})`);
   }
 }

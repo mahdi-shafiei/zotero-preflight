@@ -14,6 +14,7 @@ const {
   runSamplerControl,
   measureLibraryScan,
   applyDefaultSelection,
+  summarizeApplyTiming,
   runDisposableBench,
   startDisposableBench
 } = require('../plugin/modules/bench-driver');
@@ -215,6 +216,31 @@ test('summarizeLateness reports the tail and the stalls over 100 ms and 1 s', ()
 
 // --- one measured scan through the plugin's own methods -------------------------------------
 
+// Each notice delivery reports the longest main-thread stall while it ran. One sampler
+// already runs for the whole apply; a second one per delivery would both perturb the thread it
+// measures and miss the stalls between deliveries. So the one sampler is marked and read instead.
+
+test('the sampler reports only the ticks since a mark, so one window reads off the one sampler', () => {
+  const clock = fakeClock();
+  const sampler = createLagSampler({ ...clock, intervalMs: 20 });
+  sampler.start();
+  clock.advance(100, { busyFor: 300 }); // a stall BEFORE the window of interest
+  const mark = sampler.mark();
+  clock.advance(100);
+  assert.equal(Math.max(0, ...sampler.since(mark)), 0, 'the earlier stall is not in this window');
+  assert.ok(Math.max(...sampler.stop()) > 200, 'and the run as a whole still saw it');
+});
+
+test('CONTROL: a stall inside the marked window is reported, so the window is not blind to it', () => {
+  const clock = fakeClock();
+  const sampler = createLagSampler({ ...clock, intervalMs: 20 });
+  sampler.start();
+  clock.advance(100);
+  const mark = sampler.mark();
+  clock.advance(100, { busyFor: 300 });
+  assert.ok(Math.max(0, ...sampler.since(mark)) > 200);
+});
+
 function fakePlugin({ ids = [1, 2, 3], actions = 4, calls = [] } = {}) {
   const clock = fakeClock();
   const plan = {
@@ -365,7 +391,7 @@ test('CONTROL: a runtime with no transaction runner is applied through untouched
 // The first apply over a real library copy took 838 s for 7,092 changes and reported only that 75
 // failed. The rule each change belongs to, the time inside each change against the time its
 // transaction added, and each failure's error are what say where that time went and why.
-function timedApplyHost({ nestedIn = null, failing = {}, results = null } = {}) {
+function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliveries = null } = {}) {
   const { context, clock } = fakePlugin();
   const plan = {
     summary: { actionCount: 3, byRule: [] },
@@ -380,23 +406,38 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null } = {}) 
   // As Zotero's does: the work, then a commit that costs 2 ms. A runner called inside an open
   // transaction joins it, as runZoteroTransaction does.
   let open = false;
-  context.repairApplyRuntime = (getItemByRef) => ({
-    getItemByRef,
-    runTx: async (fn) => {
-      if (open) return fn();
-      open = true;
-      try {
-        const value = await fn();
-        clock.advance(2);
-        return value;
-      } finally {
-        open = false;
+  // The delivery the apply is about to make, so the fake host costs what that entry says and the
+  // entry stays the one source of truth for it.
+  let delivering = null;
+  context.repairApplyRuntime = (getItemByRef) => {
+    const runtime = {
+      getItemByRef,
+      runTx: async (fn) => {
+        if (open) return fn();
+        open = true;
+        try {
+          const value = await fn();
+          clock.advance(2);
+          return value;
+        } finally {
+          open = false;
+        }
       }
+    };
+    // A host that holds notices: one queue per change, and a delivery that reports what it cost
+    // (plugin/modules/health-runtime.js:270 hands whatever the host reports back to the caller).
+    if (deliveries) {
+      runtime.createNotifierQueue = () => ({});
+      runtime.deliverNotices = async () => {
+        clock.advance(delivering?.costMs || 0, { busyFor: delivering?.busyFor || 0 });
+        return delivering?.reported || {};
+      };
     }
-  });
+    return runtime;
+  };
   context.applyRepairPlan = async ({ plan: shown, selectedActionIDs, runtime }) => {
     const out = [];
-    for (const id of selectedActionIDs) {
+    for (const [index, id] of selectedActionIDs.entries()) {
       clock.advance(5); // between transactions: the yield and the bookkeeping
       try {
         await runtime.runTx(async () => {
@@ -407,6 +448,12 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null } = {}) 
         out.push({ actionID: id, status: 'applied' });
       } catch (error) {
         out.push({ actionID: id, status: 'failed', error: error.message });
+      }
+      // The batch this change's notices went out in, when the schedule delivered one here.
+      delivering = deliveries?.[index] || null;
+      if (delivering) {
+        const queues = Array.from({ length: delivering.changes ?? 1 }, () => runtime.createNotifierQueue());
+        await runtime.deliverNotices(queues, delivering.trigger);
       }
     }
     return { applied: out.filter((r) => r.status === 'applied').length, skipped: 0, failed: out.filter((r) => r.status === 'failed').length, results: results || out, plan: shown };
@@ -452,6 +499,112 @@ test('CONTROL: timings that cannot be paired with the apply\'s results are marke
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
   assert.equal(applied.timing.valid, false);
   assert.match(applied.timing.invalidReason, /3 transactions.*1 result/);
+});
+
+// The benchmark's delivery fields. 99.989% of a 20-change apply measured as `betweenMs`, which is
+// a residual (the apply's total less its transactions) covering the notice deliveries, the idle
+// waits and the progress window together. These fields separate the deliveries out of it.
+
+const DELIVERED = [
+  { trigger: 'first', changes: 1, costMs: 50, reported: { mergedMs: 9, items: 1, longestItemMs: 41 } },
+  { trigger: 'k', changes: 2, costMs: 120, reported: { mergedMs: 12, items: 2, longestItemMs: 44 } },
+  { trigger: 'final', changes: 1, costMs: 30, reported: { mergedMs: 5, items: 1, longestItemMs: 30 } }
+];
+
+test('the apply step reports each notice delivery with the fields the spec names', async () => {
+  const { context, clock, run } = timedApplyHost({ deliveries: DELIVERED });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  const d = applied.timing.deliveries;
+  assert.equal(d.instrumented, true);
+  assert.deepEqual(d.rows.map((r) => r.trigger), ['first', 'k', 'final']);
+  assert.deepEqual(d.rows.map((r) => r.changes), [1, 2, 1]);
+  assert.deepEqual(d.rows.map((r) => r.ms), [50, 120, 30]);
+  assert.deepEqual(d.rows.map((r) => r.mergedMs), [9, 12, 5]);
+  assert.deepEqual(d.rows.map((r) => r.items), [1, 2, 1]);
+  assert.deepEqual(d.rows.map((r) => r.longestItemMs), [41, 44, 30]);
+  // The report lists deliveries and their triggers: a trigger that never fired is absent, not zero.
+  assert.deepEqual(d.byTrigger, { first: 1, k: 1, final: 1 });
+});
+
+test('the delivery totals say how much of the gap between transactions the notices account for', async () => {
+  const { context, clock, run } = timedApplyHost({ deliveries: DELIVERED });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  const d = applied.timing.deliveries;
+  // 5 ms of bookkeeping before each of the three changes, and 50 + 120 + 30 ms of delivery.
+  assert.equal(applied.timing.betweenMs, 215);
+  assert.equal(d.deliveries, 3);
+  assert.equal(d.noticeMs, 200);
+  // What is left is what nothing has measured yet, and it has to be reported to be found.
+  assert.equal(d.unaccountedMs, 15);
+  assert.equal(d.itemDeliveries, 4);
+});
+
+test("each delivery's stall is the lateness inside its own window, not the run's", async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [
+      { trigger: 'first', changes: 1, costMs: 0, busyFor: 300, reported: {} },
+      { trigger: 'final', changes: 1, costMs: 40, reported: {} }
+    ]
+  });
+  const sampler = createLagSampler({ ...clock, intervalMs: 20 });
+  sampler.start();
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, sampler });
+  sampler.stop();
+  const rows = applied.timing.deliveries.rows;
+  // The first change costs 5 (bookkeeping) + 1 (inside) + 2 (commit) = 8 ms, so the tick due at
+  // 20 ms has not fired when the delivery starts. The delivery holds the thread for 300 ms, to
+  // t=308, and that tick runs 288 ms late.
+  assert.equal(rows[0].stallMs, 288);
+  // The second delivery's own window is quiet, though the run's longest stall is still 288.
+  assert.equal(rows[1].stallMs, 0);
+  assert.equal(applied.timing.deliveries.longestStallMs, 288);
+});
+
+test('a one-item delivery over 100 ms is visible in the report, which the spec calls a finding', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 3, costMs: 400, reported: { mergedMs: 10, items: 3, longestItemMs: 137 } }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.deliveries.longestItemMs, 137);
+  assert.equal(applied.timing.deliveries.itemDeliveries, 3);
+});
+
+test('CONTROL: deliveries that cost more than the gap between transactions are flagged, not rounded away', async () => {
+  // A delivery that costs more than the whole gap can only have run while a transaction was open.
+  // Delivering inside an open transaction is not allowed; this arithmetic would show it.
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'first', changes: 1, costMs: 0, reported: {} }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.deliveries.overlapsTransaction, false, 'an honest run is not flagged');
+  // The same summary over a delivery longer than the gap it sits in.
+  const impossible = { instrumented: true, rows: [{ trigger: 'k', changes: 1, ms: 99, mergedMs: 1, items: 1, longestItemMs: 1, stallMs: 0 }] };
+  const summarized = summarizeApplyTiming(run.plan, [], [], 0, impossible);
+  assert.equal(summarized.deliveries.unaccountedMs < 0, true);
+  assert.equal(summarized.deliveries.overlapsTransaction, true);
+});
+
+test('CONTROL: a host that holds no notices reports the instrument as absent, not zero deliveries', async () => {
+  const { context, clock, run } = timedApplyHost();
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  const d = applied.timing.deliveries;
+  assert.equal(d.instrumented, false);
+  assert.match(d.reason, /holds no notices/);
+  // No row list and no count: a zero here would read as "the deliveries were free".
+  assert.equal(d.rows, undefined);
+  assert.equal(d.deliveries, undefined);
+  assert.equal(d.noticeMs, undefined);
+});
+
+test('CONTROL: instrumenting the deliveries leaves the per-rule timing exactly as it was', async () => {
+  const plain = timedApplyHost();
+  const before = await applyDefaultSelection(plain.context, plain.run, { now: plain.clock.now });
+  const wired = timedApplyHost({ deliveries: DELIVERED });
+  const after = await applyDefaultSelection(wired.context, wired.run, { now: wired.clock.now });
+  // Per-rule timing is unchanged: still one transaction per change.
+  assert.deepEqual(after.timing.byRule, before.timing.byRule);
+  assert.deepEqual(after.timing.failures, before.timing.failures);
+  assert.equal(after.timing.valid, true);
 });
 
 // --- starting it ------------------------------------------------------------------------------

@@ -351,11 +351,83 @@ function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
       due = now() + intervalMs;
       timer = setTimeout(tick, intervalMs);
     },
+    // A window of interest (one notice delivery) read off this sampler rather than a
+    // second one: another sampler would both perturb the thread it measures and see nothing of
+    // the stalls between the windows.
+    mark: () => late.length,
+    since: (from) => late.slice(from),
     stop() {
       if (timer !== null) clearTimeout(timer);
       timer = null;
       return late.slice();
     }
+  };
+}
+
+/**
+ * Record what each notice delivery cost. The hook is already there: the batcher calls
+ * `runtime.deliverNotices(queues, trigger)` once per batch and hands back what the delivery
+ * reported -- mergedMs, items, longestItemMs (plugin/modules/health-runtime.js:270,
+ * plugin/modules/notice-delivery.js:105). So the benchmark wraps that one call and adds nothing to
+ * the apply itself; the per-rule timing stays exactly as it was.
+ *
+ * @param {object} runtime the apply runtime, wrapped in place
+ * @param {object} tuning now, and the run's lag sampler when one is running
+ * @returns {object} instrumented, and either a reason or the rows filled in as the apply runs
+ */
+function instrumentNoticeDeliveries(runtime, { now, sampler = null }) {
+  if (typeof runtime.deliverNotices !== 'function') {
+    // Not zero deliveries: this host holds no notices, so the apply notifies at each commit and
+    // there is nothing of this kind to measure. A 0 here would read as "the notices were free".
+    return { instrumented: false, reason: 'this host holds no notices: the apply notifies at each commit' };
+  }
+  const rows = [];
+  const deliver = runtime.deliverNotices;
+  runtime.deliverNotices = async (queues, trigger) => {
+    const mark = sampler ? sampler.mark() : null;
+    const started = now();
+    const reported = await deliver(queues, trigger);
+    rows.push({
+      trigger: trigger ?? null,
+      changes: Array.isArray(queues) ? queues.length : null,
+      ms: now() - started,
+      mergedMs: reported?.mergedMs ?? null,
+      items: reported?.items ?? null,
+      longestItemMs: reported?.longestItemMs ?? null,
+      stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
+    });
+    return reported;
+  };
+  return { instrumented: true, rows };
+}
+
+/**
+ * @param {object} collected what instrumentNoticeDeliveries returned
+ * @param {number|null} betweenMs the apply's total less its transactions
+ * @returns {object} the per-delivery rows, the delivery totals, and what is left unaccounted
+ */
+function summarizeDeliveries(collected, betweenMs) {
+  if (!collected.instrumented) return collected;
+  const { rows } = collected;
+  const noticeMs = rows.reduce((acc, row) => acc + row.ms, 0);
+  const byTrigger = {};
+  for (const { trigger } of rows) byTrigger[trigger ?? 'unnamed'] = (byTrigger[trigger ?? 'unnamed'] || 0) + 1;
+  return {
+    instrumented: true,
+    deliveries: rows.length,
+    noticeMs,
+    // betweenMs is a residual, so this is what nothing has measured yet: the idle waits, the
+    // progress window's redraws and the apply's own bookkeeping, still together.
+    unaccountedMs: betweenMs === null ? null : betweenMs - noticeMs,
+    // The deliveries happen between the transactions, so they cannot cost more than the gap
+    // between them. If they do, one ran while a transaction was open -- which is not allowed
+    // and a test asserts against. A quietly negative number here would read as rounding.
+    overlapsTransaction: betweenMs !== null && betweenMs - noticeMs < 0,
+    itemDeliveries: rows.reduce((acc, row) => acc + (row.items || 0), 0),
+    longestItemMs: rows.reduce((acc, row) => Math.max(acc, row.longestItemMs || 0), 0),
+    longestStallMs: rows.reduce((acc, row) => Math.max(acc, row.stallMs || 0), 0),
+    byTrigger,
+    rows
   };
 }
 
@@ -593,11 +665,22 @@ function timeTransactions(runtime, { now, onStart = () => {} }) {
 // Pairs each timed transaction with the apply's result for that change, in order, and totals them
 // by rule. Report-only changes are skipped without a transaction, so they have no timing. Any
 // mismatch in count marks the timing invalid rather than pairing the wrong rows.
-function summarizeApplyTiming(plan, results = [], timings, applyMs) {
+/**
+ * Group an apply's transaction timings by repair rule, and account for the time outside them.
+ *
+ * @param {object} plan the plan that was applied, for each action's category and label
+ * @param {object[]} results the apply's per-action results, in the order they ran
+ * @param {object[]} timings one entry per transaction, from timeTransactions
+ * @param {number} applyMs the apply's total, so the time outside the transactions is what is left
+ * @param {object} [collected] what instrumentNoticeDeliveries returned, to take the notice
+ *   deliveries out of that remainder by name
+ * @returns {object} valid, byRule sorted slowest first, failures, betweenMs and deliveries
+ */
+function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = { instrumented: false, reason: 'the deliveries were not instrumented' }) {
   const ruleOf = new Map((plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
   const ran = results.filter((result) => result.status !== 'skipped');
   if (ran.length !== timings.length) {
-    return { valid: false, invalidReason: `${timings.length} transactions for ${ran.length} results that ran`, byRule: [], failures: [], betweenMs: null };
+    return { valid: false, invalidReason: `${timings.length} transactions for ${ran.length} results that ran`, byRule: [], failures: [], betweenMs: null, deliveries: summarizeDeliveries(collected, null) };
   }
   const rows = new Map();
   const failures = new Map();
@@ -627,7 +710,8 @@ function summarizeApplyTiming(plan, results = [], timings, applyMs) {
     byRule: [...rows.values()].sort((a, b) => b.totalMs - a.totalMs),
     failures: [...failures.values()].sort((a, b) => b.count - a.count),
     // The apply's time outside any transaction: its yields and its bookkeeping between changes.
-    betweenMs: applyMs - timedMs
+    betweenMs: applyMs - timedMs,
+    deliveries: summarizeDeliveries(collected, applyMs - timedMs)
   };
 }
 
@@ -644,7 +728,7 @@ const FAILURE_EXAMPLES = 5;
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0 }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, sampler = null }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
   const everything = model.groups.flatMap((group) => group.actions)
     .filter((view) => view.selectedByDefault)
@@ -663,6 +747,7 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   const timings = typeof runtime.runTx === 'function'
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length) })
     : null;
+  const collected = instrumentNoticeDeliveries(runtime, { now, sampler });
   const started = now();
   const summary = await rootContext.applyRepairPlan({
     plan: run.plan,
@@ -675,8 +760,15 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
     totalMs,
     summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
     timing: timings
-      ? summarizeApplyTiming(run.plan, summary.results, timings, totalMs)
-      : { valid: false, invalidReason: 'the runtime has no transaction runner', byRule: [], failures: [], betweenMs: null }
+      ? summarizeApplyTiming(run.plan, summary.results, timings, totalMs, collected)
+      : {
+        valid: false,
+        invalidReason: 'the runtime has no transaction runner',
+        byRule: [],
+        failures: [],
+        betweenMs: null,
+        deliveries: summarizeDeliveries(collected, null)
+      }
   };
 }
 
@@ -883,6 +975,7 @@ const api = {
   waitForQuietThread,
   measureLibraryScan,
   applyDefaultSelection,
+  summarizeApplyTiming,
   runDisposableBench,
   startDisposableBench
 };
