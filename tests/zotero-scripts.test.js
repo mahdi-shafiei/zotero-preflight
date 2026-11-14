@@ -82,9 +82,17 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
   test(`${file} refuses to launch while that Zotero install is running`, async (t) => {
     const { dir, bin } = fakeZotero(t);
     const running = path.join(dir, 'zotero-bin');
-    fs.copyFileSync(fs.realpathSync('/bin/sleep'), running);
+    // A copy of bash, not of sleep. The guard matches on /proc/<pid>/exe, so the live process has
+    // to BE a file inside the install -- and a copied binary is run under a different argv[0] than
+    // its own name. coreutils on some images is a multi-call binary that dispatches on argv[0]:
+    // run as `zotero-bin` it finds no applet, exits 127 at once (measured: exit 127, /proc/<pid>
+    // gone), and the guard then correctly reports nothing running. bash ignores argv[0] here.
+    // `sleep 30; :` rather than `sleep 30`, because bash exec's a lone command and the exe would
+    // become sleep's path, outside the install (measured).
+    const source = fs.realpathSync('/bin/bash');
+    fs.copyFileSync(source, running);
     fs.chmodSync(running, 0o755);
-    const child = spawn(running, ['30'], { stdio: 'ignore' });
+    const child = spawn(running, ['-c', 'sleep 30; :'], { stdio: 'ignore' });
     t.after(() => child.kill());
     // The guard reads each process's /proc/<pid>/exe, so wait for the child to BE that executable
     // rather than for a fixed delay: a child that has not exec'd yet and a guard that never fires
@@ -96,7 +104,13 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
     while (exeOf(child.pid) !== running && Date.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    assert.equal(exeOf(child.pid), running, 'the fake Zotero never became the running executable');
+    // Two things the guard needs, asserted separately: the process runs from inside the install,
+    // and it is still there. Checking only the first let a binary that exec'd and immediately
+    // exited read as a guard that failed to notice it.
+    const copied = `copied ${source}; child ${child.exitCode === null ? 'running' : `exited ${child.exitCode}`}`;
+    assert.equal(exeOf(child.pid), running, `the fake Zotero never became the running executable: ${copied}`);
+    assert.equal(child.exitCode, null, `the fake Zotero exited instead of staying up: ${copied}`);
+    assert.equal(child.signalCode, null, `the fake Zotero was signalled: ${copied}`);
     // The guard's own logic, run from here against the same /proc, immediately before the script
     // runs -- and reporting every step of it, because node reading /proc/<pid>/exe for one known
     // pid and bash enumerating /proc/[0-9]* are not the same measurement, and on a runner where
