@@ -86,11 +86,23 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
     }]));
   }
 
+  // The deadline is the LOOP's, not each request's. `timeout` bounds one idle request: it reports
+  // didTimeout only when no idle period arrives at all within it. A thread that idles often and
+  // briefly satisfies neither branch -- a fresh timeout starts on every iteration and a short
+  // period always arrives before it expires -- so the loop had nothing to stop it. Measured on a
+  // 389,224-item library with the machine unloaded: ~52 s per delivery, 99% of the apply, while
+  // `room` stood at the 50 ms cap because the previous one-item delivery cost 375-922 ms.
+  //
+  // So the budget is spent once, across however many periods it takes, and then the notice goes
+  // out regardless. That is what the design already promised -- "even then a delivery comes at that
+  // pace" -- and what the per-request timeout could not deliver.
   async function idlePeriodWithRoom() {
     const room = Math.min(itemMs, MAX_IDLE_BUDGET_MS);
+    const until = now() + IDLE_TIMEOUT_MS;
     for (;;) {
       const deadline = await new Promise((resolve) => requestIdleCallback(resolve, { timeout: IDLE_TIMEOUT_MS }));
       if (deadline.didTimeout || deadline.timeRemaining() >= room) return;
+      if (now() >= until) return;
     }
   }
 

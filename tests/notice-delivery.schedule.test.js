@@ -160,3 +160,42 @@ test('a delivery that never waits reports no waiting, rather than omitting the f
   assert.equal(reported.itemsMs, 0);
   assert.equal(reported.items, 0);
 });
+
+// Measured on a 389,224-item library with the machine demonstrably unloaded (load peaked 5.22
+// against a limit of 8): 20 deliveries spent 1,048.4 s of their 1,057.2 s waiting here, ~52 s
+// each, with one one-item delivery per batch. The spec's claim that "a timeout guarantees progress
+// on a window that never idles" holds for ONE request and not for the loop around it: each
+// iteration starts a fresh timeout, so a window that idles often but only briefly never reports
+// didTimeout and never offers the room either. `room` is min(itemMs, 50) and itemMs measured
+// 375-922 ms at this size, so the loop demands a 50 ms contiguous idle window on a thread doing
+// ~41 ms re-sorts.
+test('a window whose idle periods never have room still delivers, at the timeout\'s pace', async () => {
+  const Notifier = zoteroNotifier();
+  let clock = 1_000;
+  let asked = 0;
+  // Idle periods arrive promptly and are always too short: didTimeout never fires, the room is
+  // never there. The abort is the detector -- a loop with no overall deadline spins forever, and a
+  // hanging test is a worse detector than one that fails.
+  const requestIdleCallback = (callback) => {
+    asked += 1;
+    if (asked > 500) throw new Error(`idlePeriodWithRoom never gave up: ${asked} idle requests`);
+    clock += 5;
+    setImmediate(() => callback({ timeRemaining: () => 10, didTimeout: false }));
+  };
+  const commit = Notifier.commit;
+  Notifier.commit = async (queues) => { clock += 400; return commit([].concat(queues)); };
+  const api = createNoticeDelivery({ Notifier, requestIdleCallback, now: () => clock });
+  const queue = api.createQueue();
+  // TWO ids, because `itemMs` starts at 0: the first one-item delivery demands no room at all and
+  // any period satisfies it. Only from the second does `room` become min(measured, 50) -- which is
+  // the case the real library hits for 19 of its 20 deliveries.
+  Notifier.queue('modify', 'item', [1, 2], null, queue);
+
+  const reported = await api.deliver([queue]);
+  assert.equal(reported.items, 2, 'both notices were delivered');
+  // The second delivery waits its budget over however many short periods, then proceeds: ~100 ms
+  // at 5 ms a request is about 20 of them, plus the first delivery's single request.
+  assert.ok(asked <= 30, `gave up after ${asked} idle requests`);
+  assert.ok(reported.waitMs >= 100, `waited ${reported.waitMs} ms, which should reach the budget`);
+  assert.ok(reported.waitMs <= 160, `waited ${reported.waitMs} ms, which overshoots the budget`);
+});
