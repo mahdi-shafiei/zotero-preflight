@@ -396,6 +396,8 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null }) {
       longestItemMs: reported?.longestItemMs ?? null,
       itemsMs: reported?.itemsMs ?? null,
       waitMs: reported?.waitMs ?? null,
+      idleRequests: reported?.idleRequests ?? null,
+      longestIdleGapMs: reported?.longestIdleGapMs ?? null,
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
     });
     return reported;
@@ -429,6 +431,11 @@ function summarizeDeliveries(collected, betweenMs) {
     longestItemMs: rows.reduce((acc, row) => Math.max(acc, row.longestItemMs || 0), 0),
     itemsMs: rows.reduce((acc, row) => acc + (row.itemsMs || 0), 0),
     waitMs: rows.reduce((acc, row) => acc + (row.waitMs || 0), 0),
+    // The two that separate a spin from a starved callback: thousands of requests with millisecond
+    // gaps is a spin; one request per delivery with a gap the size of the whole wait is not, and
+    // the loop's deadline does nothing for that case.
+    idleRequests: rows.reduce((acc, row) => acc + (row.idleRequests || 0), 0),
+    longestIdleGapMs: rows.reduce((acc, row) => Math.max(acc, row.longestIdleGapMs || 0), 0),
     // Stated, not left to the reader's arithmetic: what the delivery's own fields do not cover.
     unexplainedMs: rows.reduce(
       (acc, row) => acc + row.ms - (row.mergedMs || 0) - (row.itemsMs || 0) - (row.waitMs || 0),

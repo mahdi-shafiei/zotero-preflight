@@ -26,8 +26,9 @@ const IDLE_TIMEOUT_MS = 100;
  *
  * @param {object} host Notifier (Zotero.Notifier), requestIdleCallback, now
  * @returns {object} createQueue(), deliver(queues) -> {mergedMs, items, longestItemMs, itemsMs,
- *   waitMs} -- the merged commits' time, how many one-item deliveries, the longest and the total
- *   of those, and the time spent waiting for idle periods before them
+ *   waitMs, idleRequests, longestIdleGapMs} -- the merged commits' time, how many one-item
+ *   deliveries, the longest and the total of those, the time spent waiting for idle periods before
+ *   them, how many periods were asked for, and the longest single gap between asking and arriving
  */
 function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
   // The measured cost of the most recent one-item delivery: the room an idle period must have.
@@ -96,11 +97,13 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
   // So the budget is spent once, across however many periods it takes, and then the notice goes
   // out regardless. That is what the design already promised -- "even then a delivery comes at that
   // pace" -- and what the per-request timeout could not deliver.
-  async function idlePeriodWithRoom() {
+  async function idlePeriodWithRoom(count) {
     const room = Math.min(itemMs, MAX_IDLE_BUDGET_MS);
     const until = now() + IDLE_TIMEOUT_MS;
     for (;;) {
+      const askedAt = now();
       const deadline = await new Promise((resolve) => requestIdleCallback(resolve, { timeout: IDLE_TIMEOUT_MS }));
+      count(now() - askedAt);
       if (deadline.didTimeout || deadline.timeRemaining() >= room) return;
       if (now() >= until) return;
     }
@@ -126,6 +129,11 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       // measured. `itemsMs` is their total, where longestItemMs is the worst single one.
       let itemsMs = 0;
       let waitMs = 0;
+      // How the waiting was spent, because `waitMs` alone cannot tell a loop spinning through
+      // short idle periods from a single callback that never arrived -- and the loop's deadline
+      // only bounds the first of those.
+      let idleRequests = 0;
+      let longestIdleGapMs = 0;
       const itemRank = rank(TYPE_ORDER, 'item');
       mergedMs += await commitMerged(select(queues, ({ type }) => rank(TYPE_ORDER, type) < itemRank));
 
@@ -138,7 +146,10 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
         }
         for (const queue of oneItemQueues(queues, event)) {
           const askedAt = now();
-          await idlePeriodWithRoom();
+          await idlePeriodWithRoom((gapMs) => {
+            idleRequests += 1;
+            longestIdleGapMs = Math.max(longestIdleGapMs, gapMs);
+          });
           waitMs += now() - askedAt;
           const started = now();
           await Notifier.commit(queue);
@@ -150,7 +161,7 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       }
 
       mergedMs += await commitMerged(select(queues, ({ type }) => type !== 'item' && rank(TYPE_ORDER, type) > itemRank));
-      return { mergedMs, items, longestItemMs, itemsMs, waitMs };
+      return { mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs };
     }
   };
 }

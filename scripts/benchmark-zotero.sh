@@ -324,6 +324,12 @@ if (measure.apply) {
       // Where a delivery's time goes, broken out rather than left to be subtracted.
       console.log(`  inside the deliveries: ${s(d.waitMs)} s waiting for idle periods, ${s(d.itemsMs)} s in one-item commits, ${s(d.noticeMs - d.waitMs - d.itemsMs)} s merged`);
       if (Math.abs(d.unexplainedMs) > 1) console.log(`  unexplained inside the deliveries: ${s(d.unexplainedMs)} s`);
+      // Which of the two shapes the waiting had. A spin shows thousands of requests with
+      // millisecond gaps; a starved callback shows one per delivery with a gap the size of the wait.
+      const perDelivery = d.deliveries ? (d.idleRequests / d.deliveries).toFixed(0) : '-';
+      console.log(`  idle periods asked for: ${d.idleRequests} (${perDelivery} per delivery), longest single gap ${d.longestIdleGapMs.toFixed(0)} ms`
+        + (d.idleRequests > d.deliveries * 10 ? '  <-- a spin: the periods arrive and are too short' : '')
+        + (d.longestIdleGapMs > 1000 ? '  <-- a starved callback: one request took over a second' : ''));
       console.log(`  longest stall inside a delivery: ${d.longestStallMs === null ? 'not measured (no sampler was given to the apply)' : `${d.longestStallMs.toFixed(0)} ms`}`);
       console.log(`  unaccounted (idle waits, progress window, bookkeeping): ${s(d.unaccountedMs)} s`
         + (d.overlapsTransaction ? '  <-- FINDING: the deliveries cost more than the gap between transactions, so one ran inside a transaction, which the design forbids' : ''));

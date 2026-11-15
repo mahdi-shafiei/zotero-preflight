@@ -199,3 +199,49 @@ test('a window whose idle periods never have room still delivers, at the timeout
   assert.ok(reported.waitMs >= 100, `waited ${reported.waitMs} ms, which should reach the budget`);
   assert.ok(reported.waitMs <= 160, `waited ${reported.waitMs} ms, which overshoots the budget`);
 });
+
+// Two explanations fit a 48 s wait equally well, and they need different fixes: a loop spinning
+// through thousands of short idle periods, or ONE idle callback that never arrives. The deadline
+// added in 704380a only bounds the first -- `now() >= until` runs after the await resolves, so a
+// single starved callback sails past it. `waitMs` alone cannot tell them apart, which is why the
+// count and the longest single gap are reported too.
+test('a delivery reports how many idle periods it asked for and the longest single gap', async () => {
+  const Notifier = zoteroNotifier();
+  let clock = 1_000;
+  // Periods arrive every 5 ms and are always too short: the spin case.
+  const requestIdleCallback = (callback) => {
+    clock += 5;
+    setImmediate(() => callback({ timeRemaining: () => 10, didTimeout: false }));
+  };
+  const commit = Notifier.commit;
+  Notifier.commit = async (queues) => { clock += 400; return commit([].concat(queues)); };
+  const api = createNoticeDelivery({ Notifier, requestIdleCallback, now: () => clock });
+  const queue = api.createQueue();
+  Notifier.queue('modify', 'item', [1, 2], null, queue);
+
+  const reported = await api.deliver([queue]);
+  // One request for the first delivery (room 0), then the budget's worth for the second.
+  assert.ok(reported.idleRequests >= 20, `asked ${reported.idleRequests} times`);
+  assert.equal(reported.longestIdleGapMs, 5, 'every period arrived in 5 ms: this is a spin');
+});
+
+test('CONTROL: one starved callback is told apart from a spin, by the same two fields', async () => {
+  const Notifier = zoteroNotifier();
+  let clock = 1_000;
+  // A single callback that takes 48 s to arrive: the rival explanation. The loop's deadline cannot
+  // help here, and these fields are what say so.
+  const requestIdleCallback = (callback) => {
+    clock += 48_000;
+    setImmediate(() => callback({ timeRemaining: () => 500, didTimeout: false }));
+  };
+  const commit = Notifier.commit;
+  Notifier.commit = async (queues) => { clock += 400; return commit([].concat(queues)); };
+  const api = createNoticeDelivery({ Notifier, requestIdleCallback, now: () => clock });
+  const queue = api.createQueue();
+  Notifier.queue('modify', 'item', [1, 2], null, queue);
+
+  const reported = await api.deliver([queue]);
+  assert.equal(reported.idleRequests, 2, 'one request per one-item delivery, not thousands');
+  assert.equal(reported.longestIdleGapMs, 48_000, 'and the gap is the whole wait');
+  assert.ok(reported.waitMs >= 96_000, 'which the deadline did nothing about');
+});
