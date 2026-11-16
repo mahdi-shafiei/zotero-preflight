@@ -406,6 +406,27 @@ test('CONTROL: without the flag the apply runs the path it always did, and opens
   assert.equal(applied.timing.valid, true);
 });
 
+test('a named rule can be applied even though Tick Safe leaves it unticked', async () => {
+  // `selectedByDefault` is `action.risk === 'safe' && !isReportOnly` (repair-plan-dialog.js:168),
+  // so `duplicates / Merge duplicate records` -- 930 changes on the real library -- is never in a
+  // default selection. A user can tick it; no default-selection run can ever measure it.
+  const { context, clock, run } = timedApplyHost({ unsafeRule: 'duplicates / Merge duplicate records' });
+  const applied = await applyDefaultSelection(context, run, {
+    now: clock.now, rules: ['duplicates / Merge duplicate records'], perRule: 1
+  });
+  assert.equal(applied.selected, 1);
+  assert.deepEqual(applied.timing.byRule.map((row) => row.rule), ['duplicates / Merge duplicate records']);
+  assert.equal(applied.selectionKind, 'named rules', 'the result says it was not the default selection');
+});
+
+test('CONTROL: without `rules` an unticked rule stays out, however the run is bounded', async () => {
+  const { context, clock, run } = timedApplyHost({ unsafeRule: 'duplicates / Merge duplicate records' });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, perRule: 9 });
+  const rules = applied.timing.byRule.map((row) => row.rule);
+  assert.equal(rules.includes('duplicates / Merge duplicate records'), false, 'Tick Safe still decides');
+  assert.equal(applied.selectionKind, 'default');
+});
+
 test('the apply can take the first n of EVERY rule, not a prefix of one of them', async () => {
   // The real default selection holds 304,257 applying changes across 13 rules, of which
   // `citationKeys / Add citation key` (172,490) and `organization / Add to review collection`
@@ -454,7 +475,7 @@ test('CONTROL: a runtime with no transaction runner is applied through untouched
 // The first apply over a real library copy took 838 s for 7,092 changes and reported only that 75
 // failed. The rule each change belongs to, the time inside each change against the time its
 // transaction added, and each failure's error are what say where that time went and why.
-function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliveries = null } = {}) {
+function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliveries = null, unsafeRule = null } = {}) {
   const { context, clock } = fakePlugin();
   const plan = {
     summary: { actionCount: 3, byRule: [] },
@@ -465,7 +486,16 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
     ]
   };
   const insideMs = { k1: 1, m1: 300, k2: 3 };
-  context.createRepairPlanDialogModel = (p) => ({ groups: [{ actions: p.actions.map((a) => ({ id: a.id, selectedByDefault: true })) }] });
+  // As repair-plan-dialog.js:168 does: safe and not report-only. `unsafeRule` stands in for a
+  // rule whose risk is not 'safe', which Tick Safe leaves unticked.
+  context.createRepairPlanDialogModel = (p) => ({
+    groups: [{
+      actions: p.actions.map((a) => ({
+        id: a.id,
+        selectedByDefault: `${a.category} / ${a.label}` !== unsafeRule
+      }))
+    }]
+  });
   // As Zotero's does: the work, then a commit that costs 2 ms. A runner called inside an open
   // transaction joins it, as runZoteroTransaction does.
   let open = false;

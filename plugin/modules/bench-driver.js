@@ -750,10 +750,19 @@ const FAILURE_EXAMPLES = 5;
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, sampler = null, withProgressWindow = false }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, withProgressWindow = false }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
+  const ruleFor = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
+  // `rules` reaches changes Tick Safe leaves unticked. `selectedByDefault` is
+  // `action.risk === 'safe' && !isReportOnly` (repair-plan-dialog.js:168), so a rule whose risk is
+  // not safe -- `duplicates / Merge duplicate records`, 930 changes on the real library -- is never
+  // in a default selection, and no default-selection run can measure it however long it runs. A
+  // user can tick it, so its cost is worth knowing; the result says which selection was applied so
+  // the two are never read as the same measurement.
+  const wanted = Array.isArray(rules) ? new Set(rules) : null;
+  const selectionKind = wanted ? 'named rules' : 'default';
   const everything = model.groups.flatMap((group) => group.actions)
-    .filter((view) => view.selectedByDefault)
+    .filter((view) => (wanted ? wanted.has(ruleFor.get(view.id)) : view.selectedByDefault))
     .map((view) => view.id);
   // A bounded apply answers a question about per-change cost in minutes rather than the hours a
   // full default selection takes. The FIRST n in plan order on purpose: that is the same prefix a
@@ -765,10 +774,9 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   // rule happens to sort first and says nothing about the two rules that are 98.5% of an apply.
   let selected;
   if (Number(perRule) > 0) {
-    const ruleOf = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
     const taken = new Map();
     selected = everything.filter((id) => {
-      const rule = ruleOf.get(id) || 'unknown rule';
+      const rule = ruleFor.get(id) || 'unknown rule';
       const soFar = taken.get(rule) || 0;
       if (soFar >= Number(perRule)) return false;
       taken.set(rule, soFar + 1);
@@ -835,6 +843,7 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   const totalMs = now() - started;
   return {
     selected: selected.length,
+    selectionKind,
     totalMs,
     summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
     timing: timings
@@ -999,10 +1008,20 @@ async function runDisposableBench(rootContext = root, options = {}) {
       const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
       const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
       const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
+      // Semicolon-separated, because a rule name contains ' / '.
+      const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
       apply = await sampled(clock, (sampler) => applyDefaultSelection(
         rootContext,
         runs[runs.length - 1],
-        { now: clock.now, onProgress, limit: applyLimit, perRule: applyPerRule, sampler, withProgressWindow: applyWithWindow }
+        {
+          now: clock.now,
+          onProgress,
+          limit: applyLimit,
+          perRule: applyPerRule,
+          rules: applyRules.length ? applyRules : null,
+          sampler,
+          withProgressWindow: applyWithWindow
+        }
       ));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
     }

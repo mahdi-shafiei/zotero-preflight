@@ -21,6 +21,11 @@
 #   BENCH_APPLY_PER_RULE=N  apply the first N changes of EVERY rule rather than a prefix of the
 #                           plan. The plan's first 20 changes are all one rule (0.27% of the work),
 #                           so a prefix says nothing about the two rules that are 98.5% of an apply.
+#   BENCH_APPLY_RULES=a;b   apply these rules by name instead of the default selection, reaching
+#                           changes Tick Safe leaves unticked -- `duplicates / Merge duplicate
+#                           records` is 930 changes that no default-selection run can ever reach,
+#                           because its risk is not 'safe'. Semicolon-separated; a rule name
+#                           contains ' / '. The result records which selection was applied.
 #   BENCH_APPLY_WINDOW=1    run the apply with the progress window the product opens, so its
 #                           250 ms redraws are inside the measured time and stalls.
 #   BENCH_APPLY_LIMIT=N     apply only the first N of that selection, in plan order -- the same
@@ -217,6 +222,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_APPLY_LIMIT="${BENCH_APPLY_LIMIT:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_PER_RULE="${BENCH_APPLY_PER_RULE:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
+    PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e
@@ -305,7 +311,7 @@ for (const run of measure.runs) {
 }
 if (measure.apply) {
   const a = measure.apply;
-  console.log(`Apply ${a.selected} default-ticked changes: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
+  console.log(`Apply ${a.selected} ${a.selectionKind === 'named rules' ? 'changes of named rules (NOT the default selection)' : 'default-ticked changes'}: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
   const t = a.timing;
   if (!t?.valid) {
     console.log(`Apply timing by rule unavailable: ${t?.invalidReason || 'not recorded'}`);
