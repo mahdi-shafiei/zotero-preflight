@@ -437,6 +437,32 @@ test('the apply counts and times the items list\'s own re-sorts', async () => {
   assert.equal(sorted.length, 3);
 });
 
+test('CONTROL: the sort probe finds the list through the sandbox global, as the plugin has it', async () => {
+  // The real plugin has no `rootContext.Zotero`; getZotero falls back to the sandbox global. A
+  // probe that read rootContext.Zotero directly reported "not instrumented" for a whole run while
+  // this suite passed, because the test had set that property itself.
+  const { context, clock, run } = timedApplyHost();
+  delete context.Zotero;
+  const provider = { _sort() { clock.advance(41); } };
+  const previous = globalThis.Zotero;
+  globalThis.Zotero = { getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider } } }) };
+  try {
+    const makeRuntime = context.repairApplyRuntime;
+    context.repairApplyRuntime = (getItemByRef) => {
+      const runtime = makeRuntime(getItemByRef);
+      const runTx = runtime.runTx;
+      runtime.runTx = async (fn) => { const value = await runTx(fn); provider._sort([1]); return value; };
+      return runtime;
+    };
+    const applied = await applyDefaultSelection(context, run, { now: clock.now });
+    assert.equal(applied.timing.viewSorts, 3, 'found through the global');
+    assert.equal(applied.timing.viewSortMs, 123);
+  } finally {
+    if (previous === undefined) delete globalThis.Zotero;
+    else globalThis.Zotero = previous;
+  }
+});
+
 test('CONTROL: a run where the list never sorts says zero rather than leaving the field out', async () => {
   const { context, clock, run } = timedApplyHost();
   const provider = { _sort() {} };

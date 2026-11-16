@@ -378,7 +378,11 @@ function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
  * @returns {object} stop() -> {viewSorts, viewSortMs}, having put the list back as it was
  */
 function instrumentViewSorts(rootContext, { now }) {
-  const provider = rootContext?.Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView?.rowProvider;
+  // getZotero, not rootContext.Zotero: in the real plugin the live Zotero is the sandbox global
+  // and `rootContext.Zotero` is unset, so reading it directly found nothing and a whole run came
+  // back "not instrumented" while the unit test passed -- the test had set rootContext.Zotero and
+  // so exercised a branch the product never takes.
+  const provider = getZotero(rootContext)?.getMainWindow?.()?.ZoteroPane?.itemsView?.rowProvider;
   if (!provider || typeof provider._sort !== 'function') {
     return { stop: () => ({ viewSorts: null, viewSortMs: null }) };
   }
