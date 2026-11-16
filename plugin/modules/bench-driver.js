@@ -744,12 +744,13 @@ const FAILURE_EXAMPLES = 5;
  *
  * @param {object} rootContext the plugin object
  * @param {object} run a measureLibraryScan run made with keepPlan
- * @param {object} tuning now, and onProgress(started, selected), told as each change's
- *   transaction starts
+ * @param {object} tuning now, onProgress(started, selected) told as each change's transaction
+ *   starts, `limit` for the first n of the plan, `perRule` for the first n of every rule, and the
+ *   run's lag sampler
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, sampler = null }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, sampler = null, withProgressWindow = false }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
   const everything = model.groups.flatMap((group) => group.actions)
     .filter((view) => view.selectedByDefault)
@@ -758,8 +759,25 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   // full default selection takes. The FIRST n in plan order on purpose: that is the same prefix a
   // timed-out full run gets through, so a bounded run and a killed one are comparable. A limit of
   // 0, or one past the end, applies everything.
-  const bound = Number(limit) > 0 ? Math.min(Number(limit), everything.length) : everything.length;
-  const selected = everything.slice(0, bound);
+  // `perRule` takes the first n of EVERY rule instead of a prefix of the plan. The real selection
+  // holds 304,257 applying changes across 13 rules, and its first 20 are all
+  // `metadata / Normalize DOI` -- 820 changes, 0.27% of the work -- so a prefix measures whichever
+  // rule happens to sort first and says nothing about the two rules that are 98.5% of an apply.
+  let selected;
+  if (Number(perRule) > 0) {
+    const ruleOf = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
+    const taken = new Map();
+    selected = everything.filter((id) => {
+      const rule = ruleOf.get(id) || 'unknown rule';
+      const soFar = taken.get(rule) || 0;
+      if (soFar >= Number(perRule)) return false;
+      taken.set(rule, soFar + 1);
+      return true;
+    });
+  } else {
+    const bound = Number(limit) > 0 ? Math.min(Number(limit), everything.length) : everything.length;
+    selected = everything.slice(0, bound);
+  }
   // The runtime the scan command applies through, built by the same method with the same lookup,
   // so the benchmark times the path a user's apply takes rather than a copy of it.
   const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
@@ -769,12 +787,51 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length) })
     : null;
   const collected = instrumentNoticeDeliveries(runtime, { now, sampler });
+
+  // The apply is measured with the window the product opens, because it redraws every
+  // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
+  // directly, which is the path without it; this opens it the way the command does
+  // (bootstrap.js:1197) and wires the same two hooks into the runtime.
+  const ruleOf = (action) => `${action?.category} / ${action?.label}`;
+  const actionsByID = new Map((run.plan?.actions || []).map((action) => [action.id, action]));
+  let progress = null;
+  if (withProgressWindow && typeof rootContext.openRunProgressWindow === 'function') {
+    const totals = new Map();
+    for (const id of selected) {
+      const action = actionsByID.get(id);
+      if (action) totals.set(ruleOf(action), (totals.get(ruleOf(action)) || 0) + 1);
+    }
+    progress = rootContext.openRunProgressWindow({
+      title: 'Benchmark apply',
+      groups: [...totals].map(([label, total]) => ({ id: label, label, total })),
+      rootURI: rootContext.rootURI,
+      chromeURI: rootContext.chromeURI,
+      windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero: rootContext.Zotero }
+    });
+  }
+  const applyRuntime = progress
+    ? {
+      ...runtime,
+      reportProgress: ({ phase, action, result }) => {
+        if (phase === 'started') progress.started(ruleOf(action));
+        else progress.finished(ruleOf(action), { status: result?.status, title: 'Benchmark record', reason: result?.error || result?.reason || '' });
+      },
+      isStopRequested: () => progress.isStopRequested()
+    }
+    : runtime;
+
   const started = now();
-  const summary = await rootContext.applyRepairPlan({
-    plan: run.plan,
-    selectedActionIDs: selected,
-    runtime
-  });
+  let summary;
+  try {
+    summary = await rootContext.applyRepairPlan({
+      plan: run.plan,
+      selectedActionIDs: selected,
+      runtime: applyRuntime
+    });
+  } finally {
+    // Closed inside the measured window on purpose: the window is part of what was timed.
+    progress?.close?.();
+  }
   const totalMs = now() - started;
   return {
     selected: selected.length,
@@ -940,8 +997,12 @@ async function runDisposableBench(rootContext = root, options = {}) {
         progress.note(`apply ${done} of ${total} changes`);
       };
       const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
+      const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
+      const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
       apply = await sampled(clock, (sampler) => applyDefaultSelection(
-        rootContext, runs[runs.length - 1], { now: clock.now, onProgress, limit: applyLimit, sampler }
+        rootContext,
+        runs[runs.length - 1],
+        { now: clock.now, onProgress, limit: applyLimit, perRule: applyPerRule, sampler, withProgressWindow: applyWithWindow }
       ));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
     }

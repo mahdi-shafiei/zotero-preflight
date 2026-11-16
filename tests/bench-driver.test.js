@@ -367,6 +367,68 @@ test('the apply can be bounded to the first n of the default selection', async (
   assert.equal(applied.summary.applied, 1);
 });
 
+test('the apply can run with the progress window the product opens, so its redraws are measured', async () => {
+  // As designed: "The benchmark measures the apply with this window open (it redraws every 250 ms), so
+  // its cost is inside the measured time and stalls." The bench apply called applyRepairPlan
+  // directly, which is the path WITHOUT the window -- the product opens it at bootstrap.js:1197
+  // and wires reportProgress/isStopRequested into the runtime.
+  const { context, clock, run } = timedApplyHost();
+  const opened = [];
+  const events = [];
+  context.openRunProgressWindow = (options) => {
+    opened.push(options);
+    return {
+      started: (group) => events.push(`started:${group}`),
+      finished: (group, detail) => events.push(`finished:${group}:${detail.status}`),
+      isStopRequested: () => false,
+      setMessage: () => {},
+      close: () => events.push('closed')
+    };
+  };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, withProgressWindow: true });
+  assert.equal(opened.length, 1, 'the window was opened once');
+  // One group per rule, with its change count, as the product builds them.
+  assert.deepEqual(
+    opened[0].groups.map((g) => `${g.label}=${g.total}`).sort(),
+    ['citationKeys / Add citation key=2', 'duplicates / Merge duplicate records=1']
+  );
+  assert.ok(events.includes('started:citationKeys / Add citation key'), `saw ${events.join(', ')}`);
+  assert.ok(events.includes('closed'), 'and it was closed');
+  assert.equal(applied.timing.valid, true, 'the timing still pairs');
+});
+
+test('CONTROL: without the flag the apply runs the path it always did, and opens nothing', async () => {
+  const { context, clock, run } = timedApplyHost();
+  let opened = 0;
+  context.openRunProgressWindow = () => { opened += 1; return { started() {}, finished() {}, isStopRequested: () => false, close() {} }; };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(opened, 0, 'no window unless asked for');
+  assert.equal(applied.timing.valid, true);
+});
+
+test('the apply can take the first n of EVERY rule, not a prefix of one of them', async () => {
+  // The real default selection holds 304,257 applying changes across 13 rules, of which
+  // `citationKeys / Add citation key` (172,490) and `organization / Add to review collection`
+  // (127,298) are 98.5%. Its first 20 are all `metadata / Normalize DOI`, 820 changes and 0.27% of
+  // the work, so every bounded run so far measured the rule that matters least.
+  const { context, clock, run } = timedApplyHost();
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, perRule: 1 });
+  assert.equal(applied.selected, 2, 'one change from each of the fixture\'s two rules');
+  const rules = applied.timing.byRule.map((row) => row.rule).sort();
+  assert.deepEqual(rules, ['citationKeys / Add citation key', 'duplicates / Merge duplicate records']);
+});
+
+test('CONTROL: per-rule sampling and a flat limit are different selections, and perRule wins', async () => {
+  const flat = timedApplyHost();
+  const byPrefix = await applyDefaultSelection(flat.context, flat.run, { now: flat.clock.now, limit: 2 });
+  // The fixture's plan order is k1, m1, k2: a prefix of 2 misses nothing here only because the
+  // second action happens to be the other rule. What matters is that perRule does not read `limit`.
+  assert.equal(byPrefix.selected, 2);
+  const sampled = timedApplyHost();
+  const byRule = await applyDefaultSelection(sampled.context, sampled.run, { now: sampled.clock.now, limit: 2, perRule: 2 });
+  assert.equal(byRule.selected, 3, 'two of citationKeys and the one merge there is');
+});
+
 test('CONTROL: no limit, a limit of 0 and a limit past the end all apply everything', async () => {
   for (const limit of [undefined, 0, null, 99]) {
     const { context, clock } = fakePlugin();
@@ -438,8 +500,12 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
   };
   context.applyRepairPlan = async ({ plan: shown, selectedActionIDs, runtime }) => {
     const out = [];
+    const actionByID = new Map((shown.actions || []).map((action) => [action.id, action]));
     for (const [index, id] of selectedActionIDs.entries()) {
       clock.advance(5); // between transactions: the yield and the bookkeeping
+      // As applyRepairPlan does, so a runtime carrying a progress window hears the same two
+      // phases here as it does in the product (bootstrap.js:1216-1219).
+      runtime.reportProgress?.({ phase: 'started', action: actionByID.get(id) });
       try {
         await runtime.runTx(async () => {
           clock.advance(insideMs[id]);
@@ -450,6 +516,7 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
       } catch (error) {
         out.push({ actionID: id, status: 'failed', error: error.message });
       }
+      runtime.reportProgress?.({ phase: 'finished', action: actionByID.get(id), result: out[out.length - 1] });
       // The batch this change's notices went out in, when the schedule delivered one here.
       delivering = deliveries?.[index] || null;
       if (delivering) {

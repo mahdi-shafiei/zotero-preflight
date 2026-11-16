@@ -18,6 +18,11 @@
 #   BENCH_WARM_RUNS=3       timed warm scans after one cold scan and one untimed warm-up; 0 runs
 #                           the cold scan alone, with no warm-up
 #   BENCH_APPLY=1           also apply the preview's default selection after the last scan
+#   BENCH_APPLY_PER_RULE=N  apply the first N changes of EVERY rule rather than a prefix of the
+#                           plan. The plan's first 20 changes are all one rule (0.27% of the work),
+#                           so a prefix says nothing about the two rules that are 98.5% of an apply.
+#   BENCH_APPLY_WINDOW=1    run the apply with the progress window the product opens, so its
+#                           250 ms redraws are inside the measured time and stalls.
 #   BENCH_APPLY_LIMIT=N     apply only the first N of that selection, in plan order -- the same
 #                           prefix a timed-out full run gets through, so the two are comparable
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
@@ -210,6 +215,8 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_WARM_RUNS="${BENCH_WARM_RUNS:-3}" \
     PAPER_RECONCILER_BENCH_APPLY="${BENCH_APPLY:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_LIMIT="${BENCH_APPLY_LIMIT:-0}" \
+    PAPER_RECONCILER_BENCH_APPLY_PER_RULE="${BENCH_APPLY_PER_RULE:-0}" \
+    PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e
