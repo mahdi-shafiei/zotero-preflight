@@ -299,7 +299,7 @@ if (measure.error) { console.log(`Measure failed: ${measure.error}`); process.ex
 console.log(`Waited ${s(measure.itemsViewWaitMs)} s for Zotero's items view to load`
   + (measure.itemsViewRowCount === null || measure.itemsViewRowCount === undefined
     ? '  (row count not reported)'
-    : `  -- the list holds ${measure.itemsViewRowCount.toLocaleString('en-US')} rows, which is the N a notice sorts`));
+    : `  -- the list holds ${measure.itemsViewRowCount.toLocaleString('en-US')} rows sorted by ${measure.itemsViewSortField || '(column not reported)'}, which is what a notice sorts`));
 const q = measure.quietThread;
 console.log(`Zotero's main thread went quiet after ${s(q.waitedMs)} s (${q.windows} window${q.windows === 1 ? '' : 's'})${q.quiet ? '' : ' -- INVALID: it never went a whole window without a stall'}`);
 const c = measure.control;

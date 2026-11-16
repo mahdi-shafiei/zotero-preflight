@@ -777,7 +777,13 @@ function fakeBenchHost() {
     // startup's selection is loading resolves only once that load is done.
     ZoteroPane: {
       onCollectionSelected: async () => { await host.startupSelection; host.selectionSettled = true; },
-      itemsView: { collectionTreeRows: [{ id: 'L1' }], rowCount: 123456, waitForLoad: async () => { host.itemsViewWaited = true; } }
+      itemsView: {
+        collectionTreeRows: [{ id: 'L1' }],
+        rowCount: 123456,
+        getSortField: () => 'title',
+        getSortDirection: () => 1,
+        waitForLoad: async () => { host.itemsViewWaited = true; }
+      }
     },
     document: { readyState: 'complete' },
     performance: { now: () => performance.now() },
@@ -840,6 +846,10 @@ test('the run records the items list\'s row count, which is the N every sort cos
   const host = fakeBenchHost();
   const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
   assert.equal(result.itemsViewRowCount, 123456);
+  // The column decides what a sort costs: a locale-collated Title is not a numeric column. The
+  // upstream draft states "sorted by Title" for its figures; ours stated nothing, and our
+  // per-notice cost came out 3.5x cheaper than the draft's curve predicts at our row count.
+  assert.equal(result.itemsViewSortField, 'title');
 });
 
 test('CONTROL: a main window with no items view to wait on fails the run instead of skipping the wait', async () => {

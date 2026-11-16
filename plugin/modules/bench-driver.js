@@ -988,6 +988,10 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const itemsViewRowCount = typeof itemsView.rowCount === 'number'
       ? itemsView.rowCount
       : (typeof itemsView.rowProvider?.rowCount === 'number' ? itemsView.rowProvider.rowCount : null);
+    // And the column it is sorted by, because that is what a sort costs: a locale-collated title
+    // is not a numeric column. Without it a per-notice figure cannot be compared with one taken
+    // "sorted by Title", which is how the upstream items-list proposal states its measurements.
+    const itemsViewSortField = typeof itemsView.getSortField === 'function' ? itemsView.getSortField() : null;
     // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
     // stall at 100K records, one second after the load ended), so wait for the thread itself.
     progress.note('wait for a quiet main thread');
@@ -1045,6 +1049,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       libraryLoadWaitMs,
       itemsViewWaitMs,
       itemsViewRowCount,
+      itemsViewSortField,
       quietThread,
       control,
       warmupTotalMs: warmup ? warmup.totalMs : null,
