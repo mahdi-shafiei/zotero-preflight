@@ -11,10 +11,22 @@ const rank = (order, value) => (order.includes(value) ? order.indexOf(value) : 1
 const ONE_AT_A_TIME_EVENTS = new Set(['add', 'modify']);
 // One-item notices wait for an idle period with room for one (W3C requestIdleCallback; Zotero hands
 // plugins Timer.sys.mjs's, which is thread-level, not tied to a window). Room means the last
-// one-item delivery's cost, up to 50 ms -- RAIL's budget for a chunk of work, so a period never
-// waits for more than it can promise. The timeout guarantees progress on a window that never
-// idles: 100 ms is RAIL's budget for answering input, so even then a delivery comes at that pace.
-const MAX_IDLE_BUDGET_MS = 50;
+// one-item delivery's cost, clamped to the cap below.
+//
+// The cap was 50 ms, and that is the W3C spec's recommended MAXIMUM for an idle period -- section 2:
+// "the length of these idle periods should be capped to a maximum value of 50ms", with frame-bound
+// periods far shorter. Demanding the best case the API is ever meant to offer made the check
+// effectively unsatisfiable: a full apply asked for 46,073,204 idle periods, 48,244 per delivery,
+// and spent 474.6 s of its 1,441.3 s waiting -- a third of the run -- rejecting every one.
+//
+// 5 ms is a budget a frame-bound period can actually offer, and it is the ecosystem's reference
+// figure for a useful slice (React's scheduler yields on `frameYieldMs = 5`). Gecko's own
+// equivalent is named `minimumUsefulBudget` -- "the least duration worth calling the callback for
+// during idle time" (xpcom/threads/IdleTaskRunner.h) -- least, not most, which is the mistake the
+// 50 encoded. It cannot protect the commit either way: a one-item commit measured ~70 ms mean at
+// 389,224 items and no idle period the spec describes can hold that, so the room check decides
+// when a delivery starts, never whether it overruns.
+const MAX_IDLE_BUDGET_MS = 5;
 const IDLE_TIMEOUT_MS = 100;
 
 /**
@@ -103,8 +115,10 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
     for (;;) {
       const askedAt = now();
       const deadline = await new Promise((resolve) => requestIdleCallback(resolve, { timeout: IDLE_TIMEOUT_MS }));
-      count(now() - askedAt);
-      if (deadline.didTimeout || deadline.timeRemaining() >= room) return;
+      // Read once and reused: the condition and the measurement are the same number.
+      const offered = deadline.timeRemaining();
+      count(now() - askedAt, offered);
+      if (deadline.didTimeout || offered >= room) return;
       if (now() >= until) return;
     }
   }
@@ -134,6 +148,9 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       // only bounds the first of those.
       let idleRequests = 0;
       let longestIdleGapMs = 0;
+      // What the periods actually offered, so the cap above is set from measurement rather than
+      // from a guess at what the host grants.
+      let maxRoomOfferedMs = 0;
       const itemRank = rank(TYPE_ORDER, 'item');
       mergedMs += await commitMerged(select(queues, ({ type }) => rank(TYPE_ORDER, type) < itemRank));
 
@@ -146,9 +163,10 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
         }
         for (const queue of oneItemQueues(queues, event)) {
           const askedAt = now();
-          await idlePeriodWithRoom((gapMs) => {
+          await idlePeriodWithRoom((gapMs, offeredMs) => {
             idleRequests += 1;
             longestIdleGapMs = Math.max(longestIdleGapMs, gapMs);
+            maxRoomOfferedMs = Math.max(maxRoomOfferedMs, offeredMs);
           });
           waitMs += now() - askedAt;
           const started = now();
@@ -161,12 +179,15 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       }
 
       mergedMs += await commitMerged(select(queues, ({ type }) => type !== 'item' && rank(TYPE_ORDER, type) > itemRank));
-      return { mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs };
+      return { mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs, maxRoomOfferedMs };
     }
   };
 }
 
-const noticeDeliveryApi = { createNoticeDelivery };
+// The two constants are exported so tests can assert the boundary behaviour relative to the cap
+// rather than restating its value. Lowering it from 50 to 5 broke five tests whose fixtures had
+// the old number written into them, while every invariant they protect still held.
+const noticeDeliveryApi = { createNoticeDelivery, MAX_IDLE_BUDGET_MS, IDLE_TIMEOUT_MS };
 Object.assign(root, noticeDeliveryApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = noticeDeliveryApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given; see

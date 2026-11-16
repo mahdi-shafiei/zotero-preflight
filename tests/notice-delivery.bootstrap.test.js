@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context');
 const { zoteroNotifier, idleScheduler } = require('./helpers/zotero-notifier');
+const { MAX_IDLE_BUDGET_MS } = require('../plugin/modules/notice-delivery');
 
 // The host side of notice batching: bootstrap's repair runtime hands out
 // Zotero notifier queues and delivers held ones, against the notifier model in
@@ -127,14 +128,17 @@ test('each one-item delivery waits for an idle period of its own', async () => {
 // the parts that hold at ANY measured cost.
 test('an idle period too short for the last item is passed over, unless it timed out', async () => {
   const { runtime, Notifier, idle } = await deliveryRuntime({
+    // Expressed against the cap, not its value: this script had 50/5/30 in it, chosen when the cap
+    // was 50, and lowering the cap to 5 made the "too short" period room enough -- so the script
+    // ran out before its timeout and the test failed on an assertion about the timeout.
     idleScript: [
-      { timeRemaining: 50, didTimeout: false },
-      { timeRemaining: 5, didTimeout: false },
-      { timeRemaining: 30, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS * 2, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS - 1, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS * 2, didTimeout: false },
       { timeRemaining: 0, didTimeout: true }
     ]
   });
-  const { itemCosts } = withListenerCost(Notifier, { itemMs: 20 });
+  const { itemCosts } = withListenerCost(Notifier, { itemMs: MAX_IDLE_BUDGET_MS * 4 });
 
   await runtime.deliverNotices([itemQueue(runtime, Notifier, [1, 2, 3])], 'k');
 
@@ -142,15 +146,15 @@ test('an idle period too short for the last item is passed over, unless it timed
   assert.deepEqual(Notifier.triggers.map(simple), ['modify item 1', 'modify item 2', 'modify item 3']);
   assert.ok(itemCosts.length === 3 && itemCosts.every((cost) => cost >= 20), `one-item costs were ${itemCosts}`);
 
-  // The 5 ms period is passed over at any measured cost, because the busy wait can only overshoot
-  // its 20 ms floor and 5 is below it. This is what the test's name claims, and the only part of
-  // the old sequence that did not depend on the machine.
-  const fiveMs = idle.periods.findIndex((period) => period.timeRemaining === 5);
-  assert.ok(fiveMs > 0, 'the scripted 5 ms period should have been reached');
+  // The period under the cap is passed over at any measured cost: room is clamped to the cap, and
+  // this period offers less than that. The only part of the old sequence that did not depend on
+  // the machine.
+  const tooShort = idle.periods.findIndex((period) => period.timeRemaining === MAX_IDLE_BUDGET_MS - 1);
+  assert.ok(tooShort > 0, 'the scripted under-the-cap period should have been reached');
   assert.equal(
-    idle.periods[fiveMs].triggersBefore,
-    idle.periods[fiveMs - 1].triggersBefore + 1,
-    'the 5 ms period delivered nothing: the count before it is the one before it plus the first delivery'
+    idle.periods[tooShort].triggersBefore,
+    idle.periods[tooShort - 1].triggersBefore + 1,
+    'it delivered nothing: the count before it is the one before it plus the first delivery'
   );
 
   // A period that timed out delivers whatever room it reports -- progress on a window that never
@@ -173,7 +177,7 @@ test('an idle period too short for the last item is passed over, unless it timed
         period.didTimeout || period.timeRemaining >= room,
         `a period with ${period.timeRemaining} ms delivered although the last item cost ${room} ms`
       );
-      room = Math.min(itemCosts[period.triggersBefore - 1] ?? room, 50);
+      room = Math.min(itemCosts[period.triggersBefore - 1] ?? room, MAX_IDLE_BUDGET_MS);
       delivered = period.triggersBefore;
     }
   }

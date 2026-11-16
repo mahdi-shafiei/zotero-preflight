@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createNoticeDelivery } = require('../plugin/modules/notice-delivery');
+const { createNoticeDelivery, MAX_IDLE_BUDGET_MS, IDLE_TIMEOUT_MS } = require('../plugin/modules/notice-delivery');
 const { zoteroNotifier, idleScheduler } = require('../tests/helpers/zotero-notifier');
 
 // Which idle period a one-item notice is delivered in, with the clock under the test's control.
@@ -47,14 +47,17 @@ test('CONTROL: with room in every period, each item is delivered in its own', as
   assert.deepEqual(idle.periods.map((period) => period.triggersBefore), [0, 1, 2]);
 });
 
-test('a period with less room than the last delivery took is passed over; one with more is used', async () => {
+test('a period with less room than the cap is passed over; one with the cap is used', async () => {
+  // Written against MAX_IDLE_BUDGET_MS rather than its value: this test had 50 ms periods in it,
+  // and lowering the cap to 5 broke it while the invariant it protects did not change.
+  const under = MAX_IDLE_BUDGET_MS - 1;
   const { api, Notifier, idle } = delivery({
-    costMs: 20,
+    costMs: MAX_IDLE_BUDGET_MS * 4, // a delivery costing more than any period can hold
     idleScript: [
-      { timeRemaining: 50, didTimeout: false }, // room is 0 before the first delivery
-      { timeRemaining: 5, didTimeout: false },  // 5 < 20: passed over
-      { timeRemaining: 30, didTimeout: false }, // 30 >= 20: used
-      { timeRemaining: 0, didTimeout: true }    // timed out: used whatever it has
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false }, // room is 0 before the first delivery
+      { timeRemaining: under, didTimeout: false },               // under the cap: passed over
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false },  // at the cap: used
+      { timeRemaining: 0, didTimeout: true }                     // timed out: used whatever it has
     ]
   });
 
@@ -64,9 +67,9 @@ test('a period with less room than the last delivery took is passed over; one wi
   assert.deepEqual(
     idle.periods.map((period) => period.triggersBefore),
     [0, 1, 1, 2],
-    'the 5 ms period delivered nothing'
+    'the period under the cap delivered nothing'
   );
-  assert.ok(idle.periods.every((period) => period.timeout === 100), 'each asks to be run within RAIL\'s 100 ms');
+  assert.ok(idle.periods.every((period) => period.timeout === IDLE_TIMEOUT_MS), 'each asks to be run within the timeout');
 });
 
 // The comparison is `>=`, so a period holding exactly the room needed is enough. Asserted because
@@ -74,12 +77,12 @@ test('a period with less room than the last delivery took is passed over; one wi
 // be exactly as long as a delivery costs.
 test('a period holding exactly the room needed is used', async () => {
   const { api, Notifier, idle } = delivery({
-    costMs: 20,
+    costMs: MAX_IDLE_BUDGET_MS * 4,
     idleScript: [
-      { timeRemaining: 50, didTimeout: false },
-      { timeRemaining: 20, didTimeout: false },
-      { timeRemaining: 19, didTimeout: false },
-      { timeRemaining: 20, didTimeout: false }
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS - 1, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false }
     ]
   });
 
@@ -88,21 +91,18 @@ test('a period holding exactly the room needed is used', async () => {
   assert.deepEqual(
     idle.periods.map((period) => period.triggersBefore),
     [0, 1, 2, 2],
-    'exactly 20 is enough for a 20 ms delivery; 19 is not'
+    'exactly the cap is enough; one millisecond under it is not'
   );
 });
 
-// A delivery slower than RAIL's chunk budget must not demand more than that budget, or one slow
-// commit stops every later one until a period offers more room than the API ever promises --
-// requestIdleCallback caps timeRemaining at 50 ms.
 test('a delivery slower than the budget still asks for only the budget', async () => {
   const { api, Notifier, idle } = delivery({
-    costMs: 500,
+    costMs: 500, // a hundred times the cap
     idleScript: [
-      { timeRemaining: 50, didTimeout: false },
-      { timeRemaining: 50, didTimeout: false },
-      { timeRemaining: 49, didTimeout: false },
-      { timeRemaining: 50, didTimeout: false }
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS - 1, didTimeout: false },
+      { timeRemaining: MAX_IDLE_BUDGET_MS, didTimeout: false }
     ]
   });
 
@@ -112,7 +112,7 @@ test('a delivery slower than the budget still asks for only the budget', async (
   assert.deepEqual(
     idle.periods.map((period) => period.triggersBefore),
     [0, 1, 2, 2],
-    'room is capped at the 50 ms budget, so a full period is enough and 49 is not'
+    'room is clamped to the cap, so a period at the cap is enough and one under it is not'
   );
 });
 
@@ -180,7 +180,8 @@ test('a window whose idle periods never have room still delivers, at the timeout
     asked += 1;
     if (asked > 500) throw new Error(`idlePeriodWithRoom never gave up: ${asked} idle requests`);
     clock += 5;
-    setImmediate(() => callback({ timeRemaining: () => 10, didTimeout: false }));
+    // Under the cap, so it is never room however often it arrives.
+    setImmediate(() => callback({ timeRemaining: () => MAX_IDLE_BUDGET_MS - 1, didTimeout: false }));
   };
   const commit = Notifier.commit;
   Notifier.commit = async (queues) => { clock += 400; return commit([].concat(queues)); };
@@ -211,7 +212,8 @@ test('a delivery reports how many idle periods it asked for and the longest sing
   // Periods arrive every 5 ms and are always too short: the spin case.
   const requestIdleCallback = (callback) => {
     clock += 5;
-    setImmediate(() => callback({ timeRemaining: () => 10, didTimeout: false }));
+    // Under the cap, so it is never room however often it arrives.
+    setImmediate(() => callback({ timeRemaining: () => MAX_IDLE_BUDGET_MS - 1, didTimeout: false }));
   };
   const commit = Notifier.commit;
   Notifier.commit = async (queues) => { clock += 400; return commit([].concat(queues)); };
@@ -244,4 +246,55 @@ test('CONTROL: one starved callback is told apart from a spin, by the same two f
   assert.equal(reported.idleRequests, 2, 'one request per one-item delivery, not thousands');
   assert.equal(reported.longestIdleGapMs, 48_000, 'and the gap is the whole wait');
   assert.ok(reported.waitMs >= 96_000, 'which the deadline did nothing about');
+});
+
+// 46,073,204 idle requests for one apply, 48,244 per delivery, every one of them a period that
+// arrived and was rejected for want of 50 ms. What those periods actually OFFER has never been
+// measured, so lowering the cap would be guessing at a number. This reports it.
+test('a delivery reports the most room any idle period offered it', async () => {
+  const Notifier = zoteroNotifier();
+  let clock = 1_000;
+  // Periods of 3 ms, then one of 8: what a thread with frame-bound idle time looks like.
+  const offers = [3, 3, 3, 8];
+  let asked = 0;
+  const requestIdleCallback = (callback) => {
+    const offered = offers[Math.min(asked, offers.length - 1)];
+    asked += 1;
+    clock += 1;
+    setImmediate(() => callback({ timeRemaining: () => offered, didTimeout: false }));
+  };
+  const commit = Notifier.commit;
+  Notifier.commit = async (queues) => { clock += 70; return commit([].concat(queues)); };
+  const api = createNoticeDelivery({ Notifier, requestIdleCallback, now: () => clock });
+  const queue = api.createQueue();
+  Notifier.queue('modify', 'item', [1, 2], null, queue);
+
+  const reported = await api.deliver([queue]);
+  assert.equal(reported.items, 2);
+  assert.equal(reported.maxRoomOfferedMs, 8, 'the best period it ever saw');
+});
+
+// The cap is what the room is clamped to, and 5 is a value a frame-bound period can offer where 50
+// is the recommended maximum for a period (section 2 of the W3C requestIdleCallback spec). A period of 8 ms must satisfy it.
+test('a period offering 8 ms satisfies the room, so the wait ends on its first period', async () => {
+  const Notifier = zoteroNotifier();
+  let clock = 1_000;
+  let asked = 0;
+  const requestIdleCallback = (callback) => {
+    asked += 1;
+    clock += 1;
+    setImmediate(() => callback({ timeRemaining: () => 8, didTimeout: false }));
+  };
+  const commit = Notifier.commit;
+  Notifier.commit = async (queues) => { clock += 70; return commit([].concat(queues)); };
+  const api = createNoticeDelivery({ Notifier, requestIdleCallback, now: () => clock });
+  const queue = api.createQueue();
+  Notifier.queue('modify', 'item', [1, 2, 3], null, queue);
+
+  const reported = await api.deliver([queue]);
+  assert.equal(reported.items, 3);
+  // One request per one-item delivery. Under a 50 ms cap this was 8 ms short every time and spun
+  // until the loop's deadline, which is 46 million dispatches at library scale.
+  assert.equal(reported.idleRequests, 3, `asked ${reported.idleRequests} times`);
+  assert.equal(reported.waitMs, 3, 'and waited one tick for each, not a budget');
 });
