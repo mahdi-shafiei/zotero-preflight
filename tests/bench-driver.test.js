@@ -777,7 +777,7 @@ function fakeBenchHost() {
     // startup's selection is loading resolves only once that load is done.
     ZoteroPane: {
       onCollectionSelected: async () => { await host.startupSelection; host.selectionSettled = true; },
-      itemsView: { collectionTreeRows: [{ id: 'L1' }], waitForLoad: async () => { host.itemsViewWaited = true; } }
+      itemsView: { collectionTreeRows: [{ id: 'L1' }], rowCount: 123456, waitForLoad: async () => { host.itemsViewWaited = true; } }
     },
     document: { readyState: 'complete' },
     performance: { now: () => performance.now() },
@@ -829,6 +829,17 @@ test('a measure run applies the plan its last warm scan produced, and quits Zote
   // (zoteroPane.js, itemsView.waitForLoad), so the run waits on the same promise.
   assert.equal(host.itemsViewWaited, true);
   assert.equal(typeof result.itemsViewWaitMs, 'number');
+});
+
+test('the run records the items list\'s row count, which is the N every sort cost is measured at', async () => {
+  // The list sorts ROWS; `items` in a scan row is the library's item count from
+  // collectCurrentLibraryItemIDs, and attachments and notes nest under parents, so the two differ.
+  // A one-item notice costs what it costs because of the row count, and a per-notice figure without
+  // it cannot be compared with anyone else's -- the upstream sort proposal's whole argument is
+  // about N.
+  const host = fakeBenchHost();
+  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  assert.equal(result.itemsViewRowCount, 123456);
 });
 
 test('CONTROL: a main window with no items view to wait on fails the run instead of skipping the wait', async () => {

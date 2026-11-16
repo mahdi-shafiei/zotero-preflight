@@ -981,6 +981,13 @@ async function runDisposableBench(rootContext = root, options = {}) {
     }
     await itemsView.waitForLoad();
     const itemsViewWaitMs = clock.now() - viewStarted;
+    // The N every notice cost is measured at. The list sorts ROWS, and `items` in a scan row is the
+    // library's item count -- attachments and notes nest under their parents, so the two differ.
+    // Without this a per-notice figure cannot be compared with a measurement taken at a stated
+    // size, which is what the items-list sort proposal argues about.
+    const itemsViewRowCount = typeof itemsView.rowCount === 'number'
+      ? itemsView.rowCount
+      : (typeof itemsView.rowProvider?.rowCount === 'number' ? itemsView.rowProvider.rowCount : null);
     // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
     // stall at 100K records, one second after the load ended), so wait for the thread itself.
     progress.note('wait for a quiet main thread');
@@ -1037,6 +1044,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       mode,
       libraryLoadWaitMs,
       itemsViewWaitMs,
+      itemsViewRowCount,
       quietThread,
       control,
       warmupTotalMs: warmup ? warmup.totalMs : null,
