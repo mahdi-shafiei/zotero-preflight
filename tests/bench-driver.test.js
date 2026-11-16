@@ -406,6 +406,49 @@ test('CONTROL: without the flag the apply runs the path it always did, and opens
   assert.equal(applied.timing.valid, true);
 });
 
+test('the apply counts and times the items list\'s own re-sorts', async () => {
+  // Our 66.9 ms per one-item commit is 3.5x cheaper than the upstream draft's curve predicts at
+  // 184,918 rows, on the same `title` sort. The live possibility is that the list is not sorting
+  // at all in our measurement -- in which case the figure is a commit WITHOUT a re-sort and a real
+  // user's apply is worse than we reported. This counts the sorts the way the repro script does.
+  const { context, clock, run } = timedApplyHost();
+  const sorted = [];
+  const provider = { _sort(ids) { clock.advance(41); sorted.push(ids); } };
+  context.Zotero = {
+    ...context.Zotero,
+    getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider } } })
+  };
+  // The list sorts because a commit notified it, so the fake triggers it from the transaction --
+  // not from an option invented for the test.
+  const makeRuntime = context.repairApplyRuntime;
+  context.repairApplyRuntime = (getItemByRef) => {
+    const runtime = makeRuntime(getItemByRef);
+    const runTx = runtime.runTx;
+    runtime.runTx = async (fn) => {
+      const value = await runTx(fn);
+      provider._sort([1]);
+      return value;
+    };
+    return runtime;
+  };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.viewSorts, 3, 'one re-sort per change');
+  assert.equal(applied.timing.viewSortMs, 123, '41 ms each, inside the measured time');
+  assert.equal(sorted.length, 3);
+});
+
+test('CONTROL: a run where the list never sorts says zero rather than leaving the field out', async () => {
+  const { context, clock, run } = timedApplyHost();
+  const provider = { _sort() {} };
+  context.Zotero = {
+    ...context.Zotero,
+    getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider } } })
+  };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.viewSorts, 0, 'zero sorts is a finding, not a missing field');
+  assert.equal(applied.timing.viewSortMs, 0);
+});
+
 test('a named rule can be applied even though Tick Safe leaves it unticked', async () => {
   // `selectedByDefault` is `action.risk === 'safe' && !isReportOnly` (repair-plan-dialog.js:168),
   // so `duplicates / Merge duplicate records` -- 930 changes on the real library -- is never in a

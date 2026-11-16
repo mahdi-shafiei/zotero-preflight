@@ -365,6 +365,44 @@ function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
 }
 
 /**
+ * Count and time the items list's own re-sorts during an apply, the way the sort repro does.
+ *
+ * `collectionViewItemTree.notify` asks for a sort on an item notice and `itemTree._sort` does it
+ * from an empty key cache, so this is the term the upstream proposal is about. Counting
+ * it separates "a commit that re-sorted a 184,918-row list" from "a commit that did not" -- and
+ * our per-commit figure is 3.5x cheaper than that proposal's curve predicts, which is only
+ * explicable if one of those two things is not what we think.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} tuning now
+ * @returns {object} stop() -> {viewSorts, viewSortMs}, having put the list back as it was
+ */
+function instrumentViewSorts(rootContext, { now }) {
+  const provider = rootContext?.Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView?.rowProvider;
+  if (!provider || typeof provider._sort !== 'function') {
+    return { stop: () => ({ viewSorts: null, viewSortMs: null }) };
+  }
+  const original = provider._sort;
+  let viewSorts = 0;
+  let viewSortMs = 0;
+  provider._sort = function instrumentedSort(...args) {
+    const started = now();
+    try {
+      return original.apply(this, args);
+    } finally {
+      viewSorts += 1;
+      viewSortMs += now() - started;
+    }
+  };
+  return {
+    stop() {
+      provider._sort = original;
+      return { viewSorts, viewSortMs };
+    }
+  };
+}
+
+/**
  * Record what each notice delivery cost. The hook is already there: the batcher calls
  * `runtime.deliverNotices(queues, trigger)` once per batch and hands back what the delivery
  * reported -- mergedMs, items, longestItemMs (plugin/modules/health-runtime.js:270,
@@ -802,6 +840,7 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length) })
     : null;
   const collected = instrumentNoticeDeliveries(runtime, { now, sampler });
+  const viewSortProbe = instrumentViewSorts(rootContext, { now });
 
   // The apply is measured with the window the product opens, because it redraws every
   // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
@@ -848,20 +887,22 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
     progress?.close?.();
   }
   const totalMs = now() - started;
+  const viewSortCounts = viewSortProbe.stop();
   return {
     selected: selected.length,
     selectionKind,
     totalMs,
     summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
     timing: timings
-      ? summarizeApplyTiming(run.plan, summary.results, timings, totalMs, collected)
+      ? { ...summarizeApplyTiming(run.plan, summary.results, timings, totalMs, collected), ...viewSortCounts }
       : {
         valid: false,
         invalidReason: 'the runtime has no transaction runner',
         byRule: [],
         failures: [],
         betweenMs: null,
-        deliveries: summarizeDeliveries(collected, null)
+        deliveries: summarizeDeliveries(collected, null),
+        ...viewSortCounts
       }
   };
 }

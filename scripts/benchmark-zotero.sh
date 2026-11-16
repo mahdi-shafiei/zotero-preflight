@@ -327,6 +327,14 @@ if (measure.apply) {
         s(r.insideMs).padStart(9), s(r.transactionMs).padStart(14), (r.totalMs / r.changes).toFixed(1).padStart(8), r.maxMs.toFixed(0).padStart(11)].join(' '));
     }
     console.log(`Between transactions (notices, idle waits and bookkeeping): ${s(t.betweenMs)} s`);
+    // The term the upstream items-list sort proposal is about. Zero sorts means the list
+    // never reacted, and every per-commit figure in this run is a commit WITHOUT a re-sort.
+    if (t.viewSorts === null || t.viewSorts === undefined) {
+      console.log('  items list re-sorts: not instrumented (no items view to hook)');
+    } else {
+      console.log(`  items list re-sorts: ${t.viewSorts} costing ${s(t.viewSortMs)} s`
+        + (t.viewSorts === 0 ? '  <-- FINDING: the list never sorted, so these costs exclude it' : ''));
+    }
     // Per-delivery cost. `betweenMs` is a residual, so the deliveries are what can be taken out of it by
     // name; what is left over is still the idle waits, the progress window and the bookkeeping
     // together. A one-item delivery over 100 ms is a finding to report, not a tuning target.
