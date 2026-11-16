@@ -398,6 +398,8 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null }) {
       waitMs: reported?.waitMs ?? null,
       idleRequests: reported?.idleRequests ?? null,
       longestIdleGapMs: reported?.longestIdleGapMs ?? null,
+      maxRoomOfferedMs: reported?.maxRoomOfferedMs ?? null,
+      maxRejectedRoomMs: reported?.maxRejectedRoomMs ?? null,
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
     });
     return reported;
@@ -436,6 +438,11 @@ function summarizeDeliveries(collected, betweenMs) {
     // the loop's deadline does nothing for that case.
     idleRequests: rows.reduce((acc, row) => acc + (row.idleRequests || 0), 0),
     longestIdleGapMs: rows.reduce((acc, row) => Math.max(acc, row.longestIdleGapMs || 0), 0),
+    // What the host actually grants, so the cap is set from measurement. `maxRejected` is the
+    // actionable one: a period rejected for want of room was under the cap by definition, so the
+    // largest of those says how close the best failure got.
+    maxRoomOfferedMs: rows.reduce((acc, row) => Math.max(acc, row.maxRoomOfferedMs || 0), 0),
+    maxRejectedRoomMs: rows.reduce((acc, row) => Math.max(acc, row.maxRejectedRoomMs || 0), 0),
     // Stated, not left to the reader's arithmetic: what the delivery's own fields do not cover.
     unexplainedMs: rows.reduce(
       (acc, row) => acc + row.ms - (row.mergedMs || 0) - (row.itemsMs || 0) - (row.waitMs || 0),

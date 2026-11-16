@@ -713,6 +713,29 @@ test('sampled hands its sampler to the work, so a delivery can be read off the r
   assert.equal(typeof given?.since, 'function');
 });
 
+// Twice in one session a field was added to `deliver()` and never plumbed into the benchmark's
+// row, so the measurement it existed for was absent from the result while every test passed.
+// This compares the key sets rather than a list, so a new field in deliver() must be plumbed or
+// this fails.
+test('CONTROL: every field a real delivery reports reaches the benchmark row', async () => {
+  const { createNoticeDelivery } = require('../plugin/modules/notice-delivery');
+  const { zoteroNotifier, idleScheduler } = require('./helpers/zotero-notifier');
+  const Notifier = zoteroNotifier();
+  const idle = idleScheduler(Notifier, [{ timeRemaining: 50, didTimeout: false }]);
+  const real = createNoticeDelivery({ Notifier, requestIdleCallback: idle.requestIdleCallback, now: () => 0 });
+  const queue = real.createQueue();
+  Notifier.queue('modify', 'item', [1], null, queue);
+  const reported = await real.deliver([queue]);
+
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 1, reported }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  const row = applied.timing.deliveries.rows[0];
+  const missing = Object.keys(reported).filter((key) => !(key in row));
+  assert.deepEqual(missing, [], `deliver() reports fields the benchmark row drops: ${missing.join(', ')}`);
+});
+
 test('CONTROL: a host that holds no notices reports the instrument as absent, not zero deliveries', async () => {
   const { context, clock, run } = timedApplyHost();
   const applied = await applyDefaultSelection(context, run, { now: clock.now });

@@ -340,6 +340,7 @@ if (measure.apply) {
       // Which of the two shapes the waiting had. A spin shows thousands of requests with
       // millisecond gaps; a starved callback shows one per delivery with a gap the size of the wait.
       const perDelivery = d.deliveries ? (d.idleRequests / d.deliveries).toFixed(0) : '-';
+      console.log(`  room the host offered: best ${d.maxRoomOfferedMs.toFixed(1)} ms, best REJECTED ${d.maxRejectedRoomMs.toFixed(1)} ms (the cap is what rejects it)`);
       console.log(`  idle periods asked for: ${d.idleRequests} (${perDelivery} per delivery), longest single gap ${d.longestIdleGapMs.toFixed(0)} ms`
         + (d.idleRequests > d.deliveries * 10 ? '  <-- a spin: the periods arrive and are too short' : '')
         + (d.longestIdleGapMs > 1000 ? '  <-- a starved callback: one request took over a second' : ''));

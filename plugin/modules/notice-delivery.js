@@ -117,8 +117,9 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       const deadline = await new Promise((resolve) => requestIdleCallback(resolve, { timeout: IDLE_TIMEOUT_MS }));
       // Read once and reused: the condition and the measurement are the same number.
       const offered = deadline.timeRemaining();
-      count(now() - askedAt, offered);
-      if (deadline.didTimeout || offered >= room) return;
+      const enough = deadline.didTimeout || offered >= room;
+      count(now() - askedAt, offered, enough);
+      if (enough) return;
       if (now() >= until) return;
     }
   }
@@ -151,6 +152,7 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       // What the periods actually offered, so the cap above is set from measurement rather than
       // from a guess at what the host grants.
       let maxRoomOfferedMs = 0;
+      let maxRejectedRoomMs = 0;
       const itemRank = rank(TYPE_ORDER, 'item');
       mergedMs += await commitMerged(select(queues, ({ type }) => rank(TYPE_ORDER, type) < itemRank));
 
@@ -163,10 +165,11 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
         }
         for (const queue of oneItemQueues(queues, event)) {
           const askedAt = now();
-          await idlePeriodWithRoom((gapMs, offeredMs) => {
+          await idlePeriodWithRoom((gapMs, offeredMs, enough) => {
             idleRequests += 1;
             longestIdleGapMs = Math.max(longestIdleGapMs, gapMs);
             maxRoomOfferedMs = Math.max(maxRoomOfferedMs, offeredMs);
+            if (!enough) maxRejectedRoomMs = Math.max(maxRejectedRoomMs, offeredMs);
           });
           waitMs += now() - askedAt;
           const started = now();
@@ -179,7 +182,7 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       }
 
       mergedMs += await commitMerged(select(queues, ({ type }) => type !== 'item' && rank(TYPE_ORDER, type) > itemRank));
-      return { mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs, maxRoomOfferedMs };
+      return { mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs, maxRoomOfferedMs, maxRejectedRoomMs };
     }
   };
 }
