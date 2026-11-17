@@ -316,9 +316,18 @@ console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs
 // Taken cold and warm, because the first attempt was taken only cold and its own control rejected
 // it -- the one-item row was 5.44x the apply's per-commit figure.
 if (measure.sortCost) {
-  const perCommit = measure.apply?.timing?.deliveries?.instrumented && measure.apply.timing.deliveries.itemDeliveries
-    ? measure.apply.timing.deliveries.itemsMs / measure.apply.timing.deliveries.itemDeliveries
-    : null;
+  // Against the apply's ISOLATED one-item commits, not its mean. The mean mixes two regimes that
+  // differ by ~30x -- a lone commit sorts in ~300 ms, the same commit back to back in ~11 ms --
+  // so comparing a probe that is isolated by construction against the mean reported a false
+  // "not comparable" twice before this denominator was fixed.
+  const dl = measure.apply?.timing?.deliveries;
+  const lone = dl?.instrumented ? dl.rows.filter((r) => (r.items || 0) === 1) : [];
+  const perCommit = lone.length ? lone.reduce((a, r) => a + (r.itemsMs || 0), 0) / lone.length : null;
+  const perCommitAll = dl?.instrumented && dl.itemDeliveries ? dl.itemsMs / dl.itemDeliveries : null;
+  if (perCommit !== null) {
+    console.log(`Apply one-item commits: ${lone.length} isolated at ${perCommit.toFixed(1)} ms each, `
+      + `${dl.itemDeliveries - lone.length} in bursts; the run's mean of ${perCommitAll.toFixed(1)} ms spans both and is not a cost of either`);
+  }
   for (const sc of measure.sortCost) {
     if (!sc.measured) {
       console.log(`Sort cost by notice size (${sc.at}): not measured -- ${sc.reason}`);
@@ -347,7 +356,7 @@ if (measure.sortCost) {
       continue;
     }
     const ratio = one.totalMs / perCommit;
-    console.log(`  CONTROL: one-item notice ${one.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms per one-item commit in the apply (${ratio.toFixed(2)}x)`
+    console.log(`  CONTROL: one-item notice ${one.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms per ISOLATED one-item commit in the apply (${ratio.toFixed(2)}x)`
       + (ratio < 0.5 || ratio > 2 ? '  <-- FINDING: more than 2x apart, so this table is not comparable with the apply' : '  -> comparable'));
   }
 }

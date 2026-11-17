@@ -1211,3 +1211,30 @@ test('CONTROL: a host with no notifier queue is not measured by a bare trigger i
   assert.equal(out.measured, false);
   assert.match(out.reason, /queue to commit/);
 });
+
+test('a delivery row says how many item commits it held, so isolated and burst can be told apart', async () => {
+  // The two regimes differ by ~30x on the real library -- a lone one-item commit sorts in ~314 ms,
+  // the same commit inside a back-to-back burst in ~10.6 ms -- so a mean across them is a cost of
+  // neither. The report's control compares against the isolated population, which needs `items`
+  // per row to be separable; this pins that field rather than the derived mean.
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [
+      { trigger: 'first', changes: 1, costMs: 300, reported: { items: 1, itemsMs: 300, waitMs: 0, mergedMs: 0 } },
+      { trigger: 'k', changes: 1, costMs: 300, reported: { items: 1, itemsMs: 300, waitMs: 0, mergedMs: 0 } },
+      { trigger: 'k', changes: 85, costMs: 900, reported: { items: 85, itemsMs: 900, waitMs: 0, mergedMs: 0 } }
+    ]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  const rows = applied.timing.deliveries.rows;
+  const lone = rows.filter((r) => r.items === 1);
+  const burst = rows.filter((r) => r.items > 1);
+  assert.equal(lone.length, 2);
+  assert.equal(burst.length, 1);
+  const perLone = lone.reduce((a, r) => a + r.itemsMs, 0) / lone.length;
+  const perBurstItem = burst.reduce((a, r) => a + r.itemsMs, 0) / burst.reduce((a, r) => a + r.items, 0);
+  assert.equal(perLone, 300, 'an isolated commit costs what it costs');
+  assert.ok(perBurstItem < 15, `a burst commit is far cheaper, got ${perBurstItem}`);
+  // And the mean across both is neither, which is the mistake the control used to make.
+  const mean = applied.timing.deliveries.itemsMs / applied.timing.deliveries.itemDeliveries;
+  assert.ok(mean > perBurstItem && mean < perLone, `the mean ${mean} sits between the two regimes`);
+});
