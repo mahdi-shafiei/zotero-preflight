@@ -548,7 +548,7 @@ function sortsDuring(sorts) {
  *   when there is one, so each delivery says how much of the apply's sorting happened inside it
  * @returns {object} instrumented, and either a reason or the rows filled in as the apply runs
  */
-function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null }) {
+function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null, frames = null }) {
   if (typeof runtime.deliverNotices !== 'function') {
     // Not zero deliveries: this host holds no notices, so the apply notifies at each commit and
     // there is nothing of this kind to measure. A 0 here would read as "the notices were free".
@@ -558,6 +558,9 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
   const deliver = runtime.deliverNotices;
   runtime.deliverNotices = async (queues, trigger) => {
     const mark = sampler ? sampler.mark() : null;
+    // Null when no frame sampler was threaded, and null again when the window has no
+    // requestAnimationFrame: a frame gap of 0 would read as a window that never froze.
+    const frameMark = frames?.available ? frames.mark() : null;
     const sorted = sortsDuring(sorts);
     const started = now();
     const reported = await deliver(queues, trigger);
@@ -568,7 +571,10 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
       ms: now() - started,
       mergedMs: reported?.mergedMs ?? null,
       commits: reported?.commits ?? null,
-      stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
+      stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark)),
+      // What a person would have seen: the longest stretch with no frame painted, inside this
+      // delivery's own window rather than the run's.
+      frameGapMs: frameMark === null ? null : Math.max(0, ...frames.since(frameMark))
     });
     return reported;
   };
@@ -608,6 +614,11 @@ function summarizeDeliveries(collected, betweenMs) {
     longestStallMs: rows.some((row) => row.stallMs !== null)
       ? rows.reduce((acc, row) => Math.max(acc, row.stallMs || 0), 0)
       : null,
+    // The same discipline for frames: a run with no frame sampler, or a window whose frames were
+    // suspended, reports absence rather than a window that never froze.
+    longestFrameGapMs: rows.some((row) => row.frameGapMs !== null)
+      ? rows.reduce((acc, row) => Math.max(acc, row.frameGapMs || 0), 0)
+      : null,
     // How much of the apply's sorting the host did inside a delivery. Without this the sorts are
     // one global count, and which phase pays for them is an inference: the first reading of them
     // was argued from a rule whose transaction was too short to contain a sort, not measured.
@@ -642,6 +653,130 @@ function summarizeLateness(late = []) {
     over1000: late.filter((ms) => ms > 1000).length,
     stalledMs: late.filter((ms) => ms > STALL_MS).reduce((acc, ms) => acc + ms, 0)
   };
+}
+
+/**
+ * Record the gap between consecutive animation frames, so a freeze can be reported as frames the
+ * window did not paint rather than as a timer that was late.
+ *
+ * The lag sampler says the event loop was blocked; this says the window stopped painting, which is
+ * what a person sees. Same shape as `createLagSampler` on purpose -- start/mark/since/stop -- so
+ * the apply threads this one through `sampled()` alongside it and a single notice delivery's
+ * window is read off it rather than from a second sampler.
+ *
+ * **`available: false` and null readings, never zero frames.** Gecko suspends `requestAnimationFrame`
+ * for a window it treats as hidden, so "0 frames" is exactly what a suspended instrument and a
+ * frozen window have in common. A null says the instrument did not run; `runFrameControl` is what
+ * tells the two apart before any figure is believed.
+ *
+ * @param {object} host now, setTimeout, clearTimeout and requestAnimationFrame -- the measured
+ *   window's own
+ * @returns {object} available, start(), mark(), since(from), stop() -> the gaps in ms, or null
+ */
+function createFrameSampler({ now, requestAnimationFrame }) {
+  if (typeof requestAnimationFrame !== 'function') {
+    return { available: false, start() {}, mark: () => null, since: () => null, stop: () => null };
+  }
+  let gaps = [];
+  let last = null;
+  let running = false;
+  const frame = () => {
+    if (!running) return;
+    const at = now();
+    if (last !== null) gaps.push(at - last);
+    last = at;
+    requestAnimationFrame(frame);
+  };
+  return {
+    available: true,
+    start() {
+      gaps = [];
+      last = null;
+      running = true;
+      requestAnimationFrame(frame);
+    },
+    mark: () => gaps.length,
+    since: (from) => gaps.slice(from),
+    stop() {
+      running = false;
+      return gaps.slice();
+    }
+  };
+}
+
+// A gap a person would notice. 100 ms is the RAIL figure for "feels instant"; the two above it are
+// there because the freeze being measured is seconds long, and a count of gaps over 100 ms cannot
+// tell thirty flickers from one freeze.
+const NOTICEABLE_FRAME_GAP_MS = 100;
+
+/**
+ * Summarize frame gaps. Not `summarizeLateness`: a 16.7 ms gap is a painting window where 16.7 ms
+ * of lateness is a late timer, so its `stalledMs` (everything over 50 ms) does not transfer.
+ *
+ * @param {number[]|null} gaps what the frame sampler returned
+ * @returns {object|null} frames, the tail, the buckets, and the total time in noticeable gaps
+ */
+function summarizeFrameGaps(gaps) {
+  if (!gaps) return null;
+  const sorted = gaps.slice().sort((a, b) => a - b);
+  const quantile = (q) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * q) - 1)] : 0);
+  return {
+    frames: gaps.length,
+    p50Ms: quantile(0.5),
+    p99Ms: quantile(0.99),
+    maxMs: sorted.length ? sorted[sorted.length - 1] : 0,
+    over100: gaps.filter((ms) => ms > 100).length,
+    over500: gaps.filter((ms) => ms > 500).length,
+    over1000: gaps.filter((ms) => ms > 1000).length,
+    // What the window was visibly frozen for, which a count of gaps cannot say.
+    frozenMs: gaps.filter((ms) => ms > NOTICEABLE_FRAME_GAP_MS).reduce((acc, ms) => acc + ms, 0)
+  };
+}
+
+/**
+ * Prove the frame sampler on the window it will measure, before any measurement.
+ *
+ * Two ways it reads a freeze that is not there, and each needs its own check: a window whose frames
+ * are suspended paints nothing and shows no long gaps either, and a window that paints must show a
+ * deliberate block as one gap at least that long.
+ *
+ * @param {object} clock now, setTimeout, clearTimeout and requestAnimationFrame
+ * @param {object} [tuning] idleMs, busyMs
+ * @returns {Promise<object>} the idle and busy summaries, whether it passed, and why not
+ */
+async function runFrameControl(clock, { requestAnimationFrame = clock.requestAnimationFrame, idleMs = 1000, busyMs = 500 } = {}) {
+  const wait = (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms));
+  const sampler = createFrameSampler({ ...clock, requestAnimationFrame });
+  if (!sampler.available) {
+    return { available: false, passed: false, reason: 'this window has no requestAnimationFrame', idle: null, busy: null };
+  }
+  sampler.start();
+  await wait(idleMs);
+  const idle = summarizeFrameGaps(sampler.stop());
+
+  const busySampler = createFrameSampler({ ...clock, requestAnimationFrame });
+  busySampler.start();
+  await wait(32);
+  const until = clock.now() + busyMs;
+  while (clock.now() < until) { /* a deliberate freeze: the control */ }
+  await wait(64);
+  const busy = summarizeFrameGaps(busySampler.stop());
+
+  // At least two frames in the idle stretch, or there is nothing to compare: one frame yields no
+  // gap at all, and zero frames is the suspended case this exists to catch.
+  if (idle.frames < 2) {
+    return { available: true, passed: false, reason: `no frames arrived while idle (${idle.frames})`, idle, busy };
+  }
+  if (busy.maxMs < busyMs * 0.8) {
+    return {
+      available: true,
+      passed: false,
+      reason: `a ${busyMs} ms block read as a ${busy.maxMs.toFixed(0)} ms gap`,
+      idle,
+      busy
+    };
+  }
+  return { available: true, passed: true, reason: null, idle, busy };
 }
 
 /**
@@ -1008,7 +1143,7 @@ const FAILURE_EXAMPLES = 5;
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, withProgressWindow = false }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, frames = null, withProgressWindow = false }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
   const ruleFor = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
   // `rules` reaches changes Tick Safe leaves unticked. `selectedByDefault` is
@@ -1055,7 +1190,7 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   const timings = typeof runtime.runTx === 'function'
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length), sorts: viewSortProbe })
     : null;
-  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe });
+  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe, frames });
 
   // The apply is measured with the window the product opens, because it redraws every
   // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
@@ -1129,7 +1264,13 @@ function windowClock(win) {
   return {
     now: () => win.performance.now(),
     setTimeout: (fn, ms) => win.setTimeout(fn, ms),
-    clearTimeout: (id) => win.clearTimeout(id)
+    clearTimeout: (id) => win.clearTimeout(id),
+    // Passed through rather than read off the window inside the sampler, so the node tests can
+    // drive frames from a timer while the real run uses the window's refresh driver. Undefined on
+    // a window that has none, which `createFrameSampler` reports as unavailable.
+    requestAnimationFrame: typeof win.requestAnimationFrame === 'function'
+      ? (fn) => win.requestAnimationFrame(fn)
+      : undefined
   };
 }
 
@@ -1147,14 +1288,23 @@ function windowClock(win) {
  */
 async function sampled(clock, work) {
   const sampler = createLagSampler(clock);
+  // Beside the lag sampler, not instead of it: lateness says the event loop was blocked, frames
+  // say the window stopped painting, and the second is what a person sees. `frames` is null in its
+  // summary where the window has no requestAnimationFrame.
+  const frames = createFrameSampler(clock);
   sampler.start();
+  frames.start();
   try {
-    // The work is handed the sampler so a window inside it -- one notice delivery --
-    // can be read off this one rather than starting a second that would perturb the thread.
-    const result = await work(sampler);
-    return Object.assign(result, { lag: summarizeLateness(sampler.stop()) });
+    // The work is handed both so a window inside it -- one notice delivery -- can be
+    // read off these rather than starting a second pair that would perturb the thread.
+    const result = await work(sampler, frames);
+    return Object.assign(result, {
+      lag: summarizeLateness(sampler.stop()),
+      frames: summarizeFrameGaps(frames.stop())
+    });
   } catch (error) {
     sampler.stop();
+    frames.stop();
     throw error;
   }
 }
@@ -1255,6 +1405,19 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const quietThread = await waitForQuietThread(clock, { maxWaitMs: quietMaxWaitMs });
     progress.note('sampler control');
     const control = await runSamplerControl(clock, options.controlTuning);
+    // The frame sampler's own validity, before any figure from it is read. Gecko suspends
+    // requestAnimationFrame for a window it treats as hidden, and a suspended instrument and a
+    // frozen window both report no frames -- so this runs first and says which.
+    //
+    // Deliberately NOT part of assessRun's verdict yet: it is a new instrument whose validity is
+    // the thing being tested, and gating a run on it on day one would refuse sound runs for an
+    // instrument bug. It becomes a gate once it has proven itself on a leg or two.
+    progress.note('frame control');
+    const frameControl = await runFrameControl(clock, options.frameControlTuning);
+    const windowFocus = {
+      hasFocus: typeof win.document?.hasFocus === 'function' ? win.document.hasFocus() : null,
+      visibilityState: win.document?.visibilityState ?? null
+    };
     // Taken at TWO points, because the first attempt took it only here -- before any scan, with
     // nothing hydrated -- and its one-item row came in 5.44x the apply's own per-commit figure. Its
     // own control caught that and the table was discarded. The reading that an apply is compared
@@ -1299,7 +1462,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
       // Semicolon-separated, because a rule name contains ' / '.
       const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
-      apply = await sampled(clock, (sampler) => applyDefaultSelection(
+      apply = await sampled(clock, (sampler, frames) => applyDefaultSelection(
         rootContext,
         runs[runs.length - 1],
         {
@@ -1309,6 +1472,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
           perRule: applyPerRule,
           rules: applyRules.length ? applyRules : null,
           sampler,
+          frames,
           withProgressWindow: applyWithWindow
         }
       ));
@@ -1335,6 +1499,8 @@ async function runDisposableBench(rootContext = root, options = {}) {
       quietThread,
       control,
       controlAfter,
+      frameControl,
+      windowFocus,
       warmScanSpread: spread,
       sortCost: sortProbe ? sortCost : null,
       warmupTotalMs: warmup ? warmup.totalMs : null,
@@ -1394,6 +1560,9 @@ const api = {
   SORT_PROBE_SIZES,
   samplerControlPasses,
   runSamplerControl,
+  createFrameSampler,
+  summarizeFrameGaps,
+  runFrameControl,
   warmScanSpread,
   assessRun,
   MAX_WARM_SCAN_SPREAD,

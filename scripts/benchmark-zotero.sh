@@ -328,6 +328,22 @@ const ca = measure.controlAfter;
 console.log(ca
   ? `Sampler control, after the work:  idle max ${ca.idle.maxMs.toFixed(1)} ms, ${ca.busyMs} ms busy seen as ${ca.busy.maxMs.toFixed(1)} ms -> ${ca.passed ? 'passed' : 'FAILED'}`
   : 'Sampler control, after the work:  not measured (an older result)');
+// Frames, not timer lateness: the lag sampler says the event loop was blocked, this says the window
+// stopped painting. Printed before any frame figure below it, because a suspended requestAnimationFrame
+// and a frozen window both report no frames and only this control tells them apart.
+const fc = measure.frameControl;
+if (!fc) {
+  console.log('Frame control: not measured (a result written before this instrument)');
+}
+else if (!fc.available) {
+  console.log(`Frame control: NOT AVAILABLE -- ${fc.reason}; every frame figure below is absent, not zero`);
+}
+else {
+  console.log(`Frame control: ${fc.idle.frames} frames while idle at ${fc.idle.p50Ms.toFixed(1)} ms median, `
+    + `a deliberate block seen as a ${fc.busy.maxMs.toFixed(0)} ms gap -> ${fc.passed ? 'passed' : `FAILED (${fc.reason})`}`);
+}
+const wf = measure.windowFocus;
+if (wf) console.log(`The measured window: hasFocus ${wf.hasFocus}, visibility ${wf.visibilityState ?? 'not reported'}`);
 // The warm scans repeat identical work inside this one run, so their spread is noise -- and
 // external contention lands in it, where the load average cannot tell whose work it is.
 // Absent means two different things and they must not print the same: a result written before this
@@ -406,6 +422,16 @@ for (const run of measure.runs) {
 if (measure.apply) {
   const a = measure.apply;
   console.log(`Apply ${a.selected} ${a.selectionKind === 'named rules' ? 'changes of named rules (NOT the default selection)' : 'default-ticked changes'}: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
+  // What the window did while that ran. `frozenMs` is the time in gaps over 100 ms, which is the
+  // share of the apply a person would have seen as frozen rather than merely slow.
+  if (a.frames) {
+    console.log(`  frames while applying: ${a.frames.frames} painted, longest gap ${a.frames.maxMs.toFixed(0)} ms, `
+      + `${a.frames.over100} gaps over 100 ms / ${a.frames.over500} over 500 ms / ${a.frames.over1000} over 1 s, `
+      + `${s(a.frames.frozenMs)} s in gaps over 100 ms (${(100 * a.frames.frozenMs / a.totalMs).toFixed(1)}% of the apply)`);
+  }
+  else {
+    console.log('  frames while applying: not measured (no requestAnimationFrame on the measured window)');
+  }
   const t = a.timing;
   if (!t?.valid) {
     console.log(`Apply timing by rule unavailable: ${t?.invalidReason || 'not recorded'}`);
@@ -461,15 +487,18 @@ if (measure.apply) {
         + (d.commits > d.deliveries ? '  <-- FINDING: more commits than deliveries, so a batch was split' : ''));
       if (Math.abs(d.unexplainedMs) > 1) console.log(`  unexplained inside the delivery: ${s(d.unexplainedMs)} s (its time less its commit)`);
       console.log(`  longest stall inside a delivery: ${d.longestStallMs === null ? 'not measured (no sampler was given to the apply)' : `${d.longestStallMs.toFixed(0)} ms`}`);
+      // The same freeze as a person would have seen it. Read the frame control above before this.
+      console.log(`  longest gap with no frame painted, inside a delivery: ${d.longestFrameGapMs === null ? 'not measured (no frame sampler, or the window had no requestAnimationFrame)' : `${d.longestFrameGapMs.toFixed(0)} ms`}`);
       console.log(`  unaccounted (progress window, bookkeeping): ${s(d.unaccountedMs)} s`
         + (d.overlapsTransaction ? '  <-- FINDING: the delivery cost more than the gap between transactions, so it ran inside one, which the design forbids' : ''));
       const worst = [...d.rows].sort((a2, b2) => b2.ms - a2.ms).slice(0, 5);
       if (worst.length) {
-        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   commits   stall ms');
+        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   commits   stall ms   frame gap ms');
         for (const r of worst) {
           console.log(['                     ', String(r.trigger).padEnd(9), String(r.changes).padStart(7),
             r.ms.toFixed(0).padStart(10), String(r.mergedMs ?? '-').padStart(11), String(r.commits ?? '-').padStart(9),
-            String(r.stallMs ?? '-').padStart(10)].join(' '));
+            (r.stallMs === null || r.stallMs === undefined ? '-' : r.stallMs.toFixed(0)).padStart(10),
+            (r.frameGapMs === null || r.frameGapMs === undefined ? '-' : r.frameGapMs.toFixed(0)).padStart(14)].join(' '));
         }
       }
     }

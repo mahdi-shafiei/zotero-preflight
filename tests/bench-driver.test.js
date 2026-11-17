@@ -17,6 +17,9 @@ const {
   warmScanSpread,
   assessRun,
   MAX_WARM_SCAN_SPREAD,
+  createFrameSampler,
+  summarizeFrameGaps,
+  runFrameControl,
   measureLibraryScan,
   applyDefaultSelection,
   summarizeApplyTiming,
@@ -196,37 +199,46 @@ test('the wait holds out for consecutive quiet windows, not the first quiet one'
   for (const summary of quiet.windowSummaries.slice(-3)) assert.ok(summary.maxMs <= 50, `window max ${summary.maxMs}`);
 });
 
-// The differential control for the fix, on one scripted pattern: a stall in the first window and
-// another in the third, so the second window is quiet ON ITS OWN. Asking for one quiet window ends
-// the wait there -- which is what the real leg did, 1.0 s in, with 452 ms of Zotero's startup still
-// to come. Asking for three carries on past it.
-test('CONTROL: an isolated quiet window ends a one-window wait and not a three-window one', async () => {
-  // Measured, not assumed: the first attempt put both 120 ms blocks in the first two windows, so
-  // there was no isolated quiet window to be fooled by and the control proved nothing. These two
-  // 80 ms blocks give window maxima of `80 0 79 0 0 0` over three consecutive probe runs -- noisy,
-  // QUIET ON ITS OWN, noisy, then quiet for good.
+// The differential control for the fix. 🚨 Its first version asserted the exact window indices
+// (`afterOne.windows === 2`, and that the third window held a stall). That passed four times in
+// isolation and failed inside the full suite, where sibling test files are separate processes
+// competing for CPU: a stray 60 ms stall lands in a 60 ms window and makes it noisy, and the
+// indices move. A control that cries wolf is worse than none.
+//
+// So this asserts the PROPERTY instead, which contention can only delay and never invert: three
+// consecutive quiet windows cannot be satisfied before the first quiet one, and the counter must
+// reset at least once on a pattern with stalls in it.
+test('CONTROL: asking for three quiet windows outlasts asking for one, and the counter resets', async () => {
   const scripted = () => [setTimeout(() => blockFor(80), 5), setTimeout(() => blockFor(80), 150)];
+
   const timers = scripted();
   let afterOne;
   try {
-    afterOne = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 1, maxWaitMs: 4000 });
+    afterOne = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 1, maxWaitMs: 8000 });
   } finally {
     for (const timer of timers) clearTimeout(timer);
   }
-  assert.equal(afterOne.quiet, true);
-  assert.equal(afterOne.windows, 2, 'one window is enough, so it stops at the isolated quiet one');
-  assert.equal(afterOne.windowSummaries[1].maxMs <= 50, true, 'and window 2 is the quiet one it stopped on');
 
   const again = scripted();
   let afterThree;
   try {
-    afterThree = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 3, maxWaitMs: 4000 });
+    afterThree = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 3, maxWaitMs: 8000 });
   } finally {
     for (const timer of again) clearTimeout(timer);
   }
+
+  assert.equal(afterOne.quiet, true);
   assert.equal(afterThree.quiet, true);
-  assert.ok(afterThree.windows >= 5, `three in a row cannot include the stalled third window, got ${afterThree.windows}`);
-  assert.ok(afterThree.windowSummaries[2].maxMs > 50, 'and the third window did hold the second stall');
+  assert.ok(afterThree.windows > afterOne.windows,
+    `three in a row (${afterThree.windows} windows) must outlast one (${afterOne.windows})`);
+  // The three that ended it are quiet, whatever came before them.
+  for (const summary of afterThree.windowSummaries.slice(-3)) assert.ok(summary.maxMs <= 50, `window max ${summary.maxMs}`);
+  // And the counter did reset: a noisy window follows a quiet one somewhere in the sequence, which
+  // is the case a one-window wait stops on and this one does not.
+  const maxima = afterThree.windowSummaries.map((summary) => summary.maxMs);
+  const resetAt = maxima.findIndex((ms, i) => i > 0 && ms > 50 && maxima[i - 1] <= 50);
+  assert.ok(resetAt > 0 || maxima.filter((ms) => ms > 50).length >= 2,
+    `the pattern gave no reset to observe: [${maxima.map((ms) => ms.toFixed(0)).join(" ")}]`);
 });
 
 test('CONTROL: a thread that never stops stalling is reported as never quiet', async () => {
@@ -361,6 +373,89 @@ test('CONTROL: an instrument that did not run cannot make a run acceptable', () 
 test('CONTROL: a run with no apply is still acceptable, because not every leg applies', () => {
   const verdict = assessRun({ ...VALID(), apply: null });
   assert.equal(verdict.ok, true);
+});
+
+// --- frames the window did not paint ----------------------------------------------------------
+//
+// The lag sampler measures a timer being late, which says the event loop was blocked. It does not
+// say the window stopped painting, and that is what a person sees. The one-notice apply stalls
+// 2,511 ms inside its single delivery, against 1,407 ms as the worst stall of the design it
+// replaced, and everything known about that freeze is timer lateness on a window nobody watched.
+//
+// A gap between consecutive animation frames is the direct quantity: ~16.7 ms is a painting window,
+// and 2,500 ms is a frozen one.
+
+/** An rAF shim driven by a timer, as a window's would be driven by the refresh driver. */
+function fakeFrames(clock, { everyMs = 16 } = {}) {
+  return (callback) => clock.setTimeout(() => callback(clock.now()), everyMs);
+}
+
+test('the frame sampler records the gap between consecutive frames', async () => {
+  const clock = realClock();
+  const sampler = createFrameSampler({ ...clock, requestAnimationFrame: fakeFrames(clock) });
+  sampler.start();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const gaps = sampler.stop();
+  assert.ok(gaps.length >= 5, `expected several frames in 200 ms, got ${gaps.length}`);
+  // Every gap is a plausible frame interval, and none is negative.
+  assert.ok(gaps.every((ms) => ms >= 0 && ms < 120), `gaps were ${gaps.join(", ")}`);
+});
+
+test('a block on the thread shows as one long gap, and the window of it can be read off the sampler', async () => {
+  const clock = realClock();
+  const sampler = createFrameSampler({ ...clock, requestAnimationFrame: fakeFrames(clock) });
+  sampler.start();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const mark = sampler.mark();
+  blockFor(300);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const during = sampler.since(mark);
+  const gaps = sampler.stop();
+
+  assert.ok(Math.max(...gaps) >= 280, `the longest gap was ${Math.max(...gaps).toFixed(0)} ms`);
+  assert.ok(Math.max(...during) >= 280, 'and the window read off the sampler holds it');
+  // The gaps before the mark are not in that window: a per-delivery figure must not inherit the
+  // whole run's worst frame.
+  assert.ok(during.length < gaps.length, `window ${during.length} of ${gaps.length} gaps`);
+});
+
+test('CONTROL: a window with no requestAnimationFrame reports the instrument absent, not zero frames', () => {
+  const sampler = createFrameSampler({ ...realClock(), requestAnimationFrame: null });
+  assert.equal(sampler.available, false);
+  sampler.start();
+  assert.equal(sampler.stop(), null, 'null, because a frame count of 0 would read as a frozen window');
+  assert.equal(sampler.mark(), null);
+  assert.deepEqual(sampler.since(null), null);
+  assert.equal(summarizeFrameGaps(null), null);
+});
+
+test('the gap summary buckets what a person would notice, and totals the frozen time', () => {
+  const summary = summarizeFrameGaps([16, 17, 16, 120, 16, 600, 16, 2500, 17]);
+  assert.equal(summary.frames, 9);
+  assert.equal(summary.maxMs, 2500);
+  assert.equal(summary.over100, 3);
+  assert.equal(summary.over500, 2);
+  assert.equal(summary.over1000, 1);
+  // The visibly frozen total: the gaps over 100 ms, which is 120 + 600 + 2500.
+  assert.equal(summary.frozenMs, 3220);
+  assert.equal(summary.p50Ms, 17);
+});
+
+test('the frame control passes on a painting window and fails on a blocked one', async () => {
+  const clock = realClock();
+  const quiet = await runFrameControl(clock, { requestAnimationFrame: fakeFrames(clock), idleMs: 200, busyMs: 150 });
+  assert.equal(quiet.passed, true, JSON.stringify(quiet));
+  assert.ok(quiet.idle.frames >= 5, `only ${quiet.idle.frames} frames in the idle stretch`);
+  assert.ok(quiet.busy.maxMs >= 130, `the block read as ${quiet.busy.maxMs.toFixed(0)} ms`);
+});
+
+test('CONTROL: a window whose frames never arrive fails the frame control rather than reading as painted', async () => {
+  // rAF that is never called back: Gecko suspends it for a window it treats as hidden, which is
+  // the failure this control exists to catch -- a run reporting "no long gaps" because there were
+  // no frames at all.
+  const never = await runFrameControl(realClock(), { requestAnimationFrame: () => 1, idleMs: 120, busyMs: 60 });
+  assert.equal(never.passed, false);
+  assert.match(never.reason, /no frames|never/i);
 });
 
 test('summarizeLateness reports the tail and the stalls over 100 ms and 1 s', () => {
@@ -1014,6 +1109,30 @@ test('a delivery states what its own commit did not account for, rather than lea
   assert.equal(d.unexplainedMs, 20);
 });
 
+test("each delivery carries the worst frame gap inside it, so the freeze is one row", async () => {
+  // A stub frame sampler: this pins the plumbing from the sampler to the delivery row, which is
+  // what was missing twice before for other fields. What the sampler itself measures is tested
+  // against a real rAF above.
+  const gaps = [16, 17, 2500, 16];
+  const frames = { available: true, mark: () => 2, since: () => gaps.slice(2), stop: () => gaps };
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'final', changes: 7147, costMs: 5291, reported: { mergedMs: 5291, commits: 1 } }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, frames });
+  const row = applied.timing.deliveries.rows[0];
+  assert.equal(row.frameGapMs, 2500, 'the longest gap inside the delivery, not the run');
+  assert.equal(applied.timing.deliveries.longestFrameGapMs, 2500);
+});
+
+test('CONTROL: with no frame sampler the delivery says so, rather than reporting a gap of zero', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'final', changes: 1, costMs: 10, reported: { mergedMs: 10, commits: 1 } }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.deliveries.rows[0].frameGapMs, null);
+  assert.equal(applied.timing.deliveries.longestFrameGapMs, null, 'absence, not a window that never froze');
+});
+
 test('CONTROL: a stall nothing measured is reported as not measured, never as zero', async () => {
   const { context, clock, run } = timedApplyHost({
     deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: {} }]
@@ -1235,6 +1354,8 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
   assert.deepEqual(steps, [
     'settle', 'wait for library data', 'wait for the items view', 'wait for a quiet main thread', 'sampler control',
+    // The frame sampler's own validity, proven before any figure from it is read.
+    'frame control',
     'cold ids', 'cold wait', 'cold hydrate', 'cold scan', 'cold partition', 'cold preview', 'cold done',
     // The second control is the one that says whether anything else was on the thread while the
     // work ran, so it is part of every run's sequence, not an extra for apply runs.
