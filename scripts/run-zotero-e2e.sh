@@ -79,9 +79,9 @@ if (!rollback || rollback.ran !== true) {
   console.error(`The rollback leg did not run: ${rollback?.reason || 'no result'}.`);
   process.exit(1);
 }
-// The notice leg fails open in the node tests too, and is the only check that a real
-// Zotero.Notifier.Queue holds the structure notice batching reads, and that the UI hears each
-// changed record once, alone, and never inside one of the apply's transactions.
+// The notice leg fails open in the node tests too, and is the only check that a real Zotero hears
+// a whole apply as ONE notice naming every changed record, in change order, and never inside one
+// of the apply's transactions.
 const notices = result.noticeBatching?.outcome;
 if (!notices || notices.ran !== true) {
   console.error(`The notice-batching leg did not run: ${notices?.reason || 'no result'}.`);

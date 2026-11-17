@@ -763,10 +763,13 @@ test('CONTROL: timings that cannot be paired with the apply\'s results are marke
 // a residual (the apply's total less its transactions) covering the notice deliveries, the idle
 // waits and the progress window together. These fields separate the deliveries out of it.
 
+// A delivery of the apply's held queues: one commit, and what it cost. The product makes exactly
+// one of these per apply; the fixture keeps three so the per-row reporting is still exercised and a
+// run that somehow delivers more than once is still readable.
 const DELIVERED = [
-  { trigger: 'first', changes: 1, costMs: 50, reported: { mergedMs: 9, items: 1, longestItemMs: 41 } },
-  { trigger: 'k', changes: 2, costMs: 120, reported: { mergedMs: 12, items: 2, longestItemMs: 44 } },
-  { trigger: 'final', changes: 1, costMs: 30, reported: { mergedMs: 5, items: 1, longestItemMs: 30 } }
+  { trigger: 'final', changes: 1, costMs: 50, reported: { mergedMs: 41, commits: 1 } },
+  { trigger: 'final', changes: 2, costMs: 120, reported: { mergedMs: 112, commits: 1 } },
+  { trigger: 'final', changes: 1, costMs: 30, reported: { mergedMs: 25, commits: 1 } }
 ];
 
 test('the apply step reports each notice delivery with the fields the spec names', async () => {
@@ -774,14 +777,12 @@ test('the apply step reports each notice delivery with the fields the spec names
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
   const d = applied.timing.deliveries;
   assert.equal(d.instrumented, true);
-  assert.deepEqual(d.rows.map((r) => r.trigger), ['first', 'k', 'final']);
   assert.deepEqual(d.rows.map((r) => r.changes), [1, 2, 1]);
   assert.deepEqual(d.rows.map((r) => r.ms), [50, 120, 30]);
-  assert.deepEqual(d.rows.map((r) => r.mergedMs), [9, 12, 5]);
-  assert.deepEqual(d.rows.map((r) => r.items), [1, 2, 1]);
-  assert.deepEqual(d.rows.map((r) => r.longestItemMs), [41, 44, 30]);
+  assert.deepEqual(d.rows.map((r) => r.mergedMs), [41, 112, 25]);
+  assert.deepEqual(d.rows.map((r) => r.commits), [1, 1, 1]);
   // The report lists deliveries and their triggers: a trigger that never fired is absent, not zero.
-  assert.deepEqual(d.byTrigger, { first: 1, k: 1, final: 1 });
+  assert.deepEqual(d.byTrigger, { final: 3 });
 });
 
 test('the delivery totals say how much of the gap between transactions the notices account for', async () => {
@@ -794,7 +795,7 @@ test('the delivery totals say how much of the gap between transactions the notic
   assert.equal(d.noticeMs, 200);
   // What is left is what nothing has measured yet, and it has to be reported to be found.
   assert.equal(d.unaccountedMs, 15);
-  assert.equal(d.itemDeliveries, 4);
+  assert.equal(d.commits, 3, 'one commit per delivery');
 });
 
 test("each delivery's stall is the lateness inside its own window, not the run's", async () => {
@@ -818,13 +819,16 @@ test("each delivery's stall is the lateness inside its own window, not the run's
   assert.equal(applied.timing.deliveries.longestStallMs, 288);
 });
 
-test('a one-item delivery over 100 ms is visible in the report, which the spec calls a finding', async () => {
+test('the commits are counted, so a split batch or a mid-apply delivery is visible', async () => {
+  // What the report flags. One commit for the whole apply is the design: more
+  // deliveries than one means a schedule came back, and more commits than deliveries means the
+  // per-item split did -- which cost 366.9 s of re-sorting in the three runs that measured it.
   const { context, clock, run } = timedApplyHost({
-    deliveries: [{ trigger: 'k', changes: 3, costMs: 400, reported: { mergedMs: 10, items: 3, longestItemMs: 137 } }]
+    deliveries: [{ trigger: 'final', changes: 3, costMs: 400, reported: { mergedMs: 390, commits: 3 } }]
   });
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
-  assert.equal(applied.timing.deliveries.longestItemMs, 137);
-  assert.equal(applied.timing.deliveries.itemDeliveries, 3);
+  assert.equal(applied.timing.deliveries.commits, 3);
+  assert.equal(applied.timing.deliveries.deliveries, 1);
 });
 
 test('CONTROL: deliveries that cost more than the gap between transactions are flagged, not rounded away', async () => {
@@ -836,22 +840,22 @@ test('CONTROL: deliveries that cost more than the gap between transactions are f
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
   assert.equal(applied.timing.deliveries.overlapsTransaction, false, 'an honest run is not flagged');
   // The same summary over a delivery longer than the gap it sits in.
-  const impossible = { instrumented: true, rows: [{ trigger: 'k', changes: 1, ms: 99, mergedMs: 1, items: 1, longestItemMs: 1, stallMs: 0 }] };
+  const impossible = { instrumented: true, rows: [{ trigger: 'final', changes: 1, ms: 99, mergedMs: 1, commits: 1, stallMs: 0 }] };
   const summarized = summarizeApplyTiming(run.plan, [], [], 0, impossible);
   assert.equal(summarized.deliveries.unaccountedMs < 0, true);
   assert.equal(summarized.deliveries.overlapsTransaction, true);
 });
 
-test('a delivery carries its waiting and its one-item total, so nothing is left to subtract', async () => {
+test('a delivery states what its own commit did not account for, rather than leaving it subtracted', async () => {
   const { context, clock, run } = timedApplyHost({
-    deliveries: [{ trigger: 'k', changes: 1, costMs: 900, reported: { mergedMs: 0, items: 1, longestItemMs: 20, itemsMs: 20, waitMs: 880 } }]
+    deliveries: [{ trigger: 'final', changes: 1, costMs: 900, reported: { mergedMs: 880, commits: 1 } }]
   });
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
   const d = applied.timing.deliveries;
-  assert.equal(d.waitMs, 880);
-  assert.equal(d.itemsMs, 20);
-  // What the fields do not account for, stated rather than inferred by whoever reads the table.
-  assert.equal(d.unexplainedMs, 0);
+  assert.equal(d.noticeMs, 900);
+  // 20 ms of the delivery was not its commit. Stated, rather than inferred by whoever reads the
+  // table -- a dominant term that is only inferred is not measured.
+  assert.equal(d.unexplainedMs, 20);
 });
 
 test('CONTROL: a stall nothing measured is reported as not measured, never as zero', async () => {
@@ -1212,113 +1216,18 @@ test('CONTROL: a host with no notifier queue is not measured by a bare trigger i
   assert.match(out.reason, /queue to commit/);
 });
 
-test('a delivery row says how many item commits it held, so isolated and burst can be told apart', async () => {
-  // The two regimes differ by ~30x on the real library -- a lone one-item commit sorts in ~314 ms,
-  // the same commit inside a back-to-back burst in ~10.6 ms -- so a mean across them is a cost of
-  // neither. The report's control compares against the isolated population, which needs `items`
-  // per row to be separable; this pins that field rather than the derived mean.
+test('a delivery row carries its commit, so the report can check the probe against it', async () => {
+  // The apply announces everything in ONE commit, and the sort-cost probe's control compares its
+  // largest row against that commit's cost. That needs `commits` and `mergedMs` per row: an
+  // earlier control divided the whole notice time by the item commits instead and rejected two
+  // correct tables, because that mean spanned two regimes ~30x apart.
   const { context, clock, run } = timedApplyHost({
-    deliveries: [
-      { trigger: 'first', changes: 1, costMs: 300, reported: { items: 1, itemsMs: 300, waitMs: 0, mergedMs: 0 } },
-      { trigger: 'k', changes: 1, costMs: 300, reported: { items: 1, itemsMs: 300, waitMs: 0, mergedMs: 0 } },
-      { trigger: 'k', changes: 85, costMs: 900, reported: { items: 85, itemsMs: 900, waitMs: 0, mergedMs: 0 } }
-    ]
+    deliveries: [{ trigger: 'final', changes: 85, costMs: 2600, reported: { mergedMs: 2550, commits: 1 } }]
   });
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
-  const rows = applied.timing.deliveries.rows;
-  const lone = rows.filter((r) => r.items === 1);
-  const burst = rows.filter((r) => r.items > 1);
-  assert.equal(lone.length, 2);
-  assert.equal(burst.length, 1);
-  const perLone = lone.reduce((a, r) => a + r.itemsMs, 0) / lone.length;
-  const perBurstItem = burst.reduce((a, r) => a + r.itemsMs, 0) / burst.reduce((a, r) => a + r.items, 0);
-  assert.equal(perLone, 300, 'an isolated commit costs what it costs');
-  assert.ok(perBurstItem < 15, `a burst commit is far cheaper, got ${perBurstItem}`);
-  // And the mean across both is neither, which is the mistake the control used to make.
-  const mean = applied.timing.deliveries.itemsMs / applied.timing.deliveries.itemDeliveries;
-  assert.ok(mean > perBurstItem && mean < perLone, `the mean ${mean} sits between the two regimes`);
-});
-
-// --- which pacing regime a leg actually ran in -----------------------------------------------
-//
-// The apply's isolated one-item deliveries sorted at 349.6 ms each and its back-to-back commits at
-// 10.6 ms. A figure from one regime says nothing about the other, so a leg has to state which one
-// produced it -- and state it from what the deliveries reported, not from the flag that was asked
-// for. A flag that failed to take hold would otherwise file a second baseline as the counterfactual.
-
-test('an unpaced apply is built by the plugin\'s own wiring, and the result says the pacing was unpaced', async () => {
-  const { context, clock, run } = timedApplyHost({
-    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: { items: 1, paced: false } }]
-  });
-  const asked = [];
-  context.noticeDeliveryRuntime = (options) => {
-    asked.push(options);
-    return { createNotifierQueue: () => ({}), deliverNotices: async () => ({ items: 1, paced: false }) };
-  };
-  const applied = await applyDefaultSelection(context, run, { now: clock.now, pace: false });
-
-  assert.deepEqual(asked, [{ pace: false }], 'the product\'s own method built it, with the pacing off');
-  assert.equal(applied.requestedPacing, 'unpaced');
-  assert.equal(applied.pacing, 'unpaced');
-  // The instrument must still be the outer wrapper, or an unpaced leg measures nothing.
-  assert.equal(applied.timing.deliveries.instrumented, true);
-  assert.equal(applied.timing.deliveries.rows.length, 1);
-  assert.equal(applied.timing.deliveries.rows[0].paced, false);
-});
-
-test('CONTROL: a default apply does not rebuild the delivery, and reads as paced', async () => {
-  const { context, clock, run } = timedApplyHost({
-    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: { items: 1, paced: true } }]
-  });
-  let asked = 0;
-  context.noticeDeliveryRuntime = () => { asked += 1; return {}; };
-  const applied = await applyDefaultSelection(context, run, { now: clock.now });
-
-  assert.equal(asked, 0, 'the product path is left exactly as it was');
-  assert.equal(applied.requestedPacing, 'paced');
-  assert.equal(applied.pacing, 'paced');
-});
-
-test('CONTROL: an unpaced run on a host that cannot unpace is not reported as unpaced', async () => {
-  // No noticeDeliveryRuntime on this host at all: the override cannot take hold, and the apply
-  // runs the paced path. The two fields then disagree, which is the whole point of having both.
-  const { context, clock, run } = timedApplyHost({
-    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: { items: 1, paced: true } }]
-  });
-  const applied = await applyDefaultSelection(context, run, { now: clock.now, pace: false });
-  assert.equal(applied.requestedPacing, 'unpaced');
-  assert.equal(applied.pacing, 'paced', 'what happened, not what was asked for');
-});
-
-test('CONTROL: deliveries that disagree about the pacing read as mixed, never as either one', async () => {
-  const { context, clock, run } = timedApplyHost({
-    deliveries: [
-      { trigger: 'a', changes: 1, costMs: 10, reported: { items: 1, paced: true } },
-      { trigger: 'b', changes: 1, costMs: 10, reported: { items: 1, paced: false } }
-    ]
-  });
-  const applied = await applyDefaultSelection(context, run, { now: clock.now });
-  assert.equal(applied.pacing, 'mixed');
-});
-
-test('CONTROL: a host that holds no notices leaves the pacing unmeasured, not paced', async () => {
-  const { context, clock, run } = timedApplyHost();
-  const applied = await applyDefaultSelection(context, run, { now: clock.now });
-  assert.equal(applied.pacing, 'unmeasured');
-});
-
-test('the environment asks for an unpaced apply, and the run records which it got', async () => {
-  const host = fakeBenchHost();
-  const result = await host.run({
-    PAPER_RECONCILER_BENCH_WARM_RUNS: '0',
-    PAPER_RECONCILER_BENCH_APPLY: '1',
-    PAPER_RECONCILER_BENCH_NO_PACING: '1'
-  });
-  assert.equal(result.apply.requestedPacing, 'unpaced');
-});
-
-test('CONTROL: without the flag the run asks for the paced product path', async () => {
-  const host = fakeBenchHost();
-  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_APPLY: '1' });
-  assert.equal(result.apply.requestedPacing, 'paced');
+  const d = applied.timing.deliveries;
+  assert.deepEqual(d.rows.map((r) => r.commits), [1]);
+  assert.deepEqual(d.rows.map((r) => r.mergedMs), [2550]);
+  assert.equal(d.commits, 1, 'one commit for the whole apply');
+  assert.equal(d.deliveries, 1);
 });

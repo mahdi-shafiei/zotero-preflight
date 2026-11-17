@@ -1285,23 +1285,18 @@ var PaperReconciler = {
    * The host side of notice batching: Zotero notifier queues, and their delivery.
    *
    * Empty -- so the apply notifies at each commit, as it always did -- where this Zotero offers no
-   * notifier queues or the plugin scope no requestIdleCallback (Zotero passes Timer.sys.mjs's to
-   * plugins, xpcom/plugins.js:180). The clock is Date.now: deliveries are timed in whole
-   * milliseconds, which is finer than any decision the schedule makes.
+   * notifier queues. The clock is Date.now: a delivery is timed in whole milliseconds, which is
+   * finer than anything read off it.
    *
-   * `pace` is here for the benchmark and defaults to the product's schedule. An unpaced leg builds
-   * its runtime through this same method so that what it measures is this wiring with one host
-   * dependency changed, rather than a copy of the delivery assembled beside it. Nothing in the
-   * product passes it; see createNoticeDelivery for why the regimes are 30x apart.
+   * This used to require `requestIdleCallback` as well, because one-item notices were delivered in
+   * idle periods. They are not delivered separately at all now: see createNoticeDelivery.
    *
-   * @param {object} [options] pace, false only for a benchmark leg measuring the unpaced regime
    * @returns {object} createNotifierQueue, deliverNotices and now, or nothing
    */
-  noticeDeliveryRuntime({ pace = true } = {}) {
-    const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : null;
-    if (!idle || typeof Zotero.Notifier?.Queue !== 'function' || typeof Zotero.Notifier?.commit !== 'function') return {};
+  noticeDeliveryRuntime() {
+    if (typeof Zotero.Notifier?.Queue !== 'function' || typeof Zotero.Notifier?.commit !== 'function') return {};
     const now = () => Date.now();
-    const delivery = this.createNoticeDelivery({ Notifier: Zotero.Notifier, requestIdleCallback: idle, now, pace });
+    const delivery = this.createNoticeDelivery({ Notifier: Zotero.Notifier, now });
     return {
       createNotifierQueue: () => delivery.createQueue(),
       deliverNotices: (queues) => delivery.deliver(queues),

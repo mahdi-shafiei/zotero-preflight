@@ -111,8 +111,9 @@ function failingPlan() {
   };
 }
 
-// A fake clock: each change's work takes 10 ms and each delivery 100 ms, so after the first
-// delivery 900 ms of work is due -- more than the rest of these plans ever does.
+// A fake clock: each change's work takes 10 ms and each delivery 100 ms. Nothing reads it to
+// schedule anything any more -- the delivery is at the end either way -- but `onNoticeDelivery`
+// reports a delivery's cost from it, and the benchmark reads that.
 function clockedRuntime(host, items, extra = {}) {
   let time = 0;
   const deliveries = [];
@@ -128,7 +129,7 @@ function clockedRuntime(host, items, extra = {}) {
   return { runtime, deliveries };
 }
 
-test('changes are heard when their batch is delivered, never at their own commit, and all by the end', async () => {
+test('changes are heard when the apply ends, never at their own commit, and every one of them', async () => {
   const host = noticeHost();
   const keys = ['A', 'B', 'C'];
   const items = new Map(keys.map((key) => [key, host.item(key)]));
@@ -144,8 +145,10 @@ test('changes are heard when their batch is delivered, never at their own commit
   const summary = await applyRepairPlan({ plan: plan(keys), selectedActionIDs: keys.map((key) => `fix-${key}`), runtime });
 
   assert.equal(summary.applied, 3);
-  assert.deepEqual(heardAtEachCommit, [[], ['A'], ['A']], 'B and C were held past their own commits');
-  assert.deepEqual(deliveries.map(({ trigger, changes }) => [trigger, changes]), [['first', 1], ['final', 2]]);
+  // Nothing at all during the apply: the first change used to be delivered at once, and three
+  // versions of that schedule each cost one full re-sort of the items list per item announced.
+  assert.deepEqual(heardAtEachCommit, [[], [], []], 'every change was held past its own commit');
+  assert.deepEqual(deliveries.map(({ trigger, changes }) => [trigger, changes]), [['final', 3]]);
   assert.deepEqual(host.heard, ['A', 'B', 'C'], 'every change was heard once the apply ended, in order');
 });
 

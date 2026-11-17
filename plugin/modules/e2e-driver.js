@@ -986,17 +986,6 @@ function noticeProbePlan(items) {
   };
 }
 
-// Whether a fresh Zotero.Notifier.Queue, given one item notice through the public queue(), holds
-// it in the structure the delivery reads. Nothing is committed: the probe queue is dropped.
-function noticeQueueStructureOk(Zotero, item) {
-  const probe = new Zotero.Notifier.Queue();
-  Zotero.Notifier.queue('modify', 'item', [item.id], { [item.id]: { paperReconcilerProbe: true } }, probe);
-  const entry = probe._queue?.item?.modify;
-  return probe.size === 1
-    && Array.isArray(entry?.ids) && entry.ids.length === 1 && entry.ids[0] === item.id
-    && entry.data?.[item.id]?.paperReconcilerProbe === true;
-}
-
 /**
  * Retitle the seeded records through an apply that batches its notices, and listen to what the UI
  * is told.
@@ -1015,23 +1004,22 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
   if (typeof Zotero?.Notifier?.registerObserver !== 'function') {
     return { ran: false, reason: 'this host cannot be listened to' };
   }
-  const queueStructureOk = noticeQueueStructureOk(Zotero, items[0]);
-  // The leg is about how a batch is delivered, not when: on a fast host every delivery costs ~0 ms,
-  // the schedule then delivers each change alone, and no batch would ever hold two -- passing
-  // whether the split works or not. So the leg's clock moves only while notices are delivered:
-  // the first change is delivered alone, the rest as one batch when the apply ends.
+  // The leg is about how a batch is delivered. There is no schedule left to defeat -- every
+  // change is held until the apply ends -- so the clock is here only because the runtime reports a
+  // delivery's cost from it.
   let clock = 0;
   runtime.now = () => clock;
   const batchSizes = [];
-  runtime.onNoticeDelivery = ({ changes }) => batchSizes.push(changes);
+  const commitCounts = [];
+  runtime.onNoticeDelivery = ({ changes, commits }) => {
+    batchSizes.push(changes);
+    commitCounts.push(commits ?? null);
+  };
   const deliverNotices = runtime.deliverNotices;
-  // The schedule times a batch by the merged cost a delivery reports, so the leg
-  // reports one that leaves room for every change after the first. Both are set: the clock moves
-  // so a host reporting nothing still batches, and the merged part is what the schedule reads.
   runtime.deliverNotices = async (queues, trigger) => {
     const reported = await deliverNotices(queues, trigger);
     clock += 1000;
-    return { ...(reported || {}), mergedMs: 1000 };
+    return reported;
   };
   // The apply's own transactions only: Zotero.DB.inTransaction() is true for Zotero's background
   // transactions too, which say nothing about this apply.
@@ -1060,14 +1048,18 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
   const results = summary.results || [];
   return {
     ran: true,
-    queueStructureOk,
     applied: summary.applied,
     failed: summary.failed,
     errors: results.filter((result) => result.status === 'failed').map((result) => `${result.error}`),
-    // The corpus: a batch of one proves nothing about the split.
+    // The corpus: how many changes each delivery carried, and how many commits it made of them.
     batchSizes,
+    commitCounts,
     heardOrder: heard.flatMap((notice) => notice.ours.map((id) => indexByID.get(id))),
-    oneItemPerNotice: heard.every((notice) => notice.total === 1),
+    // What the design buys: the whole apply arrives as ONE `modify`/`item` notice naming every
+    // record. `noticesHeard` is the count of those notices, so a host that went back to one per
+    // item reads as the number of records rather than as 1.
+    noticesHeard: heard.length,
+    itemsPerNotice: heard.map((notice) => notice.total),
     heardInsideApplyTransaction: heard.filter((notice) => notice.insideApplyTransaction).length
   };
 }
@@ -1880,12 +1872,15 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   // run-zotero-e2e.sh refuses a host result in which it did not run.
   const noticeItems = await seedDisposableNoticeRecords(rootContext);
   const noticeOutcome = await readNoticeBatchingOutcome(rootContext, noticeItems, applyPlan);
-  const noticeOk = !noticeOutcome.ran || (noticeOutcome.queueStructureOk === true
-    && noticeOutcome.applied === NOTICE_RECORDS
+  const noticeOk = !noticeOutcome.ran || (noticeOutcome.applied === NOTICE_RECORDS
     && noticeOutcome.failed === 0
-    && noticeOutcome.batchSizes.some((size) => size > 1)
+    // One delivery, carrying every change, committed once: the whole apply is one notice naming
+    // every record. A host that delivered per change, or split a batch per item, fails all three.
+    && noticeOutcome.batchSizes.join(',') === String(NOTICE_RECORDS)
+    && noticeOutcome.commitCounts.join(',') === '1'
+    && noticeOutcome.noticesHeard === 1
+    && noticeOutcome.itemsPerNotice.join(',') === String(NOTICE_RECORDS)
     && noticeOutcome.heardOrder.join(',') === Array.from({ length: NOTICE_RECORDS }, (_, index) => index).join(',')
-    && noticeOutcome.oneItemPerNotice === true
     && noticeOutcome.heardInsideApplyTransaction === 0);
 
   // Last, so a failure here cannot mask any leg above. It needs the main window up: the driver

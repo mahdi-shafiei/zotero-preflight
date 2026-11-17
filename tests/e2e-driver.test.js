@@ -1404,11 +1404,15 @@ async function noticeHost({ delivery = 'bootstrap' } = {}) {
   };
   const host = { Zotero };
   if (delivery === 'bootstrap') host.noticeDeliveryRuntime = () => context.PaperReconciler.noticeDeliveryRuntime();
-  // CONTROL host: delivers each batch as one merged commit, the full re-sort the split avoids.
-  if (delivery === 'merged') {
+  // CONTROL host: commits each held queue separately, which is the per-item split this design
+  // replaced -- one full re-sort of the items list per record. It must fail the leg.
+  if (delivery === 'per-change') {
     host.noticeDeliveryRuntime = () => ({
       createNotifierQueue: () => new Notifier.Queue(),
-      deliverNotices: async (queues) => { await Notifier.commit(queues); },
+      deliverNotices: async (queues) => {
+        for (const queue of queues) await Notifier.commit([queue]);
+        return { mergedMs: 0, commits: queues.length };
+      },
       now: () => Date.now()
     });
   }
@@ -1422,28 +1426,32 @@ test('the notice leg seeds records it can retitle', async () => {
   assert.ok(seeded.every((item) => Number.isInteger(item.id)), 'saved, so each has an id to be heard by');
 });
 
-test('each retitled record is heard once, alone, in change order, and never inside the apply\'s transaction', async () => {
+test('the whole apply is heard as one notice naming every record, in change order, outside its transactions', async () => {
   const host = await noticeHost();
   const seeded = await seedDisposableNoticeRecords(host);
   const outcome = await readNoticeBatchingOutcome(host, seeded, healthRuntime.applyRepairPlan);
 
   assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
-  assert.equal(outcome.queueStructureOk, true);
   assert.equal(outcome.applied, NOTICE_RECORDS, outcome.errors.join('; '));
-  assert.deepEqual(outcome.batchSizes, [1, NOTICE_RECORDS - 1], 'the first change alone, the rest as one batch');
+  assert.deepEqual(outcome.batchSizes, [NOTICE_RECORDS], 'one delivery, carrying every change');
+  assert.deepEqual(outcome.commitCounts, [1], 'and it committed them once');
+  assert.equal(outcome.noticesHeard, 1, 'the UI heard one notice for the apply');
+  assert.deepEqual(outcome.itemsPerNotice, [NOTICE_RECORDS], 'naming every record');
   assert.deepEqual(outcome.heardOrder, Array.from({ length: NOTICE_RECORDS }, (_, index) => index));
-  assert.equal(outcome.oneItemPerNotice, true);
   assert.equal(outcome.heardInsideApplyTransaction, 0);
 });
 
-// What the split exists to prevent: one notice naming several records. A host that delivers each
-// batch as one merged commit must fail the leg, or the leg does not measure the split.
-test('CONTROL: a host that delivers each batch merged fails the one-item check', async () => {
-  const host = await noticeHost({ delivery: 'merged' });
+// What this design exists to prevent: one notice per record, each costing a full re-sort of the
+// items list. A host that commits each held queue separately must fail the leg, or the leg does not
+// measure the merge.
+test('CONTROL: a host that commits each change separately fails the one-notice check', async () => {
+  const host = await noticeHost({ delivery: 'per-change' });
   const seeded = await seedDisposableNoticeRecords(host);
   const outcome = await readNoticeBatchingOutcome(host, seeded, healthRuntime.applyRepairPlan);
   assert.equal(outcome.ran, true);
-  assert.equal(outcome.oneItemPerNotice, false);
+  assert.equal(outcome.noticesHeard, NOTICE_RECORDS, 'one notice per record, which is the defect');
+  assert.deepEqual(outcome.itemsPerNotice, Array.from({ length: NOTICE_RECORDS }, () => 1));
+  assert.deepEqual(outcome.commitCounts, [NOTICE_RECORDS]);
 });
 
 test('a host that holds no notices does not run the notice leg', async () => {

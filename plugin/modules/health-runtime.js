@@ -255,7 +255,7 @@ function withNoticeQueue(saveOptions, runtime) {
  * notifies at each commit, as it always did -- the same result, slower.
  *
  * @param {object} runtime createNotifierQueue, deliverNotices(queues, trigger) -> optional
- *   {mergedMs, ...}, and optionally now and onNoticeDelivery for the benchmark, told
+ *   {mergedMs, commits}, and optionally now and onNoticeDelivery for the benchmark, told
  *   {trigger, changes, ms} plus whatever the host reported
  * @returns {object|null}
  */
@@ -272,10 +272,8 @@ function noticeBatching(runtime) {
     }
   });
   return {
-    now,
     queue: () => runtime.createNotifierQueue(),
-    committed: (queue, workMs) => batcher.committed(queue, workMs),
-    failed: (workMs) => batcher.failed(workMs),
+    committed: (queue) => batcher.committed(queue),
     finish: () => batcher.finish()
   };
 }
@@ -406,7 +404,6 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
     }
     const recorder = fetchRecorder(runtime);
     const queue = notices?.queue() || null;
-    const started = notices?.now();
     try {
       let appliedChanges = 0;
       await runTx(async () => {
@@ -437,14 +434,14 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
         }
       });
       record(action, { actionID: action.id, status: 'applied', appliedChanges });
-      // Awaited: the next change's transaction must not open while this batch's listeners still
-      // query the shared connection.
-      if (notices) await notices.committed(queue, notices.now() - started);
+      // Held, not delivered: the whole apply is announced once, in the `finally` below. Nothing
+      // is delivered while one of these transactions is open: that is not allowed.
+      if (notices) await notices.committed(queue);
     } catch (error) {
       record(action, { actionID: action.id, status: 'failed', error: error?.message || String(error) });
       stopReason = await putBackFailedChange(runtime, recorder.fetched);
-      // Its queue is dropped with its transaction: the UI never hears of a change that did not happen.
-      if (notices) await notices.failed(notices.now() - started);
+      // Its queue is dropped with its transaction, and never held: the UI never hears of a change
+      // that did not happen.
     }
   }
   } finally {

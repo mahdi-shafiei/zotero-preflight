@@ -532,10 +532,16 @@ function sortsDuring(sorts) {
 
 /**
  * Record what each notice delivery cost. The hook is already there: the batcher calls
- * `runtime.deliverNotices(queues, trigger)` once per batch and hands back what the delivery
- * reported -- mergedMs, items, longestItemMs (plugin/modules/health-runtime.js:270,
- * plugin/modules/notice-delivery.js:105). So the benchmark wraps that one call and adds nothing to
- * the apply itself; the per-rule timing stays exactly as it was.
+ * `runtime.deliverNotices(queues, trigger)` once and hands back what the delivery reported --
+ * mergedMs and commits (plugin/modules/health-runtime.js:269, plugin/modules/notice-delivery.js:39).
+ * So the benchmark wraps that one call and adds nothing to the apply itself; the per-rule timing
+ * stays exactly as it was.
+ *
+ * The one-item and idle-period fields this used to carry (items, longestItemMs, itemsMs, waitMs,
+ * idleRequests, longestIdleGapMs, maxRoomOfferedMs, maxRejectedRoomMs, paced) measured a delivery
+ * that split a batch into one commit per item and paced them. Three versions of that schedule were
+ * measured and all of them paid one full re-sort of the list per item announced, so the split is
+ * gone and so are its instruments.
  *
  * @param {object} runtime the apply runtime, wrapped in place
  * @param {object} tuning now, the run's lag sampler when one is running, and the view-sort probe
@@ -561,40 +567,12 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
       changes: Array.isArray(queues) ? queues.length : null,
       ms: now() - started,
       mergedMs: reported?.mergedMs ?? null,
-      items: reported?.items ?? null,
-      longestItemMs: reported?.longestItemMs ?? null,
-      itemsMs: reported?.itemsMs ?? null,
-      waitMs: reported?.waitMs ?? null,
-      idleRequests: reported?.idleRequests ?? null,
-      longestIdleGapMs: reported?.longestIdleGapMs ?? null,
-      maxRoomOfferedMs: reported?.maxRoomOfferedMs ?? null,
-      maxRejectedRoomMs: reported?.maxRejectedRoomMs ?? null,
-      paced: reported?.paced ?? null,
+      commits: reported?.commits ?? null,
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
     });
     return reported;
   };
   return { instrumented: true, rows };
-}
-
-/**
- * Which pacing regime the deliveries ACTUALLY ran in, read off the deliveries themselves.
- *
- * The flag says what was asked for; this says what happened. They are both reported because an
- * unpaced override that fails to take hold -- a host with no notifier queues, a wiring method that
- * is not there -- produces a perfectly ordinary paced apply, and filing that as the counterfactual
- * would answer the question with a second copy of the baseline. The two regimes differ by 30x on
- * the real library, so neither figure means anything without knowing which one it is.
- *
- * @param {object} collected what instrumentNoticeDeliveries returned
- * @returns {string} paced, unpaced, mixed, or unmeasured
- */
-function measuredPacing(collected) {
-  if (!collected.instrumented || !collected.rows.length) return 'unmeasured';
-  const seen = new Set(collected.rows.map((row) => row.paced));
-  if (seen.size === 1 && seen.has(null)) return 'unmeasured';
-  if (seen.size > 1) return 'mixed';
-  return seen.has(true) ? 'paced' : 'unpaced';
 }
 
 /**
@@ -612,32 +590,18 @@ function summarizeDeliveries(collected, betweenMs) {
     instrumented: true,
     deliveries: rows.length,
     noticeMs,
-    // betweenMs is a residual, so this is what nothing has measured yet: the idle waits, the
-    // progress window's redraws and the apply's own bookkeeping, still together.
+    // betweenMs is a residual, so this is what nothing has measured yet: the progress window's
+    // redraws and the apply's own bookkeeping, still together.
     unaccountedMs: betweenMs === null ? null : betweenMs - noticeMs,
-    // The deliveries happen between the transactions, so they cannot cost more than the gap
-    // between them. If they do, one ran while a transaction was open -- which is not allowed
-    // and a test asserts against. A quietly negative number here would read as rounding.
+    // The delivery happens after the transactions, so it cannot cost more than the gap between
+    // them. If it does, it ran while one was open -- which is not allowed and a test asserts
+    // against. A quietly negative number here would read as rounding.
     overlapsTransaction: betweenMs !== null && betweenMs - noticeMs < 0,
-    itemDeliveries: rows.reduce((acc, row) => acc + (row.items || 0), 0),
-    longestItemMs: rows.reduce((acc, row) => Math.max(acc, row.longestItemMs || 0), 0),
-    itemsMs: rows.reduce((acc, row) => acc + (row.itemsMs || 0), 0),
-    waitMs: rows.reduce((acc, row) => acc + (row.waitMs || 0), 0),
-    // The two that separate a spin from a starved callback: thousands of requests with millisecond
-    // gaps is a spin; one request per delivery with a gap the size of the whole wait is not, and
-    // the loop's deadline does nothing for that case.
-    idleRequests: rows.reduce((acc, row) => acc + (row.idleRequests || 0), 0),
-    longestIdleGapMs: rows.reduce((acc, row) => Math.max(acc, row.longestIdleGapMs || 0), 0),
-    // What the host actually grants, so the cap is set from measurement. `maxRejected` is the
-    // actionable one: a period rejected for want of room was under the cap by definition, so the
-    // largest of those says how close the best failure got.
-    maxRoomOfferedMs: rows.reduce((acc, row) => Math.max(acc, row.maxRoomOfferedMs || 0), 0),
-    maxRejectedRoomMs: rows.reduce((acc, row) => Math.max(acc, row.maxRejectedRoomMs || 0), 0),
-    // Stated, not left to the reader's arithmetic: what the delivery's own fields do not cover.
-    unexplainedMs: rows.reduce(
-      (acc, row) => acc + row.ms - (row.mergedMs || 0) - (row.itemsMs || 0) - (row.waitMs || 0),
-      0
-    ),
+    // How many commits the whole apply made. One per delivery, and one delivery per apply, is the
+    // design; a run reporting more has lost the thing it was changed for.
+    commits: rows.reduce((acc, row) => acc + (row.commits || 0), 0),
+    // Stated, not left to the reader's arithmetic: what the delivery's own figures do not cover.
+    unexplainedMs: rows.reduce((acc, row) => acc + row.ms - (row.mergedMs || 0), 0),
     // A stall no sampler was given to measure is not a stall of zero. The run path went a whole
     // leg without threading one, and the report read "longest stall: 0 ms" while the run's own
     // sampler had seen 2.9 s.
@@ -972,7 +936,7 @@ const FAILURE_EXAMPLES = 5;
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, withProgressWindow = false, pace = true }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, withProgressWindow = false }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
   const ruleFor = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
   // `rules` reaches changes Tick Safe leaves unticked. `selectedByDefault` is
@@ -1011,15 +975,6 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   // The runtime the scan command applies through, built by the same method with the same lookup,
   // so the benchmark times the path a user's apply takes rather than a copy of it.
   const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
-  // An unpaced apply is the same wiring with one host dependency changed, built by the plugin's
-  // own `noticeDeliveryRuntime` so the leg measures the product's delivery rather than a copy of
-  // it. Before the instrument below, which replaces `deliverNotices`: the other order would throw
-  // the wrapper away and the leg would record no deliveries at all. Where the host offers no
-  // notice batching this is a no-op, which is why the result reports the pacing it measured
-  // alongside the one it asked for.
-  if (!pace && typeof rootContext.noticeDeliveryRuntime === 'function') {
-    Object.assign(runtime, rootContext.noticeDeliveryRuntime({ pace: false }));
-  }
   // A runtime without a runner is passed through untouched: wrapping it would replace
   // applyRepairPlan's own default.
   // Created before the other two, because both take deltas from it. Without that the sorts are one
@@ -1079,10 +1034,6 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   return {
     selected: selected.length,
     selectionKind,
-    // Both, never one: see measuredPacing. `requestedPacing` is the leg's intent and `pacing` is
-    // what the deliveries did, so a disagreement is a reading on the page rather than a silence.
-    requestedPacing: pace ? 'paced' : 'unpaced',
-    pacing: measuredPacing(collected),
     totalMs,
     summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
     timing: timings
@@ -1274,12 +1225,6 @@ async function runDisposableBench(rootContext = root, options = {}) {
       const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
       const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
       const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
-      // The counterfactual an earlier estimate was arithmetic over: one-item commits back to back,
-      // with the idle wait between them removed. Measured: 380.1 s of sorting against the
-      // paced 366.9 s, so the wait is not what makes a lone sort cost 30x. Kept as the instrument
-      // that settled it -- a measurement, not a product mode, and the result states which regime
-      // it got because `measuredPacing` reads that off the deliveries rather than off this flag.
-      const applyUnpaced = env('PAPER_RECONCILER_BENCH_NO_PACING') === '1';
       // Semicolon-separated, because a rule name contains ' / '.
       const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
       apply = await sampled(clock, (sampler) => applyDefaultSelection(
@@ -1292,8 +1237,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
           perRule: applyPerRule,
           rules: applyRules.length ? applyRules : null,
           sampler,
-          withProgressWindow: applyWithWindow,
-          pace: !applyUnpaced
+          withProgressWindow: applyWithWindow
         }
       ));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);

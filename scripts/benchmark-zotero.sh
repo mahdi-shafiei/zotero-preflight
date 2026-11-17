@@ -30,13 +30,6 @@
 #                           250 ms redraws are inside the measured time and stalls.
 #   BENCH_APPLY_LIMIT=N     apply only the first N of that selection, in plan order -- the same
 #                           prefix a timed-out full run gets through, so the two are comparable
-#   BENCH_NO_PACING=1       apply with the idle wait between one-item commits REMOVED, so the
-#                           commits go out back to back. A measurement of the counterfactual, not
-#                           a product mode: the product always paces. Its answer is in: 380.1 s of
-#                           sorting against the paced 366.9 s, with the 30x between lone and
-#                           back-to-back commits intact, so the wait is not what causes it. A
-#                           figure from one regime still says nothing about the other, so the
-#                           report states the regime it measured before any number.
 #   BENCH_SORT_PROBE=1      before the scans, time a `modify`/`item` notice of several sizes and
 #                           the list's own sort inside it. One item takes the targeted path and
 #                           anything more takes the full sort, so this is the number a notice
@@ -237,7 +230,6 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
     PAPER_RECONCILER_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
-    PAPER_RECONCILER_BENCH_NO_PACING="${BENCH_NO_PACING:-0}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e
@@ -324,17 +316,18 @@ console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs
 // Taken cold and warm, because the first attempt was taken only cold and its own control rejected
 // it -- the one-item row was 5.44x the apply's per-commit figure.
 if (measure.sortCost) {
-  // Against the apply's ISOLATED one-item commits, not its mean. The mean mixes two regimes that
-  // differ by ~30x -- a lone commit sorts in ~300 ms, the same commit back to back in ~11 ms --
-  // so comparing a probe that is isolated by construction against the mean reported a false
-  // "not comparable" twice before this denominator was fixed.
+  // The apply makes ONE commit naming every item it touched, so the figure the probe is checked
+  // against is that commit's own cost -- not a per-item mean. An earlier version of this control
+  // divided the apply's whole notice time by its item commits and rejected two correct tables at
+  // 5.44x and 4.95x, because that mean spanned two regimes ~30x apart.
   const dl = measure.apply?.timing?.deliveries;
-  const lone = dl?.instrumented ? dl.rows.filter((r) => (r.items || 0) === 1) : [];
-  const perCommit = lone.length ? lone.reduce((a, r) => a + (r.itemsMs || 0), 0) / lone.length : null;
-  const perCommitAll = dl?.instrumented && dl.itemDeliveries ? dl.itemsMs / dl.itemDeliveries : null;
+  const applyCommits = dl?.instrumented ? dl.rows.filter((r) => (r.commits || 0) > 0) : [];
+  const perCommit = applyCommits.length
+    ? applyCommits.reduce((a, r) => a + (r.mergedMs || 0), 0) / applyCommits.reduce((a, r) => a + r.commits, 0)
+    : null;
   if (perCommit !== null) {
-    console.log(`Apply one-item commits: ${lone.length} isolated at ${perCommit.toFixed(1)} ms each, `
-      + `${dl.itemDeliveries - lone.length} in bursts; the run's mean of ${perCommitAll.toFixed(1)} ms spans both and is not a cost of either`);
+    console.log(`Apply commits: ${applyCommits.reduce((a, r) => a + r.commits, 0)} naming `
+      + `${measure.apply.selected} changes, ${perCommit.toFixed(1)} ms each`);
   }
   for (const sc of measure.sortCost) {
     if (!sc.measured) {
@@ -353,18 +346,20 @@ if (measure.sortCost) {
     }
     // The control, and it only means anything for the table taken where the apply runs. A cold
     // table is a different measurement, not a worse one, so it is reported without a verdict.
-    const one = sc.rows.find((r) => r.size === 1 && r.totalMs !== null);
-    if (!one) continue;
+    // Like with like: the apply's single commit names every change, so the probe row to compare it
+    // against is the largest one, not the one-item row.
+    const biggest = [...sc.rows].filter((r) => r.totalMs !== null).sort((a2, b2) => b2.size - a2.size)[0];
+    if (!biggest) continue;
     if (sc.at !== 'after the scans') {
       console.log(`  (not compared with the apply: taken ${sc.at}, where the caches are in a different state)`);
       continue;
     }
     if (perCommit === null) {
-      console.log('  CONTROL: no apply in this run to compare the one-item row against');
+      console.log('  CONTROL: no apply in this run to compare the probe against');
       continue;
     }
-    const ratio = one.totalMs / perCommit;
-    console.log(`  CONTROL: one-item notice ${one.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms per ISOLATED one-item commit in the apply (${ratio.toFixed(2)}x)`
+    const ratio = biggest.totalMs / perCommit;
+    console.log(`  CONTROL: a ${biggest.size}-item notice ${biggest.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms for the apply's own commit (${ratio.toFixed(2)}x)`
       + (ratio < 0.5 || ratio > 2 ? '  <-- FINDING: more than 2x apart, so this table is not comparable with the apply' : '  -> comparable'));
   }
 }
@@ -379,17 +374,6 @@ for (const run of measure.runs) {
 if (measure.apply) {
   const a = measure.apply;
   console.log(`Apply ${a.selected} ${a.selectionKind === 'named rules' ? 'changes of named rules (NOT the default selection)' : 'default-ticked changes'}: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
-  // Printed before any figure it qualifies, because the two regimes are 30x apart on this library
-  // and nothing further down the report can tell them apart. `pacing` is read off the deliveries;
-  // `requestedPacing` is what the leg asked for, and a disagreement means the override never took.
-  if (a.pacing || a.requestedPacing) {
-    const regime = a.pacing === 'paced' ? 'paced one-item commits (the product schedule)'
-      : a.pacing === 'unpaced' ? 'one-item commits BACK TO BACK, idle wait removed (not the product schedule)'
-      : a.pacing === 'mixed' ? 'MIXED: the deliveries did not agree'
-      : 'unmeasured: no delivery reported a regime';
-    console.log(`  delivery pacing: ${regime}`
-      + (a.pacing !== a.requestedPacing ? `  <-- FINDING: this leg asked for ${a.requestedPacing} and got ${a.pacing}` : ''));
-  }
   const t = a.timing;
   if (!t?.valid) {
     console.log(`Apply timing by rule unavailable: ${t?.invalidReason || 'not recorded'}`);
@@ -430,36 +414,30 @@ if (measure.apply) {
         }
       }
     }
-    // Per-delivery cost. `betweenMs` is a residual, so the deliveries are what can be taken out of it by
-    // name; what is left over is still the idle waits, the progress window and the bookkeeping
-    // together. A one-item delivery over 100 ms is a finding to report, not a tuning target.
+    // Per-delivery cost. `betweenMs` is a residual, so the delivery is what can be taken out of it by
+    // name; what is left over is still the progress window and the bookkeeping together.
     const d = t.deliveries;
     if (!d?.instrumented) {
       console.log(`  notice deliveries: not measured -- ${d?.reason || 'not recorded'}`);
     } else {
       const triggers = Object.entries(d.byTrigger).map(([name, n]) => `${name} ${n}`).join(', ');
       console.log(`  of which notice deliveries: ${s(d.noticeMs)} s over ${d.deliveries} deliveries (${triggers})`);
-      console.log(`  one-item deliveries: ${d.itemDeliveries}, longest ${d.longestItemMs.toFixed(0)} ms${d.longestItemMs > 100 ? '  <-- FINDING: over 100 ms' : ''}`);
-      // Where a delivery's time goes, broken out rather than left to be subtracted.
-      console.log(`  inside the deliveries: ${s(d.waitMs)} s waiting for idle periods, ${s(d.itemsMs)} s in one-item commits, ${s(d.noticeMs - d.waitMs - d.itemsMs)} s merged`);
-      if (Math.abs(d.unexplainedMs) > 1) console.log(`  unexplained inside the deliveries: ${s(d.unexplainedMs)} s`);
-      // Which of the two shapes the waiting had. A spin shows thousands of requests with
-      // millisecond gaps; a starved callback shows one per delivery with a gap the size of the wait.
-      const perDelivery = d.deliveries ? (d.idleRequests / d.deliveries).toFixed(0) : '-';
-      console.log(`  room the host offered: best ${d.maxRoomOfferedMs.toFixed(1)} ms, best REJECTED ${d.maxRejectedRoomMs.toFixed(1)} ms (the cap is what rejects it)`);
-      console.log(`  idle periods asked for: ${d.idleRequests} (${perDelivery} per delivery), longest single gap ${d.longestIdleGapMs.toFixed(0)} ms`
-        + (d.idleRequests > d.deliveries * 10 ? '  <-- a spin: the periods arrive and are too short' : '')
-        + (d.longestIdleGapMs > 1000 ? '  <-- a starved callback: one request took over a second' : ''));
+      // One commit for the whole apply is the design. More than one delivery means a
+      // schedule came back; more commits than deliveries means the split did.
+      console.log(`  commits: ${d.commits}`
+        + (d.deliveries > 1 ? `  <-- FINDING: ${d.deliveries} deliveries, so something delivered mid-apply` : '')
+        + (d.commits > d.deliveries ? '  <-- FINDING: more commits than deliveries, so a batch was split' : ''));
+      if (Math.abs(d.unexplainedMs) > 1) console.log(`  unexplained inside the delivery: ${s(d.unexplainedMs)} s (its time less its commit)`);
       console.log(`  longest stall inside a delivery: ${d.longestStallMs === null ? 'not measured (no sampler was given to the apply)' : `${d.longestStallMs.toFixed(0)} ms`}`);
-      console.log(`  unaccounted (idle waits, progress window, bookkeeping): ${s(d.unaccountedMs)} s`
-        + (d.overlapsTransaction ? '  <-- FINDING: the deliveries cost more than the gap between transactions, so one ran inside a transaction, which the design forbids' : ''));
+      console.log(`  unaccounted (progress window, bookkeeping): ${s(d.unaccountedMs)} s`
+        + (d.overlapsTransaction ? '  <-- FINDING: the delivery cost more than the gap between transactions, so it ran inside one, which the design forbids' : ''));
       const worst = [...d.rows].sort((a2, b2) => b2.ms - a2.ms).slice(0, 5);
       if (worst.length) {
-        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   one-item   longest item ms   stall ms');
+        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   commits   stall ms');
         for (const r of worst) {
           console.log(['                     ', String(r.trigger).padEnd(9), String(r.changes).padStart(7),
-            r.ms.toFixed(0).padStart(10), String(r.mergedMs ?? '-').padStart(11), String(r.items ?? '-').padStart(10),
-            String(r.longestItemMs ?? '-').padStart(17), String(r.stallMs ?? '-').padStart(10)].join(' '));
+            r.ms.toFixed(0).padStart(10), String(r.mergedMs ?? '-').padStart(11), String(r.commits ?? '-').padStart(9),
+            String(r.stallMs ?? '-').padStart(10)].join(' '));
         }
       }
     }
