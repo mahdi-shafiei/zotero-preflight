@@ -662,19 +662,91 @@ function samplerControlPasses({ busyMs, intervalMs, maxLatenessMs }) {
  * @param {object} [tuning] windowMs, intervalMs, maxWaitMs
  * @returns {Promise<object>} whether it went quiet, how long that took, and each window's summary
  */
-async function waitForQuietThread(clock, { windowMs = 1000, intervalMs = 20, maxWaitMs = 120000 } = {}) {
+async function waitForQuietThread(clock, { windowMs = 1000, intervalMs = 20, quietWindows = 3, maxWaitMs = 120000 } = {}) {
   const started = clock.now();
   const windowSummaries = [];
+  let consecutive = 0;
   for (;;) {
     const sampler = createLagSampler({ ...clock, intervalMs });
     sampler.start();
     await new Promise((resolve) => clock.setTimeout(resolve, windowMs));
     const summary = summarizeLateness(sampler.stop());
     windowSummaries.push(summary);
+    consecutive = summary.maxMs <= STALL_MS ? consecutive + 1 : 0;
     const waitedMs = clock.now() - started;
-    if (summary.maxMs <= STALL_MS) return { quiet: true, waitedMs, windows: windowSummaries.length, windowSummaries };
-    if (waitedMs >= maxWaitMs) return { quiet: false, waitedMs, windows: windowSummaries.length, windowSummaries };
+    const result = { waitedMs, windows: windowSummaries.length, consecutiveQuietWindows: consecutive, windowSummaries };
+    if (consecutive >= quietWindows) return { quiet: true, ...result };
+    if (waitedMs >= maxWaitMs) return { quiet: false, ...result };
   }
+}
+
+// The ceiling on how far a run's warm scans may disagree with each other. They repeat identical
+// work inside the one run, so their spread is noise -- and external contention shows up in it
+// directly, where the load average cannot separate our own work from anyone else's.
+//
+// Derived, not snapshotted. Over five measured real-library legs, every leg whose own sampler
+// control passed sat at 3.0%, 4.0%, 4.3%, 5.3% and 5.5%; the one leg with external contention sat
+// at 36% (78.0, 106.1 and 97.7 s for the same three scans). 15% is about three times the worst
+// clean spread and under half the contended one, so it has room on both sides rather than sitting
+// on a measurement. A test pins that separation against those figures.
+const MAX_WARM_SCAN_SPREAD = 0.15;
+
+/**
+ * How far the warm scans of one run disagree, as a fraction of the fastest.
+ *
+ * The cold scan is left out: it measures a different thing (nothing hydrated) and is expected to
+ * differ. Null, never 0, with fewer than two warm scans -- one scan cannot disagree with itself,
+ * and a 0 would read as "they agreed perfectly".
+ *
+ * @param {object[]} runs the measured scans, each with a label and totalMs
+ * @returns {object|null} warmRuns, minMs, maxMs and spread, or null when there is nothing to compare
+ */
+function warmScanSpread(runs) {
+  const warm = (runs || []).filter((run) => typeof run.label === 'string' && run.label.startsWith('warm'));
+  if (warm.length < 2) return null;
+  const times = warm.map((run) => run.totalMs);
+  const minMs = Math.min(...times);
+  const maxMs = Math.max(...times);
+  return { warmRuns: warm.length, minMs, maxMs, spread: (maxMs - minMs) / minMs };
+}
+
+/**
+ * Whether a measured run may be reported, and what refused it.
+ *
+ * 🚨 **The load peak during the run is deliberately not one of these.** It was the verdict, and it
+ * includes the measured work's own load: the apply that announces a whole library edit with one
+ * notice does the same 7,147 changes in ~481 s where the old design took 1,027.2 s, so it drives
+ * the load average about twice as hard. Three legs in a row were refused on it, the last with the
+ * machine demonstrably quiet -- its four scans the fastest of any leg, and the first sample over
+ * the limit falling exactly where the apply began. A limit that refuses a change for being
+ * faster is measuring the wrong thing. The peak is still reported, labelled for what it includes.
+ *
+ * Each instrument here measures starvation of the thread by something OTHER than the measured work:
+ * the control before it proves the sampler reads true, the control after it proves nothing was
+ * eating the thread while the work ran (our own work is finished by then), and the warm scans'
+ * spread catches contention during the run itself. An instrument that did not run refuses the run:
+ * absence is not a pass.
+ *
+ * @param {object} parts quietThread, control, controlAfter, runs, apply and spread
+ * @returns {object} ok, and the failures by name
+ */
+function assessRun({ quietThread, control, controlAfter, runs, apply, spread }) {
+  const failures = [];
+  if (!quietThread) failures.push('the quiet-thread wait was not measured');
+  else if (!quietThread.quiet) failures.push('the main thread never went quiet before the run');
+  if (!control) failures.push('the sampler control before the work was not measured');
+  else if (!control.passed) failures.push('the sampler control before the work failed');
+  if (!controlAfter) failures.push('the sampler control after the work was not measured');
+  else if (!controlAfter.passed) failures.push('the sampler control after the work failed: something else was on the thread');
+  for (const run of runs || []) {
+    if (!run.valid) failures.push(`the ${run.label || 'unlabelled'} scan was invalid: ${run.invalidReason || 'no reason given'}`);
+  }
+  if (apply && apply.summary.failed > 0) failures.push(`${apply.summary.failed} changes failed in the apply`);
+  if (!spread) failures.push("the warm scans' spread was not measured");
+  else if (spread.spread > MAX_WARM_SCAN_SPREAD) {
+    failures.push(`the warm scans disagree by ${(spread.spread * 100).toFixed(1)}%, over the ${(MAX_WARM_SCAN_SPREAD * 100).toFixed(0)}% ceiling: the machine was not steady`);
+  }
+  return { ok: failures.length === 0, failures };
 }
 
 /**
@@ -1242,8 +1314,19 @@ async function runDisposableBench(rootContext = root, options = {}) {
       ));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
     }
+    // Taken AFTER the work, and it is the instrument the load peak used to stand in for: by now
+    // this run's own work is finished, so a 500 ms block that does not read as ~500 ms means
+    // something else is on the thread. Before the work the same control proves the sampler reads
+    // true at all; one without the other cannot tell a starved run from a starved sampler.
+    progress.note('sampler control (after the work)');
+    const controlAfter = await runSamplerControl(clock, options.controlTuning);
+    const spread = warmScanSpread(runs);
+    const verdict = assessRun({ quietThread, control, controlAfter, runs, apply, spread });
     result = {
-      ok: quietThread.quiet && control.passed && runs.every((run) => run.valid) && (!apply || apply.summary.failed === 0),
+      ok: verdict.ok,
+      // Named, so a refused run says which instrument refused it instead of leaving the reader to
+      // compare fields.
+      failures: verdict.failures,
       mode,
       libraryLoadWaitMs,
       itemsViewWaitMs,
@@ -1251,6 +1334,8 @@ async function runDisposableBench(rootContext = root, options = {}) {
       itemsViewSortField,
       quietThread,
       control,
+      controlAfter,
+      warmScanSpread: spread,
       sortCost: sortProbe ? sortCost : null,
       warmupTotalMs: warmup ? warmup.totalMs : null,
       runs,
@@ -1309,6 +1394,9 @@ const api = {
   SORT_PROBE_SIZES,
   samplerControlPasses,
   runSamplerControl,
+  warmScanSpread,
+  assessRun,
+  MAX_WARM_SCAN_SPREAD,
   waitForQuietThread,
   measureLibraryScan,
   applyDefaultSelection,

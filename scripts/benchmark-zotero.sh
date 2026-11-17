@@ -297,10 +297,21 @@ const s = (ms) => (ms / 1000).toFixed(1);
 console.log(`Library: ${summary.conditions.library}; Zotero ${summary.conditions.zotero}; ${summary.conditions.cpu} (${summary.conditions.threads} threads); load ${summary.conditions.loadBefore} -> ${summary.conditions.loadAfter}`);
 if (seed) console.log(`Seeded ${seed.written} records in ${s(seed.seedMs)} s (ok=${seed.ok})`);
 // A run the machine got busy during is not a measurement of the plugin; it is recorded, and fails.
-const quiet = summary.conditions.loadPeakDuring !== null && summary.conditions.loadPeakDuring <= summary.conditions.loadLimit;
-summary.quiet = quiet;
+// 🚨 Reported, NOT a verdict any more. The peak includes the measured work's own load: the apply
+// that announces a library edit with one notice does 7,147 changes in ~481 s where the old design
+// took 1,027.2 s, so it drives the load average about twice as hard, and three legs in a row were
+// refused on this line -- the last with the machine demonstrably quiet. A limit that refuses
+// a change for being faster measures the wrong thing. What judges a run now is `measure.ok`, built
+// from instruments that measure starvation BY SOMETHING ELSE: the sampler controls before and
+// after the work, and the spread of the warm scans.
+const overLimit = summary.conditions.loadPeakDuring === null || summary.conditions.loadPeakDuring > summary.conditions.loadLimit;
+// Kept in the written summary under its own name, so an old reader is not handed a verdict: this
+// says the peak was within the launch limit, not that the run is acceptable (`measure.ok` does).
+summary.loadPeakWithinLaunchLimit = !overLimit;
 fs.writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
-console.log(`Load during the measured run: peak ${summary.conditions.loadPeakDuring ?? 'not sampled'}, limit ${summary.conditions.loadLimit}${quiet ? '' : ' -- INVALID: the machine was busy or the load was not sampled'}`);
+console.log(`Load during the measured run: peak ${summary.conditions.loadPeakDuring ?? 'not sampled'}, launch limit ${summary.conditions.loadLimit}`
+  + '  (includes this run\'s own work; the controls and the scan spread are what judge it)'
+  + (overLimit ? '  <-- over the launch limit: read the two sampler controls and the scan spread below' : ''));
 if (!measure) { console.log('No measure result'); process.exit(1); }
 if (measure.error) { console.log(`Measure failed: ${measure.error}`); process.exit(1); }
 console.log(`Waited ${s(measure.itemsViewWaitMs)} s for Zotero's items view to load`
@@ -310,7 +321,28 @@ console.log(`Waited ${s(measure.itemsViewWaitMs)} s for Zotero's items view to l
 const q = measure.quietThread;
 console.log(`Zotero's main thread went quiet after ${s(q.waitedMs)} s (${q.windows} window${q.windows === 1 ? '' : 's'})${q.quiet ? '' : ' -- INVALID: it never went a whole window without a stall'}`);
 const c = measure.control;
-console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs} ms busy seen as ${c.busy.maxMs.toFixed(1)} ms -> ${c.passed ? 'passed' : 'FAILED'}`);
+console.log(`Sampler control, before the work: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs} ms busy seen as ${c.busy.maxMs.toFixed(1)} ms -> ${c.passed ? 'passed' : 'FAILED'}`);
+// The one the load peak used to stand in for. Our own work is finished by the time it runs, so a
+// misread here is something else on the thread.
+const ca = measure.controlAfter;
+console.log(ca
+  ? `Sampler control, after the work:  idle max ${ca.idle.maxMs.toFixed(1)} ms, ${ca.busyMs} ms busy seen as ${ca.busy.maxMs.toFixed(1)} ms -> ${ca.passed ? 'passed' : 'FAILED'}`
+  : 'Sampler control, after the work:  not measured (an older result)');
+// The warm scans repeat identical work inside this one run, so their spread is noise -- and
+// external contention lands in it, where the load average cannot tell whose work it is.
+// Absent means two different things and they must not print the same: a result written before this
+// instrument existed, or a run with fewer than two warm scans to compare. `warmScanSpread` is null
+// only in the second case, and missing entirely in the first.
+const ws = measure.warmScanSpread;
+console.log(ws
+  ? `Warm scans agree within ${(ws.spread * 100).toFixed(1)}% (${(ws.minMs / 1000).toFixed(1)}-${(ws.maxMs / 1000).toFixed(1)} s over ${ws.warmRuns} repeats)`
+  : ('warmScanSpread' in measure
+    ? 'Warm scans: fewer than two in this run, so their spread is not measured'
+    : 'Warm scans: not measured (a result written before this instrument)'));
+if (measure.failures?.length) {
+  console.log(`REFUSED, ${measure.failures.length} instrument${measure.failures.length === 1 ? '' : 's'} say so:`);
+  for (const failure of measure.failures) console.log(`  - ${failure}`);
+}
 // What a notice costs the items list by how many items it names: one item takes the targeted
 // path, anything more takes the full sort. This is the number a commit granularity is chosen on.
 // Taken cold and warm, because the first attempt was taken only cold and its own control rejected
@@ -466,5 +498,5 @@ if (seed?.planted) {
   fs.writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
 }
 console.log(`Full results: ${path.join(dir, 'summary.json')}`);
-process.exit(quiet && measure.ok && (!seed || seed.ok) && plantedFound ? 0 : 1);
+process.exit(measure.ok && (!seed || seed.ok) && plantedFound ? 0 : 1);
 NODE

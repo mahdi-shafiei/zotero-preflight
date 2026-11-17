@@ -14,6 +14,9 @@ const {
   samplerControlPasses,
   waitForQuietThread,
   runSamplerControl,
+  warmScanSpread,
+  assessRun,
+  MAX_WARM_SCAN_SPREAD,
   measureLibraryScan,
   applyDefaultSelection,
   summarizeApplyTiming,
@@ -172,20 +175,69 @@ function blockFor(ms) {
   while (performance.now() < until) { /* a stall on this thread */ }
 }
 
-test('the wait for a quiet main thread returns at the first window with no stall in it', async () => {
-  setTimeout(() => blockFor(120), 10);
-  const quiet = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, maxWaitMs: 2000 });
+// 🚨 This used to return at the FIRST window with no stall in it, and one quiet window is not a
+// quiet thread. A real-library leg passed it after 1.0 s and one window -- every other leg took
+// 4-7 windows and 5.3-7.5 s -- and the sampler control, which ran 1.0 s later, then measured
+// Zotero's own remaining startup work: an idle maximum of 452.4 ms, with the 500 ms block
+// over-read at 514.5 ms. The run was refused for it.
+//
+// The wait must cover the measurement that follows it, or it has shown nothing about the thread
+// during that measurement. `runSamplerControl` is an idle second plus ~0.6 s of busy block, so
+// three consecutive windows (3 s at the default) is the least that covers it. That is where the
+// number comes from -- not from the failure.
+test('the wait holds out for consecutive quiet windows, not the first quiet one', async () => {
+  // Quiet, then a stall, then quiet for good: the first quiet window must not end the wait.
+  setTimeout(() => blockFor(120), 80);
+  const quiet = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 3, maxWaitMs: 4000 });
   assert.equal(quiet.quiet, true);
-  assert.equal(quiet.windows, 2, 'the window holding the stall is not quiet; the next one is');
-  assert.ok(quiet.windowSummaries[0].maxMs > 50);
+  assert.equal(quiet.consecutiveQuietWindows, 3);
+  assert.ok(quiet.windows >= 4, `the stall's window cannot be one of the three, got ${quiet.windows}`);
+  // And the three that ended it are the last three, each under the stall line.
+  for (const summary of quiet.windowSummaries.slice(-3)) assert.ok(summary.maxMs <= 50, `window max ${summary.maxMs}`);
 });
 
-test('CONTROL: a main thread that never goes a window without a stall is reported as never quiet', async () => {
-  const stalls = setInterval(() => blockFor(70), 15);
+// The differential control for the fix, on one scripted pattern: a stall in the first window and
+// another in the third, so the second window is quiet ON ITS OWN. Asking for one quiet window ends
+// the wait there -- which is what the real leg did, 1.0 s in, with 452 ms of Zotero's startup still
+// to come. Asking for three carries on past it.
+test('CONTROL: an isolated quiet window ends a one-window wait and not a three-window one', async () => {
+  // Measured, not assumed: the first attempt put both 120 ms blocks in the first two windows, so
+  // there was no isolated quiet window to be fooled by and the control proved nothing. These two
+  // 80 ms blocks give window maxima of `80 0 79 0 0 0` over three consecutive probe runs -- noisy,
+  // QUIET ON ITS OWN, noisy, then quiet for good.
+  const scripted = () => [setTimeout(() => blockFor(80), 5), setTimeout(() => blockFor(80), 150)];
+  const timers = scripted();
+  let afterOne;
   try {
-    const quiet = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, maxWaitMs: 300 });
+    afterOne = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 1, maxWaitMs: 4000 });
+  } finally {
+    for (const timer of timers) clearTimeout(timer);
+  }
+  assert.equal(afterOne.quiet, true);
+  assert.equal(afterOne.windows, 2, 'one window is enough, so it stops at the isolated quiet one');
+  assert.equal(afterOne.windowSummaries[1].maxMs <= 50, true, 'and window 2 is the quiet one it stopped on');
+
+  const again = scripted();
+  let afterThree;
+  try {
+    afterThree = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 3, maxWaitMs: 4000 });
+  } finally {
+    for (const timer of again) clearTimeout(timer);
+  }
+  assert.equal(afterThree.quiet, true);
+  assert.ok(afterThree.windows >= 5, `three in a row cannot include the stalled third window, got ${afterThree.windows}`);
+  assert.ok(afterThree.windowSummaries[2].maxMs > 50, 'and the third window did hold the second stall');
+});
+
+test('CONTROL: a thread that never stops stalling is reported as never quiet', async () => {
+  // Measured, not assumed: a 70 ms block every 100 ms leaves no quiet window at all, so this is
+  // the "never quiet" case rather than the isolated-window one above.
+  const stalls = setInterval(() => blockFor(70), 100);
+  try {
+    const quiet = await waitForQuietThread(realClock(), { windowMs: 60, intervalMs: 5, quietWindows: 3, maxWaitMs: 900 });
     assert.equal(quiet.quiet, false);
-    assert.ok(quiet.waitedMs >= 300);
+    assert.equal(quiet.consecutiveQuietWindows, 0);
+    assert.ok(quiet.waitedMs >= 900);
   } finally {
     clearInterval(stalls);
   }
@@ -205,6 +257,110 @@ test('CONTROL: an idle stretch holding a stall fails the sampler control, whatev
   assert.ok(control.idle.p50Ms < 5, 'the median alone reads as idle');
   assert.ok(control.idle.maxMs > 100);
   assert.equal(control.passed, false);
+});
+
+// --- what makes a run acceptable --------------------------------------------------------------
+//
+// The load peak during a run used to be the verdict, and it is the wrong instrument: it includes
+// the measured work's OWN load. The apply this plan landed does the same 7,147 changes in ~481 s
+// where the old one took 1,027.2 s, so it drives the load average about twice as hard, and three
+// legs in a row were refused -- the last with the machine demonstrably quiet (its four scans took
+// 69.7-72.5 s, the fastest of any leg, while the first sample over the limit fell exactly where
+// the apply began).
+//
+// What the gate has to detect is EXTERNAL contention, and these two measure it directly: a sampler
+// control taken after the work (our own work is finished, so it cannot confound it), and the
+// spread of the warm scans, which repeat identical work inside the one run.
+
+test("the warm scans' spread is measured over the repeats, ignoring the cold one", () => {
+  const runs = [
+    { label: 'cold', totalMs: 94700 },
+    { label: 'warm-1', totalMs: 78000 },
+    { label: 'warm-2', totalMs: 106100 },
+    { label: 'warm-3', totalMs: 97700 }
+  ];
+  const spread = warmScanSpread(runs);
+  assert.equal(spread.warmRuns, 3, 'the cold scan is a different measurement and is left out');
+  assert.equal(spread.minMs, 78000);
+  assert.equal(spread.maxMs, 106100);
+  assert.equal(Math.round(spread.spread * 1000) / 1000, 0.36);
+});
+
+test('CONTROL: fewer than two warm scans leaves the spread unmeasured, never 0', () => {
+  assert.equal(warmScanSpread([{ label: 'cold', totalMs: 70000 }]), null);
+  assert.equal(warmScanSpread([{ label: 'cold', totalMs: 70000 }, { label: 'warm-1', totalMs: 70000 }]), null);
+});
+
+// The threshold, against the five real legs of this plan rather than against an opinion. Every leg
+// whose own sampler control passed sits at 3.0-5.5%; the one leg with external contention sits at
+// 36%. This test makes that claim checkable, and it is also the honest disclosure that the
+// criterion accepts runs an earlier gate refused.
+test('the spread ceiling separates every clean leg from the contended one', () => {
+  const legs = {
+    'sortcost2  (passed its control)': [69700, 70400, 67400],
+    'nopace     (passed its control)': [69500, 71700, 73200],
+    'clockfix   (passed its control)': [77600, 79900, 79800],
+    'onenotice2 (passed its control)': [84700, 82600, 80300],
+    'onenotice3 (control failed on startup work)': [71100, 72500, 69700],
+    'onenotice  (externally contended)': [78000, 106100, 97700]
+  };
+  const spreadOf = (ms) => warmScanSpread(ms.map((totalMs, i) => ({ label: `warm-${i + 1}`, totalMs }))).spread;
+  for (const [leg, ms] of Object.entries(legs)) {
+    const spread = spreadOf(ms);
+    assert.equal(spread > MAX_WARM_SCAN_SPREAD, leg.includes('contended'), `${leg}: spread ${(spread * 100).toFixed(1)}%`);
+  }
+  // And the ceiling has room on both sides rather than sitting on a measurement.
+  assert.ok(MAX_WARM_SCAN_SPREAD > 2 * spreadOf(legs['onenotice2 (passed its control)']), 'well above clean noise');
+  assert.ok(MAX_WARM_SCAN_SPREAD < 0.5 * spreadOf(legs['onenotice  (externally contended)']), 'well below contention');
+});
+
+const VALID = () => ({
+  quietThread: { quiet: true },
+  control: { passed: true },
+  controlAfter: { passed: true },
+  runs: [{ valid: true }, { valid: true }],
+  apply: { summary: { failed: 0 } },
+  spread: { spread: 0.04, warmRuns: 3 }
+});
+
+test('a run is acceptable when every instrument it has says so', () => {
+  const verdict = assessRun(VALID());
+  assert.equal(verdict.ok, true);
+  assert.deepEqual(verdict.failures, []);
+});
+
+test('each instrument can refuse a run on its own, and says which did', () => {
+  const cases = [
+    ['quietThread', { quietThread: { quiet: false } }, /never went/],
+    ['control', { control: { passed: false } }, /before the work/],
+    ['controlAfter', { controlAfter: { passed: false } }, /after the work/],
+    ['a scan', { runs: [{ valid: true }, { valid: false, invalidReason: 'no plan' }] }, /scan/],
+    ['the apply', { apply: { summary: { failed: 3 } } }, /3 changes failed/],
+    ['the spread', { spread: { spread: 0.36, warmRuns: 3 } }, /warm scans/]
+  ];
+  for (const [what, patch, matcher] of cases) {
+    const verdict = assessRun({ ...VALID(), ...patch });
+    assert.equal(verdict.ok, false, `${what} must refuse the run`);
+    assert.equal(verdict.failures.length, 1, `${what}: ${verdict.failures.join('; ')}`);
+    assert.match(verdict.failures[0], matcher);
+  }
+});
+
+test('CONTROL: an instrument that did not run cannot make a run acceptable', () => {
+  // A missing control is not a passing one. The run path went a whole leg without threading a
+  // sampler and reported "longest stall: 0 ms"; absence has to read as absence here too.
+  for (const missing of ['control', 'controlAfter', 'spread', 'quietThread']) {
+    const parts = VALID();
+    parts[missing] = null;
+    const verdict = assessRun(parts);
+    assert.equal(verdict.ok, false, `a missing ${missing} must refuse the run`);
+    assert.match(verdict.failures.join('; '), /not measured/);
+  }
+});
+
+test('CONTROL: a run with no apply is still acceptable, because not every leg applies', () => {
+  const verdict = assessRun({ ...VALID(), apply: null });
+  assert.equal(verdict.ok, true);
 });
 
 test('summarizeLateness reports the tail and the stalls over 100 ms and 1 s', () => {
@@ -1080,6 +1236,9 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
   assert.deepEqual(steps, [
     'settle', 'wait for library data', 'wait for the items view', 'wait for a quiet main thread', 'sampler control',
     'cold ids', 'cold wait', 'cold hydrate', 'cold scan', 'cold partition', 'cold preview', 'cold done',
+    // The second control is the one that says whether anything else was on the thread while the
+    // work ran, so it is part of every run's sequence, not an extra for apply runs.
+    'sampler control (after the work)',
     'write result'
   ]);
 });
@@ -1091,7 +1250,8 @@ test('an apply run writes how many of its changes it has started, as it goes', a
   const progressPath = '/tmp/paper-reconciler-bench.t/measure.progress';
   await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_APPLY: '1', PAPER_RECONCILER_BENCH_PROGRESS: progressPath });
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
-  assert.deepEqual(steps.slice(-4), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes', 'write result']);
+  assert.deepEqual(steps.slice(-5), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes',
+    'sampler control (after the work)', 'write result']);
 });
 
 test('CONTROL: a run without a progress path writes nothing but its result', async () => {
