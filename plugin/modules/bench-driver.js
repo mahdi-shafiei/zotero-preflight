@@ -569,11 +569,32 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
       longestIdleGapMs: reported?.longestIdleGapMs ?? null,
       maxRoomOfferedMs: reported?.maxRoomOfferedMs ?? null,
       maxRejectedRoomMs: reported?.maxRejectedRoomMs ?? null,
+      paced: reported?.paced ?? null,
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark))
     });
     return reported;
   };
   return { instrumented: true, rows };
+}
+
+/**
+ * Which pacing regime the deliveries ACTUALLY ran in, read off the deliveries themselves.
+ *
+ * The flag says what was asked for; this says what happened. They are both reported because an
+ * unpaced override that fails to take hold -- a host with no notifier queues, a wiring method that
+ * is not there -- produces a perfectly ordinary paced apply, and filing that as the counterfactual
+ * would answer the question with a second copy of the baseline. The two regimes differ by 30x on
+ * the real library, so neither figure means anything without knowing which one it is.
+ *
+ * @param {object} collected what instrumentNoticeDeliveries returned
+ * @returns {string} paced, unpaced, mixed, or unmeasured
+ */
+function measuredPacing(collected) {
+  if (!collected.instrumented || !collected.rows.length) return 'unmeasured';
+  const seen = new Set(collected.rows.map((row) => row.paced));
+  if (seen.size === 1 && seen.has(null)) return 'unmeasured';
+  if (seen.size > 1) return 'mixed';
+  return seen.has(true) ? 'paced' : 'unpaced';
 }
 
 /**
@@ -951,7 +972,7 @@ const FAILURE_EXAMPLES = 5;
  * @returns {Promise<object>} selected, totalMs, summary, and timing: each rule's changes timed
  *   inside the change and in their transaction, and the failures grouped by error
  */
-async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, withProgressWindow = false }) {
+async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, withProgressWindow = false, pace = true }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
   const ruleFor = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
   // `rules` reaches changes Tick Safe leaves unticked. `selectedByDefault` is
@@ -990,6 +1011,15 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   // The runtime the scan command applies through, built by the same method with the same lookup,
   // so the benchmark times the path a user's apply takes rather than a copy of it.
   const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
+  // An unpaced apply is the same wiring with one host dependency changed, built by the plugin's
+  // own `noticeDeliveryRuntime` so the leg measures the product's delivery rather than a copy of
+  // it. Before the instrument below, which replaces `deliverNotices`: the other order would throw
+  // the wrapper away and the leg would record no deliveries at all. Where the host offers no
+  // notice batching this is a no-op, which is why the result reports the pacing it measured
+  // alongside the one it asked for.
+  if (!pace && typeof rootContext.noticeDeliveryRuntime === 'function') {
+    Object.assign(runtime, rootContext.noticeDeliveryRuntime({ pace: false }));
+  }
   // A runtime without a runner is passed through untouched: wrapping it would replace
   // applyRepairPlan's own default.
   // Created before the other two, because both take deltas from it. Without that the sorts are one
@@ -1049,6 +1079,10 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   return {
     selected: selected.length,
     selectionKind,
+    // Both, never one: see measuredPacing. `requestedPacing` is the leg's intent and `pacing` is
+    // what the deliveries did, so a disagreement is a reading on the page rather than a silence.
+    requestedPacing: pace ? 'paced' : 'unpaced',
+    pacing: measuredPacing(collected),
     totalMs,
     summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
     timing: timings
@@ -1240,6 +1274,10 @@ async function runDisposableBench(rootContext = root, options = {}) {
       const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
       const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
       const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
+      // The counterfactual an earlier estimate is arithmetic over: one-item commits back to back,
+      // with the idle wait between them removed. It is a measurement, not a product mode -- the
+      // result states which regime it got, and `measuredPacing` reads that off the deliveries.
+      const applyUnpaced = env('PAPER_RECONCILER_BENCH_NO_PACING') === '1';
       // Semicolon-separated, because a rule name contains ' / '.
       const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
       apply = await sampled(clock, (sampler) => applyDefaultSelection(
@@ -1252,7 +1290,8 @@ async function runDisposableBench(rootContext = root, options = {}) {
           perRule: applyPerRule,
           rules: applyRules.length ? applyRules : null,
           sampler,
-          withProgressWindow: applyWithWindow
+          withProgressWindow: applyWithWindow,
+          pace: !applyUnpaced
         }
       ));
       debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);

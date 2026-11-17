@@ -15,7 +15,7 @@ const { zoteroNotifier, idleScheduler } = require('../tests/helpers/zotero-notif
 // schedule is pinned here instead, where 20 means 20.
 
 /** A delivery whose one-item commits cost exactly `costMs` on a clock only this test advances. */
-function delivery({ idleScript = [], costMs = 20 } = {}) {
+function delivery({ idleScript = [], costMs = 20, pace = undefined } = {}) {
   const Notifier = zoteroNotifier();
   const idle = idleScheduler(Notifier, idleScript);
   let clock = 1_000;
@@ -28,7 +28,9 @@ function delivery({ idleScript = [], costMs = 20 } = {}) {
     clock += oneItem ? costMs : 0;
     return commit(list);
   };
-  const api = createNoticeDelivery({ Notifier, requestIdleCallback: idle.requestIdleCallback, now: () => clock });
+  const api = createNoticeDelivery({
+    Notifier, requestIdleCallback: idle.requestIdleCallback, now: () => clock, ...(pace === undefined ? {} : { pace })
+  });
   return { api, Notifier, idle };
 }
 
@@ -297,4 +299,36 @@ test('a period offering 8 ms satisfies the room, so the wait ends on its first p
   // until the loop's deadline, which is 46 million dispatches at library scale.
   assert.equal(reported.idleRequests, 3, `asked ${reported.idleRequests} times`);
   assert.equal(reported.waitMs, 3, 'and waited one tick for each, not a budget');
+});
+
+// --- the unpaced regime, which exists to be measured against this one -------------------------
+//
+// A paced one-item commit and a back-to-back one are not the same measurement: on the real
+// library the apply's 897 isolated deliveries sorted at 349.6 ms each while its 6,007
+// back-to-back commits sorted at 10.6 ms, a factor of 30. So "would dropping the wait cut the
+// sorting" is a question about a configuration, and the configuration has to exist before it can
+// be measured. `pace: false` is that configuration and nothing else: the same splitting, the same
+// order, the same commits, with the wait removed.
+
+test('unpaced: the wait is gone, and every one-item commit still goes out in order', async () => {
+  const { api, Notifier, idle } = delivery({ pace: false });
+  const reported = await api.deliver([itemQueue(api, Notifier, [1, 2, 3])]);
+
+  assert.deepEqual(Notifier.triggers.map(simple), ['modify item 1', 'modify item 2', 'modify item 3']);
+  assert.deepEqual(idle.periods, [], 'no idle period was asked for at all');
+  assert.equal(reported.items, 3);
+  assert.equal(reported.waitMs, 0);
+  assert.equal(reported.idleRequests, 0);
+  // Reported, not inferred from the flag: a result read months later has to say which regime
+  // produced it, because the two differ by 30x and the number alone cannot tell them apart.
+  assert.equal(reported.paced, false);
+});
+
+test('CONTROL: the product paces by default, and says so', async () => {
+  const { api, Notifier, idle } = delivery();
+  const reported = await api.deliver([itemQueue(api, Notifier, [1, 2, 3])]);
+
+  assert.equal(reported.paced, true);
+  assert.equal(idle.periods.length, 3, 'one period per one-item delivery');
+  assert.ok(reported.idleRequests > 0);
 });

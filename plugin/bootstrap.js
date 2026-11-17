@@ -1289,13 +1289,19 @@ var PaperReconciler = {
    * plugins, xpcom/plugins.js:180). The clock is Date.now: deliveries are timed in whole
    * milliseconds, which is finer than any decision the schedule makes.
    *
+   * `pace` is here for the benchmark and defaults to the product's schedule. An unpaced leg builds
+   * its runtime through this same method so that what it measures is this wiring with one host
+   * dependency changed, rather than a copy of the delivery assembled beside it. Nothing in the
+   * product passes it; see createNoticeDelivery for why the regimes are 30x apart.
+   *
+   * @param {object} [options] pace, false only for a benchmark leg measuring the unpaced regime
    * @returns {object} createNotifierQueue, deliverNotices and now, or nothing
    */
-  noticeDeliveryRuntime() {
+  noticeDeliveryRuntime({ pace = true } = {}) {
     const idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : null;
     if (!idle || typeof Zotero.Notifier?.Queue !== 'function' || typeof Zotero.Notifier?.commit !== 'function') return {};
     const now = () => Date.now();
-    const delivery = this.createNoticeDelivery({ Notifier: Zotero.Notifier, requestIdleCallback: idle, now });
+    const delivery = this.createNoticeDelivery({ Notifier: Zotero.Notifier, requestIdleCallback: idle, now, pace });
     return {
       createNotifierQueue: () => delivery.createQueue(),
       deliverNotices: (queues) => delivery.deliver(queues),

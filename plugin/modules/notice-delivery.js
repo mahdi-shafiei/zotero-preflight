@@ -36,13 +36,23 @@ const IDLE_TIMEOUT_MS = 100;
  * Notifier.commit itself reads (notifier.js:343-358). No public API splits a queue; the e2e leg pins
  * the structure, so a Zotero release that changes it fails the gate.
  *
- * @param {object} host Notifier (Zotero.Notifier), requestIdleCallback, now
+ * `pace` is the one-item schedule itself, and it is a dependency rather than a constant because
+ * what it costs is a measured quantity the benchmark has to be able to change. On the real library
+ * the apply's isolated one-item deliveries sorted at 349.6 ms each while its back-to-back commits
+ * sorted at 10.6 ms -- the same commit, 30x apart, because pacing hands the thread back and every
+ * sort then pays the isolated price. The benchmark builds this runtime through the plugin's own
+ * `noticeDeliveryRuntime({ pace: false })` so an unpaced leg measures this delivery and not a copy
+ * of it. The product always paces: the pacing is what the design promises, and the unpaced regime
+ * exists to be measured against it, not to be shipped behind a flag.
+ *
+ * @param {object} host Notifier (Zotero.Notifier), requestIdleCallback, now, and pace
  * @returns {object} createQueue(), deliver(queues) -> {mergedMs, items, longestItemMs, itemsMs,
- *   waitMs, idleRequests, longestIdleGapMs} -- the merged commits' time, how many one-item
+ *   waitMs, idleRequests, longestIdleGapMs, paced} -- the merged commits' time, how many one-item
  *   deliveries, the longest and the total of those, the time spent waiting for idle periods before
- *   them, how many periods were asked for, and the longest single gap between asking and arriving
+ *   them, how many periods were asked for, the longest single gap between asking and arriving, and
+ *   which of the two regimes produced all of it
  */
-function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
+function createNoticeDelivery({ Notifier, requestIdleCallback, now, pace = true }) {
   // The measured cost of the most recent one-item delivery: the room an idle period must have.
   let itemMs = 0;
 
@@ -164,14 +174,16 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
           continue;
         }
         for (const queue of oneItemQueues(queues, event)) {
-          const askedAt = now();
-          await idlePeriodWithRoom((gapMs, offeredMs, enough) => {
-            idleRequests += 1;
-            longestIdleGapMs = Math.max(longestIdleGapMs, gapMs);
-            maxRoomOfferedMs = Math.max(maxRoomOfferedMs, offeredMs);
-            if (!enough) maxRejectedRoomMs = Math.max(maxRejectedRoomMs, offeredMs);
-          });
-          waitMs += now() - askedAt;
+          if (pace) {
+            const askedAt = now();
+            await idlePeriodWithRoom((gapMs, offeredMs, enough) => {
+              idleRequests += 1;
+              longestIdleGapMs = Math.max(longestIdleGapMs, gapMs);
+              maxRoomOfferedMs = Math.max(maxRoomOfferedMs, offeredMs);
+              if (!enough) maxRejectedRoomMs = Math.max(maxRejectedRoomMs, offeredMs);
+            });
+            waitMs += now() - askedAt;
+          }
           const started = now();
           await Notifier.commit(queue);
           itemMs = now() - started;
@@ -182,7 +194,12 @@ function createNoticeDelivery({ Notifier, requestIdleCallback, now }) {
       }
 
       mergedMs += await commitMerged(select(queues, ({ type }) => type !== 'item' && rank(TYPE_ORDER, type) > itemRank));
-      return { mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs, maxRoomOfferedMs, maxRejectedRoomMs };
+      return {
+        mergedMs, items, longestItemMs, itemsMs, waitMs, idleRequests, longestIdleGapMs,
+        maxRoomOfferedMs, maxRejectedRoomMs,
+        // Carried in the same object as the figures it qualifies, so a copy of them cannot shed it.
+        paced: pace
+      };
     }
   };
 }

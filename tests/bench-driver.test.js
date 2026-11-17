@@ -1238,3 +1238,87 @@ test('a delivery row says how many item commits it held, so isolated and burst c
   const mean = applied.timing.deliveries.itemsMs / applied.timing.deliveries.itemDeliveries;
   assert.ok(mean > perBurstItem && mean < perLone, `the mean ${mean} sits between the two regimes`);
 });
+
+// --- which pacing regime a leg actually ran in -----------------------------------------------
+//
+// The apply's isolated one-item deliveries sorted at 349.6 ms each and its back-to-back commits at
+// 10.6 ms. A figure from one regime says nothing about the other, so a leg has to state which one
+// produced it -- and state it from what the deliveries reported, not from the flag that was asked
+// for. A flag that failed to take hold would otherwise file a second baseline as the counterfactual.
+
+test('an unpaced apply is built by the plugin\'s own wiring, and the result says the pacing was unpaced', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: { items: 1, paced: false } }]
+  });
+  const asked = [];
+  context.noticeDeliveryRuntime = (options) => {
+    asked.push(options);
+    return { createNotifierQueue: () => ({}), deliverNotices: async () => ({ items: 1, paced: false }) };
+  };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, pace: false });
+
+  assert.deepEqual(asked, [{ pace: false }], 'the product\'s own method built it, with the pacing off');
+  assert.equal(applied.requestedPacing, 'unpaced');
+  assert.equal(applied.pacing, 'unpaced');
+  // The instrument must still be the outer wrapper, or an unpaced leg measures nothing.
+  assert.equal(applied.timing.deliveries.instrumented, true);
+  assert.equal(applied.timing.deliveries.rows.length, 1);
+  assert.equal(applied.timing.deliveries.rows[0].paced, false);
+});
+
+test('CONTROL: a default apply does not rebuild the delivery, and reads as paced', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: { items: 1, paced: true } }]
+  });
+  let asked = 0;
+  context.noticeDeliveryRuntime = () => { asked += 1; return {}; };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+
+  assert.equal(asked, 0, 'the product path is left exactly as it was');
+  assert.equal(applied.requestedPacing, 'paced');
+  assert.equal(applied.pacing, 'paced');
+});
+
+test('CONTROL: an unpaced run on a host that cannot unpace is not reported as unpaced', async () => {
+  // No noticeDeliveryRuntime on this host at all: the override cannot take hold, and the apply
+  // runs the paced path. The two fields then disagree, which is the whole point of having both.
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 10, reported: { items: 1, paced: true } }]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, pace: false });
+  assert.equal(applied.requestedPacing, 'unpaced');
+  assert.equal(applied.pacing, 'paced', 'what happened, not what was asked for');
+});
+
+test('CONTROL: deliveries that disagree about the pacing read as mixed, never as either one', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [
+      { trigger: 'a', changes: 1, costMs: 10, reported: { items: 1, paced: true } },
+      { trigger: 'b', changes: 1, costMs: 10, reported: { items: 1, paced: false } }
+    ]
+  });
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.pacing, 'mixed');
+});
+
+test('CONTROL: a host that holds no notices leaves the pacing unmeasured, not paced', async () => {
+  const { context, clock, run } = timedApplyHost();
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.pacing, 'unmeasured');
+});
+
+test('the environment asks for an unpaced apply, and the run records which it got', async () => {
+  const host = fakeBenchHost();
+  const result = await host.run({
+    PAPER_RECONCILER_BENCH_WARM_RUNS: '0',
+    PAPER_RECONCILER_BENCH_APPLY: '1',
+    PAPER_RECONCILER_BENCH_NO_PACING: '1'
+  });
+  assert.equal(result.apply.requestedPacing, 'unpaced');
+});
+
+test('CONTROL: without the flag the run asks for the paced product path', async () => {
+  const host = fakeBenchHost();
+  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_APPLY: '1' });
+  assert.equal(result.apply.requestedPacing, 'paced');
+});

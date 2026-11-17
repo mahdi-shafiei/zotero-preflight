@@ -30,6 +30,12 @@
 #                           250 ms redraws are inside the measured time and stalls.
 #   BENCH_APPLY_LIMIT=N     apply only the first N of that selection, in plan order -- the same
 #                           prefix a timed-out full run gets through, so the two are comparable
+#   BENCH_NO_PACING=1       apply with the idle wait between one-item commits REMOVED, so the
+#                           commits go out back to back. A measurement of the counterfactual, not
+#                           a product mode: the product always paces. The apply's own isolated
+#                           one-item deliveries sorted at 349.6 ms each against 10.6 ms for its
+#                           back-to-back ones, so a figure from one regime says nothing about the
+#                           other -- the report states the regime it measured before any number.
 #   BENCH_SORT_PROBE=1      before the scans, time a `modify`/`item` notice of several sizes and
 #                           the list's own sort inside it. One item takes the targeted path and
 #                           anything more takes the full sort, so this is the number a notice
@@ -230,6 +236,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
     PAPER_RECONCILER_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
+    PAPER_RECONCILER_BENCH_NO_PACING="${BENCH_NO_PACING:-0}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e
@@ -371,6 +378,17 @@ for (const run of measure.runs) {
 if (measure.apply) {
   const a = measure.apply;
   console.log(`Apply ${a.selected} ${a.selectionKind === 'named rules' ? 'changes of named rules (NOT the default selection)' : 'default-ticked changes'}: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
+  // Printed before any figure it qualifies, because the two regimes are 30x apart on this library
+  // and nothing further down the report can tell them apart. `pacing` is read off the deliveries;
+  // `requestedPacing` is what the leg asked for, and a disagreement means the override never took.
+  if (a.pacing || a.requestedPacing) {
+    const regime = a.pacing === 'paced' ? 'paced one-item commits (the product schedule)'
+      : a.pacing === 'unpaced' ? 'one-item commits BACK TO BACK, idle wait removed (not the product schedule)'
+      : a.pacing === 'mixed' ? 'MIXED: the deliveries did not agree'
+      : 'unmeasured: no delivery reported a regime';
+    console.log(`  delivery pacing: ${regime}`
+      + (a.pacing !== a.requestedPacing ? `  <-- FINDING: this leg asked for ${a.requestedPacing} and got ${a.pacing}` : ''));
+  }
   const t = a.timing;
   if (!t?.valid) {
     console.log(`Apply timing by rule unavailable: ${t?.invalidReason || 'not recorded'}`);
