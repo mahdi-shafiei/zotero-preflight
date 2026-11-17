@@ -826,6 +826,9 @@ async function waitForQuietThread(clock, { windowMs = 1000, intervalMs = 20, qui
 // on a measurement. A test pins that separation against those figures.
 const MAX_WARM_SCAN_SPREAD = 0.15;
 
+// One definition of "a warm scan", for the spread and for the verdict that reads it.
+const warmScansOf = (runs) => (runs || []).filter((run) => typeof run.label === 'string' && run.label.startsWith('warm'));
+
 /**
  * How far the warm scans of one run disagree, as a fraction of the fastest.
  *
@@ -837,7 +840,7 @@ const MAX_WARM_SCAN_SPREAD = 0.15;
  * @returns {object|null} warmRuns, minMs, maxMs and spread, or null when there is nothing to compare
  */
 function warmScanSpread(runs) {
-  const warm = (runs || []).filter((run) => typeof run.label === 'string' && run.label.startsWith('warm'));
+  const warm = warmScansOf(runs);
   if (warm.length < 2) return null;
   const times = warm.map((run) => run.totalMs);
   const minMs = Math.min(...times);
@@ -877,8 +880,14 @@ function assessRun({ quietThread, control, controlAfter, runs, apply, spread }) 
     if (!run.valid) failures.push(`the ${run.label || 'unlabelled'} scan was invalid: ${run.invalidReason || 'no reason given'}`);
   }
   if (apply && apply.summary.failed > 0) failures.push(`${apply.summary.failed} changes failed in the apply`);
-  if (!spread) failures.push("the warm scans' spread was not measured");
-  else if (spread.spread > MAX_WARM_SCAN_SPREAD) {
+  // Required where it is APPLICABLE, which is not the same as accepting absence: a spread compares
+  // two repeats of the same work, so a run with fewer than two warm scans has none to measure. The
+  // frame-probe leg is exactly that run -- one cold scan and the controls -- and this verdict
+  // refused it for a spread that could not exist. A run that DID have repeats and reports no
+  // spread is still refused, below.
+  const warmScans = warmScansOf(runs).length;
+  if (!spread && warmScans >= 2) failures.push("the warm scans' spread was not measured, although this run had repeats to compare");
+  else if (spread && spread.spread > MAX_WARM_SCAN_SPREAD) {
     failures.push(`the warm scans disagree by ${(spread.spread * 100).toFixed(1)}%, over the ${(MAX_WARM_SCAN_SPREAD * 100).toFixed(0)}% ceiling: the machine was not steady`);
   }
   return { ok: failures.length === 0, failures };

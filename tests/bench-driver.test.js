@@ -358,10 +358,35 @@ test('each instrument can refuse a run on its own, and says which did', () => {
   }
 });
 
+// 🚨 Found by using it: the frame-probe leg ran with no warm scans on purpose -- one cold scan and
+// the three controls, four minutes instead of an hour -- and this verdict refused it for "the warm
+// scans' spread was not measured". There was nothing to measure: a spread needs two repeats of the
+// same work, and `warmScanSpread` returns null for fewer, which a test above pins.
+//
+// So the spread is required where it is APPLICABLE, which is not the same as accepting absence. A
+// run that did have repeats and no spread is still refused, and the test below is what keeps those
+// two apart.
+test('a cold-only run is acceptable: a spread needs two repeats, and this one has none', () => {
+  const verdict = assessRun({ ...VALID(), runs: [{ valid: true, label: 'cold' }], spread: null });
+  assert.equal(verdict.ok, true, verdict.failures.join('; '));
+});
+
+test('CONTROL: a run WITH repeats and no spread is still refused', () => {
+  const verdict = assessRun({
+    ...VALID(),
+    runs: [{ valid: true, label: 'cold' }, { valid: true, label: 'warm-1' }, { valid: true, label: 'warm-2' }],
+    spread: null
+  });
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.failures.join('; '), /spread/);
+});
+
 test('CONTROL: an instrument that did not run cannot make a run acceptable', () => {
   // A missing control is not a passing one. The run path went a whole leg without threading a
   // sampler and reported "longest stall: 0 ms"; absence has to read as absence here too.
-  for (const missing of ['control', 'controlAfter', 'spread', 'quietThread']) {
+  // `spread` is not in this list any more: whether a missing spread refuses a run depends on
+  // whether the run had repeats to compare, which the two tests above cover.
+  for (const missing of ['control', 'controlAfter', 'quietThread']) {
     const parts = VALID();
     parts[missing] = null;
     const verdict = assessRun(parts);
