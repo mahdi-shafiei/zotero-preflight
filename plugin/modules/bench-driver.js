@@ -1274,9 +1274,11 @@ async function runDisposableBench(rootContext = root, options = {}) {
       const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
       const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
       const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
-      // The counterfactual an earlier estimate is arithmetic over: one-item commits back to back,
-      // with the idle wait between them removed. It is a measurement, not a product mode -- the
-      // result states which regime it got, and `measuredPacing` reads that off the deliveries.
+      // The counterfactual an earlier estimate was arithmetic over: one-item commits back to back,
+      // with the idle wait between them removed. Measured: 380.1 s of sorting against the
+      // paced 366.9 s, so the wait is not what makes a lone sort cost 30x. Kept as the instrument
+      // that settled it -- a measurement, not a product mode, and the result states which regime
+      // it got because `measuredPacing` reads that off the deliveries rather than off this flag.
       const applyUnpaced = env('PAPER_RECONCILER_BENCH_NO_PACING') === '1';
       // Semicolon-separated, because a rule name contains ' / '.
       const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);

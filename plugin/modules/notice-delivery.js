@@ -37,13 +37,17 @@ const IDLE_TIMEOUT_MS = 100;
  * the structure, so a Zotero release that changes it fails the gate.
  *
  * `pace` is the one-item schedule itself, and it is a dependency rather than a constant because
- * what it costs is a measured quantity the benchmark has to be able to change. On the real library
- * the apply's isolated one-item deliveries sorted at 349.6 ms each while its back-to-back commits
- * sorted at 10.6 ms -- the same commit, 30x apart, because pacing hands the thread back and every
- * sort then pays the isolated price. The benchmark builds this runtime through the plugin's own
- * `noticeDeliveryRuntime({ pace: false })` so an unpaced leg measures this delivery and not a copy
- * of it. The product always paces: the pacing is what the design promises, and the unpaced regime
- * exists to be measured against it, not to be shipped behind a flag.
+ * what it costs was a measured quantity and is now a measured answer. On the real library the
+ * apply's lone one-item deliveries sort at 350-367 ms each while its back-to-back commits sort at
+ * 10-11 ms, 30x apart, and this dependency exists because that was attributed to the pacing. **It
+ * is not the pacing.** An unpaced leg -- 0 idle periods asked for against 202,140, 0.0 s waiting
+ * against 48.4 s -- read 380.1 s of sorting against the paced 366.9 s, with the 30x intact: the
+ * wait costs nothing and buys nothing, and what makes the expensive population is notice-batcher.js
+ * clocking the next delivery on `mergedMs`, which is 0 for 896 of those 897 deliveries.
+ *
+ * So the product paces, as the design promises, and this stays as the instrument that settled it:
+ * the benchmark builds the runtime through the plugin's own `noticeDeliveryRuntime({ pace: false })`
+ * so a leg measures this delivery rather than a copy of it. It is not a mode to ship behind a flag.
  *
  * @param {object} host Notifier (Zotero.Notifier), requestIdleCallback, now, and pace
  * @returns {object} createQueue(), deliver(queues) -> {mergedMs, items, longestItemMs, itemsMs,

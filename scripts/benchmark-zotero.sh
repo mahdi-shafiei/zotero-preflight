@@ -32,10 +32,11 @@
 #                           prefix a timed-out full run gets through, so the two are comparable
 #   BENCH_NO_PACING=1       apply with the idle wait between one-item commits REMOVED, so the
 #                           commits go out back to back. A measurement of the counterfactual, not
-#                           a product mode: the product always paces. The apply's own isolated
-#                           one-item deliveries sorted at 349.6 ms each against 10.6 ms for its
-#                           back-to-back ones, so a figure from one regime says nothing about the
-#                           other -- the report states the regime it measured before any number.
+#                           a product mode: the product always paces. Its answer is in: 380.1 s of
+#                           sorting against the paced 366.9 s, with the 30x between lone and
+#                           back-to-back commits intact, so the wait is not what causes it. A
+#                           figure from one regime still says nothing about the other, so the
+#                           report states the regime it measured before any number.
 #   BENCH_SORT_PROBE=1      before the scans, time a `modify`/`item` notice of several sizes and
 #                           the list's own sort inside it. One item takes the targeted path and
 #                           anything more takes the full sort, so this is the number a notice
