@@ -411,6 +411,96 @@ function instrumentViewSorts(rootContext, { now }) {
   };
 }
 
+// What a notice costs the items list, by how many items it names. One item takes the targeted path
+// and anything more takes the full sort (collectionViewItemTree.js:923, :990), so a commit
+// granularity trades N of the first for one of the second -- and nothing had measured the second at
+// a real library's row count. 85 is the batch size the notice schedule actually reached on the real
+// library; 7147 is a whole default selection in one commit.
+const SORT_PROBE_SIZES = [1, 2, 8, 85, 1024, 7147];
+const SORT_PROBE_REPEATS = 5;
+
+/**
+ * Time a `modify`/`item` notice of each size, and the list's own sort inside it.
+ *
+ * Read-only: it triggers the notice a save would have triggered, with nothing changed, which is
+ * what the upstream repro does. The size-1 row is the control -- it must land near the
+ * per-commit figure a real apply measures, or the two are not comparable and the full-sort rows
+ * must not be read beside it.
+ *
+ * @param {object} rootContext the plugin context, for the live Zotero
+ * @param {object} tuning now, the sizes to measure and how many times each
+ * @returns {Promise<object>} measured, and either a reason or a row per size
+ */
+async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES, repeats = SORT_PROBE_REPEATS }) {
+  const Zotero = getZotero(rootContext);
+  const view = Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView;
+  const provider = view?.rowProvider;
+  if (!provider || typeof provider._sort !== 'function' || typeof Zotero?.Notifier?.trigger !== 'function') {
+    return { measured: false, reason: 'no items view with a sort to probe' };
+  }
+  const rowCount = typeof provider.rowCount === 'number' ? provider.rowCount : null;
+  const getRow = typeof provider.getRow === 'function'
+    ? (index) => provider.getRow(index)
+    : (typeof view.getRow === 'function' ? (index) => view.getRow(index) : null);
+  if (!rowCount || !getRow) return { measured: false, reason: 'the items view does not expose its rows' };
+
+  // Spread across the list rather than taken from the front: a repair hits records all over a
+  // library, and the notify path looks each id up in the row map.
+  const ids = [];
+  const wanted = Math.min(Math.max(...sizes), rowCount);
+  const step = Math.max(1, Math.floor(rowCount / wanted));
+  for (let index = 0; index < rowCount && ids.length < wanted; index += step) {
+    const ref = getRow(index)?.ref;
+    if (ref && typeof ref.id === 'number' && (typeof ref.isTopLevelItem !== 'function' || ref.isTopLevelItem())) {
+      ids.push(ref.id);
+    }
+  }
+  if (!ids.length) return { measured: false, reason: 'the items view held no top-level rows to name' };
+
+  let sortMs = 0;
+  let sorts = 0;
+  const original = provider._sort;
+  provider._sort = function probedSort(...args) {
+    const started = now();
+    try {
+      return original.apply(this, args);
+    } finally {
+      sorts += 1;
+      sortMs += now() - started;
+    }
+  };
+  const median = (values) => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+  const rows = [];
+  try {
+    for (const size of sizes) {
+      if (size > ids.length) {
+        rows.push({ size, available: ids.length, totalMs: null, sortMs: null, sorts: null });
+        continue;
+      }
+      const named = ids.slice(0, size);
+      const totals = [];
+      const sortTotals = [];
+      const sortCounts = [];
+      // One discarded run at this exact size first: the first notice of a size pays for whatever
+      // the path compiles and caches, and a figure that includes that is not the steady cost.
+      for (let repeat = 0; repeat <= repeats; repeat += 1) {
+        sortMs = 0;
+        sorts = 0;
+        const started = now();
+        await Zotero.Notifier.trigger('modify', 'item', named);
+        if (repeat === 0) continue;
+        totals.push(now() - started);
+        sortTotals.push(sortMs);
+        sortCounts.push(sorts);
+      }
+      rows.push({ size, available: ids.length, totalMs: median(totals), sortMs: median(sortTotals), sorts: median(sortCounts) });
+    }
+  } finally {
+    provider._sort = original;
+  }
+  return { measured: true, rowCount, sortField: typeof view.getSortField === 'function' ? view.getSortField() : null, repeats, rows };
+}
+
 /**
  * Open a window on the view-sort counters, to attribute a phase's share of them.
  *
@@ -1098,6 +1188,13 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const quietThread = await waitForQuietThread(clock, { maxWaitMs: quietMaxWaitMs });
     progress.note('sampler control');
     const control = await runSamplerControl(clock, options.controlTuning);
+    // Before the scans: the list is loaded and the thread is quiet, which is the state a user's
+    // window is in when an apply starts. Off by default -- it re-sorts the list dozens of times.
+    let sortCost = null;
+    if (env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1') {
+      progress.note('sort cost by notice size');
+      sortCost = await measureViewSortCost(rootContext, { now: clock.now });
+    }
     const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
       libraryID, now: clock.now, keepPlan, driverOptions: options,
       onPhase: (phase) => progress.note(`${label} ${phase}`)
@@ -1151,6 +1248,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       itemsViewSortField,
       quietThread,
       control,
+      sortCost,
       warmupTotalMs: warmup ? warmup.totalMs : null,
       runs,
       apply
@@ -1204,6 +1302,8 @@ const api = {
   createLagSampler,
   createProgressLog,
   summarizeLateness,
+  measureViewSortCost,
+  SORT_PROBE_SIZES,
   samplerControlPasses,
   runSamplerControl,
   waitForQuietThread,

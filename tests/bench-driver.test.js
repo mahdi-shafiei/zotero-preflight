@@ -9,6 +9,8 @@ const {
   createLagSampler,
   createProgressLog,
   summarizeLateness,
+  measureViewSortCost,
+  SORT_PROBE_SIZES,
   samplerControlPasses,
   waitForQuietThread,
   runSamplerControl,
@@ -1092,4 +1094,90 @@ test('CONTROL: a run without a progress path writes nothing but its result', asy
   const host = fakeBenchHost();
   await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
   assert.deepEqual(Object.keys(host.written), ['/tmp/paper-reconciler-bench.t/measure.json']);
+});
+
+// --- what a notice costs the items list, by how many items it names -------------------------
+
+// A view whose _sort costs `perSortMs` and whose notify sorts once per notice, as Zotero's does:
+// one targeted sort for a single id, one full sort for several (collectionViewItemTree.js:923).
+function sortCostHost(clock, { rows = 500, perSortMs = 40, firstNoticeExtraMs = 0 } = {}) {
+  const provider = {
+    rowCount: rows,
+    getRow: (index) => ({ ref: { id: index + 1, isTopLevelItem: () => true } }),
+    _sort() { clock.advance(perSortMs); }
+  };
+  const seen = [];
+  let first = true;
+  const Zotero = {
+    getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider, getSortField: () => 'title' } } }),
+    Notifier: {
+      async trigger(event, type, ids) {
+        seen.push({ event, type, count: ids.length });
+        // The cost a first notice of a size pays and a steady one does not.
+        if (first) { clock.advance(firstNoticeExtraMs); first = false; }
+        clock.advance(2);                 // the notify path's own work
+        provider._sort(ids.length === 1 ? [ids[0]] : false);
+      }
+    }
+  };
+  return { Zotero, provider, seen };
+}
+
+test('the sort probe times a notice of each size, and the list\'s sort inside it', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, seen } = sortCostHost(clock, { rows: 500, perSortMs: 40 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1, 8], repeats: 3 });
+  assert.equal(out.measured, true);
+  assert.equal(out.rowCount, 500);
+  assert.equal(out.sortField, 'title');
+  assert.deepEqual(out.rows.map((r) => r.size), [1, 8]);
+  for (const row of out.rows) {
+    assert.equal(row.sortMs, 40, 'the sort alone');
+    assert.equal(row.totalMs, 42, 'and the notice around it');
+    assert.equal(row.sorts, 1, 'one sort per notice, as the host does');
+  }
+  // A discarded warm-up plus 3 timed runs, for each of 2 sizes.
+  assert.equal(seen.length, 8, `triggered ${seen.length} notices`);
+  assert.deepEqual(seen.map((s) => `${s.event}/${s.type}`)[0], 'modify/item');
+});
+
+test('CONTROL: the first notice of a size is discarded, so a warm-up cannot inflate the figure', async () => {
+  // Without the discarded run the median of [1040, 42, 42] rows is still 42, so the control has to
+  // put the cost where it would actually show: a measured figure that includes it is 1,000 ms out.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = sortCostHost(clock, { rows: 500, perSortMs: 40, firstNoticeExtraMs: 1000 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
+  assert.equal(out.rows[0].totalMs, 42, 'the warm-up ran and was not timed');
+});
+
+test('CONTROL: a size the list cannot fill is reported as unmeasured, not as a cheap sort', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = sortCostHost(clock, { rows: 3, perSortMs: 40 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1, 1024], repeats: 1 });
+  assert.equal(out.rows[0].totalMs, 42);
+  assert.equal(out.rows[1].totalMs, null, 'not a number the reader could compare');
+  assert.equal(out.rows[1].available, 3, 'and it says what the list could offer');
+});
+
+test('CONTROL: no items view means not measured, with a reason', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const out = await measureViewSortCost({}, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
+  assert.equal(out.measured, false);
+  assert.match(out.reason, /items view/);
+});
+
+test('CONTROL: the probe restores the list\'s own sort when it is done', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, provider } = sortCostHost(clock, { rows: 500 });
+  const before = provider._sort;
+  await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
+  assert.equal(provider._sort, before, 'left wrapped, the probe would keep counting all run');
+});
+
+test('the probe measures the sizes a commit granularity would choose between', () => {
+  // 1 is today's design, 85 the batch size the schedule reached on the real library, and 7147 a
+  // whole default selection in one commit. A size list missing those answers a different question.
+  for (const size of [1, 85, 7147]) {
+    assert.ok(SORT_PROBE_SIZES.includes(size), `${size} must be measured`);
+  }
 });

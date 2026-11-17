@@ -30,6 +30,12 @@
 #                           250 ms redraws are inside the measured time and stalls.
 #   BENCH_APPLY_LIMIT=N     apply only the first N of that selection, in plan order -- the same
 #                           prefix a timed-out full run gets through, so the two are comparable
+#   BENCH_SORT_PROBE=1      before the scans, time a `modify`/`item` notice of several sizes and
+#                           the list's own sort inside it. One item takes the targeted path and
+#                           anything more takes the full sort, so this is the number a notice
+#                           commit granularity is chosen on. Read-only: it notifies without
+#                           changing anything. Its size-1 row is the control against the apply's
+#                           own per-commit figure.
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
 #                           compare its timings with an unprofiled run)
 #   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
@@ -223,6 +229,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_APPLY_PER_RULE="${BENCH_APPLY_PER_RULE:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
+    PAPER_RECONCILER_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e
@@ -304,6 +311,38 @@ const q = measure.quietThread;
 console.log(`Zotero's main thread went quiet after ${s(q.waitedMs)} s (${q.windows} window${q.windows === 1 ? '' : 's'})${q.quiet ? '' : ' -- INVALID: it never went a whole window without a stall'}`);
 const c = measure.control;
 console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs} ms busy seen as ${c.busy.maxMs.toFixed(1)} ms -> ${c.passed ? 'passed' : 'FAILED'}`);
+// What a notice costs the items list by how many items it names: one item takes the targeted
+// path, anything more takes the full sort. This is the number a commit granularity is chosen on.
+if (measure.sortCost) {
+  const sc = measure.sortCost;
+  if (!sc.measured) {
+    console.log(`Sort cost by notice size: not measured -- ${sc.reason}`);
+  } else {
+    console.log(`Sort cost by notice size (${sc.rowCount.toLocaleString('en-US')} rows sorted by ${sc.sortField || '(column not reported)'}, median of ${sc.repeats} after a discarded warm-up)`);
+    console.log('  items named   notice ms   sorting ms   sorts   ms per item named');
+    for (const r of sc.rows) {
+      if (r.totalMs === null) {
+        console.log(`  ${String(r.size).padStart(11)}   not measured: the list holds only ${r.available} top-level rows`);
+        continue;
+      }
+      console.log([String(r.size).padStart(13), r.totalMs.toFixed(1).padStart(11), r.sortMs.toFixed(1).padStart(12),
+        String(r.sorts).padStart(7), (r.totalMs / r.size).toFixed(2).padStart(18)].join(' '));
+    }
+    // The control: the size-1 row must land near what a real apply measures per one-item commit,
+    // or this table was taken in a different state and its full-sort rows cannot be read beside it.
+    const one = sc.rows.find((r) => r.size === 1 && r.totalMs !== null);
+    const perCommit = measure.apply?.timing?.deliveries?.instrumented && measure.apply.timing.deliveries.itemDeliveries
+      ? measure.apply.timing.deliveries.itemsMs / measure.apply.timing.deliveries.itemDeliveries
+      : null;
+    if (one && perCommit !== null) {
+      const ratio = one.totalMs / perCommit;
+      console.log(`  CONTROL: one-item notice ${one.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms per one-item commit in the apply (${ratio.toFixed(2)}x)`
+        + (ratio < 0.5 || ratio > 2 ? '  <-- FINDING: more than 2x apart, so this table is not comparable with the apply' : ''));
+    } else if (one) {
+      console.log('  CONTROL: no apply in this run to compare the one-item row against');
+    }
+  }
+}
 console.log('run      items    total s  ids s  wait s  hydrate s  scan s  preview s  actions  longest stall ms  stalls>100ms  stalls>1s');
 for (const run of measure.runs) {
   const p = run.phasesMs;
