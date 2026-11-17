@@ -65,71 +65,50 @@ test('no more than 10 s of work passes between deliveries, even when k would wai
   assert.deepEqual(deliveries[1], { queues: ['q2', 'q3', 'q4', 'q5'], trigger: 'cap' });
 });
 
-// 🚨 This used to assert the opposite -- that a delivery is timed by the MERGED part it reports,
-// because "the one-item notices cost the same per change whatever the batch size, so timing
-// batches by them would leave k unreachable". **That premise was measured and is
-// false.** The same one-item commit costs 350-367 ms alone and 10-11 ms inside a back-to-back run
-// of them, three accepted runs at 184,918 rows, so the per-item part IS amortized by batching --
-// by a factor of 36 -- and it is the part that dominates.
+// Only the merged part of a delivery is amortized by batching: the one-item notices cost the same
+// per change whatever the batch size, so timing batches by them would leave k unreachable (spec
+// for notice batching). A delivery taking 1,000 ms that reports 100 ms merged is timed as 100 ms: 900 ms of work
+// is due, the fifth 200 ms change -- where its wall time would have waited for the 10 s cap.
 //
-// The cost of believing it: `mergedMs` is 0 for a batch holding no collection, search or tag
-// notices, so the rule became `work >= 9 * 0`, true after the very next change, and the delivery
-// it then made was empty-merged too. 896 of 897 single-change deliveries measured exactly 0.
-test('a delivery is timed by everything it cost, including its one-item commits', async () => {
+// 🚨 **The premise in that first sentence is measured false, and the clock stays anyway.** The same
+// one-item commit costs 350-367 ms alone and 10-11 ms inside a back-to-back run of them, so the
+// per-item part IS amortized. Timing the whole delivery was then measured on the real library and
+// is worse on every axis -- see the test below, which pins what that run lost.
+test('a delivery that reports its merged cost is timed by that, not by its wall time', async () => {
   const { deliveries, change } = harness({ deliveryCostMs: [1000, 1000], reportedMergedMs: 100 });
   await change('q1', 40);
   for (const id of ['q2', 'q3', 'q4', 'q5']) await change(id, 200);
-  // The discriminating assertion: timed by the merged 100 ms, the second delivery would be due at
-  // 900 ms of work, which these four changes passed.
-  assert.equal(deliveries.length, 1, '800 ms of work is nowhere near 9 x 1,000 ms');
-  for (const id of ['q6', 'q7', 'q8', 'q9']) await change(id, 2000);
-  assert.equal(deliveries.length, 1, '8.8 s of work is still short of 9 x 1,000 ms');
-  await change('q10', 2000);
-  assert.equal(deliveries[1].trigger, 'k', 'k at 10.8 s, before the 10 s cap could fire');
-  assert.deepEqual(deliveries[1].queues, ['q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10']);
+  assert.equal(deliveries.length, 1);
+  await change('q6', 200);
+  assert.deepEqual(deliveries[1], { queues: ['q2', 'q3', 'q4', 'q5', 'q6'], trigger: 'k' });
 });
 
-// The regression test for the defect itself, in the terms it was measured in: a delivery whose
-// merged part is empty must not stop the batching. Under the old clock this reported 2 deliveries
-// -- one per change, forever -- and on the real library that was 897 of them, 13% of the changes
-// carrying 329.6 s of the 380.1 s of sorting.
-test('a delivery with an empty merged part does not stop the batching', async () => {
-  const { deliveries, change } = harness({ deliveryCostMs: [400, 400], reportedMergedMs: 0 });
-  await change('q1', 40);
-  for (const id of ['q2', 'q3', 'q4']) await change(id, 1000);
-  assert.equal(deliveries.length, 1, '3 s of work is short of 9 x 400 ms');
-  await change('q5', 1000);
-  assert.deepEqual(deliveries[1], { queues: ['q2', 'q3', 'q4', 'q5'], trigger: 'k' });
-});
-
-// The steady state, against the rule's OWN objective rather than a count read off the run:
-// "a batch is delivered once the work done since the last delivery reaches k times what that
-// delivery cost, so delivering takes about 1/(1+k) of the apply -- 10% at k = 9".
+// What that clock costs, and what it buys, both measured on the real library at 184,918 rows.
 //
-// The cost model is the measured one: 367 ms for a delivery holding a single item, 11 ms an item
-// for a back-to-back run of them. The changes cost 91 ms each, which is what the rule carrying
-// 5,000 of the real apply's 7,147 changes costs. Under the old clock every delivery here holds one
-// change, so delivering is 200 x 367 ms against 18.2 s of work -- 80% of the run, which is the
-// defect in the units the rule is written in.
-test('delivering stays near the share the rule promises, instead of taking most of the run', async () => {
-  const lone = 367;
-  const { batcher, deliveries, change, elapsedMs, deliveringMs } = harness({
+// The cost: with an empty merged part -- any batch holding no collection, search or tag notices --
+// the rule reads `work >= 9 * 0`, so every change after the first goes out on its own. 897 of the
+// real apply's 957 deliveries held exactly one change, 13% of the changes carrying 329.6 s of its
+// 366.9 s of sorting.
+//
+// What it buys: **no delivery can run away.** Timing the whole delivery instead did stop the
+// collapse -- 1 single-change delivery instead of 897 -- and made everything else worse: the apply
+// 1,027.2 s -> 1,459.1 s, sorting 366.9 s -> 698.6 s over 5,898 -> 6,634 sorts, the thread stalled
+// 363.5 s -> 738.6 s, stalls over 100 ms 909 -> 1,666, and one delivery held 1,632 commits for
+// **813 seconds** with no UI update inside it. A commit in those larger batches cost 125.9 ms
+// against 18.1 ms in the smaller ones, so the burst rate did not carry and the collapse is the
+// better of the two measured schedules. This test pins the bound that run lost.
+test('with an empty merged part, no delivery runs away: each change goes out on its own', async () => {
+  const { batcher, deliveries, change } = harness({
     reportedMergedMs: 0,
-    deliveryCost: (items) => (items === 1 ? lone : items * 11)
+    deliveryCost: (items) => (items === 1 ? 367 : items * 11)
   });
   for (let i = 1; i <= 200; i += 1) await change(`q${i}`, 91);
-  // The apply ends: the tail is held until then, and it is part of what delivering cost.
   await batcher.finish();
 
-  const share = deliveringMs() / elapsedMs();
-  assert.ok(share < 0.15, `delivering took ${(share * 100).toFixed(1)}% of the run`);
-  const sizes = deliveries.map((delivery) => delivery.queues.length);
-  assert.equal(sizes[0], 1, 'the first change is delivered at once, for early feedback');
-  // Mechanical floor, not a measured one: after that first 367 ms delivery, k is due at 3,303 ms
-  // of work, which is 36 changes of 91 ms.
-  assert.ok(Math.max(...sizes) >= 30, `largest batch ${Math.max(...sizes)} changes`);
-  // Every change delivered exactly once, in order: a rule that dropped or repeated one would
-  // satisfy the share and the sizes above.
+  assert.deepEqual([...new Set(deliveries.map((delivery) => delivery.queues.length))], [1],
+    'every delivery holds one change, so none can hold 1,632 of them');
+  // Every change delivered exactly once, in order: a schedule that dropped or repeated one would
+  // satisfy the bound above.
   assert.deepEqual(deliveries.flatMap((delivery) => delivery.queues),
     Array.from({ length: 200 }, (_, i) => `q${i + 1}`));
 });

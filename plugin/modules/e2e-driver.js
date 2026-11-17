@@ -1025,15 +1025,13 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
   const batchSizes = [];
   runtime.onNoticeDelivery = ({ changes }) => batchSizes.push(changes);
   const deliverNotices = runtime.deliverNotices;
-  // The schedule times a batch by what the last delivery cost, so a delivery here costs 1,000 ms
-  // of the leg's clock -- which leaves k room for every change after the first. This used to
-  // return `mergedMs: 1000` as well, because the schedule took the merged part alone; it no longer
-  // does (notice-batcher.js), and a fake reporting a part nothing reads would pretend to drive a
-  // mechanism that is gone.
+  // The schedule times a batch by the merged cost a delivery reports, so the leg
+  // reports one that leaves room for every change after the first. Both are set: the clock moves
+  // so a host reporting nothing still batches, and the merged part is what the schedule reads.
   runtime.deliverNotices = async (queues, trigger) => {
     const reported = await deliverNotices(queues, trigger);
     clock += 1000;
-    return reported;
+    return { ...(reported || {}), mergedMs: 1000 };
   };
   // The apply's own transactions only: Zotero.DB.inTransaction() is true for Zotero's background
   // transactions too, which say nothing about this apply.

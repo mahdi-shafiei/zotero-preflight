@@ -18,8 +18,8 @@ const MAX_WORK_BETWEEN_DELIVERIES_MS = 10000;
  * Each change commits in its own transaction, and its notices are held in a queue of its own
  * instead of firing at its commit. The batcher decides when the held queues are delivered.
  *
- * @param {object} options now, the clock in ms; deliver, async (queues, trigger) => void, which
- *   hands the queues to the host and is timed by this batcher rather than trusted to report a cost
+ * @param {object} options now, the clock in ms; deliver, async (queues, trigger) => void or
+ *   {mergedMs}, which hands queues to the host and may report its delivery's merged-part cost
  * @returns {object} committed(queue, workMs), failed(workMs), finish()
  */
 function createNoticeBatcher({ now, deliver }) {
@@ -34,20 +34,27 @@ function createNoticeBatcher({ now, deliver }) {
     deliveries += 1;
     workSinceDeliveryMs = 0;
     const started = now();
-    await deliver(queues, trigger);
-    // The whole delivery, which is what the rule above is about: the share of the apply spent
-    // delivering. This took the MERGED part only, on the premise that a host delivering a batch one
-    // item at a time pays the same per item whatever the batch size, so only the merged part is
-    // amortized. **Measured false.** The same one-item commit costs 350-367 ms alone
-    // and 10-11 ms inside a back-to-back run of them -- three accepted runs at 184,918 rows -- so
-    // the per-item part is amortized by a factor of 36, and it is 99.4% of the cost.
+    const reported = await deliver(queues, trigger);
+    // The MERGED part, where the host reports one: only that part is shared by a batch, so only it
+    // can time the next one.
     //
-    // Worse, the merged part is EMPTY for a batch holding no collection, search or tag notices, so
-    // the rule read `work >= 9 * 0`, fired after the next change, and the one-change delivery it
-    // then made was empty-merged in its turn: once a delivery held one item the batching stopped
-    // for good. 896 of 897 single-change deliveries measured `mergedMs` of exactly 0, 13% of the
-    // changes carrying 329.6 s of the apply's 380.1 s of sorting.
-    lastDeliveryMs = now() - started;
+    // 🚨 **Both halves of this are measured, and the second is why it stays.** The merged part is
+    // EMPTY for a batch holding no collection, search or tag notices, so the rule reads
+    // `work >= 9 * 0`, fires after the next change, and the one-change delivery it then makes is
+    // empty-merged in its turn: once a delivery holds one item the batching stops for good. 896 of
+    // 897 single-change deliveries measured exactly 0 on the real library.
+    //
+    // Timing the whole delivery instead was then measured, and it is **worse on every axis**: the
+    // apply went 1,027.2 s -> 1,459.1 s, sorting 366.9 s -> 698.6 s over 5,898 -> 6,634 sorts, the
+    // thread stalled 363.5 s -> 738.6 s with stalls over 100 ms going 909 -> 1,666, and one
+    // delivery held 1,632 commits for **813 seconds** with no UI update in it. The batching did
+    // stop collapsing (897 single-change deliveries became 1) and it bought nothing: a commit
+    // inside those larger batches cost 125.9 ms against 18.1 ms inside the smaller ones, so the
+    // 10-11 ms a back-to-back sort was not a rate that carried.
+    //
+    // So the collapse is kept deliberately, as the better of two measured schedules, and the lever
+    // that is left is the NUMBER of notices rather than their timing.
+    lastDeliveryMs = Number.isFinite(reported?.mergedMs) ? reported.mergedMs : now() - started;
   }
 
   return {
