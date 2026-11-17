@@ -313,12 +313,18 @@ const c = measure.control;
 console.log(`Sampler control: idle max ${c.idle.maxMs.toFixed(1)} ms, ${c.busyMs} ms busy seen as ${c.busy.maxMs.toFixed(1)} ms -> ${c.passed ? 'passed' : 'FAILED'}`);
 // What a notice costs the items list by how many items it names: one item takes the targeted
 // path, anything more takes the full sort. This is the number a commit granularity is chosen on.
+// Taken cold and warm, because the first attempt was taken only cold and its own control rejected
+// it -- the one-item row was 5.44x the apply's per-commit figure.
 if (measure.sortCost) {
-  const sc = measure.sortCost;
-  if (!sc.measured) {
-    console.log(`Sort cost by notice size: not measured -- ${sc.reason}`);
-  } else {
-    console.log(`Sort cost by notice size (${sc.rowCount.toLocaleString('en-US')} rows sorted by ${sc.sortField || '(column not reported)'}, median of ${sc.repeats} after a discarded warm-up)`);
+  const perCommit = measure.apply?.timing?.deliveries?.instrumented && measure.apply.timing.deliveries.itemDeliveries
+    ? measure.apply.timing.deliveries.itemsMs / measure.apply.timing.deliveries.itemDeliveries
+    : null;
+  for (const sc of measure.sortCost) {
+    if (!sc.measured) {
+      console.log(`Sort cost by notice size (${sc.at}): not measured -- ${sc.reason}`);
+      continue;
+    }
+    console.log(`Sort cost by notice size, ${sc.at} (${sc.rowCount.toLocaleString('en-US')} rows sorted by ${sc.sortField || '(column not reported)'}, median of ${sc.repeats} after a discarded warm-up)`);
     console.log('  items named   notice ms   sorting ms   sorts   ms per item named');
     for (const r of sc.rows) {
       if (r.totalMs === null) {
@@ -328,19 +334,21 @@ if (measure.sortCost) {
       console.log([String(r.size).padStart(13), r.totalMs.toFixed(1).padStart(11), r.sortMs.toFixed(1).padStart(12),
         String(r.sorts).padStart(7), (r.totalMs / r.size).toFixed(2).padStart(18)].join(' '));
     }
-    // The control: the size-1 row must land near what a real apply measures per one-item commit,
-    // or this table was taken in a different state and its full-sort rows cannot be read beside it.
+    // The control, and it only means anything for the table taken where the apply runs. A cold
+    // table is a different measurement, not a worse one, so it is reported without a verdict.
     const one = sc.rows.find((r) => r.size === 1 && r.totalMs !== null);
-    const perCommit = measure.apply?.timing?.deliveries?.instrumented && measure.apply.timing.deliveries.itemDeliveries
-      ? measure.apply.timing.deliveries.itemsMs / measure.apply.timing.deliveries.itemDeliveries
-      : null;
-    if (one && perCommit !== null) {
-      const ratio = one.totalMs / perCommit;
-      console.log(`  CONTROL: one-item notice ${one.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms per one-item commit in the apply (${ratio.toFixed(2)}x)`
-        + (ratio < 0.5 || ratio > 2 ? '  <-- FINDING: more than 2x apart, so this table is not comparable with the apply' : ''));
-    } else if (one) {
-      console.log('  CONTROL: no apply in this run to compare the one-item row against');
+    if (!one) continue;
+    if (sc.at !== 'after the scans') {
+      console.log(`  (not compared with the apply: taken ${sc.at}, where the caches are in a different state)`);
+      continue;
     }
+    if (perCommit === null) {
+      console.log('  CONTROL: no apply in this run to compare the one-item row against');
+      continue;
+    }
+    const ratio = one.totalMs / perCommit;
+    console.log(`  CONTROL: one-item notice ${one.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms per one-item commit in the apply (${ratio.toFixed(2)}x)`
+      + (ratio < 0.5 || ratio > 2 ? '  <-- FINDING: more than 2x apart, so this table is not comparable with the apply' : '  -> comparable'));
   }
 }
 console.log('run      items    total s  ids s  wait s  hydrate s  scan s  preview s  actions  longest stall ms  stalls>100ms  stalls>1s');

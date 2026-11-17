@@ -1108,15 +1108,30 @@ function sortCostHost(clock, { rows = 500, perSortMs = 40, firstNoticeExtraMs = 
   };
   const seen = [];
   let first = true;
+  // The queue path the plugin pays, as the host has it: a queue holds the event, and commit()
+  // merges and delivers it. A fake exposing only trigger() would let the probe time a function
+  // the product never calls -- the shape that once hid a feature that had never worked.
+  function Queue() { this._queue = {}; this.size = 0; }
   const Zotero = {
     getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider, getSortField: () => 'title' } } }),
     Notifier: {
-      async trigger(event, type, ids) {
-        seen.push({ event, type, count: ids.length });
-        // The cost a first notice of a size pays and a steady one does not.
-        if (first) { clock.advance(firstNoticeExtraMs); first = false; }
-        clock.advance(2);                 // the notify path's own work
-        provider._sort(ids.length === 1 ? [ids[0]] : false);
+      Queue,
+      queue(event, type, ids, extraData, queue) {
+        if (!queue) throw new Error("Can't queue event outside of a transaction");
+        queue._queue.item = { [event]: { ids: [...ids], data: {} } };
+        queue.size += 1;
+      },
+      async commit(queues) {
+        for (const q of queues) {
+          for (const event in q._queue.item || {}) {
+            const ids = q._queue.item[event].ids;
+            seen.push({ event, type: 'item', count: ids.length });
+            // The cost a first notice of a size pays and a steady one does not.
+            if (first) { clock.advance(firstNoticeExtraMs); first = false; }
+            clock.advance(2);             // the notify path's own work
+            provider._sort(ids.length === 1 ? [ids[0]] : false);
+          }
+        }
       }
     }
   };
@@ -1126,8 +1141,9 @@ function sortCostHost(clock, { rows = 500, perSortMs = 40, firstNoticeExtraMs = 
 test('the sort probe times a notice of each size, and the list\'s sort inside it', async () => {
   const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
   const { Zotero, seen } = sortCostHost(clock, { rows: 500, perSortMs: 40 });
-  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1, 8], repeats: 3 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1, 8], repeats: 3, at: 'after the scans' });
   assert.equal(out.measured, true);
+  assert.equal(out.at, 'after the scans', 'the reading says where it was taken');
   assert.equal(out.rowCount, 500);
   assert.equal(out.sortField, 'title');
   assert.deepEqual(out.rows.map((r) => r.size), [1, 8]);
@@ -1180,4 +1196,18 @@ test('the probe measures the sizes a commit granularity would choose between', (
   for (const size of [1, 85, 7147]) {
     assert.ok(SORT_PROBE_SIZES.includes(size), `${size} must be measured`);
   }
+});
+
+test('CONTROL: a host with no notifier queue is not measured by a bare trigger instead', async () => {
+  // The first version of this probe called Zotero.Notifier.trigger() directly, which is not the
+  // function the plugin pays for: a one-item commit goes through a queue and Notifier.commit
+  // (notice-delivery.js:130). Timing the wrong entry point is how a figure gets quoted against a
+  // cost it never measured, so a host without the queue path must report not-measured.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = sortCostHost(clock, { rows: 500 });
+  delete Zotero.Notifier.Queue;
+  Zotero.Notifier.trigger = async () => { throw new Error('the probe must not reach for trigger()'); };
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
+  assert.equal(out.measured, false);
+  assert.match(out.reason, /queue to commit/);
 });

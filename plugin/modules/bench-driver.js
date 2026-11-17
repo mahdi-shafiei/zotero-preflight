@@ -431,18 +431,26 @@ const SORT_PROBE_REPEATS = 5;
  * @param {object} tuning now, the sizes to measure and how many times each
  * @returns {Promise<object>} measured, and either a reason or a row per size
  */
-async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES, repeats = SORT_PROBE_REPEATS }) {
+async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES, repeats = SORT_PROBE_REPEATS, at = 'unstated' }) {
   const Zotero = getZotero(rootContext);
   const view = Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView;
   const provider = view?.rowProvider;
-  if (!provider || typeof provider._sort !== 'function' || typeof Zotero?.Notifier?.trigger !== 'function') {
-    return { measured: false, reason: 'no items view with a sort to probe' };
+  const Notifier = Zotero?.Notifier;
+  if (!provider || typeof provider._sort !== 'function') {
+    return { at, measured: false, reason: 'no items view with a sort to probe' };
+  }
+  // The path the plugin pays, not a bare trigger: a one-item commit goes through a queue and
+  // Notifier.commit (notice-delivery.js:130), which merges and applies event-level options. A
+  // probe that called trigger() directly would be timing a different function than the one whose
+  // cost it is quoted against.
+  if (typeof Notifier?.Queue !== 'function' || typeof Notifier?.queue !== 'function' || typeof Notifier?.commit !== 'function') {
+    return { at, measured: false, reason: 'this host has no notifier queue to commit, so the plugin\'s own commit path cannot be timed' };
   }
   const rowCount = typeof provider.rowCount === 'number' ? provider.rowCount : null;
   const getRow = typeof provider.getRow === 'function'
     ? (index) => provider.getRow(index)
     : (typeof view.getRow === 'function' ? (index) => view.getRow(index) : null);
-  if (!rowCount || !getRow) return { measured: false, reason: 'the items view does not expose its rows' };
+  if (!rowCount || !getRow) return { at, measured: false, reason: 'the items view does not expose its rows' };
 
   // Spread across the list rather than taken from the front: a repair hits records all over a
   // library, and the notify path looks each id up in the row map.
@@ -455,7 +463,7 @@ async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES,
       ids.push(ref.id);
     }
   }
-  if (!ids.length) return { measured: false, reason: 'the items view held no top-level rows to name' };
+  if (!ids.length) return { at, measured: false, reason: 'the items view held no top-level rows to name' };
 
   let sortMs = 0;
   let sorts = 0;
@@ -486,8 +494,10 @@ async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES,
       for (let repeat = 0; repeat <= repeats; repeat += 1) {
         sortMs = 0;
         sorts = 0;
+        const queue = new Notifier.Queue();
+        Notifier.queue('modify', 'item', named, {}, queue);
         const started = now();
-        await Zotero.Notifier.trigger('modify', 'item', named);
+        await Notifier.commit([queue]);
         if (repeat === 0) continue;
         totals.push(now() - started);
         sortTotals.push(sortMs);
@@ -498,7 +508,7 @@ async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES,
   } finally {
     provider._sort = original;
   }
-  return { measured: true, rowCount, sortField: typeof view.getSortField === 'function' ? view.getSortField() : null, repeats, rows };
+  return { at, measured: true, rowCount, sortField: typeof view.getSortField === 'function' ? view.getSortField() : null, repeats, rows };
 }
 
 /**
@@ -1188,12 +1198,16 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const quietThread = await waitForQuietThread(clock, { maxWaitMs: quietMaxWaitMs });
     progress.note('sampler control');
     const control = await runSamplerControl(clock, options.controlTuning);
-    // Before the scans: the list is loaded and the thread is quiet, which is the state a user's
-    // window is in when an apply starts. Off by default -- it re-sorts the list dozens of times.
-    let sortCost = null;
-    if (env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1') {
-      progress.note('sort cost by notice size');
-      sortCost = await measureViewSortCost(rootContext, { now: clock.now });
+    // Taken at TWO points, because the first attempt took it only here -- before any scan, with
+    // nothing hydrated -- and its one-item row came in 5.44x the apply's own per-commit figure. Its
+    // own control caught that and the table was discarded. The reading that an apply is compared
+    // against has to be the one taken where the apply runs; this cold one is kept beside it
+    // because the first sort after a window opens is a real cost of its own.
+    const sortProbe = env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1';
+    const sortCost = [];
+    if (sortProbe) {
+      progress.note('sort cost by notice size (cold)');
+      sortCost.push(await measureViewSortCost(rootContext, { now: clock.now, at: 'before the scans' }));
     }
     const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
       libraryID, now: clock.now, keepPlan, driverOptions: options,
@@ -1208,6 +1222,10 @@ async function runDisposableBench(rootContext = root, options = {}) {
       const run = Object.assign(await scan(`warm-${i}`, i === warmRuns), { label: `warm-${i}` });
       runs.push(run);
       debug(rootContext, `warm scan ${i}: ${Math.round(run.totalMs)} ms`);
+    }
+    if (sortProbe) {
+      progress.note('sort cost by notice size (warm)');
+      sortCost.push(await measureViewSortCost(rootContext, { now: clock.now, at: 'after the scans' }));
     }
     let apply = null;
     if (env('PAPER_RECONCILER_BENCH_APPLY') === '1') {
@@ -1248,7 +1266,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       itemsViewSortField,
       quietThread,
       control,
-      sortCost,
+      sortCost: sortProbe ? sortCost : null,
       warmupTotalMs: warmup ? warmup.totalMs : null,
       runs,
       apply
