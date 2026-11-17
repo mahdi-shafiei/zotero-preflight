@@ -475,6 +475,92 @@ test('CONTROL: a run where the list never sorts says zero rather than leaving th
   assert.equal(applied.timing.viewSortMs, 0);
 });
 
+// A view-sort probe that a test can have called from whichever phase it is measuring.
+function sortingProvider(clock, ms = 41) {
+  const calls = [];
+  return { calls, provider: { _sort(ids) { clock.advance(ms); calls.push(ids); } } };
+}
+
+function withItemsView(context, provider) {
+  context.Zotero = {
+    ...context.Zotero,
+    getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider } } })
+  };
+}
+
+test('a sort inside a transaction is charged to that transaction and its rule', async () => {
+  // Which phase pays for the sorts decided whether the fix is ours or upstream, and the first
+  // reading of it was an inference from a *different* rule's transaction being too short to hold
+  // one. That is an argument about two other numbers. This measures it.
+  const { context, clock, run } = timedApplyHost();
+  const { provider, calls } = sortingProvider(clock);
+  withItemsView(context, provider);
+  const makeRuntime = context.repairApplyRuntime;
+  context.repairApplyRuntime = (getItemByRef) => {
+    const runtime = makeRuntime(getItemByRef);
+    const runTx = runtime.runTx;
+    runtime.runTx = async (fn) => { const value = await runTx(fn); provider._sort([1]); return value; };
+    return runtime;
+  };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(calls.length, 3);
+  assert.equal(applied.timing.viewSorts, 3, 'the apply-wide total');
+  assert.equal(applied.timing.viewSortsInTransactions, 3, 'and all of it inside the transactions');
+  assert.equal(applied.timing.viewSortMsInTransactions, 123);
+  const byRule = Object.fromEntries(applied.timing.byRule.map((row) => [row.rule, row]));
+  assert.equal(byRule['citationKeys / Add citation key'].viewSorts, 2, 'per rule, by its change count');
+  assert.equal(byRule['citationKeys / Add citation key'].viewSortMs, 82);
+  assert.equal(byRule['duplicates / Merge duplicate records'].viewSorts, 1);
+});
+
+test('a sort inside a notice delivery is charged to the delivery, not to the transaction', async () => {
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [
+      { trigger: 'k', changes: 1, costMs: 0, reported: { items: 1, itemsMs: 0, waitMs: 0, mergedMs: 0 } },
+      { trigger: 'k', changes: 1, costMs: 0, reported: { items: 1, itemsMs: 0, waitMs: 0, mergedMs: 0 } },
+      { trigger: 'final', changes: 1, costMs: 0, reported: { items: 1, itemsMs: 0, waitMs: 0, mergedMs: 0 } }
+    ]
+  });
+  const { provider, calls } = sortingProvider(clock);
+  withItemsView(context, provider);
+  const makeRuntime = context.repairApplyRuntime;
+  context.repairApplyRuntime = (getItemByRef) => {
+    const runtime = makeRuntime(getItemByRef);
+    const deliver = runtime.deliverNotices;
+    runtime.deliverNotices = async (...args) => { const out = await deliver(...args); provider._sort([1]); return out; };
+    return runtime;
+  };
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(calls.length, 3);
+  assert.equal(applied.timing.viewSorts, 3);
+  assert.equal(applied.timing.deliveries.viewSorts, 3, 'all of it inside the deliveries');
+  assert.equal(applied.timing.deliveries.viewSortMs, 123);
+  // The discriminating half, and the reason the two tests are a pair: a wiring that handed each
+  // phase the apply-wide counter would report 3 here and pass every assertion above.
+  assert.equal(applied.timing.viewSortsInTransactions, 0, 'and none of it inside a transaction');
+  assert.equal(applied.timing.viewSortMsInTransactions, 0);
+});
+
+test('CONTROL: a phase whose sorts were never watched reports null, never zero', async () => {
+  // The whole point of the attribution is to tell "this phase does not sort" from "nothing was
+  // looking". A 0 says the first while meaning the second, and that is how a stall of 2.9 s was
+  // once reported as 0 ms.
+  const { context, clock, run } = timedApplyHost({
+    deliveries: [{ trigger: 'k', changes: 1, costMs: 4, reported: { items: 1, itemsMs: 3, waitMs: 1, mergedMs: 0 } }, null, null]
+  });
+  delete context.Zotero;           // no items view anywhere, as a headless host has none
+  const applied = await applyDefaultSelection(context, run, { now: clock.now });
+  assert.equal(applied.timing.viewSorts, null, 'the apply-wide total is unknown');
+  assert.equal(applied.timing.viewSortsInTransactions, null);
+  assert.equal(applied.timing.viewSortMsInTransactions, null);
+  assert.equal(applied.timing.deliveries.viewSorts, null);
+  assert.equal(applied.timing.deliveries.viewSortMs, null);
+  for (const row of applied.timing.byRule) {
+    assert.equal(row.viewSorts, null, `${row.rule} must not claim zero sorts`);
+    assert.equal(row.viewSortMs, null);
+  }
+});
+
 test('a named rule can be applied even though Tick Safe leaves it unticked', async () => {
   // `selectedByDefault` is `action.risk === 'safe' && !isReportOnly` (repair-plan-dialog.js:168),
   // so `duplicates / Merge duplicate records` -- 930 changes on the real library -- is never in a
@@ -635,7 +721,10 @@ test('the apply step times each change by rule: inside the change, and what its 
   const byRule = Object.fromEntries(applied.timing.byRule.map((row) => [row.rule, row]));
   assert.deepEqual(byRule['citationKeys / Add citation key'], {
     rule: 'citationKeys / Add citation key', changes: 2, applied: 2, failed: 0,
-    totalMs: 8, insideMs: 4, transactionMs: 4, maxMs: 5
+    totalMs: 8, insideMs: 4, transactionMs: 4, maxMs: 5,
+    // No items view in this host, so the rule's sorts were never watched. Null, not 0: see the
+    // attribution tests below.
+    viewSorts: null, viewSortMs: null
   });
   assert.equal(byRule['duplicates / Merge duplicate records'].totalMs, 302);
   // Slowest rule first: it is the row a reader needs.

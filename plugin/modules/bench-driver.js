@@ -384,7 +384,9 @@ function instrumentViewSorts(rootContext, { now }) {
   // so exercised a branch the product never takes.
   const provider = getZotero(rootContext)?.getMainWindow?.()?.ZoteroPane?.itemsView?.rowProvider;
   if (!provider || typeof provider._sort !== 'function') {
-    return { stop: () => ({ viewSorts: null, viewSortMs: null }) };
+    // read() is null, never a zero reading: a phase credited with "0 sorts" because nothing was
+    // watching reads as a phase that does not sort, which is the opposite of not knowing.
+    return { read: () => null, stop: () => ({ viewSorts: null, viewSortMs: null }) };
   }
   const original = provider._sort;
   let viewSorts = 0;
@@ -399,10 +401,32 @@ function instrumentViewSorts(rootContext, { now }) {
     }
   };
   return {
+    // The running totals, so a caller can take a delta across a phase and say where the sorts
+    // happened. The counters are global to the apply; only the differences attribute them.
+    read: () => ({ sorts: viewSorts, ms: viewSortMs }),
     stop() {
       provider._sort = original;
       return { viewSorts, viewSortMs };
     }
+  };
+}
+
+/**
+ * Open a window on the view-sort counters, to attribute a phase's share of them.
+ *
+ * The probe counts every `_sort` the apply causes but says nothing about *when*; only a delta taken
+ * across one phase does. Call this before the phase, then call what it returns after, and the
+ * difference is that phase's sorts. With no probe every field is null, by the rule above.
+ *
+ * @param {object|null} sorts the view-sort probe, or null when this run has none
+ * @returns {function(): {viewSorts: number|null, viewSortMs: number|null}} the delta, when called
+ */
+function sortsDuring(sorts) {
+  const before = sorts?.read?.() ?? null;
+  return () => {
+    const after = sorts?.read?.() ?? null;
+    if (!before || !after) return { viewSorts: null, viewSortMs: null };
+    return { viewSorts: after.sorts - before.sorts, viewSortMs: after.ms - before.ms };
   };
 }
 
@@ -414,10 +438,11 @@ function instrumentViewSorts(rootContext, { now }) {
  * the apply itself; the per-rule timing stays exactly as it was.
  *
  * @param {object} runtime the apply runtime, wrapped in place
- * @param {object} tuning now, and the run's lag sampler when one is running
+ * @param {object} tuning now, the run's lag sampler when one is running, and the view-sort probe
+ *   when there is one, so each delivery says how much of the apply's sorting happened inside it
  * @returns {object} instrumented, and either a reason or the rows filled in as the apply runs
  */
-function instrumentNoticeDeliveries(runtime, { now, sampler = null }) {
+function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null }) {
   if (typeof runtime.deliverNotices !== 'function') {
     // Not zero deliveries: this host holds no notices, so the apply notifies at each commit and
     // there is nothing of this kind to measure. A 0 here would read as "the notices were free".
@@ -427,9 +452,11 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null }) {
   const deliver = runtime.deliverNotices;
   runtime.deliverNotices = async (queues, trigger) => {
     const mark = sampler ? sampler.mark() : null;
+    const sorted = sortsDuring(sorts);
     const started = now();
     const reported = await deliver(queues, trigger);
     rows.push({
+      ...sorted(),
       trigger: trigger ?? null,
       changes: Array.isArray(queues) ? queues.length : null,
       ms: now() - started,
@@ -495,6 +522,15 @@ function summarizeDeliveries(collected, betweenMs) {
     // sampler had seen 2.9 s.
     longestStallMs: rows.some((row) => row.stallMs !== null)
       ? rows.reduce((acc, row) => Math.max(acc, row.stallMs || 0), 0)
+      : null,
+    // How much of the apply's sorting the host did inside a delivery. Without this the sorts are
+    // one global count, and which phase pays for them is an inference: the first reading of them
+    // was argued from a rule whose transaction was too short to contain a sort, not measured.
+    viewSorts: rows.some((row) => row.viewSorts !== null)
+      ? rows.reduce((acc, row) => acc + (row.viewSorts || 0), 0)
+      : null,
+    viewSortMs: rows.some((row) => row.viewSortMs !== null)
+      ? rows.reduce((acc, row) => acc + (row.viewSortMs || 0), 0)
       : null,
     byTrigger,
     rows
@@ -704,16 +740,17 @@ async function measureLibraryScan(rootContext, { libraryID, now, keepPlan = fals
 // inside the change and in total; what the transaction adds is the difference. applyRepairPlan
 // opens one transaction per change that writes, and a merge opens more inside it, which join the
 // open one -- so only depth 0 is a change. The command's own runner still does the work.
-function timeTransactions(runtime, { now, onStart = () => {} }) {
+function timeTransactions(runtime, { now, onStart = () => {}, sorts = null }) {
   const timings = [];
   const runTx = runtime.runTx;
   let depth = 0;
   runtime.runTx = async (fn) => {
     if (depth > 0) return runTx(fn);
     depth += 1;
-    const timing = { insideMs: 0, totalMs: 0 };
+    const timing = { insideMs: 0, totalMs: 0, viewSorts: null, viewSortMs: null };
     timings.push(timing);
     onStart(timings.length);
+    const sorted = sortsDuring(sorts);
     const began = now();
     try {
       return await runTx(async () => {
@@ -726,6 +763,9 @@ function timeTransactions(runtime, { now, onStart = () => {} }) {
       });
     } finally {
       timing.totalMs = now() - began;
+      // Taken around the whole transaction, not its body: a commit callback can sort, and that is
+      // the transaction's cost even though the body has returned.
+      Object.assign(timing, sorted());
       depth -= 1;
     }
   };
@@ -757,7 +797,7 @@ function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = 
   ran.forEach((result, index) => {
     const rule = ruleOf.get(result.actionID) || 'unknown rule';
     const timing = timings[index];
-    if (!rows.has(rule)) rows.set(rule, { rule, changes: 0, applied: 0, failed: 0, totalMs: 0, insideMs: 0, transactionMs: 0, maxMs: 0 });
+    if (!rows.has(rule)) rows.set(rule, { rule, changes: 0, applied: 0, failed: 0, totalMs: 0, insideMs: 0, transactionMs: 0, maxMs: 0, viewSorts: null, viewSortMs: null });
     const row = rows.get(rule);
     row.changes += 1;
     row[result.status === 'failed' ? 'failed' : 'applied'] += 1;
@@ -765,6 +805,10 @@ function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = 
     row.insideMs += timing.insideMs;
     row.transactionMs += timing.totalMs - timing.insideMs;
     row.maxMs = Math.max(row.maxMs, timing.totalMs);
+    // Null stays null until a measured transaction contributes one, so a rule whose sorts were
+    // never watched is not reported as a rule that does not sort.
+    if (timing.viewSorts !== null) row.viewSorts = (row.viewSorts || 0) + timing.viewSorts;
+    if (timing.viewSortMs !== null) row.viewSortMs = (row.viewSortMs || 0) + timing.viewSortMs;
     if (result.status === 'failed') {
       const key = `${rule}\u0000${result.error}`;
       if (!failures.has(key)) failures.set(key, { rule, error: result.error, count: 0, actionIDs: [] });
@@ -781,6 +825,14 @@ function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = 
     failures: [...failures.values()].sort((a, b) => b.count - a.count),
     // The apply's time outside any transaction: its yields and its bookkeeping between changes.
     betweenMs: applyMs - timedMs,
+    // What the transactions sorted, so the report can state the remainder -- sorts in neither a
+    // transaction nor a delivery -- rather than implying the two phases cover all of them.
+    viewSortsInTransactions: timings.some((timing) => timing.viewSorts !== null)
+      ? timings.reduce((acc, timing) => acc + (timing.viewSorts || 0), 0)
+      : null,
+    viewSortMsInTransactions: timings.some((timing) => timing.viewSortMs !== null)
+      ? timings.reduce((acc, timing) => acc + (timing.viewSortMs || 0), 0)
+      : null,
     deliveries: summarizeDeliveries(collected, applyMs - timedMs)
   };
 }
@@ -840,11 +892,13 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
   // A runtime without a runner is passed through untouched: wrapping it would replace
   // applyRepairPlan's own default.
-  const timings = typeof runtime.runTx === 'function'
-    ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length) })
-    : null;
-  const collected = instrumentNoticeDeliveries(runtime, { now, sampler });
+  // Created before the other two, because both take deltas from it. Without that the sorts are one
+  // apply-wide count and attributing them to a phase is arithmetic over other rules' timings.
   const viewSortProbe = instrumentViewSorts(rootContext, { now });
+  const timings = typeof runtime.runTx === 'function'
+    ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length), sorts: viewSortProbe })
+    : null;
+  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe });
 
   // The apply is measured with the window the product opens, because it redraws every
   // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan

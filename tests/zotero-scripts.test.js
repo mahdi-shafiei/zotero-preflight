@@ -405,3 +405,59 @@ test('CONTROL: the same scanner sees the name that cost the two CI legs', () => 
   );
   assert.deepEqual(reservedAwkVars(`awk -v cur="$x" -v max="$y" 'BEGIN { exit !(cur > max) }'`), []);
 });
+
+// The report each script prints is a node program inside a heredoc, so `node --test` never parses
+// it: a typo there passes the whole gate and fails after the benchmark has run. This extracts
+// every such program and parses it. The delimiter is matched rather than quoted, by the rule that
+// a scanner must not contain the thing it looks for.
+function heredocPrograms(source) {
+  const open = new RegExp(`<<[-'"]?${'NO' + 'DE'}['"]?\\s*$`);
+  const close = new RegExp(`^${'NO' + 'DE'}\\s*$`);
+  const programs = [];
+  let current = null;
+  for (const line of source.split('\n')) {
+    if (current === null) {
+      if (open.test(line)) current = [];
+      continue;
+    }
+    if (close.test(line)) { programs.push(current.join('\n')); current = null; continue; }
+    current.push(line);
+  }
+  return programs;
+}
+
+test('every node program a script embeds in a heredoc parses', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heredoc-parse-'));
+  const checked = [];
+  try {
+    for (const entry of fs.readdirSync('scripts', { recursive: true })) {
+      const full = path.join('scripts', entry);
+      if (!full.endsWith('.sh') || !fs.statSync(full).isFile()) continue;
+      for (const [index, program] of heredocPrograms(fs.readFileSync(full, 'utf8')).entries()) {
+        const file = path.join(dir, `${path.basename(full)}.${index}.js`);
+        fs.writeFileSync(file, program);
+        execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+        checked.push(`${full}#${index}`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // Without this the test passes by extracting nothing, which is the failure it exists to catch.
+  assert.ok(checked.length > 0, 'no embedded program was found to parse, so nothing was checked');
+});
+
+test('CONTROL: the extractor finds the report program, and a broken one would not parse', () => {
+  const source = fs.readFileSync(path.join('scripts', 'benchmark-zotero.sh'), 'utf8');
+  const programs = heredocPrograms(source);
+  assert.equal(programs.length, 1, 'one embedded program in the benchmark harness');
+  assert.ok(programs[0].includes('items list re-sorts'), 'and it is the report, not some other block');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heredoc-control-'));
+  try {
+    const file = path.join(dir, 'broken.js');
+    fs.writeFileSync(file, `${programs[0]}\nconst = ;\n`);
+    assert.throws(() => execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' }));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -321,10 +321,12 @@ if (measure.apply) {
   } else {
     // "inside" is the change's own work; "transaction" is what opening and committing its
     // transaction added. Batching changes into fewer transactions can only save the second.
-    console.log('rule                                              changes  failed  total s  inside s  transaction s  mean ms  slowest ms');
+    console.log('rule                                              changes  failed  total s  inside s  transaction s  mean ms  slowest ms  sorts  sort s');
     for (const r of t.byRule) {
       console.log([r.rule.padEnd(48), String(r.changes).padStart(8), String(r.failed).padStart(7), s(r.totalMs).padStart(8),
-        s(r.insideMs).padStart(9), s(r.transactionMs).padStart(14), (r.totalMs / r.changes).toFixed(1).padStart(8), r.maxMs.toFixed(0).padStart(11)].join(' '));
+        s(r.insideMs).padStart(9), s(r.transactionMs).padStart(14), (r.totalMs / r.changes).toFixed(1).padStart(8), r.maxMs.toFixed(0).padStart(11),
+        // '-' rather than 0: this rule's sorts were not watched, which is not the same as none.
+        String(r.viewSorts ?? '-').padStart(6), (r.viewSortMs === null ? '-' : s(r.viewSortMs)).padStart(7)].join(' '));
     }
     console.log(`Between transactions (notices, idle waits and bookkeeping): ${s(t.betweenMs)} s`);
     // The term the upstream items-list sort proposal is about. Zero sorts means the list
@@ -334,6 +336,24 @@ if (measure.apply) {
     } else {
       console.log(`  items list re-sorts: ${t.viewSorts} costing ${s(t.viewSortMs)} s`
         + (t.viewSorts === 0 ? '  <-- FINDING: the list never sorted, so these costs exclude it' : ''));
+      // Which phase pays for them. Measured, not inferred: the first reading of these sorts was
+      // argued from one rule whose transaction was too short to hold a sort, which is an argument
+      // about two other numbers. The remainder is printed because the two phases need not cover
+      // every sort -- one can land in the apply's own bookkeeping, and then nothing here owns it.
+      const inTx = t.viewSortsInTransactions;
+      const inDelivery = t.deliveries?.instrumented ? t.deliveries.viewSorts : null;
+      if (inTx === null && inDelivery === null) {
+        console.log('    attribution: not measured (the probe was not threaded into either phase)');
+      } else {
+        const share = (n) => (t.viewSorts ? ` (${(n / t.viewSorts * 100).toFixed(1)}%)` : '');
+        console.log(`    in transactions: ${inTx ?? '-'}${inTx === null ? '' : share(inTx)} costing ${t.viewSortMsInTransactions === null ? '-' : `${s(t.viewSortMsInTransactions)} s`}`);
+        console.log(`    in notice deliveries: ${inDelivery ?? '-'}${inDelivery === null ? '' : share(inDelivery)} costing ${t.deliveries?.viewSortMs === null || inDelivery === null ? '-' : `${s(t.deliveries.viewSortMs)} s`}`);
+        if (inTx !== null && inDelivery !== null) {
+          const rest = t.viewSorts - inTx - inDelivery;
+          console.log(`    in neither: ${rest}${share(rest)}`
+            + (rest < 0 ? '  <-- FINDING: the phases overlap, so a delivery ran inside a transaction' : ''));
+        }
+      }
     }
     // Per-delivery cost. `betweenMs` is a residual, so the deliveries are what can be taken out of it by
     // name; what is left over is still the idle waits, the progress window and the bookkeeping
