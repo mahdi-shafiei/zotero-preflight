@@ -418,6 +418,33 @@ function instrumentViewSorts(rootContext, { now }) {
 // library; 7147 is a whole default selection in one commit.
 const SORT_PROBE_SIZES = [1, 2, 8, 85, 1024, 7147];
 const SORT_PROBE_REPEATS = 5;
+// A ceiling on the time one size may spend, because the cost this probe measures is the thing it
+// is sweeping: a size naming 172,490 ids pays its commit six times over at the default repeats,
+// and one such commit was measured in seconds. The budget bounds a size, never a reading -- a size
+// always gets its discarded warm-up and one timed repeat, so no row is null for want of time.
+const SORT_PROBE_BUDGET_MS = 60000;
+
+/**
+ * The sizes to sweep, from a comma-separated list, or the default sweep when there is none.
+ *
+ * Junk throws rather than being dropped: a silently shortened list sweeps a different set of sizes
+ * than the one asked for, and the table it produces does not say so.
+ *
+ * @param {string|undefined} raw the variable's value
+ * @param {number[]} fallback the sweep to use when it is unset
+ * @returns {number[]} the sizes, ascending and deduplicated
+ */
+function parseProbeSizes(raw, fallback = SORT_PROBE_SIZES) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const sizes = String(raw).split(',').map((token) => {
+    const text = token.trim();
+    if (!/^[0-9]+$/.test(text) || Number(text) < 1) {
+      throw new Error(`BENCH_SORT_PROBE_SIZES must be positive whole numbers separated by commas: "${raw}"`);
+    }
+    return Number(text);
+  });
+  return [...new Set(sizes)].sort((a, b) => a - b);
+}
 
 /**
  * Time a `modify`/`item` notice of each size, and the list's own sort inside it.
@@ -428,10 +455,13 @@ const SORT_PROBE_REPEATS = 5;
  * must not be read beside it.
  *
  * @param {object} rootContext the plugin context, for the live Zotero
- * @param {object} tuning now, the sizes to measure and how many times each
+ * @param {object} tuning now and requestAnimationFrame, the sizes, the repeats and the budget
  * @returns {Promise<object>} measured, and either a reason or a row per size
  */
-async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES, repeats = SORT_PROBE_REPEATS, at = 'unstated' }) {
+async function measureViewSortCost(rootContext, {
+  now, requestAnimationFrame, setTimeout: schedule, sizes = SORT_PROBE_SIZES,
+  repeats = SORT_PROBE_REPEATS, budgetMs = SORT_PROBE_BUDGET_MS, at = 'unstated'
+}) {
   const Zotero = getZotero(rootContext);
   const view = Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView;
   const provider = view?.rowProvider;
@@ -478,17 +508,42 @@ async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES,
     }
   };
   const median = (values) => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+  // The freeze as the window shows it, not only as a timer feels it. A host without rAF reports
+  // the instrument absent and null readings, never 0 ms frozen: a suspended sampler and a frozen
+  // window produce identical output, so the difference has to be said rather than inferred.
+  const frames = createFrameSampler({ now, requestAnimationFrame });
+  // The gap that reveals a freeze is recorded by the FIRST frame AFTER it, which the refresh
+  // driver can only deliver once the thread is free -- that is, after the commit has returned.
+  // Reading the window the moment `commit` resolves therefore misses the one gap being measured:
+  // it read 0 ms of frozen window against a commit that blocked the thread for 180 ms. So wait
+  // for that frame, bounded, before reading the window; `elapsed` is taken before the wait, so
+  // nothing here lands inside the timed figure.
+  const afterNextFrame = async (before) => {
+    if (!frames.available) return null;
+    const sleep = typeof schedule === 'function' ? schedule : setTimeout;
+    for (let turn = 0; turn < 8 && frames.mark() === before; turn += 1) {
+      await new Promise((resolve) => sleep(resolve, 25));
+    }
+    return frames.since(before);
+  };
   const rows = [];
   try {
+    frames.start();
     for (const size of sizes) {
       if (size > ids.length) {
-        rows.push({ size, available: ids.length, totalMs: null, sortMs: null, sorts: null });
+        rows.push({
+          size, available: ids.length, totalMs: null, sortMs: null, sorts: null,
+          frameGapMs: null, frameGapMaxMs: null, repeatsUsed: 0, budgetSpent: false
+        });
         continue;
       }
       const named = ids.slice(0, size);
       const totals = [];
       const sortTotals = [];
       const sortCounts = [];
+      const worstGaps = [];
+      const sizeStarted = now();
+      let budgetSpent = false;
       // One discarded run at this exact size first: the first notice of a size pays for whatever
       // the path compiles and caches, and a figure that includes that is not the steady cost.
       for (let repeat = 0; repeat <= repeats; repeat += 1) {
@@ -496,19 +551,48 @@ async function measureViewSortCost(rootContext, { now, sizes = SORT_PROBE_SIZES,
         sorts = 0;
         const queue = new Notifier.Queue();
         Notifier.queue('modify', 'item', named, {}, queue);
+        const framesBefore = frames.mark();
         const started = now();
         await Notifier.commit([queue]);
+        const elapsed = now() - started;
+        const during = await afterNextFrame(framesBefore);
         if (repeat === 0) continue;
-        totals.push(now() - started);
+        totals.push(elapsed);
         sortTotals.push(sortMs);
         sortCounts.push(sorts);
+        if (during !== null) worstGaps.push(during.length ? Math.max(...during) : 0);
+        // Checked after a timed repeat, so the budget can shorten a size but never empty it.
+        if (now() - sizeStarted > budgetMs && repeat < repeats) {
+          budgetSpent = true;
+          break;
+        }
       }
-      rows.push({ size, available: ids.length, totalMs: median(totals), sortMs: median(sortTotals), sorts: median(sortCounts) });
+      rows.push({
+        size,
+        available: ids.length,
+        totalMs: median(totals),
+        sortMs: median(sortTotals),
+        sorts: median(sortCounts),
+        frameGapMs: worstGaps.length ? median(worstGaps) : null,
+        frameGapMaxMs: worstGaps.length ? Math.max(...worstGaps) : null,
+        repeatsUsed: totals.length,
+        budgetSpent
+      });
     }
   } finally {
+    frames.stop();
     provider._sort = original;
   }
-  return { at, measured: true, rowCount, sortField: typeof view.getSortField === 'function' ? view.getSortField() : null, repeats, rows };
+  return {
+    at,
+    measured: true,
+    rowCount,
+    sortField: typeof view.getSortField === 'function' ? view.getSortField() : null,
+    repeats,
+    budgetMs,
+    frames: frames.available,
+    rows
+  };
 }
 
 /**
@@ -574,6 +658,15 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark)),
       // What a person would have seen: the longest stretch with no frame painted, inside this
       // delivery's own window rather than the run's.
+      //
+      // This window is read the moment the delivery resolves, which depends on a frame landing
+      // before then -- and a freeze's gap is only recorded by the first frame AFTER it. That held
+      // for the one-notice apply by measurement, not by luck of phrasing: its delivery's gap came
+      // in at 2,292.8 ms against 2,272.9 ms of lateness, 19.9 ms LARGER, so the revealing frame
+      // arrived inside the window, during the ~2.8 s of commit that follows the block. A delivery
+      // that returned the instant its block ended would read 0 ms frozen instead; the sort-cost
+      // probe, whose commits do end there, waits for that frame explicitly (afterNextFrame).
+      // No wait is inserted here: it would sit inside the apply this is measuring.
       frameGapMs: frameMark === null ? null : Math.max(0, ...frames.since(frameMark))
     });
     return reported;
@@ -1433,10 +1526,14 @@ async function runDisposableBench(rootContext = root, options = {}) {
     // against has to be the one taken where the apply runs; this cold one is kept beside it
     // because the first sort after a window opens is a real cost of its own.
     const sortProbe = env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1';
+    // The sizes are read once, before any probe runs, so a typo stops the run here rather than
+    // after a size has been measured and the table is already half wrong.
+    const probeSizes = parseProbeSizes(env('PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES'));
+    const probeTuning = { ...clock, sizes: probeSizes };
     const sortCost = [];
     if (sortProbe) {
       progress.note('sort cost by notice size (cold)');
-      sortCost.push(await measureViewSortCost(rootContext, { now: clock.now, at: 'before the scans' }));
+      sortCost.push(await measureViewSortCost(rootContext, { ...probeTuning, at: 'before the scans' }));
     }
     const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
       libraryID, now: clock.now, keepPlan, driverOptions: options,
@@ -1454,7 +1551,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
     }
     if (sortProbe) {
       progress.note('sort cost by notice size (warm)');
-      sortCost.push(await measureViewSortCost(rootContext, { now: clock.now, at: 'after the scans' }));
+      sortCost.push(await measureViewSortCost(rootContext, { ...probeTuning, at: 'after the scans' }));
     }
     let apply = null;
     if (env('PAPER_RECONCILER_BENCH_APPLY') === '1') {
@@ -1567,6 +1664,8 @@ const api = {
   summarizeLateness,
   measureViewSortCost,
   SORT_PROBE_SIZES,
+  SORT_PROBE_BUDGET_MS,
+  parseProbeSizes,
   samplerControlPasses,
   runSamplerControl,
   createFrameSampler,

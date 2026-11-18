@@ -11,6 +11,7 @@ const {
   summarizeLateness,
   measureViewSortCost,
   SORT_PROBE_SIZES,
+  parseProbeSizes,
   samplerControlPasses,
   waitForQuietThread,
   runSamplerControl,
@@ -1520,6 +1521,122 @@ test('CONTROL: a host with no notifier queue is not measured by a bare trigger i
   const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
   assert.equal(out.measured, false);
   assert.match(out.reason, /queue to commit/);
+});
+
+// --- the sweep: what ONE notice costs as the selection widens --------------------------------
+
+// The one-notice apply's whole freeze is its single commit (5,291 ms of a 5.3 s delivery),
+// and that commit's cost is set by how many ids it names. 7,147 is a whole default selection;
+// a user can tick 172,490 by hand. Nothing had measured above 7,147, so the sweep needs sizes
+// from outside the file, a frame gap per size (the freeze as a user sees it), and a budget, since
+// an unbudgeted six commits at the top size can outlast the run.
+
+/** A host whose commit really blocks the thread, so an rAF shim really misses frames. */
+function blockingSortCostHost(clock, { rows = 500, blockMs = 150 } = {}) {
+  const provider = {
+    rowCount: rows,
+    getRow: (index) => ({ ref: { id: index + 1, isTopLevelItem: () => true } }),
+    _sort() { blockFor(blockMs); }
+  };
+  const commits = [];
+  function Queue() { this._queue = {}; this.size = 0; }
+  const Zotero = {
+    getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider, getSortField: () => 'title' } } }),
+    Notifier: {
+      Queue,
+      queue(event, type, ids, extraData, queue) {
+        queue._queue.item = { [event]: { ids: [...ids], data: {} } };
+        queue.size += 1;
+      },
+      async commit(queues) {
+        for (const q of queues) {
+          for (const event in q._queue.item || {}) {
+            commits.push(q._queue.item[event].ids.length);
+            provider._sort(false);
+          }
+        }
+      }
+    }
+  };
+  return { Zotero, provider, commits };
+}
+
+test('each size reports the longest gap with no frame painted, beside its cost', async () => {
+  const clock = realClock();
+  const { Zotero } = blockingSortCostHost(clock, { rows: 50, blockMs: 180 });
+  const out = await measureViewSortCost({ Zotero }, {
+    ...clock, requestAnimationFrame: fakeFrames(clock), sizes: [8], repeats: 1
+  });
+  assert.equal(out.measured, true);
+  const row = out.rows[0];
+  // The commit blocks for 180 ms, so the window painted nothing for about that long. This is the
+  // headline the sweep exists for: lateness says the loop was blocked, a frame gap says the
+  // window froze.
+  assert.ok(row.frameGapMs >= 150, `the frame gap was ${row.frameGapMs}`);
+  assert.ok(row.frameGapMaxMs >= row.frameGapMs, 'and the worst of the repeats is not smaller');
+});
+
+test('CONTROL: a host that paints no frames reports a null gap, never a zero one', async () => {
+  // A suspended rAF and a frozen window produce the same reading, so the instrument has to say
+  // "absent" rather than "0 ms frozen" -- the same rule createFrameSampler follows.
+  const clock = realClock();
+  const { Zotero } = blockingSortCostHost(clock, { rows: 50, blockMs: 20 });
+  const out = await measureViewSortCost({ Zotero }, { ...clock, requestAnimationFrame: null, sizes: [8], repeats: 1 });
+  assert.equal(out.measured, true);
+  assert.equal(out.frames, false, 'the reading says the instrument was not there');
+  assert.equal(out.rows[0].frameGapMs, null);
+  assert.equal(out.rows[0].frameGapMaxMs, null);
+});
+
+test('the per-size budget stops the repeats, and the row says how many it got', async () => {
+  const clock = realClock();
+  const { Zotero, commits } = blockingSortCostHost(clock, { rows: 50, blockMs: 60 });
+  const out = await measureViewSortCost({ Zotero }, {
+    ...clock, requestAnimationFrame: fakeFrames(clock), sizes: [8], repeats: 5, budgetMs: 100
+  });
+  const row = out.rows[0];
+  // A median of 5 and a single reading are not the same measurement, so the row cannot be read
+  // without knowing which it is.
+  assert.ok(row.repeatsUsed < 5, `it used ${row.repeatsUsed} of 5 repeats`);
+  assert.equal(commits.length, 1 + row.repeatsUsed, 'the discarded warm-up plus what it timed');
+  assert.equal(row.budgetSpent, true, 'and it says the budget is why');
+});
+
+test('CONTROL: however small the budget, a size still gets one timed repeat', async () => {
+  // A budget that could zero the repeats would report `null` for the very size the sweep is for,
+  // which looks identical to a size the list could not fill.
+  const clock = realClock();
+  const { Zotero } = blockingSortCostHost(clock, { rows: 50, blockMs: 40 });
+  const out = await measureViewSortCost({ Zotero }, {
+    ...clock, requestAnimationFrame: fakeFrames(clock), sizes: [8], repeats: 5, budgetMs: 0
+  });
+  assert.equal(out.rows[0].repeatsUsed, 1);
+  assert.ok(out.rows[0].totalMs >= 30, 'and that one reading is a real number');
+});
+
+test('CONTROL: a row inside its budget does not claim the budget stopped it', async () => {
+  const clock = realClock();
+  const { Zotero } = blockingSortCostHost(clock, { rows: 50, blockMs: 5 });
+  const out = await measureViewSortCost({ Zotero }, {
+    ...clock, requestAnimationFrame: fakeFrames(clock), sizes: [8], repeats: 2, budgetMs: 60000
+  });
+  assert.equal(out.rows[0].repeatsUsed, 2);
+  assert.equal(out.rows[0].budgetSpent, false);
+});
+
+test('the sizes to sweep can come from outside the file', () => {
+  assert.deepEqual(parseProbeSizes('1,7147,172490'), [1, 7147, 172490]);
+  assert.deepEqual(parseProbeSizes(' 8 , 1 , 8 '), [1, 8], 'sorted and deduplicated');
+  assert.deepEqual(parseProbeSizes(''), SORT_PROBE_SIZES, 'unset means the default sweep');
+  assert.deepEqual(parseProbeSizes(undefined), SORT_PROBE_SIZES);
+});
+
+test('CONTROL: junk in the sizes list is refused, not dropped', () => {
+  // Dropping a bad token would sweep a different set of sizes than the one asked for, and the
+  // table would not say so. A typo has to stop the run, not change the question.
+  for (const raw of ['1,banana', '1,-5', '0', '1,2.5', '1,,2']) {
+    assert.throws(() => parseProbeSizes(raw), /BENCH_SORT_PROBE_SIZES/, `"${raw}" must be refused`);
+  }
 });
 
 test('a delivery row carries its commit, so the report can check the probe against it', async () => {

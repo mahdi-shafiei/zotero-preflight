@@ -36,6 +36,12 @@
 #                           commit granularity is chosen on. Read-only: it notifies without
 #                           changing anything. Its size-1 row is the control against the apply's
 #                           own per-commit figure.
+#   BENCH_SORT_PROBE_SIZES  the notice sizes to sweep, comma-separated, ascending or not
+#                           (default 1,2,8,85,1024,7147). A whole default selection is 7,147; a
+#                           user can tick 172,490 by hand, which is the range nothing had measured.
+#                           Each size keeps a discarded warm-up and at least one timed repeat, and
+#                           stops repeating once it has spent its budget, so a big sweep cannot
+#                           outlast the run; the table says per row how many repeats it got.
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
 #                           compare its timings with an unprofiled run)
 #   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
@@ -89,6 +95,13 @@ if [[ ! "$max_load" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
   exit 1
 fi
 loadavg_file="${BENCH_LOADAVG_FILE:-/proc/loadavg}"
+
+# Validated here as well as in the driver, because the driver parses it after the library has
+# loaded: a typo should cost a second, not a cold scan of a 389,224-item library.
+if [[ -n "${BENCH_SORT_PROBE_SIZES:-}" && ! "$BENCH_SORT_PROBE_SIZES" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+  echo "BENCH_SORT_PROBE_SIZES must be positive whole numbers separated by commas: $BENCH_SORT_PROBE_SIZES" >&2
+  exit 1
+fi
 
 # The 1-minute load average now.
 current_load() {
@@ -230,6 +243,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
     PAPER_RECONCILER_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
+    PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES="${BENCH_SORT_PROBE_SIZES:-}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e
@@ -383,14 +397,20 @@ if (measure.sortCost) {
       continue;
     }
     console.log(`Sort cost by notice size, ${sc.at} (${sc.rowCount.toLocaleString('en-US')} rows sorted by ${sc.sortField || '(column not reported)'}, median of ${sc.repeats} after a discarded warm-up)`);
-    console.log('  items named   notice ms   sorting ms   sorts   ms per item named');
+    // `frozen ms` is the longest stretch inside the notice with no frame painted -- the freeze a
+    // person sees, beside the duration a timer measures. `repeats` is per row because a row the
+    // budget cut short is a single reading, not a median, and the two must not read alike.
+    if (sc.frames === false) console.log('  (this window painted no frames: the frozen column is not measured, not zero)');
+    console.log('  items named   notice ms   sorting ms   frozen ms   sorts   ms per item named   repeats');
     for (const r of sc.rows) {
       if (r.totalMs === null) {
         console.log(`  ${String(r.size).padStart(11)}   not measured: the list holds only ${r.available} top-level rows`);
         continue;
       }
       console.log([String(r.size).padStart(13), r.totalMs.toFixed(1).padStart(11), r.sortMs.toFixed(1).padStart(12),
-        String(r.sorts).padStart(7), (r.totalMs / r.size).toFixed(2).padStart(18)].join(' '));
+        (r.frameGapMs === null ? 'n/a' : r.frameGapMs.toFixed(1)).padStart(11),
+        String(r.sorts).padStart(7), (r.totalMs / r.size).toFixed(2).padStart(18),
+        `${r.repeatsUsed}${r.budgetSpent ? ' (budget)' : ''}`.padStart(9)].join(' '));
     }
     // The control, and it only means anything for the table taken where the apply runs. A cold
     // table is a different measurement, not a worse one, so it is reported without a verdict.
