@@ -44,7 +44,10 @@ function refusal(script, env) {
     // heavy job for the 1,800-second default. Measured the moment this was added -- the suite hung
     // past two minutes against a real shared hold, which is the lock working and the test wrong.
     const lock = path.join(distDir, 'machine.lock');
-    execFileSync('bash', [script], { cwd: repoRoot, env: { ...process.env, DIST_DIR: distDir, BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '5', BENCH_HEAVY_JOBS_CMD: 'true', ...env }, encoding: 'utf8', stdio: 'pipe' });
+    // BENCH_MAX_LOAD pinned for the reason given in runBenchmark: unset, it is `nproc / 3`, so an
+    // assertion about the limit measures the runner's core count. Both load callers here already
+    // pass 8; this is so the next one cannot forget.
+    execFileSync('bash', [script], { cwd: repoRoot, env: { ...process.env, DIST_DIR: distDir, BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '5', BENCH_HEAVY_JOBS_CMD: 'true', BENCH_MAX_LOAD: '8', ...env }, encoding: 'utf8', stdio: 'pipe' });
   } catch (error) {
     return { stderr: `${error.stderr}`, stdout: `${error.stdout}` };
   } finally {
@@ -186,8 +189,19 @@ function runBenchmark(env) {
   // tests taking it would serialise the suite. A private lock still exercises the locked path, so
   // the change is inside every one of these tests' corpus rather than outside it.
   const lock = path.join(path.dirname(quiet), 'machine.lock');
+  // Its own load limit. The script defaults to `nproc / 3`, so a test that leaves it unset asserts
+  // the CORE COUNT OF THE MACHINE IT RAN ON: 8 on this 24-thread desktop, 0.666667 on a 2-core CI
+  // runner. Three settle tests were written against the desktop's 8 and went green here and red on
+  // both Node versions in CI, with the limit as the only difference in the message. Pinning it here
+  // rather than in each test is what stops the next one inheriting it -- every load fixture below
+  // (9.63, 0.40, 0.10) is chosen against this 8. A test may still override it, and one asserts the
+  // `nproc / 3` default itself by passing `BENCH_MAX_LOAD: undefined`.
+  const vars = { ...process.env, BENCH_LOADAVG_FILE: quiet, DIST_DIR: distDir, BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '5', BENCH_HEAVY_JOBS_CMD: 'true', BENCH_MAX_LOAD: '8', ...env };
+  // `undefined` reaches the child as the STRING "undefined", which the script rejects as not a
+  // number -- so a test could not ask for a default by omitting a key. Dropping the key is how it asks.
+  for (const [name, value] of Object.entries(vars)) if (value === undefined) delete vars[name];
   try {
-    execFileSync('bash', ['scripts/benchmark-zotero.sh'], { cwd: repoRoot, env: { ...process.env, BENCH_LOADAVG_FILE: quiet, DIST_DIR: distDir, BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '5', BENCH_HEAVY_JOBS_CMD: 'true', ...env }, encoding: 'utf8', stdio: 'pipe' });
+    execFileSync('bash', ['scripts/benchmark-zotero.sh'], { cwd: repoRoot, env: vars, encoding: 'utf8', stdio: 'pipe' });
     return { status: 0, stderr: '', stdout: '' };
   } catch (error) {
     return { status: error.status, stderr: `${error.stderr}`, stdout: `${error.stdout}` };
@@ -323,6 +337,36 @@ test('CONTROL: a quiet machine passes the check and reaches the launch', (t) => 
   });
   assert.doesNotMatch(run.stderr, /busy/);
   assert.match(run.stderr, /wrote no seed result/, 'the run reached its launch');
+});
+
+test('with no BENCH_MAX_LOAD the limit is nproc/3, and the run says which number it used', (t) => {
+  // The default had NO test, which is why three settle tests could assert this desktop's 8 and go
+  // red on a 2-core runner. Reproduced before fixing: a fake `nproc` printing 2 produced, locally,
+  // the identical message CI failed on -- `limit 0.666667`.
+  //
+  // The fixture is absurdly large on purpose. A load of 9.63 exceeds nproc/3 on this machine and
+  // NOT on a 256-core one, so the obvious fixture would reintroduce the very dependency this test
+  // exists to pin. 99999 refuses on anything below ~300,000 cores.
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin,
+    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.defaultlimit'),
+    BENCH_SIZE: '10',
+    BENCH_MAX_LOAD: undefined,
+    BENCH_LOAD_SETTLE: '0',
+    BENCH_LOADAVG_FILE: loadFile(t, '99999.00 4.10 3.00 1/500 12345\n')
+  });
+  assert.notEqual(run.status, 0, 'a load of 99999 is over any machine\'s default limit');
+  const reported = run.stderr.match(/limit ([0-9]+(?:\.[0-9]+)?)/);
+  assert.ok(reported, `the refusal must name the limit it used: ${run.stderr}`);
+  const cores = Number(execFileSync('nproc', { encoding: 'utf8' }).trim());
+  // The tolerance is derived from the formatting, not from a failing run: the script prints the
+  // limit with awk's %g, which keeps 6 significant digits, so 2/3 arrives as 0.666667 and differs
+  // from the exact quotient by ~3.3e-7. It is not a measured fudge and must not be widened.
+  assert.ok(
+    Math.abs(Number(reported[1]) - cores / 3) < 1e-5,
+    `the default limit must be nproc/3: nproc ${cores} wants ${cores / 3}, got ${reported[1]}`
+  );
 });
 
 test('the benchmark refuses a load limit that is not a number', (t) => {
