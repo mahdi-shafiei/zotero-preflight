@@ -1920,3 +1920,131 @@ test('CONTROL: a delivery with no trigger instrument reports its notices unknown
   await runtime.deliverNotices([{}], 'final');
   assert.equal(collected.rows[0].byNotice, null);
 });
+
+// --- which observer raises the nested notice --------------------------------------------------
+
+test('the instrument records a call per trigger, saying where it was raised from', async () => {
+  // The apply's commit held four event/type pairs and fired FIVE triggers, the extra one a
+  // second modify/item. Since modify/item is 63.5% of the dispatch, an observer whose own write
+  // raises a second full dispatch of it is the one open lead that could shorten the freeze. The
+  // aggregate cannot name it; a call list with the raising frames can.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { observerMs: 7 });
+  // The writing observer goes INSIDE the host's dispatch, and the instrument wraps the result. A
+  // first attempt wrapped it outside the instrument, where the nested call happens after the outer
+  // one has already returned -- which is not nesting at all, and the test asserted a depth the
+  // fixture could not produce. It also recursed without the `raised` guard: SIGABRT, not a failure.
+  const dispatch = Notifier.trigger;
+  let raised = false;
+  Notifier.trigger = async function anObserversOwnWrite(event, type, ids, ...rest) {
+    const out = await dispatch.call(this, event, type, ids, ...rest);
+    if (!raised && event === 'add') {
+      raised = true;
+      await this.trigger('modify', 'item', [99]);
+    }
+    return out;
+  };
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  await Notifier.trigger('add', 'collection-item', [1, 2]);
+  const { calls } = probe.read();
+  assert.equal(calls.length, 2, 'the outer notice and the one an observer raised inside it');
+  assert.deepEqual(calls.map((c) => `${c.event}/${c.type}`), ['add/collection-item', 'modify/item']);
+  assert.equal(calls[0].depth, 0, 'the commit raised the first one');
+  assert.equal(calls[1].depth, 1, 'and an observer raised the second, inside the first');
+  assert.equal(calls[1].raisedInside, 'add/collection-item', 'named by the notice it fired inside');
+  assert.match(calls[1].origin, /anObserversOwnWrite/, 'and the frame that raised it is recorded');
+  probe.stop();
+});
+
+test('CONTROL: a notice the commit raises is not reported as nested', async () => {
+  // Every notice of a commit is raised by commit() in a loop, so a depth that counted loop
+  // iterations rather than nesting would mark all but the first as nested and invent a finding.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { observerMs: 3 });
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  await Notifier.trigger('add', 'collection-item', [1]);
+  await Notifier.trigger('modify', 'item', [2]);
+  await Notifier.trigger('remove', 'item-tag', [3]);
+  const { calls } = probe.read();
+  assert.deepEqual(calls.map((c) => c.depth), [0, 0, 0], 'three notices in sequence, none inside another');
+  assert.deepEqual(calls.map((c) => c.raisedInside), [null, null, null]);
+  probe.stop();
+});
+
+test('a delivery row carries the nested notices its commit raised', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { perQueueMergeMs: 0, observerMs: 0 });
+  let raised = false;
+  Notifier.trigger = async function anObserversOwnWrite(event, type, ids) {
+    clock.advance(10);
+    // Guarded: an unguarded re-entry recursed until the process aborted.
+    if (!raised && event === 'modify') {
+      raised = true;
+      await this.trigger('modify', 'item', [1]);
+    }
+  };
+  Notifier.commit = async function (queues) { await this.trigger('modify', 'item', queues.map((_, i) => i + 1)); };
+  const triggers = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  const runtime = {
+    deliverNotices: async (queues) => {
+      const started = clock.now();
+      await Notifier.commit(queues);
+      return { mergedMs: clock.now() - started, commits: 1 };
+    }
+  };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock), triggers });
+  await runtime.deliverNotices([{}, {}], 'final');
+  const [row] = collected.rows;
+  assert.equal(row.triggers, 2, 'the commit raised one and an observer raised another');
+  assert.equal(row.nested.length, 1, 'and the nested one is called out rather than summed away');
+  assert.equal(row.nested[0].raisedInside, 'modify/item');
+  assert.equal(row.nested[0].ids, 1);
+  triggers.stop();
+});
+
+test('CONTROL: a delivery with no trigger instrument reports its nested notices unknown', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const runtime = { deliverNotices: async () => ({ mergedMs: 5, commits: 1 }) };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock) });
+  await runtime.deliverNotices([{}], 'final');
+  assert.equal(collected.rows[0].nested, null, 'not an empty list, which would read as "none raised"');
+});
+
+test('a nested notice is not counted twice in the dispatch total', async () => {
+  // Found by a real run reporting a NEGATIVE merge: commit 809 ms, observers 812 ms. A nested
+  // trigger's time is already inside the trigger it fired within, so summing every trigger counts
+  // it twice, and `mergeMs = commit - observers` then goes below zero. The dispatch total is the
+  // time the thread spent in the OUTERMOST triggers; nested ones keep their own figure for
+  // attribution but must not be added to it.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock);
+  let raised = false;
+  Notifier.trigger = async function anObserversOwnWrite(event, type, ids) {
+    clock.advance(100);
+    if (!raised && event === 'modify') {
+      raised = true;
+      await this.trigger('modify', 'item', [1]);   // 100 ms, inside the 200 ms outer call
+    }
+  };
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  await Notifier.trigger('modify', 'item', [1, 2, 3]);
+  const reading = probe.read();
+  assert.equal(reading.calls.length, 2);
+  assert.deepEqual(reading.calls.map((c) => c.ms), [200, 100], 'each call keeps its own measured time');
+  assert.equal(reading.ms, 200, 'but the total is the outermost trigger alone, not 300');
+  assert.equal(probe.stop().triggerMs, 200);
+  probe.stop();
+});
+
+test('CONTROL: sibling notices are both counted, since neither is inside the other', async () => {
+  // The fix must not undercount: a commit dispatches one trigger per type and event in sequence,
+  // and those are siblings. Counting only the first would halve every real dispatch figure.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock);
+  Notifier.trigger = async function hostDispatch() { clock.advance(50); };
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  await Notifier.trigger('add', 'collection-item', [1]);
+  await Notifier.trigger('modify', 'item', [2]);
+  assert.equal(probe.read().ms, 100, 'two sequential notices of 50 ms are 100 ms of dispatch');
+  probe.stop();
+});

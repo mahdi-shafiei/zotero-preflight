@@ -602,6 +602,19 @@ if (measure.apply) {
           seen.notices += n.triggers; seen.ms += n.ms; seen.ids += n.ids;
           bySlice.set(key, seen);
         }
+        // A notice an observer raised by its own write, inside another notice's dispatch. One run
+        // found five triggers against four queued pairs, and the extra was a second modify/item --
+        // the notice that is already most of the commit. Its raising frames name the observer.
+        const nested = d.rows.flatMap((r) => r.nested || []);
+        if (nested.length) {
+          console.log(`  nested notices: ${nested.length} raised by an observer's own write inside another notice's dispatch`);
+          for (const n of nested) {
+            console.log(`    ${n.event}/${n.type}, ${n.ids} item(s), ${n.ms === null ? 'unfinished' : `${n.ms.toFixed(0)} ms`}, inside ${n.raisedInside}`);
+            if (n.origin) console.log(`      raised from: ${n.origin}`);
+          }
+        } else if (d.rows.some((r) => r.nested)) {
+          console.log('  nested notices: none -- every notice of this commit was raised by the commit itself');
+        }
         console.log('  by notice   event/type               notices   items named   observers ms   share of dispatch   ms per item named');
         for (const [key, n] of [...bySlice].sort((a2, b2) => b2[1].ms - a2[1].ms)) {
           console.log(['             ', key.padEnd(22), String(n.notices).padStart(9),

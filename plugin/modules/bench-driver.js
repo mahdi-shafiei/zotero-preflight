@@ -447,15 +447,56 @@ function instrumentNoticeTriggers(rootContext, { now }) {
   // `collection-item` adds beside 55 citation-key edits. The event and type are stored in the row
   // rather than parsed back out of the key, so a type containing the separator could not mislead.
   const byKey = new Map();
+  // A call per trigger, and the notices currently executing, innermost last. A commit dispatches
+  // one trigger per type and event in a loop, so a count of notices cannot tell a second
+  // `modify`/`item` raised BY AN OBSERVER's own write from one the commit raised itself -- and
+  // one measured run saw five triggers against four queued pairs, so one of them was the former.
+  //
+  // The stack of keys is only correct while notices nest serially, which is how the host runs them
+  // (`notifier.js:441-452` awaits each trigger, and an observer's own trigger is awaited inside
+  // its notify). Overlapping triggers would confuse the depth, which is why each call also records
+  // the frames that raised it: those are evidence that does not depend on the counter.
+  const executing = [];
+  const calls = [];
+  // Bounded, because this rides inside the measured commit: a run that raised thousands would cost
+  // the thing it is measuring. One apply's commit raises a handful.
+  const CALL_LIMIT = 64;
+  const framesAbove = () => {
+    const frames = (new Error().stack || '').split('\n').slice(1)
+      .filter((frame) => !frame.includes('instrumentedTrigger') && !frame.includes('framesAbove'));
+    return frames.slice(0, 4).map((frame) => frame.trim()).join(' <- ') || null;
+  };
   Notifier.trigger = async function instrumentedTrigger(event, type, ids, ...rest) {
+    const key = `${event}/${type}`;
+    // Read before this call joins the stack: the notice it fired inside, or null at the top.
+    const raisedInside = executing.length ? executing[executing.length - 1] : null;
+    const depth = executing.length;
+    const origin = framesAbove();
+    executing.push(key);
+    const named = Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1);
+    // Recorded on ENTRY and timed on exit, so the list reads in the order the notices were RAISED.
+    // Pushing it in the `finally` ordered them by completion instead, which puts a nested notice
+    // before the one it fired inside -- the reverse of the story the list exists to tell. `ms` is
+    // null until it closes, so a call still running is visibly unfinished rather than free.
+    const call = { event, type, ids: named, ms: null, depth, raisedInside, origin };
+    if (calls.length < CALL_LIMIT) calls.push(call);
     const started = now();
     try {
       return await original.call(this, event, type, ids, ...rest);
     } finally {
+      executing.pop();
       const spent = now() - started;
       triggers += 1;
-      triggerMs += spent;
-      const key = `${event}/${type}`;
+      // Only the OUTERMOST trigger's time adds to the dispatch total: a nested one is already
+      // inside its parent's measured span, and adding both double-counts it. A real run reported
+      // commit 809 ms against observers 812 ms, which made `mergeMs = commit - observers` negative
+      // -- an impossible number, and the only reason the double-count was found. The nested call
+      // keeps its own figure in the call list, where it attributes rather than totals.
+      if (depth === 0) triggerMs += spent;
+      call.ms = spent;
+      // Per notice, every call counts, nested included: this answers "what did this notice cost",
+      // and a nested notice IS a cost of its type. It is therefore not a partition of the dispatch
+      // total above, and the two must not be expected to sum to the same number.
       const row = byKey.get(key) || { event, type, triggers: 0, ms: 0, ids: 0 };
       row.triggers += 1;
       row.ms += spent;
@@ -474,7 +515,8 @@ function instrumentNoticeTriggers(rootContext, { now }) {
     read: () => ({
       triggers,
       ms: triggerMs,
-      byKey: Object.fromEntries([...byKey].map(([key, row]) => [key, { ...row }]))
+      byKey: Object.fromEntries([...byKey].map(([key, row]) => [key, { ...row }])),
+      calls: calls.map((call) => ({ ...call }))
     }),
     stop() {
       Notifier.trigger = original;
@@ -746,7 +788,10 @@ function triggersDuring(triggers) {
     const after = triggers?.read?.() ?? null;
     // Null, not an empty list: a commit reported as having dispatched no notices is a finding
     // about the product, where this is the absence of an instrument.
-    if (!before || !after) return { triggers: null, triggerMs: null, byNotice: null };
+    if (!before || !after) return { triggers: null, triggerMs: null, byNotice: null, nested: null };
+    // The notices an observer raised inside another, during THIS delivery. Null with no
+    // instrument, never an empty list, which would read as "none were raised".
+    const nested = after.calls.slice(before.calls.length).filter((call) => call.depth > 0);
     const byNotice = [];
     for (const [key, row] of Object.entries(after.byKey)) {
       const was = before.byKey[key] || { triggers: 0, ms: 0, ids: 0 };
@@ -755,7 +800,7 @@ function triggersDuring(triggers) {
     }
     // Dearest first, which is the row a reader acts on.
     byNotice.sort((a, b) => b.ms - a.ms);
-    return { triggers: after.triggers - before.triggers, triggerMs: after.ms - before.ms, byNotice };
+    return { triggers: after.triggers - before.triggers, triggerMs: after.ms - before.ms, byNotice, nested };
   };
 }
 
