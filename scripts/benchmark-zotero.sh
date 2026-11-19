@@ -47,6 +47,11 @@
 #   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
 #                           (mozStorage's own trace; it slows the run like BENCH_PROFILE)
 #   BENCH_TIMEOUT=7200      seconds allowed for each Zotero launch
+#   BENCH_MACHINE_LOCK      the machine lock to hold exclusively for the run, or `none` to decline
+#                           it (default $XDG_RUNTIME_DIR/agent-machine.lock). Heavy jobs in other
+#                           sessions hold it shared, so a measurement waits for them to drain
+#   BENCH_LOCK_WAIT=1800    seconds to wait for that lock before giving up with exit 75
+#   BENCH_HEAVY_JOBS_CMD    the command listing declared heavy jobs; any output refuses the run
 #   BENCH_MAX_LOAD          the 1-minute load average above which the machine is too busy to
 #                           measure on; defaults to a third of the hardware threads
 #
@@ -121,6 +126,28 @@ require_quiet_machine() {
   fi
 }
 
+# ---- the machine lock ------------------------------------------------------------------------
+# Several agent sessions share this machine, and the load check above cannot give a measurement the
+# machine to itself: it reports the state at launch, and another session's job starting a second
+# later is invisible to it. One leg passed that check and was still refused by its own in-run
+# controls; another was overlapped by a foreign test suite that the check never saw. So the run also
+# takes the kernel's advisory lock that heavy jobs in other sessions take SHARED
+# (`flock`): readers-writer exclusion, where many jobs may share the
+# machine but a measurement excludes them. `flock` releases it when the last holder of the
+# descriptor exits, so holding it for the run means re-executing under it rather than testing it.
+#
+# This does not replace the load check and does not validate anything: what validates a measurement
+# is the run's own sampler and frame controls. The lock only stops a job STARTING inside the window.
+lock_file="${BENCH_MACHINE_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/agent-machine.lock}"
+lock_wait="${BENCH_LOCK_WAIT:-1800}"
+# The registry of declared heavy jobs, never the process table: every check that inferred the
+# machine's state from process names, CPU shares or working directories had a false all-clear in it.
+# Deliberately unfiltered by state. `--state=` is NOT validated -- `--state=notastate` exits 0 with
+# no output (measured 2026-11-19, systemd 255) -- so a typo there would read as "nothing running",
+# and listing loaded units instead covers activating and deactivating scopes for free. A stopping
+# job can sit in deactivating for up to 90 s.
+heavy_jobs_cmd="${BENCH_HEAVY_JOBS_CMD:-systemctl --user list-units --no-legend 'agent-*.scope'}"
+
 if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
   if [[ ! -f "$BENCH_SOURCE_DB" ]]; then
     echo "BENCH_SOURCE_DB is not a file: $BENCH_SOURCE_DB" >&2
@@ -148,6 +175,42 @@ pr_prepare_disposable_profile paper-reconciler-bench \
   'user_pref("extensions.zotero.sync.autoSync", false);' \
   'user_pref("extensions.zotero.debug.log", false);' \
   'user_pref("extensions.zotero.debug.store", false);'
+
+# Taken here, after every cheap check above: a bad profile name or an open database should cost a
+# second, not a wait on a lock. Held on a descriptor this shell keeps open, which is flock(1)'s own
+# shell idiom -- re-executing the script under `flock` holds the lock just as well, but runs
+# everything above a second time, and preparing an EMPTY disposable profile twice is refused.
+if [[ "$lock_file" == none ]]; then
+  echo "Machine lock: declined (BENCH_MACHINE_LOCK=none) -- nothing stops another session's job starting mid-run"
+else
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "flock is not installed, so this run cannot take the machine lock. Install util-linux, or set BENCH_MACHINE_LOCK=none to measure without it." >&2
+    exit 1
+  fi
+  # Opened for append, never truncating: the file is shared with every other session's jobs.
+  exec {lock_fd}>>"$lock_file" || { echo "Could not open the machine lock: $lock_file" >&2; exit 1; }
+  if ! flock -x -w "$lock_wait" "$lock_fd"; then
+    echo "Another session holds the machine lock after ${lock_wait}s ($lock_file). Heavy jobs hold it shared; 'fuser -v' on that file names them." >&2
+    exit 75
+  fi
+  # The status is captured and compared, never negated: `if ! check` turns a check that FAILED TO
+  # RUN into "clear", and on a machine with no user bus systemctl exits non-zero. A lister that
+  # could not run reads as "not quiet".
+  set +e
+  heavy_jobs="$(sh -c "$heavy_jobs_cmd" 2>&1)"
+  heavy_jobs_rc=$?
+  set -e
+  if [[ "$heavy_jobs_rc" -ne 0 ]]; then
+    echo "Could not list the declared heavy jobs (exit $heavy_jobs_rc), so the machine cannot be called quiet: $heavy_jobs" >&2
+    exit 75
+  fi
+  if [[ -n "$heavy_jobs" ]]; then
+    echo "Declared heavy jobs are still running, so this run would not be measuring a quiet machine:" >&2
+    echo "$heavy_jobs" >&2
+    exit 75
+  fi
+  echo "Machine lock: held exclusively ($lock_file); no declared heavy job is running"
+fi
 
 require_quiet_machine
 

@@ -39,7 +39,12 @@ function fakeZotero(t, body = '') {
 function refusal(script, env) {
   const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
   try {
-    execFileSync('bash', [script], { cwd: repoRoot, env: { ...process.env, DIST_DIR: distDir, ...env }, encoding: 'utf8', stdio: 'pipe' });
+    // Its own machine lock and heavy-job registry, for the same reason runBenchmark has them: a
+    // refusal that happens AFTER the lock is taken would otherwise queue behind another session's
+    // heavy job for the 1,800-second default. Measured the moment this was added -- the suite hung
+    // past two minutes against a real shared hold, which is the lock working and the test wrong.
+    const lock = path.join(distDir, 'machine.lock');
+    execFileSync('bash', [script], { cwd: repoRoot, env: { ...process.env, DIST_DIR: distDir, BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '5', BENCH_HEAVY_JOBS_CMD: 'true', ...env }, encoding: 'utf8', stdio: 'pipe' });
   } catch (error) {
     return { stderr: `${error.stderr}`, stdout: `${error.stdout}` };
   } finally {
@@ -176,8 +181,13 @@ function runBenchmark(env) {
   const quiet = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-load-')), 'loadavg');
   fs.writeFileSync(quiet, '0.10 0.10 0.10 1/500 12345\n');
   const distDir = path.join(path.dirname(quiet), 'dist');
+  // Its own machine lock and its own heavy-job registry. The real ones belong to the machine: a
+  // test taking the shared lock would queue behind another session's 16-minute gate, and sixteen
+  // tests taking it would serialise the suite. A private lock still exercises the locked path, so
+  // the change is inside every one of these tests' corpus rather than outside it.
+  const lock = path.join(path.dirname(quiet), 'machine.lock');
   try {
-    execFileSync('bash', ['scripts/benchmark-zotero.sh'], { cwd: repoRoot, env: { ...process.env, BENCH_LOADAVG_FILE: quiet, DIST_DIR: distDir, ...env }, encoding: 'utf8', stdio: 'pipe' });
+    execFileSync('bash', ['scripts/benchmark-zotero.sh'], { cwd: repoRoot, env: { ...process.env, BENCH_LOADAVG_FILE: quiet, DIST_DIR: distDir, BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '5', BENCH_HEAVY_JOBS_CMD: 'true', ...env }, encoding: 'utf8', stdio: 'pipe' });
     return { status: 0, stderr: '', stdout: '' };
   } catch (error) {
     return { status: error.status, stderr: `${error.stderr}`, stdout: `${error.stdout}` };
@@ -460,4 +470,81 @@ test('CONTROL: the extractor finds the report program, and a broken one would no
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// --- the machine lock -------------------------------------------------------------------------
+//
+// A measurement needs the machine to itself and the load check cannot give it that: it reports the
+// machine's state at launch, and another session's job starting a second later is invisible to it.
+// An earlier leg passed that check and was still refused by its own in-run controls. So the
+// benchmark takes the kernel's advisory lock that heavy jobs take shared
+// on the machine, and exit 75 is the lock's code for "someone else has it".
+
+test('the benchmark holds the machine lock for the whole run, not only at its start', (t) => {
+  // The point of the lock is that another session's job cannot START inside the window, so a check
+  // that acquired and released would pass every other test here and protect nothing. The probe
+  // therefore runs from INSIDE the measured launch: the fake Zotero asks for the same lock and must
+  // be refused. A new request opens its own descriptor, so it conflicts even from a child.
+  const marker = path.join(tempDir(t, 'lock-probe'), 'probe');
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  const { bin } = fakeZotero(t, `flock -n -x "$BENCH_MACHINE_LOCK" -c true; echo "rc=$?" > "${marker}"`);
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.held'), BENCH_SIZE: '10' });
+  assert.match(run.stderr, /wrote no seed result/, 'the run reached its launch');
+  assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'rc=1',
+    'an exclusive request from inside the run was refused, so the lock was held throughout');
+});
+
+test('the benchmark refuses to start while another session holds the machine lock', (t) => {
+  const dir = tempDir(t, 'lock-held');
+  fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, 'machine.lock');
+  const ready = path.join(dir, 'ready');
+  // A real holder, waited for by its own signal rather than by a sleep: a timing-based wait would
+  // make this test pass when the holder had not yet taken the lock.
+  const holder = spawn('flock', ['-x', lock, 'sh', '-c', `touch "${ready}"; sleep 10`], { detached: true, stdio: 'ignore' });
+  t.after(() => { try { process.kill(-holder.pid, 'SIGKILL'); } catch { /* already gone */ } });
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(ready) && Date.now() < deadline) execFileSync('sh', ['-c', 'sleep 0.05']);
+  assert.ok(fs.existsSync(ready), 'the holder took the lock before the benchmark was run');
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.contended'),
+    BENCH_SIZE: '10', BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '0'
+  });
+  assert.equal(run.status, 75, `exit 75 is "someone else has the machine"; got ${run.status}`);
+});
+
+test('the benchmark refuses to start while a declared heavy job is running', (t) => {
+  // The scope registry, not the process table: three adversarial reviews found a false all-clear in
+  // every check that inferred the machine's state from process names, CPU or working directories.
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.busy'), BENCH_SIZE: '10',
+    BENCH_HEAVY_JOBS_CMD: "echo 'agent-substrax-20261119T102513-9999.scope loaded active running'"
+  });
+  assert.equal(run.status, 75);
+  assert.match(run.stderr, /agent-substrax-20261119T102513-9999\.scope/, 'and it names the job');
+});
+
+test('CONTROL: a heavy-job check that could not run means not quiet, never clear', (t) => {
+  // `if ! check` turns a check that FAILED TO RUN into "clear". The status is captured and compared
+  // instead, and a non-zero one refuses: on a machine with no user bus, systemctl exits non-zero
+  // and a run that read that as "nothing running" would measure against anything.
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.broken'), BENCH_SIZE: '10',
+    BENCH_HEAVY_JOBS_CMD: 'echo "Failed to connect to bus" >&2; exit 1'
+  });
+  assert.equal(run.status, 75);
+  assert.match(run.stderr, /could not list/i);
+});
+
+test('CONTROL: the lock can be declined explicitly, and the run says so rather than implying it held one', (t) => {
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.unlocked'),
+    BENCH_SIZE: '10', BENCH_MACHINE_LOCK: 'none'
+  });
+  assert.match(run.stderr, /wrote no seed result/, 'the run reached its launch');
+  assert.match(run.stdout, /lock: declined/i, 'a run with no lock must not read like a run that took one');
 });
