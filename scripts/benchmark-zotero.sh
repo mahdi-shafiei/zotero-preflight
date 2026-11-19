@@ -57,6 +57,8 @@
 #                           and waits on the outer hold until BENCH_LOCK_WAIT expires
 #   BENCH_LOCK_WAIT=1800    seconds to wait for that lock before giving up with exit 75
 #   BENCH_HEAVY_JOBS_CMD    the command listing declared heavy jobs; any output refuses the run
+#   BENCH_LOAD_SETTLE=300   seconds to let a still-falling load average settle once the machine
+#                           lock is held, before the limit below decides. 0 refuses on contact
 #   BENCH_MAX_LOAD          the 1-minute load average above which the machine is too busy to
 #                           measure on; defaults to a third of the hardware threads
 #
@@ -122,12 +124,51 @@ is_over_limit() {
   awk -v cur="$1" -v max="$max_load" 'BEGIN { exit !(cur > max) }'
 }
 
+# How long to let a load average that is still falling fall, once this run holds the lock. Zero
+# restores the old behaviour of refusing on contact.
+load_settle="${BENCH_LOAD_SETTLE:-300}"
+if [[ ! "$load_settle" =~ ^[0-9]+$ ]]; then
+  echo "BENCH_LOAD_SETTLE must be a whole number of seconds: $load_settle" >&2
+  exit 1
+fi
+load_waited=0
+
 require_quiet_machine() {
   local load
   load="$(current_load)"
   if is_over_limit "$load"; then
-    echo "The machine is too busy to measure on: 1-minute load $load, limit $max_load. Run it when the machine is quiet." >&2
+    echo "The machine is too busy to measure on: 1-minute load $load, limit $max_load$([[ "$load_waited" -gt 0 ]] && echo " after it waited $load_waited s to settle"). Run it when the machine is quiet." >&2
     exit 1
+  fi
+}
+
+# Wait for the load the PREVIOUS job left behind, rather than refusing on contact.
+#
+# Holding the lock EXCLUSIVELY is what makes this correct rather than optimistic: while this run
+# holds it, no other session's heavy job can start, so an average still falling from the job that
+# just released it will keep falling. Measured 2026-11-19: a leg queued on the lock acquired it the
+# instant another session's 15-minute job released, and was then refused by a 1-minute average of
+# 9.63 against the limit of 8 -- its predecessor's load, which a 1-minute average cannot shed at the
+# moment the work stops. The gate was right; asking it the question that early was not.
+#
+# This does NOT widen the limit. The limit still decides, in require_quiet_machine, unchanged.
+#
+# 🚨 Do not copy this pattern onto a SHARED hold. The whole argument is an asymmetry: after an
+# exclusive acquire the load can only improve, because nothing new may start; after `flock -s`
+# other shared jobs may still begin, so a settle wait there can sit watching the load RISE and
+# then measure anyway. Acquire exclusively, then settle, then judge -- in that order, or not at all.
+settle_machine() {
+  [[ "$load_settle" -gt 0 ]] || return 0
+  is_over_limit "$(current_load)" || return 0
+  echo "Waiting for the machine to settle: 1-minute load $(current_load), limit $max_load, for up to ${load_settle}s"
+  while is_over_limit "$(current_load)" && [[ "$load_waited" -lt "$load_settle" ]]; do
+    sleep 1
+    load_waited=$((load_waited + 1))
+  done
+  if is_over_limit "$(current_load)"; then
+    echo "Still busy after ${load_waited}s: 1-minute load $(current_load)"
+  else
+    echo "Settled after ${load_waited}s: 1-minute load $(current_load)"
   fi
 }
 
@@ -217,6 +258,7 @@ else
   echo "Machine lock: held exclusively ($lock_file); no declared heavy job is running"
 fi
 
+settle_machine
 require_quiet_machine
 
 results="${BENCH_RESULT_DIR:-$ZOTERO_PROFILE/bench-results}"

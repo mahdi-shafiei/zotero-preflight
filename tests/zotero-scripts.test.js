@@ -300,6 +300,10 @@ test('the benchmark refuses to start on a busy machine', (t) => {
     ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.busy'),
     BENCH_SIZE: '10',
     BENCH_MAX_LOAD: '8',
+    // The limit is what this test is about, so it declines the settle window. Without this it sat
+    // through the 300 s default before refusing -- 302 s for one test, which is how the settle
+    // wait was found to have changed a test it was not written for.
+    BENCH_LOAD_SETTLE: '0',
     BENCH_LOADAVG_FILE: loadFile(t, '21.21')
   });
   assert.match(stderr, /busy/);
@@ -547,4 +551,64 @@ test('CONTROL: the lock can be declined explicitly, and the run says so rather t
   });
   assert.match(run.stderr, /wrote no seed result/, 'the run reached its launch');
   assert.match(run.stdout, /lock: declined/i, 'a run with no lock must not read like a run that took one');
+});
+
+// --- settling after the lock hands over --------------------------------------------------------
+//
+// Measured 2026-11-19: a leg queued on the machine lock acquired it the instant another session's
+// 15-minute job released, then the load gate read 9.63 against its limit of 8 and refused. The gate
+// was right and the sequencing was wrong -- a 1-minute average cannot drop at the moment a job
+// ends, so a queued measurement is refused by the load its predecessor left behind. Holding the
+// lock EXCLUSIVELY is what makes waiting correct rather than optimistic: nothing else can start.
+
+function loadFile(t, line) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-load-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'loadavg');
+  fs.writeFileSync(file, line);
+  return file;
+}
+
+test('a run that holds the lock waits for the load its predecessor left behind', (t) => {
+  // The load falls while the run waits, which is what happens in practice as the previous job's
+  // average decays. A run that refused on contact would never see it.
+  const quiet = loadFile(t, '9.63 4.10 3.00 1/500 12345\n');
+  // A DETACHED process drops the load, not a setTimeout. `execFileSync` blocks this thread, so a
+  // JS timer cannot fire while the run is going: the first version of this test rewrote the file
+  // only after the run had finished, and passed anyway because the write landed in the same second
+  // the 30 s window expired. It took 31.8 s instead of the ~3 it should, which is what exposed it.
+  const falling = spawn('sh', ['-c', `sleep 2; printf '0.40 2.00 2.50 1/500 12345\n' > '${quiet}'`], { detached: true, stdio: 'ignore' });
+  t.after(() => { try { process.kill(-falling.pid, 'SIGKILL'); } catch { /* already gone */ } });
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.settle'),
+    BENCH_SIZE: '10', BENCH_LOADAVG_FILE: quiet, BENCH_LOAD_SETTLE: '60'
+  });
+  assert.ok(run.stdout.includes('Settled after'), `it waited and then proceeded: ${run.stdout.slice(-200)}`);
+  assert.match(run.stdout, /waiting for the machine to settle/i, 'it says it is waiting rather than failing');
+  assert.match(run.stderr, /wrote no seed result/, 'and then it ran');
+});
+
+test('CONTROL: a load that never settles is still refused, with what it waited', (t) => {
+  // The limit is not raised and not waived: a machine that stays busy fails, as it did before.
+  const busy = loadFile(t, '9.63 4.10 3.00 1/500 12345\n');
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nosettle'),
+    BENCH_SIZE: '10', BENCH_LOADAVG_FILE: busy, BENCH_LOAD_SETTLE: '2'
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /too busy to measure on: 1-minute load 9\.63, limit 8/);
+  assert.match(run.stderr, /waited 2 s/, 'and says how long it gave the machine');
+});
+
+test('CONTROL: a quiet machine is not delayed by the settle window', (t) => {
+  const quiet = loadFile(t, '0.10 0.10 0.10 1/500 12345\n');
+  const { bin } = fakeZotero(t);
+  const run = runBenchmark({
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.alreadyquiet'),
+    BENCH_SIZE: '10', BENCH_LOADAVG_FILE: quiet, BENCH_LOAD_SETTLE: '600'
+  });
+  assert.doesNotMatch(run.stdout, /waiting for the machine to settle/i, 'nothing to wait for');
+  assert.match(run.stderr, /wrote no seed result/);
 });
