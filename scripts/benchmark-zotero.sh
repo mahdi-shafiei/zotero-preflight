@@ -49,7 +49,12 @@
 #   BENCH_TIMEOUT=7200      seconds allowed for each Zotero launch
 #   BENCH_MACHINE_LOCK      the machine lock to hold exclusively for the run, or `none` to decline
 #                           it (default $XDG_RUNTIME_DIR/agent-machine.lock). Heavy jobs in other
-#                           sessions hold it shared, so a measurement waits for them to drain
+#                           sessions hold it shared, so a measurement waits for them to drain.
+#                           🚨 To run SEVERAL legs under one hold -- so a queued job cannot win the
+#                           lock between them -- wrap the sequence in `flock -x` yourself AND pass
+#                           `none` to each leg. Wrapping without `none` DEADLOCKS: an flock belongs
+#                           to the open file description, so the inner run opens its own descriptor
+#                           and waits on the outer hold until BENCH_LOCK_WAIT expires
 #   BENCH_LOCK_WAIT=1800    seconds to wait for that lock before giving up with exit 75
 #   BENCH_HEAVY_JOBS_CMD    the command listing declared heavy jobs; any output refuses the run
 #   BENCH_MAX_LOAD          the 1-minute load average above which the machine is too busy to
