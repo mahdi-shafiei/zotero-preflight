@@ -13,7 +13,8 @@ const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
 // annotation: Zotero flags 2,545 duplicate sets and 2,540 of them
 // span more than one item type. Its detection, display and selection are all type-blind
 // (`xpcom/duplicates.js:283`, `getSearchObject` inserting `findAll(true)`,
-// `collectionViewItemTree.js:1892` selecting via `findAllInSet`) while its merge pane refuses a
+// `collectionViewItemTree.jsx:1891` selecting the whole set via `getSetItemsByItemID`, which is
+// `findAllInSet` (`xpcom/duplicates.js:90`)) while its merge pane refuses a
 // mixed-type set outright (`pane.item.duplicates.onlySameItemType`). So the user is shown these
 // sets and has no way to act on them, and a plugin that merges them blindly would be wrong for a
 // sixth of them.

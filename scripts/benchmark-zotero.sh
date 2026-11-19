@@ -401,22 +401,37 @@ if (measure.sortCost) {
     // person sees, beside the duration a timer measures. `repeats` is per row because a row the
     // budget cut short is a single reading, not a median, and the two must not read alike.
     if (sc.frames === false) console.log('  (this window painted no frames: the frozen column is not measured, not zero)');
-    console.log('  items named   notice ms   sorting ms   frozen ms   sorts   ms per item named   repeats');
-    for (const r of sc.rows) {
-      if (r.totalMs === null) {
-        console.log(`  ${String(r.size).padStart(11)}   not measured: the list holds only ${r.available} top-level rows`);
-        continue;
+    // Grouped by the shape of the commit, because the same ids in one queue and in one queue per
+    // item are not the same commit: `Notifier.commit` merges per queue before any observer runs
+    // (notifier.js:334-359, 10.0.6), and the apply hands it one queue per change. `merge ms` is
+    // that half, `observers ms` is the dispatch the views are in, and `sorting ms` is the part of
+    // the dispatch that was the list's own re-sort.
+    for (const shape of [...new Set(sc.rows.map((r) => r.shape))]) {
+      console.log(`  ${shape}:`);
+      console.log('  items named   queues   notice ms   merge ms   observers ms   sorting ms   frozen ms   sorts   ms per item named   repeats');
+      for (const r of sc.rows.filter((r2) => r2.shape === shape)) {
+        if (r.totalMs === null) {
+          console.log(`  ${String(r.size).padStart(11)}   not measured: the list holds only ${r.available} top-level rows`);
+          continue;
+        }
+        console.log([String(r.size).padStart(13), String(r.queues).padStart(8), r.totalMs.toFixed(1).padStart(11),
+          (r.mergeMs === null ? 'n/a' : r.mergeMs.toFixed(1)).padStart(10),
+          (r.triggerMs === null ? 'n/a' : r.triggerMs.toFixed(1)).padStart(14),
+          r.sortMs.toFixed(1).padStart(12),
+          (r.frameGapMs === null ? 'n/a' : r.frameGapMs.toFixed(1)).padStart(11),
+          String(r.sorts).padStart(7), (r.totalMs / r.size).toFixed(2).padStart(18),
+          `${r.repeatsUsed}${r.budgetSpent ? ' (budget)' : ''}`.padStart(9)].join(' '));
       }
-      console.log([String(r.size).padStart(13), r.totalMs.toFixed(1).padStart(11), r.sortMs.toFixed(1).padStart(12),
-        (r.frameGapMs === null ? 'n/a' : r.frameGapMs.toFixed(1)).padStart(11),
-        String(r.sorts).padStart(7), (r.totalMs / r.size).toFixed(2).padStart(18),
-        `${r.repeatsUsed}${r.budgetSpent ? ' (budget)' : ''}`.padStart(9)].join(' '));
     }
     // The control, and it only means anything for the table taken where the apply runs. A cold
     // table is a different measurement, not a worse one, so it is reported without a verdict.
     // Like with like: the apply's single commit names every change, so the probe row to compare it
     // against is the largest one, not the one-item row.
-    const biggest = [...sc.rows].filter((r) => r.totalMs !== null).sort((a2, b2) => b2.size - a2.size)[0];
+    // One queue per item is the shape the apply commits (health-runtime.js:252), and `queues ===
+    // size` is that shape without naming it. Comparing the apply against the one-queue rows is
+    // what made this control read 0.46x and 0.50x on runs whose sorts agreed.
+    const biggest = [...sc.rows].filter((r) => r.totalMs !== null && r.queues === r.size)
+      .sort((a2, b2) => b2.size - a2.size)[0];
     if (!biggest) continue;
     if (sc.at !== 'after the scans') {
       console.log(`  (not compared with the apply: taken ${sc.at}, where the caches are in a different state)`);
@@ -427,7 +442,7 @@ if (measure.sortCost) {
       continue;
     }
     const ratio = biggest.totalMs / perCommit;
-    console.log(`  CONTROL: a ${biggest.size}-item notice ${biggest.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms for the apply's own commit (${ratio.toFixed(2)}x)`
+    console.log(`  CONTROL: a ${biggest.size}-item notice in ${biggest.queues} queues ${biggest.totalMs.toFixed(1)} ms here against ${perCommit.toFixed(1)} ms for the apply's own commit (${ratio.toFixed(2)}x)`
       + (ratio < 0.5 || ratio > 2 ? '  <-- FINDING: more than 2x apart, so this table is not comparable with the apply' : '  -> comparable'));
   }
 }
@@ -506,6 +521,32 @@ if (measure.apply) {
         + (d.deliveries > 1 ? `  <-- FINDING: ${d.deliveries} deliveries, so something delivered mid-apply` : '')
         + (d.commits > d.deliveries ? '  <-- FINDING: more commits than deliveries, so a batch was split' : ''));
       if (Math.abs(d.unexplainedMs) > 1) console.log(`  unexplained inside the delivery: ${s(d.unexplainedMs)} s (its time less its commit)`);
+      // Where the commits' seconds went. One run left ~4.2 s of a 4,356 ms delivery attributed to
+      // nothing after its two re-sorts were priced at 0.1 s; these two lines are that question.
+      console.log(`  inside the commits: ${d.triggerMs === null ? 'not measured (no trigger instrument)' : `${s(d.triggerMs)} s dispatching to the views' observers`}`
+        + (d.mergeMs === null ? '' : `, ${s(d.mergeMs)} s merging and de-duplicating the queues before them`));
+      // And which notice that dispatch was. One run measured the dispatch as 97.5% of the commit
+      // across five of them and could not say which; `ms per item named` is the column that makes
+      // 5,000 collection-item adds comparable with 55 citation-key edits.
+      const notices = d.rows.flatMap((r) => r.byNotice || []);
+      if (!notices.length) {
+        console.log(`  by notice: ${d.rows.some((r) => r.byNotice) ? 'none dispatched' : 'not measured (no trigger instrument)'}`);
+      } else {
+        const bySlice = new Map();
+        for (const n of notices) {
+          const key = `${n.event}/${n.type}`;
+          const seen = bySlice.get(key) || { notices: 0, ms: 0, ids: 0 };
+          seen.notices += n.triggers; seen.ms += n.ms; seen.ids += n.ids;
+          bySlice.set(key, seen);
+        }
+        console.log('  by notice   event/type               notices   items named   observers ms   share of dispatch   ms per item named');
+        for (const [key, n] of [...bySlice].sort((a2, b2) => b2[1].ms - a2[1].ms)) {
+          console.log(['             ', key.padEnd(22), String(n.notices).padStart(9),
+            String(n.ids).padStart(13), n.ms.toFixed(0).padStart(14),
+            (d.triggerMs ? `${(100 * n.ms / d.triggerMs).toFixed(1)}%` : 'n/a').padStart(19),
+            (n.ids ? (n.ms / n.ids).toFixed(2) : 'n/a').padStart(19)].join(' '));
+        }
+      }
       console.log(`  longest stall inside a delivery: ${d.longestStallMs === null ? 'not measured (no sampler was given to the apply)' : `${d.longestStallMs.toFixed(0)} ms`}`);
       // The same freeze as a person would have seen it. Read the frame control above before this.
       console.log(`  longest gap with no frame painted, inside a delivery: ${d.longestFrameGapMs === null ? 'not measured (no frame sampler, or the window had no requestAnimationFrame)' : `${d.longestFrameGapMs.toFixed(0)} ms`}`);
@@ -513,10 +554,13 @@ if (measure.apply) {
         + (d.overlapsTransaction ? '  <-- FINDING: the delivery cost more than the gap between transactions, so it ran inside one, which the design forbids' : ''));
       const worst = [...d.rows].sort((a2, b2) => b2.ms - a2.ms).slice(0, 5);
       if (worst.length) {
-        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   commits   stall ms   frame gap ms');
+        console.log('  slowest deliveries   trigger   changes   total ms   merged ms   merge ms   observers ms   commits   stall ms   frame gap ms');
         for (const r of worst) {
           console.log(['                     ', String(r.trigger).padEnd(9), String(r.changes).padStart(7),
-            r.ms.toFixed(0).padStart(10), String(r.mergedMs ?? '-').padStart(11), String(r.commits ?? '-').padStart(9),
+            r.ms.toFixed(0).padStart(10), String(r.mergedMs ?? '-').padStart(11),
+            (r.mergeMs === null || r.mergeMs === undefined ? '-' : r.mergeMs.toFixed(0)).padStart(10),
+            (r.triggerMs === null || r.triggerMs === undefined ? '-' : r.triggerMs.toFixed(0)).padStart(14),
+            String(r.commits ?? '-').padStart(9),
             (r.stallMs === null || r.stallMs === undefined ? '-' : r.stallMs.toFixed(0)).padStart(10),
             (r.frameGapMs === null || r.frameGapMs === undefined ? '-' : r.frameGapMs.toFixed(0)).padStart(14)].join(' '));
         }

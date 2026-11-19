@@ -10,7 +10,10 @@ const {
   createProgressLog,
   summarizeLateness,
   measureViewSortCost,
+  instrumentNoticeTriggers,
+  instrumentNoticeDeliveries,
   SORT_PROBE_SIZES,
+  SORT_PROBE_SHAPES,
   parseProbeSizes,
   samplerControlPasses,
   waitForQuietThread,
@@ -1410,7 +1413,7 @@ test('CONTROL: a run without a progress path writes nothing but its result', asy
 // --- what a notice costs the items list, by how many items it names -------------------------
 
 // A view whose _sort costs `perSortMs` and whose notify sorts once per notice, as Zotero's does:
-// one targeted sort for a single id, one full sort for several (collectionViewItemTree.js:923).
+// one targeted sort for a single id, one full sort for several (collectionViewItemTree.jsx:923).
 function sortCostHost(clock, { rows = 500, perSortMs = 40, firstNoticeExtraMs = 0 } = {}) {
   const provider = {
     rowCount: rows,
@@ -1432,16 +1435,23 @@ function sortCostHost(clock, { rows = 500, perSortMs = 40, firstNoticeExtraMs = 
         queue._queue.item = { [event]: { ids: [...ids], data: {} } };
         queue.size += 1;
       },
+      // Merged first, then one notice per event, as the host does (notifier.js:334-359, 10.0.6):
+      // a fake that notified once per QUEUE would sort N times for a commit that sorts once, and
+      // the shape sweep would read as N full sorts the product never pays.
       async commit(queues) {
+        const merged = {};
         for (const q of queues) {
           for (const event in q._queue.item || {}) {
-            const ids = q._queue.item[event].ids;
-            seen.push({ event, type: 'item', count: ids.length });
-            // The cost a first notice of a size pays and a steady one does not.
-            if (first) { clock.advance(firstNoticeExtraMs); first = false; }
-            clock.advance(2);             // the notify path's own work
-            provider._sort(ids.length === 1 ? [ids[0]] : false);
+            merged[event] = (merged[event] || []).concat(q._queue.item[event].ids);
           }
+        }
+        for (const event in merged) {
+          const ids = merged[event];
+          seen.push({ event, type: 'item', count: ids.length });
+          // The cost a first notice of a size pays and a steady one does not.
+          if (first) { clock.advance(firstNoticeExtraMs); first = false; }
+          clock.advance(2);             // the notify path's own work
+          provider._sort(ids.length === 1 ? [ids[0]] : false);
         }
       }
     }
@@ -1457,14 +1467,14 @@ test('the sort probe times a notice of each size, and the list\'s sort inside it
   assert.equal(out.at, 'after the scans', 'the reading says where it was taken');
   assert.equal(out.rowCount, 500);
   assert.equal(out.sortField, 'title');
-  assert.deepEqual(out.rows.map((r) => r.size), [1, 8]);
+  assert.deepEqual(out.rows.map((r) => r.size), [1, 1, 8, 8], 'each size in both queue shapes');
   for (const row of out.rows) {
     assert.equal(row.sortMs, 40, 'the sort alone');
     assert.equal(row.totalMs, 42, 'and the notice around it');
     assert.equal(row.sorts, 1, 'one sort per notice, as the host does');
   }
-  // A discarded warm-up plus 3 timed runs, for each of 2 sizes.
-  assert.equal(seen.length, 8, `triggered ${seen.length} notices`);
+  // A discarded warm-up plus 3 timed runs, for each of 2 sizes in each of 2 shapes.
+  assert.equal(seen.length, 16, `triggered ${seen.length} notices`);
   assert.deepEqual(seen.map((s) => `${s.event}/${s.type}`)[0], 'modify/item');
 });
 
@@ -1482,8 +1492,10 @@ test('CONTROL: a size the list cannot fill is reported as unmeasured, not as a c
   const { Zotero } = sortCostHost(clock, { rows: 3, perSortMs: 40 });
   const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1, 1024], repeats: 1 });
   assert.equal(out.rows[0].totalMs, 42);
-  assert.equal(out.rows[1].totalMs, null, 'not a number the reader could compare');
-  assert.equal(out.rows[1].available, 3, 'and it says what the list could offer');
+  for (const row of out.rows.filter((r) => r.size === 1024)) {
+    assert.equal(row.totalMs, null, 'not a number the reader could compare');
+    assert.equal(row.available, 3, 'and it says what the list could offer');
+  }
 });
 
 test('CONTROL: no items view means not measured, with a reason', async () => {
@@ -1549,12 +1561,13 @@ function blockingSortCostHost(clock, { rows = 500, blockMs = 150 } = {}) {
         queue.size += 1;
       },
       async commit(queues) {
+        const ids = [];
         for (const q of queues) {
-          for (const event in q._queue.item || {}) {
-            commits.push(q._queue.item[event].ids.length);
-            provider._sort(false);
-          }
+          for (const event in q._queue.item || {}) ids.push(...q._queue.item[event].ids);
         }
+        if (!ids.length) return;
+        commits.push(ids.length);
+        provider._sort(false);
       }
     }
   };
@@ -1592,7 +1605,8 @@ test('the per-size budget stops the repeats, and the row says how many it got', 
   const clock = realClock();
   const { Zotero, commits } = blockingSortCostHost(clock, { rows: 50, blockMs: 60 });
   const out = await measureViewSortCost({ Zotero }, {
-    ...clock, requestAnimationFrame: fakeFrames(clock), sizes: [8], repeats: 5, budgetMs: 100
+    ...clock, requestAnimationFrame: fakeFrames(clock), sizes: [8], shapes: [SORT_PROBE_SHAPES[0]],
+    repeats: 5, budgetMs: 100
   });
   const row = out.rows[0];
   // A median of 5 and a single reading are not the same measurement, so the row cannot be read
@@ -1653,4 +1667,256 @@ test('a delivery row carries its commit, so the report can check the probe again
   assert.deepEqual(d.rows.map((r) => r.mergedMs), [2550]);
   assert.equal(d.commits, 1, 'one commit for the whole apply');
   assert.equal(d.deliveries, 1);
+});
+
+// --- where a commit's time goes: the merge, or the observers ---------------------------------
+
+// `Zotero.Notifier.commit` does two things of its own before any observer runs: it merges every
+// queue it was handed into one event per type (`notifier.js:334-359`, 10.0.6, whose `_mergeEvent`
+// re-allocates the id array per queue at `:230`), then de-duplicates the merged ids with an
+// `indexOf` per id and an `await Zotero.Items.getAsync(id)` for each `modify` (`:403-421`). Only
+// then does it call `this.trigger` once per type and event (`:441-452`), which is where the views
+// are. So a commit's time has two halves, and the sort lives in the second one -- this fake has
+// both, because a fake that only sorted would let the probe report a merge of zero.
+function mergeCostHost(clock, { rows = 500, perQueueMergeMs = 1, observerMs = 40, reachableTrigger = true } = {}) {
+  const provider = {
+    rowCount: rows,
+    getRow: (index) => ({ ref: { id: index + 1, isTopLevelItem: () => true } }),
+    _sort() { clock.advance(observerMs); }
+  };
+  const triggered = [];
+  function Queue() { this._queue = {}; this.size = 0; }
+  // The dispatch, and separately whether it can be reached by name. `reachableTrigger: false` is
+  // a host whose observers the probe cannot time -- the commit still runs, and both halves of it
+  // have to come back null rather than all of it being credited to the merge.
+  const dispatch = async (event, type, ids) => {
+    triggered.push({ event, type, count: ids.length });
+    provider._sort(ids.length === 1 ? [ids[0]] : false);
+    return true;
+  };
+  const Notifier = {
+    Queue,
+    queue(event, type, ids, extraData, queue) {
+      if (!queue) throw new Error("Can't queue event outside of a transaction");
+      queue._queue[type] = { [event]: { ids: [...ids], data: {} } };
+      queue.size += 1;
+    },
+    async commit(queues) {
+      const merged = {};
+      for (const q of queues) {
+        // What the host pays per queue handed to it, whatever the queue names.
+        clock.advance(perQueueMergeMs);
+        for (const type in q._queue) {
+          for (const event in q._queue[type]) {
+            merged[type] = merged[type] || {};
+            merged[type][event] = (merged[type][event] || []).concat(q._queue[type][event].ids);
+          }
+        }
+      }
+      for (const type in merged) {
+        for (const event in merged[type]) {
+          await (this.trigger ? this.trigger(event, type, merged[type][event]) : dispatch(event, type, merged[type][event]));
+        }
+      }
+    }
+  };
+  if (reachableTrigger) Notifier.trigger = dispatch;
+  const Zotero = {
+    getMainWindow: () => ({ ZoteroPane: { itemsView: { rowProvider: provider, getSortField: () => 'title' } } }),
+    Notifier
+  };
+  return { Zotero, Notifier, provider, triggered };
+}
+
+test('the trigger instrument reports a running total, so a phase can be given its own share', () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { observerMs: 40 });
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  assert.equal(probe.available, true);
+  return (async () => {
+    await Notifier.trigger('modify', 'item', [1]);
+    const before = probe.read();
+    assert.equal(before.triggers, 1);
+    assert.equal(before.ms, 40);
+    await Notifier.trigger('modify', 'item', [1, 2]);
+    const after = probe.read();
+    assert.deepEqual({ triggers: after.triggers - before.triggers, ms: after.ms - before.ms },
+      { triggers: 1, ms: 40 }, 'the delta is the phase, not the run');
+    assert.deepEqual(probe.stop(), { triggers: 2, triggerMs: 80 });
+  })();
+});
+
+test('CONTROL: a host with no notifier trigger reports the observers unmeasured, not free', () => {
+  // A 0 ms observer share would read as "the commit was all merge", which is a finding. Absence
+  // has to say so: the whole point of splitting the commit is to attribute its seconds.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const probe = instrumentNoticeTriggers({}, { now: clock.now.bind(clock) });
+  assert.equal(probe.available, false);
+  assert.equal(probe.read(), null);
+  assert.deepEqual(probe.stop(), { triggers: null, triggerMs: null });
+});
+
+test('CONTROL: the trigger instrument puts the notifier back as it was', () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock);
+  const before = Notifier.trigger;
+  instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) }).stop();
+  assert.equal(Notifier.trigger, before, 'left wrapped, it would count every notice of the run');
+});
+
+test('the sort probe commits each size in both shapes: one queue naming all, and one per item', async () => {
+  // The apply hands `commit` one queue PER CHANGE (health-runtime.js:252) and the probe handed it
+  // one queue naming every id. That difference was invisible in the sweep, and it is the only
+  // difference between the two commits the CONTROL row compares -- so the sweep has to measure
+  // both shapes or the control is comparing a shape the apply never commits.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = mergeCostHost(clock, { rows: 500, perQueueMergeMs: 1, observerMs: 40 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [8], repeats: 1 });
+  assert.deepEqual(out.rows.map((r) => r.shape), ['one queue naming all', 'one queue per item']);
+  assert.deepEqual(out.rows.map((r) => r.queues), [1, 8]);
+  assert.equal(out.rows[0].totalMs, 41, 'one queue: one merge and the observers');
+  assert.equal(out.rows[1].totalMs, 48, 'eight queues: eight merges and the same observers');
+});
+
+test('the probe says how much of a commit was the observers and how much was the host\'s own merge', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = mergeCostHost(clock, { rows: 500, perQueueMergeMs: 3, observerMs: 40 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [8], repeats: 1 });
+  const [oneQueue, perItem] = out.rows;
+  assert.equal(oneQueue.triggerMs, 40, 'the observers, timed at the host\'s own trigger');
+  assert.equal(oneQueue.mergeMs, 3, 'and what the commit spent before reaching them');
+  assert.equal(perItem.triggerMs, 40, 'the same observers, the same ids');
+  assert.equal(perItem.mergeMs, 24, 'eight queues cost eight merges of the same work');
+});
+
+test('CONTROL: at one item the two shapes are the same commit, so their figures must agree', async () => {
+  // One queue naming one id IS one queue per item. A sweep whose two shapes disagree here is
+  // measuring its own bookkeeping, not the host.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = mergeCostHost(clock, { rows: 500, perQueueMergeMs: 3, observerMs: 40 });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
+  assert.equal(out.rows.length, 2);
+  assert.equal(out.rows[0].totalMs, out.rows[1].totalMs);
+  assert.equal(out.rows[0].mergeMs, out.rows[1].mergeMs);
+});
+
+test('CONTROL: a commit with no trigger to wrap reports both halves unmeasured', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero } = mergeCostHost(clock, { rows: 500, reachableTrigger: false });
+  const out = await measureViewSortCost({ Zotero }, { now: clock.now.bind(clock), sizes: [1], repeats: 1 });
+  assert.equal(out.rows[0].triggerMs, null);
+  assert.equal(out.rows[0].mergeMs, null, 'not the whole commit credited to the merge');
+  assert.ok(out.rows[0].totalMs > 0, 'the commit itself is still timed');
+});
+
+test('a delivery row says how much of its commit was the observers, and how much the merge', async () => {
+  // The apply's own delivery, not a probe's: the final delivery measured 4,356 ms with 0.1 s
+  // of re-sorting inside it, so ~4.2 s of it was something nothing had timed. The commit's two
+  // halves are what that question is about, and the row has to carry both or the arithmetic is
+  // left to the reader.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { perQueueMergeMs: 2, observerMs: 90 });
+  const triggers = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  const runtime = {
+    deliverNotices: async (queues) => {
+      const started = clock.now();
+      await Notifier.commit(queues);
+      return { mergedMs: clock.now() - started, commits: 1 };
+    }
+  };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock), triggers });
+  const queues = [1, 2, 3].map((id) => {
+    const queue = new Notifier.Queue();
+    Notifier.queue('modify', 'item', [id], {}, queue);
+    return queue;
+  });
+  await runtime.deliverNotices(queues, 'final');
+  const [row] = collected.rows;
+  assert.equal(row.mergedMs, 96, 'three merges and one dispatch');
+  assert.equal(row.triggerMs, 90, 'the observers');
+  assert.equal(row.mergeMs, 6, 'and what the commit spent before reaching them');
+  assert.equal(row.triggers, 1, 'one notice, however many queues named it');
+  triggers.stop();
+});
+
+test('CONTROL: a delivery with no trigger instrument threaded reports both halves unmeasured', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const runtime = { deliverNotices: async () => ({ mergedMs: 40, commits: 1 }) };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock) });
+  await runtime.deliverNotices([{}], 'final');
+  assert.equal(collected.rows[0].triggerMs, null);
+  assert.equal(collected.rows[0].mergeMs, null, 'not the whole commit credited to the merge');
+  assert.equal(collected.rows[0].triggers, null);
+});
+
+test('the trigger instrument keeps a row per event and type, with the ids each notice named', async () => {
+  // The apply's commit measured as 97.5% observer dispatch across FIVE notices, which left
+  // which of them costs what unmeasured. One number for five events cannot answer that, and the
+  // apply's events are nothing like each other: 5,000 `collection-item` adds beside 55 citation
+  // key edits. The ids are carried too, because a cost per notice without its size is not a rate.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { observerMs: 40 });
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  await Notifier.trigger('add', 'collection-item', [1, 2, 3]);
+  const snapshot = probe.read();
+  await Notifier.trigger('modify', 'item', [4]);
+  assert.deepEqual(snapshot.byKey, { 'add/collection-item': { event: 'add', type: 'collection-item', triggers: 1, ms: 40, ids: 3 } },
+    'read() is a snapshot: a later notice must not reach a reading already taken');
+  const after = probe.read();
+  assert.deepEqual(Object.keys(after.byKey).sort(), ['add/collection-item', 'modify/item']);
+  assert.equal(after.byKey['modify/item'].ids, 1);
+  probe.stop();
+});
+
+test('CONTROL: a notice naming one id without an array counts as one named, not none', () => {
+  // `Notifier.trigger` takes a single id or an array (notifier.js:118-140, 10.0.6) and flattens it
+  // internally. Counting only arrays would report 0 ids for every single-item notice, and a rate
+  // per item would divide by zero rather than fail.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { observerMs: 5 });
+  const probe = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  return Notifier.trigger('modify', 'item', 7).then(() => {
+    assert.equal(probe.read().byKey['modify/item'].ids, 1);
+    probe.stop();
+  });
+});
+
+test('a delivery row carries its notices, dearest first, so one of the five can be named', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, Notifier } = mergeCostHost(clock, { perQueueMergeMs: 0, observerMs: 0 });
+  // A host where the two notices cost different amounts, which is the whole question.
+  const costs = { 'add/collection-item': 900, 'modify/item': 30 };
+  Notifier.trigger = async (event, type, ids) => { clock.advance(costs[`${event}/${type}`] || 0); };
+  Notifier.commit = async function (queues) {
+    await this.trigger('add', 'collection-item', queues.map((_, i) => i + 1));
+    await this.trigger('modify', 'item', [1]);
+  };
+  const triggers = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  const runtime = {
+    deliverNotices: async (queues) => {
+      const started = clock.now();
+      await Notifier.commit(queues);
+      return { mergedMs: clock.now() - started, commits: 1 };
+    }
+  };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock), triggers });
+  await runtime.deliverNotices([{}, {}, {}], 'final');
+  const [row] = collected.rows;
+  assert.equal(row.triggers, 2);
+  assert.deepEqual(row.byNotice, [
+    { event: 'add', type: 'collection-item', triggers: 1, ms: 900, ids: 3 },
+    { event: 'modify', type: 'item', triggers: 1, ms: 30, ids: 1 }
+  ], 'dearest first, which is the row a reader acts on');
+  assert.equal(row.mergeMs, 0, 'and the merge is still its own half');
+  triggers.stop();
+});
+
+test('CONTROL: a delivery with no trigger instrument reports its notices unknown, not none', async () => {
+  // An empty list would read as "this commit dispatched nothing", which is a finding about the
+  // product rather than about the instrument that was not there.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const runtime = { deliverNotices: async () => ({ mergedMs: 40, commits: 1 }) };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock) });
+  await runtime.deliverNotices([{}], 'final');
+  assert.equal(collected.rows[0].byNotice, null);
 });

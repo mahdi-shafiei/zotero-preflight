@@ -411,13 +411,108 @@ function instrumentViewSorts(rootContext, { now }) {
   };
 }
 
+/**
+ * Time the host's own observer dispatch, so a commit's seconds can be split in two.
+ *
+ * `Zotero.Notifier.commit` does two things of its own before any observer runs: it merges every
+ * queue it was handed into one event per type and event (`notifier.js:334-359`, 10.0.6, whose
+ * `_mergeEvent` re-allocates the id array once per queue at `:230`), then de-duplicates the merged
+ * ids with an `indexOf` per id and an `await Zotero.Items.getAsync(id)` for every `modify`
+ * (`:403-421`). Only then does it call `this.trigger` once per type and event (`:441-452`), which
+ * is where the views are.
+ *
+ * So wrapping `trigger` measures the views' half directly, and whatever the commit spent outside
+ * it is the merge and the de-duplication: the half nothing had measured, and the half that grows
+ * with the number of QUEUES rather than with the number of ids. A whole apply's delivery cost
+ * 4,356 ms of which its two re-sorts were 0.1 s, so ~4.2 s of it was neither.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} tuning now
+ * @returns {object} available, read() -> the running totals or null, and stop(), which puts the
+ *   notifier back as it was
+ */
+function instrumentNoticeTriggers(rootContext, { now }) {
+  // getZotero, not rootContext.Zotero: in the real plugin the live Zotero is the sandbox global.
+  const Notifier = getZotero(rootContext)?.Notifier;
+  if (!Notifier || typeof Notifier.trigger !== 'function') {
+    // Null, never zero. A commit credited with 0 ms of observers reads as a commit that was all
+    // merge, which is a finding -- the opposite of not having measured it.
+    return { available: false, read: () => null, stop: () => ({ triggers: null, triggerMs: null }) };
+  }
+  const original = Notifier.trigger;
+  let triggers = 0;
+  let triggerMs = 0;
+  // A row per event and type, because one figure for five notices cannot say which of them costs
+  // the apply its seconds, and the apply's five are nothing like each other: 5,000
+  // `collection-item` adds beside 55 citation-key edits. The event and type are stored in the row
+  // rather than parsed back out of the key, so a type containing the separator could not mislead.
+  const byKey = new Map();
+  Notifier.trigger = async function instrumentedTrigger(event, type, ids, ...rest) {
+    const started = now();
+    try {
+      return await original.call(this, event, type, ids, ...rest);
+    } finally {
+      const spent = now() - started;
+      triggers += 1;
+      triggerMs += spent;
+      const key = `${event}/${type}`;
+      const row = byKey.get(key) || { event, type, triggers: 0, ms: 0, ids: 0 };
+      row.triggers += 1;
+      row.ms += spent;
+      // `trigger` takes a single id or an array and flattens it itself
+      // (notifier.js:118-140, 10.0.6). Counting only arrays would report 0 ids for every
+      // single-item notice, and a cost per item would divide by zero rather than fail.
+      row.ids += Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1);
+      byKey.set(key, row);
+    }
+  };
+  return {
+    available: true,
+    // The running totals, so a caller can take a delta across one commit or one phase. Copied by
+    // value: a reading that handed back the live rows would have every delta come out at zero,
+    // because the `before` would keep growing with the phase it was meant to bound.
+    read: () => ({
+      triggers,
+      ms: triggerMs,
+      byKey: Object.fromEntries([...byKey].map(([key, row]) => [key, { ...row }]))
+    }),
+    stop() {
+      Notifier.trigger = original;
+      return { triggers, triggerMs };
+    }
+  };
+}
+
 // What a notice costs the items list, by how many items it names. One item takes the targeted path
-// and anything more takes the full sort (collectionViewItemTree.js:923, :990), so a commit
+// and anything more takes the full sort (collectionViewItemTree.jsx:923, :990), so a commit
 // granularity trades N of the first for one of the second -- and nothing had measured the second at
 // a real library's row count. 85 is the batch size the notice schedule actually reached on the real
 // library; 7147 is a whole default selection in one commit.
 const SORT_PROBE_SIZES = [1, 2, 8, 85, 1024, 7147];
 const SORT_PROBE_REPEATS = 5;
+// The two shapes a commit can have for the same ids, because they are not the same commit. The
+// apply hands `commit` one queue PER CHANGE -- 7,147 of them for a default selection
+// (health-runtime.js:252) -- while this probe used to hand it a single queue naming every id, and
+// `commit`'s merge is per queue. That difference was invisible in the sweep and is the only
+// difference between the two commits the CONTROL row compares, so both are measured.
+const SORT_PROBE_SHAPES = [
+  {
+    name: 'one queue naming all',
+    build: (Notifier, named) => {
+      const queue = new Notifier.Queue();
+      Notifier.queue('modify', 'item', named, {}, queue);
+      return [queue];
+    }
+  },
+  {
+    name: 'one queue per item',
+    build: (Notifier, named) => named.map((id) => {
+      const queue = new Notifier.Queue();
+      Notifier.queue('modify', 'item', [id], {}, queue);
+      return queue;
+    })
+  }
+];
 // A ceiling on the time one size may spend, because the cost this probe measures is the thing it
 // is sweeping: a size naming 172,490 ids pays its commit six times over at the default repeats,
 // and one such commit was measured in seconds. The budget bounds a size, never a reading -- a size
@@ -460,7 +555,8 @@ function parseProbeSizes(raw, fallback = SORT_PROBE_SIZES) {
  */
 async function measureViewSortCost(rootContext, {
   now, requestAnimationFrame, setTimeout: schedule, sizes = SORT_PROBE_SIZES,
-  repeats = SORT_PROBE_REPEATS, budgetMs = SORT_PROBE_BUDGET_MS, at = 'unstated'
+  shapes = SORT_PROBE_SHAPES, repeats = SORT_PROBE_REPEATS, budgetMs = SORT_PROBE_BUDGET_MS,
+  at = 'unstated'
 }) {
   const Zotero = getZotero(rootContext);
   const view = Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView;
@@ -526,61 +622,84 @@ async function measureViewSortCost(rootContext, {
     }
     return frames.since(before);
   };
+  // The host's own dispatch, so each row says how much of its commit was the observers and how
+  // much was the merge and de-duplication that run before them.
+  const triggers = instrumentNoticeTriggers(rootContext, { now });
   const rows = [];
   try {
     frames.start();
     for (const size of sizes) {
-      if (size > ids.length) {
-        rows.push({
-          size, available: ids.length, totalMs: null, sortMs: null, sorts: null,
-          frameGapMs: null, frameGapMaxMs: null, repeatsUsed: 0, budgetSpent: false
-        });
-        continue;
-      }
-      const named = ids.slice(0, size);
-      const totals = [];
-      const sortTotals = [];
-      const sortCounts = [];
-      const worstGaps = [];
-      const sizeStarted = now();
-      let budgetSpent = false;
-      // One discarded run at this exact size first: the first notice of a size pays for whatever
-      // the path compiles and caches, and a figure that includes that is not the steady cost.
-      for (let repeat = 0; repeat <= repeats; repeat += 1) {
-        sortMs = 0;
-        sorts = 0;
-        const queue = new Notifier.Queue();
-        Notifier.queue('modify', 'item', named, {}, queue);
-        const framesBefore = frames.mark();
-        const started = now();
-        await Notifier.commit([queue]);
-        const elapsed = now() - started;
-        const during = await afterNextFrame(framesBefore);
-        if (repeat === 0) continue;
-        totals.push(elapsed);
-        sortTotals.push(sortMs);
-        sortCounts.push(sorts);
-        if (during !== null) worstGaps.push(during.length ? Math.max(...during) : 0);
-        // Checked after a timed repeat, so the budget can shorten a size but never empty it.
-        if (now() - sizeStarted > budgetMs && repeat < repeats) {
-          budgetSpent = true;
-          break;
+      for (const shape of shapes) {
+        if (size > ids.length) {
+          rows.push({
+            size, shape: shape.name, queues: null, available: ids.length, totalMs: null,
+            sortMs: null, sorts: null, triggerMs: null, mergeMs: null,
+            frameGapMs: null, frameGapMaxMs: null, repeatsUsed: 0, budgetSpent: false
+          });
+          continue;
         }
+        const named = ids.slice(0, size);
+        const totals = [];
+        const sortTotals = [];
+        const sortCounts = [];
+        const triggerTotals = [];
+        const mergeTotals = [];
+        const worstGaps = [];
+        const shapeStarted = now();
+        let budgetSpent = false;
+        let queues = null;
+        // One discarded run at this exact size first: the first notice of a size pays for whatever
+        // the path compiles and caches, and a figure that includes that is not the steady cost.
+        for (let repeat = 0; repeat <= repeats; repeat += 1) {
+          sortMs = 0;
+          sorts = 0;
+          // Built before the clock starts. The apply builds its queues as it works and times the
+          // commit alone, so building them inside the timed region would measure the probe.
+          const built = shape.build(Notifier, named);
+          queues = built.length;
+          const framesBefore = frames.mark();
+          const triggerBefore = triggers.read();
+          const started = now();
+          await Notifier.commit(built);
+          const elapsed = now() - started;
+          const triggerAfter = triggers.read();
+          const during = await afterNextFrame(framesBefore);
+          if (repeat === 0) continue;
+          totals.push(elapsed);
+          sortTotals.push(sortMs);
+          sortCounts.push(sorts);
+          if (triggerBefore && triggerAfter) {
+            const spent = triggerAfter.ms - triggerBefore.ms;
+            triggerTotals.push(spent);
+            mergeTotals.push(elapsed - spent);
+          }
+          if (during !== null) worstGaps.push(during.length ? Math.max(...during) : 0);
+          // Checked after a timed repeat, so the budget can shorten a shape but never empty it.
+          if (now() - shapeStarted > budgetMs && repeat < repeats) {
+            budgetSpent = true;
+            break;
+          }
+        }
+        rows.push({
+          size,
+          shape: shape.name,
+          queues,
+          available: ids.length,
+          totalMs: median(totals),
+          sortMs: median(sortTotals),
+          sorts: median(sortCounts),
+          triggerMs: triggerTotals.length ? median(triggerTotals) : null,
+          mergeMs: mergeTotals.length ? median(mergeTotals) : null,
+          frameGapMs: worstGaps.length ? median(worstGaps) : null,
+          frameGapMaxMs: worstGaps.length ? Math.max(...worstGaps) : null,
+          repeatsUsed: totals.length,
+          budgetSpent
+        });
       }
-      rows.push({
-        size,
-        available: ids.length,
-        totalMs: median(totals),
-        sortMs: median(sortTotals),
-        sorts: median(sortCounts),
-        frameGapMs: worstGaps.length ? median(worstGaps) : null,
-        frameGapMaxMs: worstGaps.length ? Math.max(...worstGaps) : null,
-        repeatsUsed: totals.length,
-        budgetSpent
-      });
     }
   } finally {
     frames.stop();
+    triggers.stop();
     provider._sort = original;
   }
   return {
@@ -615,6 +734,32 @@ function sortsDuring(sorts) {
 }
 
 /**
+ * The same window on the observer-dispatch counters, so one delivery can be given its own share.
+ *
+ * @param {object|null} triggers the trigger instrument, or null when this run has none
+ * @returns {function(): {triggers: number|null, triggerMs: number|null, byNotice: object[]|null}}
+ *   the delta, when called -- the totals and a row per event and type, dearest first
+ */
+function triggersDuring(triggers) {
+  const before = triggers?.read?.() ?? null;
+  return () => {
+    const after = triggers?.read?.() ?? null;
+    // Null, not an empty list: a commit reported as having dispatched no notices is a finding
+    // about the product, where this is the absence of an instrument.
+    if (!before || !after) return { triggers: null, triggerMs: null, byNotice: null };
+    const byNotice = [];
+    for (const [key, row] of Object.entries(after.byKey)) {
+      const was = before.byKey[key] || { triggers: 0, ms: 0, ids: 0 };
+      const spent = { triggers: row.triggers - was.triggers, ms: row.ms - was.ms, ids: row.ids - was.ids };
+      if (spent.triggers > 0) byNotice.push({ event: row.event, type: row.type, ...spent });
+    }
+    // Dearest first, which is the row a reader acts on.
+    byNotice.sort((a, b) => b.ms - a.ms);
+    return { triggers: after.triggers - before.triggers, triggerMs: after.ms - before.ms, byNotice };
+  };
+}
+
+/**
  * Record what each notice delivery cost. The hook is already there: the batcher calls
  * `runtime.deliverNotices(queues, trigger)` once and hands back what the delivery reported --
  * mergedMs and commits (plugin/modules/health-runtime.js:269, plugin/modules/notice-delivery.js:39).
@@ -632,7 +777,7 @@ function sortsDuring(sorts) {
  *   when there is one, so each delivery says how much of the apply's sorting happened inside it
  * @returns {object} instrumented, and either a reason or the rows filled in as the apply runs
  */
-function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null, frames = null }) {
+function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null, frames = null, triggers = null }) {
   if (typeof runtime.deliverNotices !== 'function') {
     // Not zero deliveries: this host holds no notices, so the apply notifies at each commit and
     // there is nothing of this kind to measure. A 0 here would read as "the notices were free".
@@ -646,10 +791,20 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
     // requestAnimationFrame: a frame gap of 0 would read as a window that never froze.
     const frameMark = frames?.available ? frames.mark() : null;
     const sorted = sortsDuring(sorts);
+    const dispatched = triggersDuring(triggers);
     const started = now();
     const reported = await deliver(queues, trigger);
+    const observers = dispatched();
     rows.push({
       ...sorted(),
+      ...observers,
+      // What the commit spent before any observer ran: the merge of however many queues it was
+      // handed, and the de-duplication of the ids they named (notifier.js:334-421, 10.0.6). Null
+      // with no instrument, never the whole commit: crediting an unmeasured dispatch to the merge
+      // would read as a finding.
+      mergeMs: observers.triggerMs === null || reported?.mergedMs === undefined || reported?.mergedMs === null
+        ? null
+        : reported.mergedMs - observers.triggerMs,
       trigger: trigger ?? null,
       changes: Array.isArray(queues) ? queues.length : null,
       ms: now() - started,
@@ -701,6 +856,15 @@ function summarizeDeliveries(collected, betweenMs) {
     commits: rows.reduce((acc, row) => acc + (row.commits || 0), 0),
     // Stated, not left to the reader's arithmetic: what the delivery's own figures do not cover.
     unexplainedMs: rows.reduce((acc, row) => acc + row.ms - (row.mergedMs || 0), 0),
+    // The commits' two halves across the whole apply, with the same absence discipline as the
+    // stalls below: a run that threaded no trigger instrument says so rather than reporting that
+    // the observers were free.
+    triggerMs: rows.some((row) => row.triggerMs !== null)
+      ? rows.reduce((acc, row) => acc + (row.triggerMs || 0), 0)
+      : null,
+    mergeMs: rows.some((row) => row.mergeMs !== null)
+      ? rows.reduce((acc, row) => acc + (row.mergeMs || 0), 0)
+      : null,
     // A stall no sampler was given to measure is not a stall of zero. The run path went a whole
     // leg without threading one, and the report read "longest stall: 0 ms" while the run's own
     // sampler had seen 2.9 s.
@@ -1289,10 +1453,13 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   // Created before the other two, because both take deltas from it. Without that the sorts are one
   // apply-wide count and attributing them to a phase is arithmetic over other rules' timings.
   const viewSortProbe = instrumentViewSorts(rootContext, { now });
+  // The host's own observer dispatch, so a delivery's commit splits into the views' half and the
+  // merge that runs before them.
+  const triggerProbe = instrumentNoticeTriggers(rootContext, { now });
   const timings = typeof runtime.runTx === 'function'
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length), sorts: viewSortProbe })
     : null;
-  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe, frames });
+  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe, frames, triggers: triggerProbe });
 
   // The apply is measured with the window the product opens, because it redraws every
   // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
@@ -1340,6 +1507,7 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   }
   const totalMs = now() - started;
   const viewSortCounts = viewSortProbe.stop();
+  triggerProbe.stop();
   return {
     selected: selected.length,
     selectionKind,
@@ -1663,7 +1831,10 @@ const api = {
   createProgressLog,
   summarizeLateness,
   measureViewSortCost,
+  instrumentNoticeTriggers,
+  instrumentNoticeDeliveries,
   SORT_PROBE_SIZES,
+  SORT_PROBE_SHAPES,
   SORT_PROBE_BUDGET_MS,
   parseProbeSizes,
   samplerControlPasses,
