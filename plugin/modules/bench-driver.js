@@ -560,6 +560,12 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
   const restore = [];
   const found = [];
   const missing = [];
+  // A call per notify, because a per-observer TOTAL cannot say what froze the window. One run
+  // measured a dispatch 1,267 ms shorter moving the worst frame gap by 46 ms, so the freeze is one
+  // contiguous block; a sum over a delivery and the longest uninterrupted stretch inside it are
+  // different quantities, and the one a person feels is the second.
+  const calls = [];
+  const CALL_LIMIT = 256;
   for (const { name, at } of observers) {
     let target = null;
     try {
@@ -582,12 +588,26 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
     byName.set(name, row);
     found.push(name);
     target.notify = async function instrumentedNotify(...args) {
+      const [event, type, ids] = args;
+      // Recorded on entry and timed on exit, so the list reads in the order the observers were
+      // called rather than the order they finished -- the same correction the trigger call list
+      // needed, and for the same reason.
+      const call = {
+        name,
+        event: event ?? null,
+        type: type ?? null,
+        ids: Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1),
+        ms: null
+      };
+      if (calls.length < CALL_LIMIT) calls.push(call);
       const started = now();
       try {
         return await original.apply(this, args);
       } finally {
+        const spent = now() - started;
         row.calls += 1;
-        row.ms += now() - started;
+        row.ms += spent;
+        call.ms = spent;
       }
     };
     restore.push(() => {
@@ -603,7 +623,10 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
     found,
     missing,
     // Copied by value, so a delta across one delivery is not defeated by the `before` growing.
-    read: () => ({ byName: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])) }),
+    read: () => ({
+      byName: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])),
+      calls: calls.map((call) => ({ ...call }))
+    }),
     stop() {
       for (const undo of restore) undo();
       return { observers: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])) };
@@ -900,14 +923,23 @@ function observersDuring(observers) {
   const before = observers?.read?.() ?? null;
   return () => {
     const after = observers?.read?.() ?? null;
-    if (!before || !after) return { byObserver: null };
+    if (!before || !after) return { byObserver: null, observerCalls: null, longestObserverCallMs: null };
+    // This delivery's calls, dearest first: the first row is the block a person would have felt.
+    const observerCalls = after.calls.slice(before.calls.length).sort((a, b) => (b.ms || 0) - (a.ms || 0));
     const byObserver = Object.entries(after.byName).map(([name, row]) => ({
       name,
       calls: row.calls - (before.byName[name]?.calls || 0),
       ms: row.ms - (before.byName[name]?.ms || 0)
     }));
     byObserver.sort((a, b) => b.ms - a.ms);
-    return { byObserver };
+    return {
+      byObserver,
+      observerCalls,
+      // Stated, not left to the reader to pick out of the list: this is the figure that belongs
+      // beside the delivery's worst frame gap. Null rather than 0 when nothing was called, since a
+      // zero would read as "nothing blocked".
+      longestObserverCallMs: observerCalls.length ? (observerCalls[0].ms ?? null) : null
+    };
   };
 }
 

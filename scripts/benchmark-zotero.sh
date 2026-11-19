@@ -635,6 +635,22 @@ if (measure.apply) {
           }
           console.log(['              ', 'every other observer'.padEnd(22), '-'.padStart(8), residual.toFixed(0).padStart(6),
             (d.triggerMs ? `${(100 * residual / d.triggerMs).toFixed(1)}%` : 'n/a').padStart(19), ' <- by subtraction, not measured directly'].join(' '));
+          // The figure that belongs beside the freeze. A sum over a delivery and the longest
+          // uninterrupted stretch inside it are different quantities, and a window freezes for the
+          // second: a dispatch 1,267 ms shorter moved the worst gap by only 46 ms.
+          const longest = d.rows.reduce((acc, r) => Math.max(acc, r.longestObserverCallMs || 0), 0);
+          const worstGap = d.longestFrameGapMs;
+          if (longest > 0) {
+            console.log(`  longest SINGLE observer call: ${longest.toFixed(0)} ms`
+              + (worstGap ? `, against a worst frame gap of ${worstGap.toFixed(0)} ms (${(100 * longest / worstGap).toFixed(0)}% of it)` : '')
+              + ' -- this is the block a person feels, not the totals above');
+            const calls = d.rows.flatMap((r) => r.observerCalls || []).slice(0, 5);
+            console.log('    dearest calls   observer               notice                 items   ms');
+            for (const c of calls) {
+              console.log(['                 ', c.name.padEnd(22), `${c.event}/${c.type}`.padEnd(22),
+                String(c.ids).padStart(6), (c.ms === null ? 'unfinished' : c.ms.toFixed(0)).padStart(6)].join(' '));
+            }
+          }
         } else if (d.rows.some((r) => r.byObserver)) {
           console.log('  by observer: no observer this plugin can reach was notified');
         }

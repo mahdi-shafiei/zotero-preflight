@@ -2151,3 +2151,74 @@ test('CONTROL: a delivery with no observer instrument reports them unknown, not 
   assert.equal(collected.rows[0].byObserver, null);
   assert.equal(collected.rows[0].observerResidualMs, null, 'a residual with nothing named is not a measurement');
 });
+
+test('the observer instrument records a call per notify, with the notice it was handling', async () => {
+  // An inference: removing 1,267 ms of dispatch moved the worst freeze by 46 ms, so the
+  // freeze is ONE contiguous block, and the items list's 1,514 ms total is 87% of that gap. Which
+  // of its calls that total is spread over was not measured, and a per-observer counter cannot say.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, ZoteroPane } = observerHost();
+  ZoteroPane.itemsView.notify = async (event, type, ids) => { clock.advance(ids.length * 10); };
+  const probe = instrumentNoticeObservers({ Zotero }, { now: clock.now.bind(clock) });
+  await ZoteroPane.itemsView.notify('add', 'collection-item', [1, 2]);
+  await ZoteroPane.itemsView.notify('modify', 'item', [1, 2, 3, 4, 5]);
+  const { calls } = probe.read();
+  assert.deepEqual(calls, [
+    { name: 'items list', event: 'add', type: 'collection-item', ids: 2, ms: 20 },
+    { name: 'items list', event: 'modify', type: 'item', ids: 5, ms: 50 }
+  ], 'in the order they were called, each with what it was handling');
+  probe.stop();
+});
+
+test('a delivery names its longest single observer call, which is what a freeze is', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, ZoteroPane } = observerHost();
+  // One long call and two short ones, summing to less than the long one's share would suggest.
+  ZoteroPane.itemsView.notify = async (event) => { clock.advance(event === 'modify' ? 900 : 40); };
+  ZoteroPane.tagSelector.notify = async () => { clock.advance(300); };
+  const Notifier = {
+    Queue: function Queue() { this._queue = {}; this.size = 0; },
+    queue() {},
+    trigger: async function (event, type, ids) {
+      await ZoteroPane.itemsView.notify(event, type, ids);
+      await ZoteroPane.tagSelector.notify(event, type, ids);
+    },
+    commit: async function () {
+      await this.trigger('add', 'collection-item', [1]);
+      await this.trigger('modify', 'item', [1, 2]);
+    }
+  };
+  Zotero.Notifier = Notifier;
+  const triggers = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  const observers = instrumentNoticeObservers({ Zotero }, { now: clock.now.bind(clock) });
+  const runtime = {
+    deliverNotices: async (queues) => {
+      const started = clock.now();
+      await Notifier.commit(queues);
+      return { mergedMs: clock.now() - started, commits: 1 };
+    }
+  };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock), triggers, observers });
+  await runtime.deliverNotices([{}], 'final');
+  const [row] = collected.rows;
+  // Dearest first: the one block a person would have felt is the first row, not a sum.
+  assert.deepEqual(row.observerCalls.slice(0, 2).map((c) => [c.name, c.event, c.ms]),
+    [['items list', 'modify', 900], ['tag selector', 'add', 300]]);
+  assert.equal(row.longestObserverCallMs, 900, 'the longest single call, stated rather than derived');
+  // The tag selector's TOTAL (600) exceeds the items list's shortest call, but no single call of
+  // its own comes near 900: biggest total and longest block are different quantities.
+  const totals = row.byObserver.reduce((m, o) => ({ ...m, [o.name]: o.ms }), {});
+  assert.equal(totals['tag selector'], 600);
+  assert.equal(totals['items list'], 940);
+  triggers.stop();
+  observers.stop();
+});
+
+test('CONTROL: a delivery with no observer instrument reports no longest call, rather than zero', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const runtime = { deliverNotices: async () => ({ mergedMs: 3, commits: 1 }) };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock) });
+  await runtime.deliverNotices([{}], 'final');
+  assert.equal(collected.rows[0].observerCalls, null);
+  assert.equal(collected.rows[0].longestObserverCallMs, null, 'a zero here would read as "nothing blocked"');
+});
