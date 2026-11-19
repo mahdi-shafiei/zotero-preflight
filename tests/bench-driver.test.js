@@ -11,6 +11,7 @@ const {
   summarizeLateness,
   measureViewSortCost,
   instrumentNoticeTriggers,
+  instrumentNoticeObservers,
   instrumentNoticeDeliveries,
   SORT_PROBE_SIZES,
   SORT_PROBE_SHAPES,
@@ -2047,4 +2048,106 @@ test('CONTROL: sibling notices are both counted, since neither is inside the oth
   await Notifier.trigger('modify', 'item', [2]);
   assert.equal(probe.read().ms, 100, 'two sequential notices of 50 ms are 100 ms of dispatch');
   probe.stop();
+});
+
+// --- which observer holds the dispatch ---------------------------------------------------------
+//
+// The apply's commit measured 98.2% observer dispatch with `modify`/`item` 63.5% of it, and the
+// nested-notice lead was closed, leaving one question: which of the observers registered for
+// that type holds the 3,301 ms. `Notifier`'s `_observers` is closure-private (notifier.js:31), so
+// a plugin cannot enumerate them; the reachable ones are wrapped by name and the rest reported as
+// a residual, which is the difference between the dispatch total and the sum of the named ones.
+
+// Five objects, confirmed against Zotero 10.0.6: ZoteroPane.itemsView (collectionViewItemTree.jsx
+// :660, :1213), .collectionsView, .tagSelector (zoteroPane.js:1652), .itemPane (the
+// #zotero-item-pane element, elements/itemPane.js:180) and Zotero.Retractions (retractions.js:376).
+function observerHost({ withTagSelector = true, prototypeNotify = false } = {}) {
+  const seen = [];
+  const make = (name) => ({ notify: async (event, type, ids) => { seen.push(`${name}:${event}/${type}`); } });
+  const itemsView = prototypeNotify
+    // A class instance, so `notify` is on the prototype and not an own property. Restoring such a
+    // method by assignment leaves an own copy behind for the life of the window.
+    ? new (class { async notify(event, type) { seen.push(`items list:${event}/${type}`); } })()
+    : make('items list');
+  const ZoteroPane = { itemsView, collectionsView: make('collections tree'), itemPane: make('item pane') };
+  if (withTagSelector) ZoteroPane.tagSelector = make('tag selector');
+  const Zotero = { getMainWindow: () => ({ ZoteroPane }), Retractions: make('retraction checker') };
+  return { Zotero, ZoteroPane, itemsView, seen };
+}
+
+test('the observer instrument times each one it can reach, and names the ones it cannot', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, ZoteroPane } = observerHost({ withTagSelector: false });
+  const probe = instrumentNoticeObservers({ Zotero }, { now: clock.now.bind(clock) });
+  assert.deepEqual(probe.missing, ['tag selector'], 'a window without one says so rather than reporting 0 ms');
+  await ZoteroPane.itemsView.notify('modify', 'item', [1, 2]);
+  clock.advance(0);
+  await Zotero.Retractions.notify('modify', 'item', [1, 2]);
+  const reading = probe.read();
+  assert.equal(reading.byName['items list'].calls, 1);
+  assert.equal(reading.byName['retraction checker'].calls, 1);
+  assert.equal(reading.byName['collections tree'].calls, 0, 'reached but never notified, which is a measurement');
+  assert.equal(reading.byName['tag selector'], undefined, 'not reached, so not reported as a zero');
+  probe.stop();
+});
+
+test('CONTROL: an observer whose notify is on its prototype is restored by deletion, not by assignment', async () => {
+  // Assigning the original back would leave an own property shadowing the prototype for the life of
+  // the window -- the instrument's own residue, invisible and permanent.
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, itemsView } = observerHost({ prototypeNotify: true });
+  assert.equal(Object.prototype.hasOwnProperty.call(itemsView, 'notify'), false, 'it starts on the prototype');
+  const probe = instrumentNoticeObservers({ Zotero }, { now: clock.now.bind(clock) });
+  assert.equal(Object.prototype.hasOwnProperty.call(itemsView, 'notify'), true, 'wrapped as an own property');
+  probe.stop();
+  assert.equal(Object.prototype.hasOwnProperty.call(itemsView, 'notify'), false, 'and the own property is gone again');
+  assert.equal(typeof itemsView.notify, 'function', 'with the prototype method working');
+});
+
+test('a delivery row says what each observer cost and leaves the rest as a residual', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const { Zotero, ZoteroPane } = observerHost();
+  const Notifier = {
+    Queue: function Queue() { this._queue = {}; this.size = 0; },
+    queue() {},
+    // The dispatch: two observers we can reach, and 40 ms in ones we cannot.
+    trigger: async function (event, type, ids) {
+      const started = clock.now();
+      clock.advance(40);                                   // the unreachable observers
+      await ZoteroPane.itemsView.notify(event, type, ids); // 30 ms
+      await Zotero.Retractions.notify(event, type, ids);   // 10 ms
+      return started;
+    },
+    commit: async function (queues) { await this.trigger('modify', 'item', queues.map((_, i) => i + 1)); }
+  };
+  Zotero.Notifier = Notifier;
+  ZoteroPane.itemsView.notify = async () => { clock.advance(30); };
+  Zotero.Retractions.notify = async () => { clock.advance(10); };
+  const triggers = instrumentNoticeTriggers({ Zotero }, { now: clock.now.bind(clock) });
+  const byObserver = instrumentNoticeObservers({ Zotero }, { now: clock.now.bind(clock) });
+  const runtime = {
+    deliverNotices: async (queues) => {
+      const started = clock.now();
+      await Notifier.commit(queues);
+      return { mergedMs: clock.now() - started, commits: 1 };
+    }
+  };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock), triggers, observers: byObserver });
+  await runtime.deliverNotices([{}, {}], 'final');
+  const [row] = collected.rows;
+  assert.equal(row.triggerMs, 80, 'the dispatch');
+  assert.deepEqual(row.byObserver.filter((o) => o.ms > 0).map((o) => [o.name, o.ms]),
+    [['items list', 30], ['retraction checker', 10]], 'dearest first, each named');
+  assert.equal(row.observerResidualMs, 40, 'and what the ones it cannot reach cost, by subtraction');
+  triggers.stop();
+  byObserver.stop();
+});
+
+test('CONTROL: a delivery with no observer instrument reports them unknown, not free', async () => {
+  const clock = { ms: 0, now() { return this.ms; }, advance(by) { this.ms += by; } };
+  const runtime = { deliverNotices: async () => ({ mergedMs: 9, commits: 1 }) };
+  const collected = instrumentNoticeDeliveries(runtime, { now: clock.now.bind(clock) });
+  await runtime.deliverNotices([{}], 'final');
+  assert.equal(collected.rows[0].byObserver, null);
+  assert.equal(collected.rows[0].observerResidualMs, null, 'a residual with nothing named is not a measurement');
 });

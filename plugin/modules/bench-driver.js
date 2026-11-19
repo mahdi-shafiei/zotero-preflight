@@ -525,6 +525,92 @@ function instrumentNoticeTriggers(rootContext, { now }) {
   };
 }
 
+/**
+ * The observers a plugin can reach by name, confirmed against Zotero 10.0.6.
+ *
+ * `Zotero.Notifier`'s `_observers` is a closure variable (`notifier.js:31`), so nothing outside the
+ * notifier can enumerate them -- about thirty register for `item` alone. These five are the ones
+ * reachable by a documented path, and whatever they do not account for is reported as a residual
+ * rather than left implied.
+ */
+const NOTICE_OBSERVERS = [
+  // collectionViewItemTree.jsx:660 and :1213; the items list, registered at itemTree.jsx:984.
+  { name: 'items list', at: (Zotero) => Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView },
+  // collectionTree.jsx:77. Registered for collection, search, feed, share, group, trash and
+  // bucket -- not for `item` -- so 0 ms here is a measurement rather than an absence.
+  { name: 'collections tree', at: (Zotero) => Zotero?.getMainWindow?.()?.ZoteroPane?.collectionsView },
+  // containers/tagSelectorContainer.jsx:50, assigned at zoteroPane.js:1652.
+  { name: 'tag selector', at: (Zotero) => Zotero?.getMainWindow?.()?.ZoteroPane?.tagSelector },
+  // elements/itemPane.js:65 registers the #zotero-item-pane element (zoteroPane.js:122).
+  { name: 'item pane', at: (Zotero) => Zotero?.getMainWindow?.()?.ZoteroPane?.itemPane },
+  // retractions.js:376, registered at :54 with priority 20, so it runs before the views.
+  { name: 'retraction checker', at: (Zotero) => Zotero?.Retractions }
+];
+
+/**
+ * Time each reachable observer's `notify`, so one notice's dispatch can be attributed.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} tuning now, and the observer table to use
+ * @returns {object} found, missing, read() -> the running totals or null, and stop()
+ */
+function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERVERS }) {
+  const Zotero = getZotero(rootContext);
+  const byName = new Map();
+  const restore = [];
+  const found = [];
+  const missing = [];
+  for (const { name, at } of observers) {
+    let target = null;
+    try {
+      target = at(Zotero);
+    } catch {
+      target = null;
+    }
+    if (!target || typeof target.notify !== 'function') {
+      // Named as missing, never recorded as 0 ms: an observer this window does not have and one
+      // that was reached and never notified are different measurements.
+      missing.push(name);
+      continue;
+    }
+    const original = target.notify;
+    // Whether `notify` was the object's own property or its prototype's. Restoring a prototype
+    // method by assignment would leave an own copy shadowing it for the life of the window -- the
+    // instrument's own residue, invisible and permanent.
+    const ownBefore = Object.prototype.hasOwnProperty.call(target, 'notify');
+    const row = { name, calls: 0, ms: 0 };
+    byName.set(name, row);
+    found.push(name);
+    target.notify = async function instrumentedNotify(...args) {
+      const started = now();
+      try {
+        return await original.apply(this, args);
+      } finally {
+        row.calls += 1;
+        row.ms += now() - started;
+      }
+    };
+    restore.push(() => {
+      if (ownBefore) target.notify = original;
+      else delete target.notify;
+    });
+  }
+  if (!found.length) {
+    return { available: false, found, missing, read: () => null, stop: () => ({ observers: null }) };
+  }
+  return {
+    available: true,
+    found,
+    missing,
+    // Copied by value, so a delta across one delivery is not defeated by the `before` growing.
+    read: () => ({ byName: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])) }),
+    stop() {
+      for (const undo of restore) undo();
+      return { observers: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])) };
+    }
+  };
+}
+
 // What a notice costs the items list, by how many items it names. One item takes the targeted path
 // and anything more takes the full sort (collectionViewItemTree.jsx:923, :990), so a commit
 // granularity trades N of the first for one of the second -- and nothing had measured the second at
@@ -805,6 +891,27 @@ function triggersDuring(triggers) {
 }
 
 /**
+ * The same window on the per-observer counters, for one delivery.
+ *
+ * @param {object|null} observers the observer instrument, or null when this run has none
+ * @returns {function(): {byObserver: object[]|null}} the delta, dearest first
+ */
+function observersDuring(observers) {
+  const before = observers?.read?.() ?? null;
+  return () => {
+    const after = observers?.read?.() ?? null;
+    if (!before || !after) return { byObserver: null };
+    const byObserver = Object.entries(after.byName).map(([name, row]) => ({
+      name,
+      calls: row.calls - (before.byName[name]?.calls || 0),
+      ms: row.ms - (before.byName[name]?.ms || 0)
+    }));
+    byObserver.sort((a, b) => b.ms - a.ms);
+    return { byObserver };
+  };
+}
+
+/**
  * Record what each notice delivery cost. The hook is already there: the batcher calls
  * `runtime.deliverNotices(queues, trigger)` once and hands back what the delivery reported --
  * mergedMs and commits (plugin/modules/health-runtime.js:269, plugin/modules/notice-delivery.js:39).
@@ -822,7 +929,7 @@ function triggersDuring(triggers) {
  *   when there is one, so each delivery says how much of the apply's sorting happened inside it
  * @returns {object} instrumented, and either a reason or the rows filled in as the apply runs
  */
-function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null, frames = null, triggers = null }) {
+function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null, frames = null, triggers = null, observers = null }) {
   if (typeof runtime.deliverNotices !== 'function') {
     // Not zero deliveries: this host holds no notices, so the apply notifies at each commit and
     // there is nothing of this kind to measure. A 0 here would read as "the notices were free".
@@ -837,19 +944,28 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
     const frameMark = frames?.available ? frames.mark() : null;
     const sorted = sortsDuring(sorts);
     const dispatched = triggersDuring(triggers);
+    const attributed = observersDuring(observers);
     const started = now();
     const reported = await deliver(queues, trigger);
-    const observers = dispatched();
+    const dispatch = dispatched();
+    const perObserver = attributed();
     rows.push({
       ...sorted(),
-      ...observers,
+      ...dispatch,
+      ...perObserver,
+      // What the observers this plugin cannot reach cost: the dispatch total less the named ones.
+      // Null unless BOTH instruments ran, because a residual with nothing named is the whole
+      // dispatch wearing a different label.
+      observerResidualMs: dispatch.triggerMs === null || perObserver.byObserver === null
+        ? null
+        : dispatch.triggerMs - perObserver.byObserver.reduce((acc, row) => acc + row.ms, 0),
       // What the commit spent before any observer ran: the merge of however many queues it was
       // handed, and the de-duplication of the ids they named (notifier.js:334-421, 10.0.6). Null
       // with no instrument, never the whole commit: crediting an unmeasured dispatch to the merge
       // would read as a finding.
-      mergeMs: observers.triggerMs === null || reported?.mergedMs === undefined || reported?.mergedMs === null
+      mergeMs: dispatch.triggerMs === null || reported?.mergedMs === undefined || reported?.mergedMs === null
         ? null
-        : reported.mergedMs - observers.triggerMs,
+        : reported.mergedMs - dispatch.triggerMs,
       trigger: trigger ?? null,
       changes: Array.isArray(queues) ? queues.length : null,
       ms: now() - started,
@@ -1501,10 +1617,13 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   // The host's own observer dispatch, so a delivery's commit splits into the views' half and the
   // merge that runs before them.
   const triggerProbe = instrumentNoticeTriggers(rootContext, { now });
+  // And which observer inside the dispatch. The unreachable ones become a residual rather than an
+  // assumption; `observerProbe.missing` says which this window did not have.
+  const observerProbe = instrumentNoticeObservers(rootContext, { now });
   const timings = typeof runtime.runTx === 'function'
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length), sorts: viewSortProbe })
     : null;
-  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe, frames, triggers: triggerProbe });
+  const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe, frames, triggers: triggerProbe, observers: observerProbe });
 
   // The apply is measured with the window the product opens, because it redraws every
   // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
@@ -1553,13 +1672,15 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   const totalMs = now() - started;
   const viewSortCounts = viewSortProbe.stop();
   triggerProbe.stop();
+  const observersReached = { observersReached: observerProbe.found, observersNotReached: observerProbe.missing };
+  observerProbe.stop();
   return {
     selected: selected.length,
     selectionKind,
     totalMs,
     summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
     timing: timings
-      ? { ...summarizeApplyTiming(run.plan, summary.results, timings, totalMs, collected), ...viewSortCounts }
+      ? { ...summarizeApplyTiming(run.plan, summary.results, timings, totalMs, collected), ...viewSortCounts, ...observersReached }
       : {
         valid: false,
         invalidReason: 'the runtime has no transaction runner',
@@ -1567,7 +1688,8 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
         failures: [],
         betweenMs: null,
         deliveries: summarizeDeliveries(collected, null),
-        ...viewSortCounts
+        ...viewSortCounts,
+        ...observersReached
       }
   };
 }
@@ -1877,6 +1999,8 @@ const api = {
   summarizeLateness,
   measureViewSortCost,
   instrumentNoticeTriggers,
+  instrumentNoticeObservers,
+  NOTICE_OBSERVERS,
   instrumentNoticeDeliveries,
   SORT_PROBE_SIZES,
   SORT_PROBE_SHAPES,

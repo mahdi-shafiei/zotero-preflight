@@ -615,6 +615,29 @@ if (measure.apply) {
         } else if (d.rows.some((r) => r.nested)) {
           console.log('  nested notices: none -- every notice of this commit was raised by the commit itself');
         }
+        // Which observer, inside the dispatch. The residual is every observer this plugin cannot
+        // reach: Notifier's `_observers` is closure-private, and about thirty register for `item`.
+        const perObserver = d.rows.flatMap((r) => r.byObserver || []);
+        if (perObserver.length) {
+          const totals = new Map();
+          for (const o of perObserver) {
+            const seen = totals.get(o.name) || { calls: 0, ms: 0 };
+            seen.calls += o.calls; seen.ms += o.ms;
+            totals.set(o.name, seen);
+          }
+          const residual = d.rows.reduce((acc, r) => acc + (r.observerResidualMs || 0), 0);
+          console.log(`  by observer   (reached: ${(t.observersReached || []).join(', ') || 'none'}`
+            + `${(t.observersNotReached || []).length ? `; not in this window: ${t.observersNotReached.join(', ')}` : ''})`);
+          console.log('                observer               notified   ms   share of dispatch');
+          for (const [name, o] of [...totals].sort((a2, b2) => b2[1].ms - a2[1].ms)) {
+            console.log(['              ', name.padEnd(22), String(o.calls).padStart(8), o.ms.toFixed(0).padStart(6),
+              (d.triggerMs ? `${(100 * o.ms / d.triggerMs).toFixed(1)}%` : 'n/a').padStart(19)].join(' '));
+          }
+          console.log(['              ', 'every other observer'.padEnd(22), '-'.padStart(8), residual.toFixed(0).padStart(6),
+            (d.triggerMs ? `${(100 * residual / d.triggerMs).toFixed(1)}%` : 'n/a').padStart(19), ' <- by subtraction, not measured directly'].join(' '));
+        } else if (d.rows.some((r) => r.byObserver)) {
+          console.log('  by observer: no observer this plugin can reach was notified');
+        }
         console.log('  by notice   event/type               notices   items named   observers ms   share of dispatch   ms per item named');
         for (const [key, n] of [...bySlice].sort((a2, b2) => b2[1].ms - a2[1].ms)) {
           console.log(['             ', key.padEnd(22), String(n.notices).padStart(9),
