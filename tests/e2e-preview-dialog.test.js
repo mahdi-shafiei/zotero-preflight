@@ -208,11 +208,21 @@ function runE2EWith(result) {
   const profile = path.join(parent, 'paper-reconciler-e2e.fake');
   // Its own build directory: test files run in parallel, and sharing dist/ let another file's
   // rebuild delete this one's XPI mid-way.
-  return spawnSync('bash', ['scripts/run-zotero-e2e.sh'], {
-    cwd: path.join(__dirname, '..'),
-    env: { ...process.env, ZOTERO_BIN: fake, ZOTERO_PROFILE: profile, ZOTERO_E2E_TIMEOUT: '20', DIST_DIR: path.join(parent, 'dist') },
-    encoding: 'utf8'
-  });
+  try {
+    return spawnSync('bash', ['scripts/run-zotero-e2e.sh'], {
+      cwd: path.join(__dirname, '..'),
+      env: { ...process.env, ZOTERO_BIN: fake, ZOTERO_PROFILE: profile, ZOTERO_E2E_TIMEOUT: '20', DIST_DIR: path.join(parent, 'dist') },
+      encoding: 'utf8'
+    });
+  } finally {
+    // Removed by the function that made them, in the same call. Measured 2026-11-19: 270 of these
+    // directories had accumulated under /tmp, 234 of them from one day's test runs, because a
+    // `mkdtemp` with no matching removal leaks once per call and this helper is called by eight
+    // tests. The other fourteen `mkdtempSync` sites in tests/ had zero leftovers, which is how
+    // this one was identified -- counting what is in /tmp, not reading the call sites.
+    fs.rmSync(bin, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
 }
 
 test('the e2e script fails a result in which the preview leg did not run, whatever ok says', () => {
