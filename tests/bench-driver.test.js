@@ -1384,15 +1384,25 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
   assert.equal(result.warmupTotalMs, null);
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
   assert.deepEqual(steps, [
-    'settle', 'wait for library data', 'wait for the items view', 'wait for a quiet main thread', 'sampler control',
-    // The frame sampler's own validity, proven before any figure from it is read.
+    'settle', 'wait for library data', 'wait for the items view',
+    // The frame sampler's own validity, proven before any figure from it is read -- and ABOVE the
+    // settle, because its positive control blocks the thread for 500 ms on purpose. Below the
+    // settle it was a perturbation sitting between the control and the first timed point.
     'frame control',
+    'wait for a quiet main thread', 'sampler control',
     'cold ids', 'cold wait', 'cold hydrate', 'cold scan', 'cold partition', 'cold preview', 'cold done',
     // The second control is the one that says whether anything else was on the thread while the
     // work ran, so it is part of every run's sequence, not an extra for apply runs.
     'sampler control (after the work)',
     'write result'
   ]);
+  // Adjacency, asserted on its own so a future reorder fails for the right reason rather than as
+  // one differing element in a list of sixteen. The control is evidence about the present only if
+  // nothing runs between it and the first timed point: on the refused leg of 2026-11-19 that gap
+  // was 1.7 s against bursts of 21 and 91 ms, and the frame control's deliberate 500 ms block was
+  // inside it.
+  const lastControl = steps.lastIndexOf('sampler control');
+  assert.equal(steps[lastControl + 1], 'cold ids', 'nothing may run between the control and the first timed point');
 });
 
 // The apply over a real library copy is the step whose length is unknown, so the progress file

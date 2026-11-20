@@ -1926,16 +1926,6 @@ async function runDisposableBench(rootContext = root, options = {}) {
     // is not a numeric column. Without it a per-notice figure cannot be compared with one taken
     // "sorted by Title", which is how the upstream items-list proposal states its measurements.
     const itemsViewSortField = typeof itemsView.getSortField === 'function' ? itemsView.getSortField() : null;
-    // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
-    // stall at 100K records, one second after the load ended), so wait for the thread itself.
-    const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
-    const settled = await settleUntilControlPasses(clock, {
-      controlTuning: options.controlTuning,
-      maxWaitMs: quietMaxWaitMs,
-      note: (what) => progress.note(what)
-    });
-    const quietThread = settled.quietThread;
-    const control = settled.control;
     // The frame sampler's own validity, before any figure from it is read. Gecko suspends
     // requestAnimationFrame for a window it treats as hidden, and a suspended instrument and a
     // frozen window both report no frames -- so this runs first and says which.
@@ -1949,6 +1939,32 @@ async function runDisposableBench(rootContext = root, options = {}) {
       hasFocus: typeof win.document?.hasFocus === 'function' ? win.document.hasFocus() : null,
       visibilityState: win.document?.visibilityState ?? null
     };
+    // ADJACENCY is what makes the control evidence rather than a forecast, so the settle is the
+    // last thing that happens before the first timed point -- nothing between them.
+    //
+    // The counterexample that retired the old stopping rule ("a clean observation does not predict
+    // the next one while the bursts are decaying") applies to ANY stopping rule, the control's
+    // included. Swapping the heuristic for the control removed a bad predictor; it did not make the
+    // next window predictable. What removes the forecast is leaving no room for a burst to arrive.
+    //
+    // Measured on the refused leg of 2026-11-19: the control ran at +51.3 s and the first timed
+    // point at +54.7 s, a 1.7 s gap -- against bursts of 21 and 91 ms -- and the frame control sat
+    // inside it, blocking the thread for 500 ms deliberately as its own positive control. So the
+    // gap was not merely long, it contained a perturbation. The frame control therefore runs ABOVE,
+    // before any figure is read, and the settle runs here. The progress file's stamps measure what
+    // is left: the interval between the `sampler control` note and the first work note is the gap,
+    // and it is checked on each leg rather than assumed. (kinase-challenge-c5 asked for it.)
+    //
+    // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
+    // stall at 100K records, one second after the load ended), so wait for the thread itself.
+    const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
+    const settled = await settleUntilControlPasses(clock, {
+      controlTuning: options.controlTuning,
+      maxWaitMs: quietMaxWaitMs,
+      note: (what) => progress.note(what)
+    });
+    const quietThread = settled.quietThread;
+    const control = settled.control;
     // Taken at TWO points, because the first attempt took it only here -- before any scan, with
     // nothing hydrated -- and its one-item row came in 5.44x the apply's own per-commit figure. Its
     // own control caught that and the table was discarded. The reading that an apply is compared
