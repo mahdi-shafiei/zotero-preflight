@@ -18,6 +18,7 @@ const {
   parseProbeSizes,
   samplerControlPasses,
   waitForQuietThread,
+  settleUntilControlPasses,
   runSamplerControl,
   warmScanSpread,
   assessRun,
@@ -2221,4 +2222,72 @@ test('CONTROL: a delivery with no observer instrument reports no longest call, r
   await runtime.deliverNotices([{}], 'final');
   assert.equal(collected.rows[0].observerCalls, null);
   assert.equal(collected.rows[0].longestObserverCallMs, null, 'a zero here would read as "nothing blocked"');
+});
+
+// The settle's stopping rule, and the incident that refuted the old one.
+//
+// Measured 2026-11-19 on the 389,539-item library: `waitForQuietThread` requires three consecutive
+// 1 s windows with no tick more than STALL_MS (50 ms) late, and it got them. Its OWN window
+// summaries then contained the counterexample -- maxMs of 502, 587, 616, 21, 91, 17, 0.5, 0.3 ms,
+// so window 4 was clean and window 5 was not -- and the sampler control, 8 s later, saw 63.5 ms and
+// refused a 23-minute run. A clean window does not predict the next one when the host's remaining
+// startup work arrives in decaying bursts, so three of them is not a stopping rule.
+//
+// The control is the actual criterion, so it is what terminates the settle. These use injected
+// quiet-wait and control functions: the loop's logic is the thing under test, and a real-clock
+// version of it would be timing Zotero's startup rather than this decision.
+test('the settle retries until the control itself passes, not until three windows look clean', async () => {
+  let controls = 0;
+  const settled = await settleUntilControlPasses(realClock(), {
+    maxWaitMs: 4000,
+    waitForQuiet: async () => ({ quiet: true, waitedMs: 1, windows: 3, consecutiveQuietWindows: 3, windowSummaries: [] }),
+    runControl: async () => {
+      controls += 1;
+      return { available: true, passed: controls >= 3, idle: { maxMs: controls >= 3 ? 0.4 : 63.5 }, busy: { maxMs: 500 } };
+    }
+  });
+  assert.equal(controls, 3, 'it keeps settling while the control says the thread is not clean');
+  assert.equal(settled.control.passed, true);
+  assert.equal(settled.attempts.length, 3, 'every attempt is recorded, so a run cannot hide how long it took to settle');
+});
+
+test('CONTROL: a thread that never settles is given up on, and assessRun still refuses the run', async () => {
+  const settled = await settleUntilControlPasses(realClock(), {
+    maxWaitMs: 30,
+    waitForQuiet: async () => ({ quiet: false, waitedMs: 30, windows: 1, consecutiveQuietWindows: 0, windowSummaries: [] }),
+    runControl: async () => ({ available: true, passed: false, idle: { maxMs: 500 }, busy: { maxMs: 500 } })
+  });
+  assert.equal(settled.control.passed, false, 'the budget expiring does not turn a dirty thread into a clean one');
+  const verdict = assessRun({ ...VALID(), quietThread: settled.quietThread, control: settled.control });
+  assert.equal(verdict.ok, false, 'the detector is preserved: waiting longer never becomes accepting');
+  assert.match(verdict.failures.join(' '), /sampler control before the work failed/);
+});
+
+test('each settle attempt notes both phases, so a retry is visible in the progress file', async () => {
+  // The progress file's stamps are what tied this leg's 63.5 ms to the host's startup rather than
+  // to another session's load, by showing the control ran 8.1 s after the quiet wait. One note for
+  // the whole settle would have deleted that instrument.
+  const notes = [];
+  let controls = 0;
+  await settleUntilControlPasses(realClock(), {
+    maxWaitMs: 4000,
+    note: (what) => notes.push(what),
+    waitForQuiet: async () => ({ quiet: true, waitedMs: 1, windows: 1, consecutiveQuietWindows: 1, windowSummaries: [] }),
+    runControl: async () => { controls += 1; return { available: true, passed: controls >= 2, idle: { maxMs: 1 }, busy: { maxMs: 500 } }; }
+  });
+  assert.deepEqual(notes, [
+    'wait for a quiet main thread', 'sampler control',
+    'wait for a quiet main thread', 'sampler control'
+  ], 'two attempts appear as two pairs, in order');
+});
+
+test('an absent sampler is not retried, because waiting cannot make an instrument appear', async () => {
+  let controls = 0;
+  const settled = await settleUntilControlPasses(realClock(), {
+    maxWaitMs: 4000,
+    waitForQuiet: async () => ({ quiet: true, waitedMs: 1, windows: 1, consecutiveQuietWindows: 1, windowSummaries: [] }),
+    runControl: async () => { controls += 1; return { available: false, passed: false, reason: 'this host has no sampler' }; }
+  });
+  assert.equal(controls, 1, 'retrying an unavailable instrument is a busy-wait dressed as a settle');
+  assert.equal(settled.control.available, false);
 });

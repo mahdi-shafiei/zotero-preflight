@@ -1265,6 +1265,65 @@ async function waitForQuietThread(clock, { windowMs = 1000, intervalMs = 20, qui
   }
 }
 
+/**
+ * Settle until the sampler control itself passes, rather than until a heuristic says the thread
+ * looks quiet.
+ *
+ * `waitForQuietThread` stops after three consecutive windows with no stall, and on 2026-11-19 its
+ * OWN window summaries refuted that rule. On the 389,539-item library its eight windows ran
+ * maxMs 502, 587, 616, 21, 91, 17, 0.5, 0.3 ms -- so window 4 was clean and window 5 was not --
+ * and the sampler control 8 s later saw 63.5 ms and refused a 23-minute run. The host's remaining
+ * startup work arrives in decaying bursts, so no fixed number of clean windows is a stopping rule:
+ * a clean window does not predict the next one. The control is the criterion the run is judged on,
+ * so it is what terminates the settle.
+ *
+ * A within-run A/B from that leg excludes time-since-work as the axis: the control that PASSED ran
+ * with no gap at all, immediately after 616 s of probe work (0.47 ms idle max), while the one that
+ * failed sat 8 s after the items view loaded. What the settle is waiting out is the host's startup,
+ * not work in general.
+ *
+ * This NEVER accepts a thread the control rejects. When the budget runs out it returns the failing
+ * control and `assessRun` refuses the run exactly as before, so the change converts a doomed
+ * 23-minute run into a bounded wait or an early refusal and nothing else.
+ *
+ * @param {object} clock now, setTimeout, clearTimeout -- the main window's own
+ * @param {object} [tuning] quietTuning, controlTuning, maxWaitMs, and the two injectable steps
+ * @returns {Promise<object>} the last quiet wait and control, every attempt, and the total waited
+ */
+async function settleUntilControlPasses(clock, {
+  quietTuning = {}, controlTuning = {}, maxWaitMs = 120000,
+  waitForQuiet = waitForQuietThread, runControl = runSamplerControl, note = null
+} = {}) {
+  const started = clock.now();
+  const attempts = [];
+  let quietThread = null;
+  let control = null;
+  for (;;) {
+    const leftMs = maxWaitMs - (clock.now() - started);
+    // Both phases keep their own note, emitted per ATTEMPT rather than once. The progress file's
+    // wall-clock stamps are what located this leg's failure in time -- the control ran 8.1 s after
+    // the quiet wait, which is how the 63.5 ms was tied to the startup rather than to another
+    // session's load -- so collapsing the two into one note would have removed the instrument that
+    // diagnosed the defect this function fixes. A retry shows up as the pair appearing again.
+    if (note) note('wait for a quiet main thread');
+    quietThread = await waitForQuiet(clock, { ...quietTuning, maxWaitMs: Math.max(0, leftMs) });
+    if (note) note('sampler control');
+    control = await runControl(clock, controlTuning);
+    attempts.push({
+      atMs: clock.now() - started,
+      quiet: quietThread?.quiet ?? null,
+      controlPassed: control?.passed ?? null,
+      idleMaxMs: control?.idle?.maxMs ?? null
+    });
+    if (control?.passed) break;
+    // An absent instrument is not a busy thread. Waiting cannot make it appear, so retrying it
+    // would spin out the whole budget and then report what the first attempt already said.
+    if (control?.available === false) break;
+    if (clock.now() - started >= maxWaitMs) break;
+  }
+  return { quietThread, control, attempts, settledMs: clock.now() - started };
+}
+
 // The ceiling on how far a run's warm scans may disagree with each other. They repeat identical
 // work inside the one run, so their spread is noise -- and external contention shows up in it
 // directly, where the load average cannot separate our own work from anyone else's.
@@ -1869,11 +1928,14 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const itemsViewSortField = typeof itemsView.getSortField === 'function' ? itemsView.getSortField() : null;
     // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
     // stall at 100K records, one second after the load ended), so wait for the thread itself.
-    progress.note('wait for a quiet main thread');
     const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
-    const quietThread = await waitForQuietThread(clock, { maxWaitMs: quietMaxWaitMs });
-    progress.note('sampler control');
-    const control = await runSamplerControl(clock, options.controlTuning);
+    const settled = await settleUntilControlPasses(clock, {
+      controlTuning: options.controlTuning,
+      maxWaitMs: quietMaxWaitMs,
+      note: (what) => progress.note(what)
+    });
+    const quietThread = settled.quietThread;
+    const control = settled.control;
     // The frame sampler's own validity, before any figure from it is read. Gecko suspends
     // requestAnimationFrame for a window it treats as hidden, and a suspended instrument and a
     // frozen window both report no frames -- so this runs first and says which.
@@ -1970,6 +2032,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       itemsViewRowCount,
       itemsViewSortField,
       quietThread,
+      settle: { attempts: settled.attempts, settledMs: settled.settledMs },
       control,
       controlAfter,
       frameControl,
@@ -2047,6 +2110,7 @@ const api = {
   assessRun,
   MAX_WARM_SCAN_SPREAD,
   waitForQuietThread,
+  settleUntilControlPasses,
   measureLibraryScan,
   applyDefaultSelection,
   summarizeApplyTiming,
