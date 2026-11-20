@@ -652,8 +652,15 @@ const SORT_PROBE_REPEATS = 5;
 //
 // `commit`'s merge is per queue, so the two shapes are different commits for the same ids, and the
 // merge is the term that separates them: quadratic in both, with constants about 6x apart. At
-// 7,147 the per-item shape is 0.76x of naming-all; at 172,490 it is 3.15x. Both are measured
-// because the shape is a choice the product can make, not a property of the host.
+// 7,147 the per-item shape is 0.76x of naming-all; at 172,490 it is 3.15x.
+//
+// 🚨 **Measuring both is not a recommendation to switch, and the switch was declined.** The shape
+// is part of the notice's contract rather than only its cost: `_mergeEvent` keys the merged
+// `extraData` by id only when `ids.length == 1` (notifier.js:243, 10.0.6), so one queue per item
+// gives the views a `data` with one key per id and one queue naming all gives them `{}` -- which
+// `collectionViewItemTree.jsx:816` dereferences unguarded on its `add` + quick-search path. And the
+// term is small where the product lives: the apply's own delivery spent 117 ms of 4,447 merging
+// (2.6%), against 1,551 ms in a single observer call that was 85% of the unpainted window.
 const SORT_PROBE_SHAPES = [
   {
     name: 'one queue naming all',
