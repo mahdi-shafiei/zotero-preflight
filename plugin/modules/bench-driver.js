@@ -641,11 +641,19 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
 // library; 7147 is a whole default selection in one commit.
 const SORT_PROBE_SIZES = [1, 2, 8, 85, 1024, 7147];
 const SORT_PROBE_REPEATS = 5;
-// The two shapes a commit can have for the same ids, because they are not the same commit. The
-// apply hands `commit` one queue PER CHANGE -- 7,147 of them for a default selection
-// (health-runtime.js:252) -- while this probe used to hand it a single queue naming every id, and
-// `commit`'s merge is per queue. That difference was invisible in the sweep and is the only
-// difference between the two commits the CONTROL row compares, so both are measured.
+// The two shapes a commit can have for the same ids, because they are not the same commit.
+//
+// The apply builds one queue per ACTION, not per change: `health-runtime.js:406` calls
+// `notices?.queue()` once per action and passes that one queue to every save inside it. The count
+// then comes from the selection, and a one-notice leg settles it from data rather than from
+// the mechanism -- its single delivery recorded `changes: 7147`, so a default selection has one
+// action per change and hands `commit` 7,147 queues. (This comment previously said "per change,
+// health-runtime.js:252", which had the count right and the mechanism and the line wrong.)
+//
+// `commit`'s merge is per queue, so the two shapes are different commits for the same ids, and the
+// merge is the term that separates them: quadratic in both, with constants about 6x apart. At
+// 7,147 the per-item shape is 0.76x of naming-all; at 172,490 it is 3.15x. Both are measured
+// because the shape is a choice the product can make, not a property of the host.
 const SORT_PROBE_SHAPES = [
   {
     name: 'one queue naming all',

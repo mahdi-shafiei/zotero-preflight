@@ -617,16 +617,33 @@ test('a run that holds the lock waits for the load its predecessor left behind',
   // The load falls while the run waits, which is what happens in practice as the previous job's
   // average decays. A run that refused on contact would never see it.
   const quiet = loadFile(t, '9.63 4.10 3.00 1/500 12345\n');
+  const lock = path.join(path.dirname(quiet), 'settle.lock');
   // A DETACHED process drops the load, not a setTimeout. `execFileSync` blocks this thread, so a
   // JS timer cannot fire while the run is going: the first version of this test rewrote the file
   // only after the run had finished, and passed anyway because the write landed in the same second
   // the 30 s window expired. It took 31.8 s instead of the ~3 it should, which is what exposed it.
-  const falling = spawn('sh', ['-c', `sleep 2; printf '0.40 2.00 2.50 1/500 12345\n' > '${quiet}'`], { detached: true, stdio: 'ignore' });
+  //
+  // The drop is keyed to the run TAKING THE LOCK, not to a fixed sleep, because the sleep raced the
+  // script's own setup -- profile preparation, prefs, the XPI build -- and that setup is the
+  // variable. Measured 2026-11-20: a `sleep 2` dropper lost the race on an idle machine, so the
+  // fixture was already 0.40 when the settle first read it, the settle had nothing to wait for, and
+  // the test failed while asserting a true invariant. It had passed twice earlier the same evening
+  // under load, which is the signature: a timing assertion with no control over the timing.
+  //
+  // The lock is the right sequence point because `settle_machine` runs immediately after it and
+  // polls once a second, so a drop 0.3 s later lands inside the wait rather than before it. The
+  // poll loop is bounded, so a `flock` that cannot run at all degrades to the old fixed delay
+  // instead of spinning.
+  const falling = spawn('sh', ['-c',
+    `for i in $(seq 1 600); do flock -n '${lock}' true 2>/dev/null || break; sleep 0.05; done; `
+    + `sleep 0.3; printf '0.40 2.00 2.50 1/500 12345\n' > '${quiet}'`
+  ], { detached: true, stdio: 'ignore' });
   t.after(() => { try { process.kill(-falling.pid, 'SIGKILL'); } catch { /* already gone */ } });
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
     ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.settle'),
-    BENCH_SIZE: '10', BENCH_LOADAVG_FILE: quiet, BENCH_LOAD_SETTLE: '60'
+    BENCH_SIZE: '10', BENCH_LOADAVG_FILE: quiet, BENCH_LOAD_SETTLE: '60',
+    BENCH_MACHINE_LOCK: lock
   });
   assert.ok(run.stdout.includes('Settled after'), `it waited and then proceeded: ${run.stdout.slice(-200)}`);
   assert.match(run.stdout, /waiting for the machine to settle/i, 'it says it is waiting rather than failing');
