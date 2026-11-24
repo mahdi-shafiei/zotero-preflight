@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Paper Reconciler",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Preview-first Zotero library hygiene for OpenAlex metadata refresh, duplicate reconciliation, PDF cleanup, tags, citation keys, and large-library safety.",
   "icons": {
     "48": "icons/paper-reconciler.svg",

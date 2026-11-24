@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.3.2 - 2026-11-24
+
 ### Fixed
 
 - The repair-plan preview window no longer carries a size in its markup that nothing honoured. Its
