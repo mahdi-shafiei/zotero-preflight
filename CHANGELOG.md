@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.3.1 - 2026-11-24
+
 ### Changed
 
 - The add-on ID is `paper-reconciler@mahdi-shafiei.github.io`, replacing the placeholder
