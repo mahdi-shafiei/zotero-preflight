@@ -34,9 +34,28 @@ test('each group explains itself in one description', () => {
   }
 });
 
+// The grids moved out of inline `style` attributes and into preferences.css, so the invariant is
+// unchanged -- one aligned grid per group -- while the place it is declared is not. Both halves are
+// checked here: markup that still has three grid containers, and a stylesheet that still makes them
+// grids. Checking the markup alone would pass on a class no rule ever styled.
 test('the numeric rows sit in an aligned grid', () => {
-  const grids = tags('html:div').filter((attributes) => /display:\s*grid/.test(attribute(attributes, 'style') || ''));
-  assert.equal(grids.length, 3, 'one grid per group');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'preferences.css'), 'utf8');
+  const classes = tags('html:div')
+    .map((attributes) => attribute(attributes, 'class'))
+    .filter((className) => className && /^pr-grid(-wide)?$/.test(className));
+  assert.equal(classes.length, 3, 'one grid container per group');
+
+  const blocks = css.split('}').map((block) => {
+    const [selectors, body = ''] = block.split('{');
+    return { selectors, body };
+  });
+  for (const className of new Set(classes)) {
+    const styled = blocks.some(
+      (block) => block.selectors.includes(`#paper-reconciler-preferences .${className}`)
+        && /display:\s*grid/.test(block.body)
+    );
+    assert.ok(styled, `.${className} is used in the pane but no scoped rule makes it a grid`);
+  }
 });
 
 test('nothing in the pane is empty', () => {

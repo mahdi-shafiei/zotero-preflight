@@ -4,6 +4,20 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Added
+
+- The settings pane explains itself. Each section has an "Explain these settings" toggle that
+  reveals a one-line description under every field along with the default it would return to, and a
+  "Restore defaults" button for that section. Both are off and out of the way until asked for, so
+  the pane is no denser than before for someone who already knows what the settings do.
+- Duplicate detection shows what the weights currently mean: a line under the scoring fields that
+  recomputes as they are edited, listing the smallest sets of matching signals that reach the
+  threshold -- "DOI (10) · Abstract (10) · arXiv ID + Year (11)" at the shipped values. It reports
+  the score route only, because the rest of the rule is not a function of those numbers: titles and
+  abstracts score only when long enough to tell records apart, an abstract-only match is withheld
+  when the titles and identifiers contradict, and a matching title and creator offer a pair the
+  score never reaches.
+
 ## 0.3.2 - 2026-11-24
 
 ### Fixed

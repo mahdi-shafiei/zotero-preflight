@@ -459,7 +459,16 @@ var PaperReconciler = {
       pluginID: this.addonID,
       src: 'preferences.xhtml',
       label: 'Paper Reconciler',
-      image: 'icons/paper-reconciler.svg'
+      image: 'icons/paper-reconciler.svg',
+      // The pane's own behaviour and styling. Zotero loads `scripts` into a sandbox BEFORE the
+      // markup exists, and injects `stylesheets` as processing instructions on the Settings
+      // document -- which is why preferences.js does nothing until its onload, and why every
+      // rule in preferences.css is scoped to the pane's own root.
+      scripts: ['preferences.js'],
+      stylesheets: ['preferences.css'],
+      // Renders a help button under the pane. It answers only for people who can reach the
+      // repository, the same limitation the README's download link already carries.
+      helpURL: 'https://github.com/mahdi-shafiei/paper-reconciler#readme'
     });
     if (paneID) this.preferencePaneIDs.push(paneID);
   },

@@ -32,6 +32,8 @@ required_files=(
   bootstrap.js
   prefs.js
   preferences.xhtml
+  preferences.js
+  preferences.css
   locale/en-US/paper-reconciler.ftl
   icons/paper-reconciler.svg
   chrome/content/run-progress.xhtml

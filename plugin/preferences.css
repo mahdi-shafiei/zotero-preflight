@@ -1,0 +1,57 @@
+/* Every rule is scoped to this pane's root on purpose.
+ *
+ * Zotero injects a pane's stylesheets as `xml-stylesheet` processing instructions on the SETTINGS
+ * DOCUMENT, not into the pane (preferences.js `_loadPane`), so an unscoped selector here would
+ * restyle General, Account, Export and every other plugin's pane as well. */
+
+#paper-reconciler-preferences .pr-grid,
+#paper-reconciler-preferences .pr-grid-wide {
+  display: grid;
+  gap: 6px 12px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+#paper-reconciler-preferences .pr-grid { grid-template-columns: max-content 8em; }
+#paper-reconciler-preferences .pr-grid-wide { grid-template-columns: max-content 16em; }
+
+#paper-reconciler-preferences .pr-section-controls {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: 2px 0 2px 0;
+}
+
+#paper-reconciler-preferences .pr-explain-label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* Hidden until the section's toggle is on: the point of the toggle is that the pane costs no
+ * vertical space to someone who already knows what the settings do. */
+#paper-reconciler-preferences .pr-hint {
+  grid-column: 1 / -1;
+  display: none;
+  margin: -2px 0 6px 0;
+  opacity: 0.75;
+  font-size: 0.9em;
+  max-width: 46em;
+}
+
+#paper-reconciler-preferences groupbox[data-pr-explaining="true"] .pr-hint { display: block; }
+
+#paper-reconciler-preferences .pr-default {
+  margin-left: 0.5em;
+  font-style: italic;
+  opacity: 0.85;
+}
+
+/* The live summary stays visible: it is the one thing here that a static sentence cannot say. */
+#paper-reconciler-preferences .pr-routes {
+  margin-top: 8px;
+  opacity: 0.9;
+  max-width: 46em;
+}
+
+#paper-reconciler-preferences .pr-checkbox-row { margin-top: 8px; }
