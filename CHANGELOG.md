@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.3.3 - 2026-11-24
+
 ### Added
 
 - The settings pane explains itself. Each section has an "Explain these settings" toggle that
