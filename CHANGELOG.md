@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.3.0 - 2026-11-24
+
 ### Added
 
 - Applying a health scan's or the duplicate command's repairs opens a progress window. It shows
