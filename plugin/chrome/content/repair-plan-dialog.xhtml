@@ -3,13 +3,13 @@
 <?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
 <?xml-stylesheet href="dialog-tree.css" type="text/css"?>
 <?xml-stylesheet href="repair-plan-dialog.css" type="text/css"?>
+<!-- No width/height attributes on the window: the initial size comes from DIALOG_FEATURES in
+     modules/repair-plan-dialog.js, and a pair here loses to it silently. -->
 <window
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
   xmlns:html="http://www.w3.org/1999/xhtml"
   title="Paper Reconciler Repair Plan"
   windowtype="paper-reconciler:repair-plan"
-  width="1040"
-  height="680"
   style="min-width: 900px; min-height: 620px; display: flex;"
   tooltip="html-tooltip"
   persist="screenX screenY width height"

@@ -6,6 +6,9 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- The repair-plan preview window no longer carries a size in its markup that nothing honoured. Its
+  opener asks for 900x620 and the markup asked for 1040x680; the opener wins, so the markup's pair
+  had never had any effect. The window opens at the same size as before.
 - The repair-plan preview's three tooltips appear. They used the XUL attribute Zotero 7 stopped
   honouring, and the dialog is a top-level window, where the replacement renders only if the window
   carries a tooltip element and points at it. It now does, in the form Zotero's own dialogs use, so

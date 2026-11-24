@@ -169,3 +169,64 @@ test('a dialog that declares tooltips gives the window the element they need', (
     assert.match(rootWindow(markup), /\stooltip="html-tooltip"/, `${file} does not point its window at the html-tooltip element`);
   }
 });
+
+// A dialog's initial size must have ONE source. The repair-plan window had two that disagreed: the
+// markup asked for 1040x680 and `DIALOG_FEATURES` in modules/repair-plan-dialog.js asks for
+// width=900,height=620. Measured 2026-11-24 on Zotero 10.0.6, the e2e preview leg recorded
+// innerWidth 900 and innerHeight 620 -- the features win, and the markup's pair had never had any
+// effect. Zotero's own dialogs still ship width/height on <window> (zoteroPane.xhtml 1000x600,
+// note.xhtml 400x350 in 10.0.6's omni.ja), so the attribute is not the problem; carrying a second,
+// losing answer in the markup is.
+//
+// run-progress.xhtml is deliberately left alone: its features string passes no size, so its markup
+// pair is its only source, and whether the platform honours it there has not been measured.
+test('a dialog whose opener passes a size does not also carry one in its markup', () => {
+  const openers = Object.freeze([
+    { markup: 'plugin/chrome/content/repair-plan-dialog.xhtml', module: 'plugin/modules/repair-plan-dialog.js' }
+  ]);
+  for (const { markup, module } of openers) {
+    const features = read(module).match(/const DIALOG_FEATURES = '([^']*)'/);
+    assert.ok(features, `${module} should define the features its dialog opens with`);
+    // Liveness before the equality: with no size in the features there is no second source to
+    // object to, and the assertion below would pass on a file that says nothing.
+    assert.match(features[1], /\bwidth=\d+/, `${module} features should carry the window's width`);
+    assert.match(features[1], /\bheight=\d+/, `${module} features should carry the window's height`);
+    assert.doesNotMatch(
+      rootWindow(read(markup)),
+      /\s(width|height)=/,
+      `${markup} carries a size its opener's features override`
+    );
+  }
+});
+
+// One structural fault, checked narrowly because a general XML check needs a parser this repo does
+// not ship. Added 2026-11-24 after a comment placed between two attributes of the <window> start
+// tag -- legal-looking, and invalid XML -- survived a passing unit run; only the host legs would
+// have caught it, by the dialog failing to open at all.
+//
+// A first attempt counted element depth and reported 19 on a document Python's parser accepts: the
+// regex cannot see into the `<script><![CDATA[ ... ]]>` blocks, whose JavaScript is full of `<`.
+// That check measured itself, so it is gone. What survives is the one class that bit, detected on
+// text with the CDATA removed, with a control proving it fires.
+function startTagRegions(markup) {
+  const withoutCData = markup.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '');
+  return [...withoutCData.matchAll(/<([A-Za-z][\w:.-]*)((?:[^<>]|"[^"]*"|'[^']*')*)>/g)];
+}
+
+test('no dialog hides markup between the attributes of a start tag', () => {
+  const files = [...DIALOGS.map((dialog) => dialog.file), 'plugin/preferences.xhtml'];
+  for (const file of files) {
+    const regions = startTagRegions(read(file));
+    // Liveness before the equality: a regex that matched nothing would pass every file.
+    assert.ok(regions.length > 5, `${file}: only ${regions.length} start tags seen, so the scan is broken`);
+    for (const [, name, attrs] of regions) {
+      assert.doesNotMatch(attrs, /<!--/, `${file}: a comment sits inside the <${name}> start tag`);
+    }
+  }
+});
+
+test('CONTROL: that check fires on a comment inside a start tag', () => {
+  const broken = '<window a="1"\n  <!-- note -->\n  b="2">\n  <box/>\n  <box/>\n  <box/>\n  <box/>\n  <box/>\n  <box/>\n</window>';
+  const regions = startTagRegions(broken);
+  assert.ok(regions.some(([, , attrs]) => /<!--/.test(attrs)), 'the control markup should be flagged');
+});
