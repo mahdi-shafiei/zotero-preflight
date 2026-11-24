@@ -199,6 +199,7 @@ var PaperReconciler = {
     'METADATA_UPDATE_FIELDS',
     'PDF_TEXT_FINGERPRINT_MIN_LENGTH',
     'attachmentRef',
+    'attachmentTextSignals',
     'buildMergePlan',
     'buildMetadataUpdatePlan',
     'comparableFromItem',
@@ -1568,8 +1569,10 @@ var PaperReconciler = {
       itemTypeID: attachment.itemTypeID,
       attachmentContentType: attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
       contentType: attachment.contentType || attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
-      attachmentText,
-      text: attachmentText,
+      // The text itself is deliberately NOT carried: a scan holds every snapshot at once, and on a
+      // 390,000-record library that was 25.25 GiB of strings. Its consumers want a fingerprint and
+      // a length, so hydration derives both here and drops the text.
+      textSignals: this.PaperReconcilerCore.attachmentTextSignals(attachmentText),
       // The supplementary recogniser reads `_suppN` and the media extensions off the filename, and
       // without this the snapshot had none -- so those two signals would have been dead on a real
       // library while passing against any fixture that set the field itself.

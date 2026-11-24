@@ -375,9 +375,42 @@ function isTitleAndCreatorMatch(a = {}, b = {}) {
  * @returns {string} `text:<length>:<hash>`, or '' below the length floor
  */
 function pdfTextFingerprint(text = '') {
-  const normalized = normalizeComparisonText(text);
+  return pdfTextFingerprintFromNormalized(normalizeComparisonText(text));
+}
+
+/**
+ * The fingerprint of text that is already normalized, so one normalization can serve both the
+ * fingerprint and the length beside it.
+ *
+ * @param {string} normalized output of normalizeComparisonText
+ * @returns {string} `text:<length>:<hash>`, or '' below the length floor
+ */
+function pdfTextFingerprintFromNormalized(normalized = '') {
   if (normalized.length < PDF_TEXT_FINGERPRINT_MIN_LENGTH) return '';
   return `text:${normalized.length}:${hashText(normalized)}`;
+}
+
+/**
+ * Everything any rule needs from an attachment's extracted text, so nothing needs the text.
+ *
+ * A scan hydrates every record before it runs, so whatever a snapshot carries is held for the
+ * whole scan. Measured 2026-11-24 against a 390,000-record library: carrying the text itself put
+ * 25.25 GiB of strings in a 26.87 GiB heap -- every PDF's full text and every saved page at once.
+ * Its three consumers in core/health.js want a fingerprint and a length, and both come from one
+ * normalization here, at hydration, where the text can be dropped immediately after.
+ *
+ * The length is of the NORMALIZED text because that is what the floor is expressed in: a raw
+ * length would disagree with the fingerprint about which side of the floor the same PDF sits on.
+ *
+ * @param {string} [text] extracted PDF text
+ * @returns {{normalizedLength: number, textFingerprint: string}} frozen; the text is not kept
+ */
+function attachmentTextSignals(text = '') {
+  const normalized = normalizeComparisonText(text);
+  return Object.freeze({
+    normalizedLength: normalized.length,
+    textFingerprint: pdfTextFingerprintFromNormalized(normalized)
+  });
 }
 
 /**
@@ -669,6 +702,8 @@ const duplicatesApi = {
   MERGE_UPDATE_SAME_TYPE_FIELDS,
   PDF_TEXT_FINGERPRINT_MIN_LENGTH,
   pdfTextFingerprint,
+  pdfTextFingerprintFromNormalized,
+  attachmentTextSignals,
   rawHashFingerprint,
   fingerprintItem,
   creatorMatchKeys,

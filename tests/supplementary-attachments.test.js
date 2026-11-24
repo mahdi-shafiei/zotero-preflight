@@ -204,6 +204,8 @@ const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context
 test('the attachment snapshot carries the filename the recogniser reads', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
+  // The snapshot derives its text signals through the core namespace, which startup wires.
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const attachment = {
     key: 'PA',
@@ -228,6 +230,8 @@ test('the attachment snapshot carries the filename the recogniser reads', async 
 test('an attachment with no filename yields an empty string, not undefined', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
+  // The snapshot derives its text signals through the core namespace, which startup wires.
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const snapshot = await context.PaperReconciler.zoteroAttachmentToHealthSnapshot({
     key: 'L', id: 1, libraryID: 1, parentItemID: 2, attachmentFilename: '', getField: () => '', getAttachments: () => []
@@ -239,6 +243,8 @@ test('an attachment with no filename yields an empty string, not undefined', asy
 test('a filename getter that throws is absorbed', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
+  // The snapshot derives its text signals through the core namespace, which startup wires.
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const hostile = {
     key: 'H', id: 3, libraryID: 1, parentItemID: 4, getField: () => '', getAttachments: () => [],

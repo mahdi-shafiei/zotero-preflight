@@ -1053,10 +1053,18 @@ test('attachment snapshots resolve the attachmentText promise', async () => {
     getCollections: () => []
   }], { kind: 'selection', libraryID: 1, itemCount: 1 });
 
-  assert.equal(typeof seen.attachmentText, 'string');
-  assert.equal(seen.attachmentText, 'real extracted text '.repeat(20));
-  assert.equal(seen.text, seen.attachmentText);
-  assert.doesNotMatch(seen.attachmentText, /\[object Promise\]/);
+  // Hydration no longer carries the text itself -- it cost 25.25 GiB on a 390,000-record library,
+  // so tests/attachment-text-not-retained.test.js pins its absence. What still proves the promise
+  // was awaited is the signal derived from it: "[object Promise]" normalizes to 14 characters,
+  // below the full-text floor, so it fingerprints as "". A `text:` fingerprint can only come from
+  // the real text, which is the regression this assertion has always been for.
+  assert.equal(seen.text, undefined);
+  assert.equal(seen.attachmentText, undefined);
+  assert.deepEqual(
+    { ...seen.textSignals },
+    { ...context.PaperReconciler.PaperReconcilerCore.attachmentTextSignals('real extracted text '.repeat(20)) }
+  );
+  assert.match(seen.textSignals.textFingerprint, /^text:/);
 });
 
 // The getter can extract PDF text on demand (Zotero.PDFWorker.getFullText), so a slow
@@ -1097,8 +1105,10 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
     getCollections: () => []
   }], options);
 
-  assert.equal(snapshots[0].attachments[0].attachmentText, '');
-  assert.equal(snapshots[0].attachments[0].text, '');
+  assert.equal(snapshots[0].attachments[0].text, undefined);
+  assert.equal(snapshots[0].attachments[0].attachmentText, undefined);
+  assert.equal(snapshots[0].attachments[0].textSignals.normalizedLength, 0);
+  assert.equal(snapshots[0].attachments[0].textSignals.textFingerprint, '');
 });
 
 // Zotero's inTransaction() is true for ANY open transaction (db.js:589), including its own

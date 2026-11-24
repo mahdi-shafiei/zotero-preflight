@@ -17,6 +17,7 @@ const {
   isDiscriminatingTitle,
   PDF_TEXT_FINGERPRINT_MIN_LENGTH,
   pdfTextFingerprint,
+  attachmentTextSignals,
   rawHashFingerprint,
   groupDuplicates,
   buildMergePlan,
@@ -2179,6 +2180,28 @@ function attachmentText(attachment = {}) {
 }
 
 /**
+ * An attachment's text signals: the ones hydration computed, or derived here from raw text.
+ *
+ * A snapshot from bootstrap.js carries `textSignals` and no text, because holding the text of
+ * every PDF in a library at once cost 25.25 GiB (see core/duplicates.js attachmentTextSignals).
+ * A fixture or a caller that supplies raw text still works -- the signals are derived from it --
+ * so this module stays a pure function of the shape it is given.
+ *
+ * @param {object} [attachment]
+ * @returns {{normalizedLength: number, textFingerprint: string}}
+ */
+function attachmentTextSignalsOf(attachment = {}) {
+  const signals = attachment.textSignals;
+  if (signals && typeof signals === 'object') {
+    return {
+      normalizedLength: Number(signals.normalizedLength) || 0,
+      textFingerprint: typeof signals.textFingerprint === 'string' ? signals.textFingerprint : ''
+    };
+  }
+  return attachmentTextSignals(attachmentText(attachment));
+}
+
+/**
  * What identifies this PDF: its extracted text, or its stored hash.
  *
  * Text first, falling back to the content hash below the length floor -- two scans of one paper
@@ -2190,7 +2213,7 @@ function attachmentText(attachment = {}) {
  */
 function attachmentFingerprint(attachment = {}) {
   if (!isPdf(attachment)) return '';
-  return pdfTextFingerprint(attachmentText(attachment))
+  return attachmentTextSignalsOf(attachment).textFingerprint
     || rawHashFingerprint(attachment.md5 || attachment.contentHash || attachment.attachmentHash || '');
 }
 
@@ -2272,14 +2295,18 @@ async function addAttachmentIssues(items, issues, actions, options = {}) {
         ]));
         issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'warning', [ref], 'Missing file', 'The attachment file appears to be missing.', {}, [actionID]));
       }
-      if (normalizeComparisonText(attachmentText(attachment)).length > 0 && normalizeComparisonText(attachmentText(attachment)).length < PDF_TEXT_FINGERPRINT_MIN_LENGTH) {
+      // One normalization for both rules. Before, each PDF's text was normalized up to four times
+      // here -- twice in the short-text test, once in the missing-text test, once more inside
+      // attachmentFingerprint -- over PDF texts that reached 5.3 million characters.
+      const indexedTextLength = attachmentTextSignalsOf(attachment).normalizedLength;
+      if (indexedTextLength > 0 && indexedTextLength < PDF_TEXT_FINGERPRINT_MIN_LENGTH) {
         const actionID = `attachments-short-text-${itemRefKey(ref)}`;
         actions.push(makeAction(actionID, 'attachments', 'safe', 'Report short full-text index', [ref], [
           { kind: 'reportOnly', itemRef: ref, reason: 'short indexed full-text for PDF' }
         ]));
         issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Short full-text index', 'The PDF full-text index is missing or too short for safe content comparison.', {}, [actionID]));
       }
-      if (normalizeComparisonText(attachmentText(attachment)).length === 0) {
+      if (indexedTextLength === 0) {
         const actionID = `attachments-missing-text-${itemRefKey(ref)}`;
         actions.push(makeAction(actionID, 'attachments', 'safe', 'Report missing full-text index', [ref], [
           { kind: 'reportOnly', itemRef: ref, reason: 'missing indexed full-text for PDF' }
