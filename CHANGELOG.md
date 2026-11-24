@@ -4,6 +4,14 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- The repair-plan preview's three tooltips appear. They used the XUL attribute Zotero 7 stopped
+  honouring, and the dialog is a top-level window, where the replacement renders only if the window
+  carries a tooltip element and points at it. It now does, in the form Zotero's own dialogs use, so
+  "Tick Safe", "Dismiss Ticked" and a rule's tick-all checkbox explain themselves on hover. Nothing
+  was displayed before and nothing said so.
+
 ## 0.3.1 - 2026-11-24
 
 ### Changed

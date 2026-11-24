@@ -14,8 +14,11 @@ const path = require('node:path');
 // What this file holds is the MARKUP, not the rendering. It pins the three things the live fix
 // needed -- the host's stylesheets, a flex window, and min-height: 0 on every box between the
 // window and the list that scrolls -- because each one, removed, reproduces a measured failure.
-// A green run here does not mean the dialog renders correctly; only a real Zotero shows that, and
-// neither host leg opens these dialogs.
+// A green run here does not mean the dialog renders correctly; only a real Zotero shows that. The
+// e2e leg does now open both of them -- `openPreviewThenCancel` drives the repair-plan window
+// (`paper-reconciler:repair-plan`) and the applyProgress and scanProgress legs drive the progress
+// window -- so a structural fault that stops a window opening would be caught there. What no leg
+// asserts is how either one LOOKS, which is why the markup requirements below are pinned here.
 //
 // The preference pane is deliberately absent. It is a fragment Zotero inserts into its own
 // Settings window, which brings the stylesheets with it; measured, it renders styled.
@@ -121,4 +124,48 @@ test('CONTROL: a box without min-height: 0 is reported, and a stylesheet after t
   const chain = ancestry(text, 'rows');
   assert.equal(declares(styleOf(chain[1].attributes), 'min-height', '0'), false);
   assert.deepEqual(stylesheetHrefs(text), []);
+});
+
+// Zotero 7 dropped `tooltiptext`: the migration is `title`, which renders by itself only in a window
+// that already carries the host's tooltip element. The main window does; these two are top-level
+// windows opened with `openDialog()`, and there `title` needs the window to supply a
+// `<tooltip id="html-tooltip"/>` and to point at it with `tooltip="html-tooltip"`
+// (zotero.org/support/dev/zotero_7_for_developers, Zotero Platform changes).
+//
+// Measured 2026-11-24 while auditing the plugin against that page: the repair-plan dialog carried
+// three `tooltiptext` attributes, one of them set through the shared node factory, and neither the
+// element nor the attribute was present. All three rendered nothing, silently -- a legacy attribute
+// the platform ignores looks exactly like a tooltip nobody hovered.
+function rootWindow(markup) {
+  const match = markup.match(/<window\b[^>]*>/s);
+  assert.ok(match, 'expected a XUL <window> root');
+  return match[0];
+}
+
+// A tooltip the markup asks for, as opposed to the window's own title bar: `title="..."` on anything
+// but the root, or a `title:` key handed to the node factory.
+function declaresTooltips(markup) {
+  const root = rootWindow(markup);
+  const body = markup.replace(root, '');
+  return /\stitle="/.test(body) || /\btitle:\s/.test(body);
+}
+
+test('no dialog uses tooltiptext, which Zotero 7 ignores', () => {
+  for (const { file } of DIALOGS) {
+    assert.equal(read(file).includes('tooltiptext'), false, `${file} still uses tooltiptext`);
+  }
+});
+
+test('a dialog that declares tooltips gives the window the element they need', () => {
+  // Liveness before the equality: with no dialog declaring a tooltip every assertion below is
+  // skipped and the test passes on nothing, so the one dialog known to carry them is required to.
+  const repairPlan = DIALOGS.find((dialog) => dialog.file.includes('repair-plan-dialog'));
+  assert.equal(declaresTooltips(read(repairPlan.file)), true, 'the repair-plan dialog should declare tooltips');
+
+  for (const { file } of DIALOGS) {
+    const markup = read(file);
+    if (!declaresTooltips(markup)) continue;
+    assert.match(markup, /<tooltip\b[^>]*id="html-tooltip"/, `${file} declares tooltips but has no html-tooltip element`);
+    assert.match(rootWindow(markup), /\stooltip="html-tooltip"/, `${file} does not point its window at the html-tooltip element`);
+  }
 });

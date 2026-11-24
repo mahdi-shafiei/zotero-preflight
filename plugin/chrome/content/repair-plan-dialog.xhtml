@@ -11,8 +11,17 @@
   width="1040"
   height="680"
   style="min-width: 900px; min-height: 620px; display: flex;"
+  tooltip="html-tooltip"
   persist="screenX screenY width height"
   onload="PaperReconcilerRepairPlanDialog.init();">
+  <!-- A top-level window gets no tooltips for free. Zotero 7 replaced the legacy XUL tooltip
+       attribute with `title`, which the main window renders because it already carries this
+       element; a window opened with openDialog() has to supply it and point at it, or every
+       `title` in here is ignored in silence. `page="true"` is what makes the tooltip read the
+       trigger's `title`, and is the form Zotero's own dialogs use. -->
+  <popupset>
+    <tooltip id="html-tooltip" page="true"/>
+  </popupset>
   <script type="application/javascript" src="dialog-tree.js"/>
   <script type="application/javascript"><![CDATA[
     // The preview: a tree of sections, rules and rows on the left, what the selected row would do on
@@ -196,7 +205,7 @@
         });
         header.appendChild(this.node('label', { class: 'pr-twisty' }, isOpen ? '▾' : '▸'));
         if (rule.bulkSelectable) {
-          const all = this.node('checkbox', { 'data-bulk-key': rule.key, tooltiptext: `Tick all ${this.count(rule.shown)}` });
+          const all = this.node('checkbox', { 'data-bulk-key': rule.key, title: `Tick all ${this.count(rule.shown)}` });
           all.checked = rule.actions.every((view) => this.ticked.has(view.id));
           all.addEventListener('command', () => this.tickRule(rule, all.checked));
           header.appendChild(all);
@@ -460,11 +469,11 @@
     </hbox>
     <label id="selection" class="pr-selection" value=""/>
     <hbox class="pr-footer" align="center">
-      <button label="Tick Safe" tooltiptext="Tick the safe changes that write something" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
+      <button label="Tick Safe" title="Tick the safe changes that write something" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
       <button label="Untick All" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
       <spacer flex="1"/>
       <button label="Cancel" oncommand="PaperReconcilerRepairPlanDialog.cancel();"/>
-      <button label="Dismiss Ticked" tooltiptext="Dismiss the findings ticked for dismissal, and apply nothing" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
+      <button label="Dismiss Ticked" title="Dismiss the findings ticked for dismissal, and apply nothing" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
       <button id="apply" label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
     </hbox>
   </vbox>
