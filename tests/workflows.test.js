@@ -356,3 +356,82 @@ test('Zotero e2e script is opt-in and refuses non-disposable paths before launch
   assertIncludes(script, 'pr_prepare_disposable_profile paper-reconciler-e2e');
   assertIncludes(script, '-ZoteroDebugText');
 });
+
+// Every reference the verifier checked before this group was written BY THE BUILD: package-xpi.sh
+// regenerates the .sha256, the fixed-name copy and update.json around whatever it has just
+// packaged, so each of those checks is satisfied by construction and none of them can tell an XPI
+// built from this tree from one built from another tree. A verifier's references have to have an
+// origin the artefact cannot influence, and here the only such anchor is plugin/ itself.
+//
+// Measured 2026-11-24: a smoke leg was run on a deliberately broken tree (a bogus name added to
+// bootstrap's required-wiring list), the source was restored from a saved copy, and `git status
+// --porcelain` read 0 lines -- dist/ is gitignored, so that proof could not see it. The packaged
+// bootstrap.js still carried the break, and verify-xpi.sh passed over it.
+function buildThen(t, mutate) {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
+  const env = { ...process.env, DIST_DIR: distDir };
+  execFileSync('bash', ['scripts/package-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+  const version = require('../package.json').version;
+  const xpi = path.join(distDir, `paper-reconciler-${version}.xpi`);
+
+  // Rewriting an entry invalidates the recorded checksum, which would refuse the build for the
+  // wrong reason and prove nothing about correspondence. Re-record it, exactly as the build does,
+  // so every check the verifier already made still passes and only the new one can fail.
+  mutate(xpi, distDir);
+  fs.copyFileSync(xpi, path.join(distDir, 'paper-reconciler.xpi'));
+  const digest = execFileSync('sha256sum', [path.basename(xpi)], { cwd: distDir, encoding: 'utf8' });
+  fs.writeFileSync(`${xpi}.sha256`, digest);
+  const update = JSON.parse(fs.readFileSync(path.join(distDir, 'update.json'), 'utf8'));
+  const addonID = require('../plugin/manifest.json').applications.zotero.id;
+  update.addons[addonID].updates[0].update_hash = `sha256:${digest.split(' ')[0]}`;
+  fs.writeFileSync(path.join(distDir, 'update.json'), `${JSON.stringify(update, null, 2)}\n`);
+
+  try {
+    execFileSync('bash', ['scripts/verify-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+  } catch (error) {
+    return { status: error.status, stderr: `${error.stderr}` };
+  }
+  return { status: 0, stderr: '' };
+}
+
+// Writes `relativePath` into the archive with the given content, replacing any entry already there.
+function putInArchive(xpi, relativePath, content) {
+  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-stage-'));
+  const target = path.join(staging, relativePath);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content);
+  execFileSync('zip', ['-q', xpi, relativePath], { cwd: staging, stdio: 'pipe' });
+  fs.rmSync(staging, { recursive: true, force: true });
+}
+
+test('XPI verifier refuses an entry whose content differs from the source tree', (t) => {
+  // core/arxiv.js on purpose: it is not in the verifier's required_files list, so a pass here
+  // could only come from the whole-tree comparison rather than from the enumerated presence check.
+  const { status, stderr } = buildThen(t, (xpi) => {
+    putInArchive(xpi, 'core/arxiv.js', 'this is not what the tree says\n');
+  });
+  assert.notEqual(status, 0, 'a build whose content disagrees with the tree must be refused');
+  assert.match(stderr, /core\/arxiv\.js/);
+});
+
+test('XPI verifier refuses a build missing a source file nobody listed as required', (t) => {
+  const { status, stderr } = buildThen(t, (xpi) => {
+    execFileSync('zip', ['-qd', xpi, 'core/arxiv.js'], { stdio: 'pipe' });
+  });
+  assert.notEqual(status, 0, 'the comparison must cover every file in plugin/, not a chosen list');
+  assert.match(stderr, /core\/arxiv\.js/);
+});
+
+test('XPI verifier refuses an entry that is in no source file at all', (t) => {
+  const { status, stderr } = buildThen(t, (xpi) => {
+    putInArchive(xpi, 'modules/not-in-the-tree.js', 'smuggled\n');
+  });
+  assert.notEqual(status, 0, 'an archive may not carry code the tree does not have');
+  assert.match(stderr, /not-in-the-tree\.js/);
+});
+
+test('CONTROL: a build straight from the tree passes the correspondence check', (t) => {
+  const { status, stderr } = buildThen(t, () => {});
+  assert.equal(status, 0, `an untouched build must pass: ${stderr}`);
+});

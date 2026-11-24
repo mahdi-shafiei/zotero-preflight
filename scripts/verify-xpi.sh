@@ -70,6 +70,58 @@ if grep -E '[[:space:]]plugin/manifest\.json$|[[:space:]]tests/' <<<"$archive_li
   exit 1
 fi
 
+# Every check above and below derives its reference FROM THE BUILD: package-xpi.sh writes the
+# .sha256, the fixed-name copy and update.json around whatever it has just packaged, so each of
+# those holds by construction and none of them can tell an XPI built from this tree from one built
+# from another tree. A verifier's references need an origin the artefact cannot influence, and the
+# only such anchor here is plugin/ itself.
+#
+# Measured 2026-11-24: a smoke leg ran on a deliberately broken tree, the source was restored from
+# a saved copy, and `git status --porcelain` read 0 lines -- dist/ is gitignored, so that proof was
+# blind to it. The packaged bootstrap.js still carried the break and this script passed over it.
+#
+# The archive is a verbatim `(cd plugin && zip -qr ...)` with no substitution, so the comparison is
+# byte-exact rather than a heuristic, and it runs in both directions: an entry that disagrees with
+# its source file, an entry with no source file, and a source file with no entry.
+archive_all="$(unzip -Z1 "$xpi")"
+# A listing of nothing but directories leaves this empty rather than ending the script, so the
+# liveness check below reports it instead of `grep` exiting 1 with nothing said.
+archive_entries="$(grep -v '/$' <<<"$archive_all" || true)"
+compared=0
+drifted=0
+absent=0
+while IFS= read -r entry; do
+  [[ -n "$entry" ]] || continue
+  compared=$((compared + 1))
+  source_file="plugin/${entry}"
+  if [[ ! -f "$source_file" ]]; then
+    echo "XPI carries a file the source tree does not have: $entry" >&2
+    drifted=$((drifted + 1))
+  elif ! unzip -p "$xpi" "$entry" | cmp -s - "$source_file"; then
+    echo "XPI entry does not match the source tree: $entry" >&2
+    drifted=$((drifted + 1))
+  fi
+done <<<"$archive_entries"
+while IFS= read -r source_file; do
+  entry="${source_file#plugin/}"
+  if ! grep -qxF "$entry" <<<"$archive_entries"; then
+    echo "Source file missing from the XPI: $entry" >&2
+    absent=$((absent + 1))
+  fi
+done < <(find plugin -type f ! -name '.DS_Store' | sort)
+# An equality check passes on nothing. With no entries compared every loop above is a no-op and the
+# build would read as corresponding, so the absence of a comparison is refused rather than reported
+# as a pass.
+if [[ "$compared" -eq 0 ]]; then
+  echo "No XPI entries were compared against plugin/: the correspondence check did not run" >&2
+  exit 1
+fi
+if [[ "$drifted" -gt 0 || "$absent" -gt 0 ]]; then
+  echo "The XPI was not built from this tree: $drifted of $compared entries disagree, $absent source files missing." >&2
+  echo "Run 'npm run package:xpi' and verify again; a restored source file does not rebuild the artefact." >&2
+  exit 1
+fi
+
 actual_hash="$(sha256sum "$xpi" | cut -d ' ' -f1)"
 recorded_hash="$(cut -d ' ' -f1 "$checksum")"
 if [[ "$actual_hash" != "$recorded_hash" ]]; then

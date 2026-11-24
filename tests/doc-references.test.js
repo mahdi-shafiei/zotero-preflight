@@ -73,7 +73,13 @@ function referencesIn(text) {
 // Cited on purpose to prove a missing path fails loudly -- duvet's `exception` category, with its
 // justification in the citing test's own name ("runScript fails loudly on a path that is not
 // there"). Listed here rather than pattern-matched, so adding one is a decision.
-const DELIBERATELY_ABSENT = new Set(['plugin/does-not-exist.js']);
+const DELIBERATELY_ABSENT = new Set([
+  'plugin/does-not-exist.js',
+  // Cited by "XPI verifier refuses an entry that is in no source file at all": the verifier's
+  // correspondence check has to be shown refusing an archive entry that the tree does not have,
+  // so the citing test needs a path that is deliberately absent from it.
+  'modules/not-in-the-tree.js'
+]);
 
 function resolveReference(reference) {
   for (const base of ['', 'plugin']) {

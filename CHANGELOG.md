@@ -60,6 +60,15 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- `verify-xpi.sh` compares every file in the packaged XPI against `plugin/` byte for byte, in both
+  directions, and refuses a build that disagrees with the tree. Every reference it checked before
+  was written by the build itself -- `package-xpi.sh` regenerates the checksum, the fixed-name copy
+  and `update.json` around whatever it has just packaged -- so each check held by construction and
+  an XPI built from a different tree satisfied all of them. The leg scripts repackage the XPI from
+  the tree before every run, so a run on an edited tree leaves `dist/` holding that edit; restoring
+  the source does not rebuild the artefact, and `dist/` is gitignored, so a clean `git status` does
+  not show it either. The check refuses an entry whose content differs from its source file, an
+  entry with no source file, a source file with no entry, and an archive it compared nothing in.
 - "Add to review collection" no longer changes the filed item's Date Modified. Zotero's own add
   to collection leaves it alone, so filing 5,000 unfiled items moved 5,000 records to the top of
   a list sorted by Date Modified for a change to their collections alone. The item is still
