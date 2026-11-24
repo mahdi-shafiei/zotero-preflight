@@ -44,7 +44,7 @@ async function booted(files = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   const stored = withStore(context, files);
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   return { context, stored };
 }
 

@@ -4,6 +4,19 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Changed
+
+- The add-on ID is `paper-reconciler@mahdi-shafiei.github.io`, replacing the placeholder
+  `paper-reconciler@example.com` that 0.1.0 through 0.3.0 were published under. Zotero matches an
+  installed plugin to its update manifest by the ID the install was made under, so installs of those
+  releases cannot be updated to this one and have to be reinstalled. The ID now follows Zotero's
+  documented convention of a name at a domain the author controls.
+- The plugin reads its ID from the value Zotero passes into `startup()` instead of repeating the
+  literal beside the manifest's copy, and the disposable-profile install path is derived from the
+  manifest. Both were literals that would have kept working while naming the old identity: a
+  profile extension has to be in a file named after the add-on ID, so a stale name there means the
+  plugin does not load at all, with nothing saying why.
+
 ## 0.3.0 - 2026-11-24
 
 ### Added

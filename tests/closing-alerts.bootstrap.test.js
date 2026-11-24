@@ -42,7 +42,7 @@ function plan(keys) {
 async function host() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   context.Zotero.alert = (_window, _title, message) => alerts.push(message);
   const io = () => context.menuCalls.filter((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url)).at(-1)?.[1].io;

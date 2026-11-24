@@ -48,7 +48,7 @@ function makeLibrary() {
 async function startedPlugin(items) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const scanned = [];
   context.Zotero.ItemTypes = { getName: (itemTypeID) => ITEM_TYPES[itemTypeID] || '' };
   context.Zotero.Items = {

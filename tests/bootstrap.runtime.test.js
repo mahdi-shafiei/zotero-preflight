@@ -31,7 +31,7 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   const context = makeBootstrapContext();
 
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.extractArxivId, 'function');
   assert.equal(typeof context.PaperReconciler.enrichArxivMetadata, 'function');
@@ -67,7 +67,7 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   const preferenceCall = context.menuCalls.find((call) => call[0] === 'preferences');
   assert.equal(preferenceCall[1].src, 'preferences.xhtml');
   assert.equal(preferenceCall[1].image, 'icons/paper-reconciler.svg');
-  assert.deepEqual(Array.from(context.PaperReconciler.preferencePaneIDs), ['paper-reconciler@example.com']);
+  assert.deepEqual(Array.from(context.PaperReconciler.preferencePaneIDs), [context.addonID]);
 
   context.PaperReconciler.shutdown();
   assert.deepEqual(context.ftlCalls.slice(-2), [
@@ -81,7 +81,7 @@ test('bootstrap registers plugin chrome content for dialog windows and unregiste
   const context = makeBootstrapContext({ chromeRegistration: true });
 
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   assert.deepEqual(JSON.parse(JSON.stringify(context.chromeCalls.slice(0, 2))), [
     ['service', 'amIAddonManagerStartup'],
@@ -98,7 +98,7 @@ test('bootstrap registers plugin chrome content for dialog windows and unregiste
 test('onReconcileSelectedItems applies accepted merge plans transactionally', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1 };
   const plans = [{ survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }];
@@ -151,7 +151,7 @@ test('onReconcileSelectedItems applies accepted merge plans transactionally', as
 test('the arXiv enrichment runs one request at a time, not all at once', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = Array.from({ length: 12 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
   let inFlight = 0;
@@ -185,7 +185,7 @@ test('the arXiv enrichment runs one request at a time, not all at once', async (
 test('an item whose arXiv lookup fails is still compared, unenriched', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = [{ key: 'OK1', libraryID: 1 }, { key: 'BAD', libraryID: 1 }, { key: 'OK2', libraryID: 1 }];
   let seenItems = null;
@@ -219,7 +219,7 @@ test('an item whose arXiv lookup fails is still compared, unenriched', async () 
 test('each item gets its own registry answer, whatever order the lookups finish in', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = Array.from({ length: 6 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
   let seenItems = null;
@@ -263,7 +263,7 @@ test('each item gets its own registry answer, whatever order the lookups finish 
 test('the text preview says what will be written, to which record, and why', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const plan = {
     id: 'plan-1',
@@ -298,14 +298,14 @@ test('the text preview says what will be written, to which record, and why', asy
 test('CONTROL: the text preview still says so when there is nothing to do', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   assert.equal(context.PaperReconciler.previewRepairPlan({ actions: [] }), 'No repair actions found.');
 });
 
 test('the reconcile command writes nothing to an item before the preview', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const writes = [];
   const items = [{
@@ -340,7 +340,7 @@ test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through pr
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const calls = [];
@@ -385,7 +385,7 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
   const alerts = [];
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const plan = {
@@ -435,7 +435,7 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
   const context = makeBootstrapContext({ chromeRegistration: true });
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2, getDisplayTitle: () => 'Paper A' };
   const plan = {
@@ -480,7 +480,7 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
 test('onUpdateSelectedItemsFromOpenAlex still opens progress if the legacy updater was replaced', async () => {
   const context = makeBootstrapContext({ chromeRegistration: true });
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2, getDisplayTitle: () => 'Paper A' };
   const plan = {
@@ -512,7 +512,7 @@ test('onUpdateSelectedItemsFromOpenAlex reports when OpenAlex finds no metadata 
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
@@ -543,7 +543,7 @@ test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before pro
   const context = makeBootstrapContext();
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const plan = {
@@ -580,7 +580,7 @@ test('selectRepairActions falls back to prompt selection when the dialog is unav
   const context = makeBootstrapContext();
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const plan = {
     id: 'plan',
@@ -608,7 +608,7 @@ test('selectRepairActions falls back to prompt selection when the dialog is unav
 test('previewRepairPlan caps prompt lines for large plans', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const preview = context.PaperReconciler.previewRepairPlan({
     summary: { issueCount: 1000, actionCount: 1000, byCategory: { metadata: 1000 }, truncated: true },
@@ -630,7 +630,7 @@ test('previewRepairPlan caps prompt lines for large plans', async () => {
 test('confirmRepairPlanPreview allows selecting specific action numbers', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Services.prompt.prompt = (_window, _title, _message, input) => {
     input.value = '2, 3';
@@ -655,7 +655,7 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
   const batches = [];
   const scanCalls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1] });
@@ -707,7 +707,7 @@ test('current-collection scan normalizes collection item ids through Zotero item
   const item = { id: 10, key: 'A', libraryID: 1 };
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 10 ? item : null) };
   const library = makeZotero10Library({ libraryID: 1 });
@@ -760,7 +760,7 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
   };
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 20 ? attachment : null) };
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items, options }) => {
@@ -782,7 +782,7 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
 test('startup registers the plugin FTL with Zotero.ftl and shutdown removes it', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   assert.deepEqual(context.localizationCalls, [['add', ['paper-reconciler.ftl']]]);
 
@@ -801,7 +801,7 @@ test('startup and shutdown succeed on a Zotero without ftl or UndoHistory', asyn
   assert.equal(context.Zotero.ftl, undefined);
   assert.equal(context.Zotero.UndoHistory, undefined);
 
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   assert.equal(context.PaperReconciler.initialized, true);
   context.PaperReconciler.shutdown();
   assert.equal(context.PaperReconciler.initialized, false);
@@ -810,7 +810,7 @@ test('startup and shutdown succeed on a Zotero without ftl or UndoHistory', asyn
 test('stageUndoAction reaches Zotero.UndoHistory only from inside a transaction', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   // Outside a transaction the real API throws, so the plugin must not call it.
   assert.equal(context.PaperReconciler.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 1 }), false);
@@ -827,7 +827,7 @@ test('stageUndoAction reaches Zotero.UndoHistory only from inside a transaction'
 test('stageUndoAction is a no-op when Zotero.UndoHistory is absent', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   assert.equal(context.PaperReconciler.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 }), false);
 });
@@ -835,7 +835,7 @@ test('stageUndoAction is a no-op when Zotero.UndoHistory is absent', async () =>
 test('onReconcileSelectedItems hands applyMergePlans a runtime that can stage undo actions', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1 };
   const plans = [{ survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }];
@@ -862,7 +862,7 @@ test('onReconcileSelectedItems hands applyMergePlans a runtime that can stage un
 test('the repair-plan runtime can stage undo actions', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const plan = {
@@ -909,7 +909,7 @@ test('current-collection scan refuses more than one selected collection', async 
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({
@@ -933,7 +933,7 @@ test('whole-library scan refuses more than one selected library', async () => {
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1, 2] });
@@ -954,7 +954,7 @@ test('library scan falls back to the user library when the pane selects nothing'
   const context = makeBootstrapContext();
   const searches = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [] });
   context.Zotero.Libraries = { userLibraryID: 7 };
@@ -978,7 +978,7 @@ test('health snapshots carry the url and item type the ported rules read', async
   const context = makeBootstrapContext();
   const seen = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.ItemTypes = { getName: (id) => (id === 7 ? 'webpage' : '') };
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
@@ -1023,7 +1023,7 @@ test('attachment snapshots resolve the attachmentText promise', async () => {
   const context = makeBootstrapContext();
   let seen = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const attachment = {
     id: 20,
@@ -1066,7 +1066,7 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
   const context = makeBootstrapContext();
   let seen = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const attachment = {
     id: 21,
@@ -1108,7 +1108,7 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
 test('runZoteroTransaction waits for a transaction it did not open', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const db = makeZoteroDB();
   context.Zotero.DB = db;
@@ -1132,7 +1132,7 @@ test('runZoteroTransaction still opens a transaction when none is open', async (
   const context = makeBootstrapContext();
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.DB = {
     inTransaction: () => false,
@@ -1151,7 +1151,7 @@ test('runZoteroTransaction still opens a transaction when none is open', async (
 test('a merge action inside a repair plan does not nest transactions', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   // A nested executeTransaction waits on its own outer transaction (db.js:453), so a merge that
   // opened a second one instead of joining would time out here.
@@ -1200,7 +1200,7 @@ test('a merge action inside a repair plan does not nest transactions', async () 
 test('a repair plan applied while Zotero holds a transaction writes each action in its own', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const db = context.Zotero.DB;
   const savedIn = [];
@@ -1265,7 +1265,7 @@ test('a failing menu command is reported instead of escaping into Zotero', async
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.PaperReconciler.onScanSelectedItems = async () => {
@@ -1286,7 +1286,7 @@ test('a synchronously throwing menu command also stays contained', async () => {
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.PaperReconciler.onReconcileSelectedItems = () => {
@@ -1308,7 +1308,7 @@ test('a synchronously throwing menu command also stays contained', async () => {
 test('shutdown removes every localization link, not just the first', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const links = [{ removed: false }, { removed: false }];
   for (const link of links) link.remove = () => { link.removed = true; };
@@ -1340,11 +1340,11 @@ test('startup after shutdown leaves exactly one localization link', async () => 
     querySelectorAll: () => present.map(() => ({ remove: () => present.pop() }))
   };
 
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   assert.deepEqual(present, ['paper-reconciler.ftl']);
   context.PaperReconciler.shutdown();
   assert.deepEqual(present, []);
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   assert.deepEqual(present, ['paper-reconciler.ftl']);
 });
 
@@ -1354,7 +1354,7 @@ test('the apply runtime carries the yield settings', async () => {
   const context = makeBootstrapContext();
   let seen = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
     summary: { issueCount: 0, actionCount: 1, byCategory: {} },
@@ -1382,7 +1382,7 @@ test('the e2e driver is handed Services by bootstrap', async () => {
   const context = makeBootstrapContext();
   let passed = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.PaperReconciler.startDisposableE2E = (_root, options) => {
     passed = options;
@@ -1469,7 +1469,7 @@ test('no two core modules export the same name into the shared namespace', () =>
 test('startup reports nothing when every required collaborator is wired', async () => {
   const { context, debugLines } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const complaints = debugLines.filter((line) => /wiring/i.test(line));
   assert.deepEqual(complaints, [], `healthy startup must not complain: ${complaints.join(' | ')}`);
@@ -1478,7 +1478,7 @@ test('startup reports nothing when every required collaborator is wired', async 
 test('startup names a module method that never reached the plugin object', async () => {
   const { context, debugLines } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   debugLines.length = 0;
 
   delete context.PaperReconciler.applyRepairPlan;
@@ -1495,7 +1495,7 @@ test('startup names a module method that never reached the plugin object', async
 test('startup names a core api member that never reached the namespace', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   delete context.PaperReconciler.PaperReconcilerCore.createHealthScan;
   const report = context.PaperReconciler.verifyModuleWiring();
@@ -1511,7 +1511,7 @@ test('startup names a core api member that never reached the namespace', async (
 test('startup names a core api constant that never reached the namespace', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   delete context.PaperReconciler.PaperReconcilerCore.MERGE_UPDATE_FIELDS;
   const report = context.PaperReconciler.verifyModuleWiring();
@@ -1526,7 +1526,7 @@ test('startup names a core api constant that never reached the namespace', async
 test('startup reports a missing undo action id', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.PaperReconciler.UNDO_ACTION_MERGE_DUPLICATES = '';
   const report = context.PaperReconciler.verifyModuleWiring();
@@ -1538,7 +1538,7 @@ test('startup reports a missing undo action id', async () => {
 test('the whole namespace being absent is reported once, not as every member', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   delete context.PaperReconciler.PaperReconcilerCore;
   const report = context.PaperReconciler.verifyModuleWiring();
@@ -1559,7 +1559,7 @@ test('a wiring failure does not stop startup or menu registration', async () => 
   runScript(context, 'plugin/bootstrap.js');
   context.PaperReconciler.scripts = [];
 
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   assert.equal(context.PaperReconciler.initialized, true);
   assert.ok(
@@ -1681,7 +1681,7 @@ test('CONTROL: a Prefs.get that throws yields the fallback rather than breaking 
 
 test('dismissing a finding records it, and the next scan does not offer it', async () => {
   const { context, files } = contextWithDeclinedStore();
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const shown = [];
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
@@ -1712,7 +1712,7 @@ test('dismissing a finding records it, and the next scan does not offer it', asy
 // The whole reason the key is not the action id.
 test('a changed proposal about the same field is asked again', async () => {
   const { context } = contextWithDeclinedStore();
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const shown = [];
   let doi = '10.1/x';
@@ -1738,7 +1738,7 @@ test('CONTROL: an unreadable store shows every finding rather than none', async 
   context.IOUtils = { async readUTF8() { throw new Error('EACCES'); }, async writeUTF8() {}, async makeDirectory() {} };
   context.Zotero.DataDirectory = { dir: '/data' };
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   let offered = null;
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
@@ -1749,7 +1749,7 @@ test('CONTROL: an unreadable store shows every finding rather than none', async 
 
 test('CONTROL: applying without dismissing records nothing', async () => {
   const { context, files } = contextWithDeclinedStore();
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
   context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: [DECLINABLE_ACTION.id], dismissed: [] });
@@ -1770,7 +1770,7 @@ test('CONTROL: applying without dismissing records nothing', async () => {
 test('bootstrap builds an item-type schema that computes the conversion from the host', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const schema = context.PaperReconciler.itemTypeSchema();
   assert.ok(schema, 'the host can answer, so a schema must be built');
@@ -1786,7 +1786,7 @@ test('bootstrap builds an item-type schema that computes the conversion from the
 test('CONTROL: a host that cannot answer yields no schema rather than a guess', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   assert.equal(context.PaperReconciler.itemTypeSchema(), null);
 });
 
@@ -1795,7 +1795,7 @@ test('CONTROL: a host whose schema answers nothing useful yields no schema', asy
   // Every call works and every answer is empty -- the probe is what catches this.
   context.Zotero.ItemFields.getItemTypeFields = () => [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   assert.equal(context.PaperReconciler.itemTypeSchema(), null);
 });
 
@@ -1806,7 +1806,7 @@ test('CONTROL: a host whose schema answers nothing useful yields no schema', asy
 test('the OpenAlex preview runtime is handed the schema and the type resolver', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   let seen = null;
   const plan = {
@@ -1837,7 +1837,7 @@ test('the OpenAlex preview runtime is handed the schema and the type resolver', 
 test('the health apply runtime can resolve an item type to the id Zotero wants', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   let seen = null;
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
@@ -1869,7 +1869,7 @@ test('the health apply runtime can resolve an item type to the id Zotero wants',
 test('a venue held under another field name reaches the snapshot', async () => {
   const context = withVenueFields(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
   assert.equal(context.PaperReconciler.safeGetVenue(item), 'Proceedings of Everything');
@@ -1890,7 +1890,7 @@ test('CONTROL: the same item reads blank without the base mapping', () => {
 test('a type whose venue is literally publicationTitle is unaffected', async () => {
   const context = withVenueFields(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = venueItem({ itemTypeID: 11, venue: 'Nature', venueFieldName: 'publicationTitle' });
   const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
@@ -1901,7 +1901,7 @@ test('a type whose venue is literally publicationTitle is unaffected', async () 
 test('a type with no venue field says so, rather than saying nothing', async () => {
   const context = withVenueFields(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2, itemType: 'book', getField: () => '', getAttachments: () => [] };
   const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
@@ -1913,7 +1913,7 @@ test('a type with no venue field says so, rather than saying nothing', async () 
 test('CONTROL: a host that cannot answer leaves venueField empty', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
   assert.equal(context.PaperReconciler.venueFieldFor(item), '');
@@ -1928,7 +1928,7 @@ test('CONTROL: a host that cannot answer leaves venueField empty', async () => {
 test('the native citation key reaches the snapshot', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const fields = { title: 'A paper', citationKey: 'smithDeepLearning2024', extra: '' };
   const item = { key: 'A', libraryID: 1, itemTypeID: 11, getField: (field) => fields[field] || '', getAttachments: () => [] };
@@ -1942,7 +1942,7 @@ test('the native citation key reaches the snapshot', async () => {
 test('the scan command applies through repairApplyRuntime, looking items up in the scan\'s map', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { id: 7, key: 'A' };
   const itemByRef = new Map([[context.PaperReconciler.PaperReconcilerCore.itemRefKey({ libraryID: 1, key: 'A' }), item]]);
@@ -1981,7 +1981,7 @@ test('the benchmark driver is handed Services by bootstrap', async () => {
   const context = makeBootstrapContext();
   let passed = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.PaperReconciler.startDisposableBench = (_root, options) => {
     passed = options;

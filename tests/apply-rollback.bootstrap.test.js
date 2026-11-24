@@ -12,7 +12,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 async function startedContext() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   return context;
 }
 

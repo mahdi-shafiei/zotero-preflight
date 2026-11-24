@@ -79,6 +79,12 @@ function emptyScanMessage(scope = {}) {
 var PaperReconciler = {
   initialized: false,
   rootURI: '',
+  // The add-on id Zotero passes into startup(), which is plugin/manifest.json's
+  // applications.zotero.id. Everything this plugin registers with the host is keyed by it,
+  // and Zotero matches an installed plugin to its update manifest by the same value --
+  // AddonUpdateChecker.sys.mjs looks up update.json's `addons` object by the INSTALLED id --
+  // so it is taken from the host rather than written here beside the manifest's copy.
+  addonID: '',
   scripts: [
     'core/common.js',
     'core/preprints.js',
@@ -128,9 +134,10 @@ var PaperReconciler = {
   chromeHandle: null,
   loadedUpdateItemsFromOpenAlex: null,
 
-  async startup({ rootURI = '' } = {}) {
+  async startup({ id = '', rootURI = '' } = {}) {
     if (this.initialized) return;
     this.initialized = true;
+    this.addonID = id;
     this.rootURI = rootURI;
     this.registerChromeResources();
 
@@ -373,7 +380,7 @@ var PaperReconciler = {
   registerMenus() {
     if (!Zotero.MenuManager?.registerMenu || this.menuIDs.length) return;
     const menuID = Zotero.MenuManager.registerMenu({
-      pluginID: 'paper-reconciler@example.com',
+      pluginID: this.addonID,
       menuID: 'paper-reconciler-update-openalex',
       target: 'main/library/item',
       menus: [
@@ -449,7 +456,7 @@ var PaperReconciler = {
   async registerPreferences() {
     if (!Zotero.PreferencePanes?.register || this.preferencePaneIDs.length) return;
     const paneID = await Zotero.PreferencePanes.register({
-      pluginID: 'paper-reconciler@example.com',
+      pluginID: this.addonID,
       src: 'preferences.xhtml',
       label: 'Paper Reconciler',
       image: 'icons/paper-reconciler.svg'

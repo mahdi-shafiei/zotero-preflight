@@ -81,12 +81,16 @@ pr_refuse_if_zotero_running() {
 # DIST_DIR is package-xpi.sh's own output directory, read here too: the build went there, so the
 # install must come from there. Reading dist/ regardless installed whatever stale XPI was left in it.
 pr_install_xpi() {
-  local version xpi
+  local version xpi addon_id
   version="$(node -p "require('./package.json').version")"
   xpi="${DIST_DIR:-dist}/paper-reconciler-${version}.xpi"
   bash scripts/package-xpi.sh >/dev/null
   mkdir -p "$ZOTERO_PROFILE/extensions" "$zotero_data_dir"
-  cp "$xpi" "$ZOTERO_PROFILE/extensions/paper-reconciler@example.com.xpi"
+  # Zotero loads a profile extension from a file named after the add-on id, so this name is not
+  # cosmetic: hardcoded, it silently stopped matching the manifest the moment the id changed, and
+  # the plugin would simply not load with nothing saying why.
+  addon_id="$(node -p "require('./plugin/manifest.json').applications.zotero.id")"
+  cp "$xpi" "$ZOTERO_PROFILE/extensions/${addon_id}.xpi"
 }
 
 # Writes the profile's user.js. Extra `user_pref(...)` lines may follow as arguments.

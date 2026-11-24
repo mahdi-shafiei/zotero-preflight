@@ -48,7 +48,7 @@ function plan() {
 async function scanAndApply({ onSave } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.alert = () => {};
   const items = new Map(['A', 'B', 'C'].map((key) => [`1:${key}`, item(key, (savedKey) => onSave?.(savedKey, context))]));
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => plan();

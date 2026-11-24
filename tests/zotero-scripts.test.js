@@ -245,7 +245,10 @@ test('the scripts that launch Zotero build and install the XPI from DIST_DIR, le
   assert.ok(fs.existsSync(built), 'built into DIST_DIR');
   // Byte-equal, not merely present: an install path still reading dist/ copies whatever stale XPI
   // an earlier build left there, and a presence check passed against exactly that.
-  const installed = path.join(profile, 'extensions', 'paper-reconciler@example.com.xpi');
+  // From the manifest, not written here: the file must be named after the add-on id, so a
+  // literal would keep passing while the real install path had moved.
+  const addonID = require('../plugin/manifest.json').applications.zotero.id;
+  const installed = path.join(profile, 'extensions', `${addonID}.xpi`);
   assert.ok(fs.readFileSync(installed).equals(fs.readFileSync(built)), 'installed the XPI built into DIST_DIR');
   assert.equal(fs.existsSync(repoDist) ? fs.statSync(repoDist).mtimeMs : null, before, 'dist/ untouched');
 });

@@ -13,7 +13,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 async function scanHost({ stopDuring = null } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.alert = () => {};
   const reconciler = context.PaperReconciler;
   const window = () => context.menuCalls.find((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url))?.[1];

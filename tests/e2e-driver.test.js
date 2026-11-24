@@ -866,7 +866,7 @@ const serialBoundedRunner = async (tasks, worker) => { for (const task of tasks)
 async function linkageHost() {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const schema = context.PaperReconciler.itemTypeSchema();
   assert.ok(schema, 'the schema is the leg\'s input, so a host that cannot answer is a broken fixture');
   return {
@@ -1003,7 +1003,7 @@ test('CONTROL: without a recognised preprint prefix the same pair does not group
 async function citationKeyHost({ dropNativeField = false } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   return {
     Zotero: seedHost().Zotero,
     PaperReconcilerCore: health,
@@ -1152,7 +1152,7 @@ async function reviewCollectionHost({ withLookup = true } = {}) {
   context.Zotero.Collections = collections.Collections;
   context.Zotero.Collection = collections.Collection;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const DB = {
     async valueQueryAsync(sql, [itemID]) {
       assert.match(sql, /^SELECT dateModified FROM items WHERE itemID=\?$/);
@@ -1298,7 +1298,7 @@ function rollbackZotero() {
 async function rollbackHost({ discard = 'bootstrap' } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const host = { Zotero: rollbackZotero() };
   if (discard === 'bootstrap') host.discardUnsavedChanges = (items) => context.PaperReconciler.discardUnsavedChanges(items);
   if (discard === 'nothing') host.discardUnsavedChanges = async () => {};
@@ -1362,7 +1362,7 @@ async function noticeHost({ delivery = 'bootstrap' } = {}) {
   context.Zotero.Notifier = Notifier;
   context.requestIdleCallback = idleScheduler(Notifier).requestIdleCallback;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   let nextID = 0;
   let transactionQueue = null;
   const loaded = new Map();
@@ -1476,7 +1476,7 @@ const { openRunProgressWindow: openFakeRunProgressWindow } = require('./helpers/
 async function progressHost({ withWatcher = true } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const observers = new Set();
   const watcher = { registerNotification: (observer) => observers.add(observer), unregisterNotification: (observer) => observers.delete(observer) };
   context.Zotero.getMainWindow = () => ({

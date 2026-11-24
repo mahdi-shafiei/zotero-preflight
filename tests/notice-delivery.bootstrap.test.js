@@ -19,7 +19,7 @@ async function deliveryRuntime() {
   const Notifier = zoteroNotifier();
   context.Zotero.Notifier = Notifier;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   return { runtime: context.PaperReconciler.repairApplyRuntime(() => null), Notifier };
 }
 
@@ -134,7 +134,7 @@ test('a Zotero without notifier queues notifies at each commit, as it always did
   delete Notifier.Queue;
   context.Zotero.Notifier = Notifier;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const runtime = context.PaperReconciler.repairApplyRuntime(() => null);
   assert.equal(runtime.createNotifierQueue, undefined, 'no queue type: no queues');
   assert.equal(runtime.deliverNotices, undefined);

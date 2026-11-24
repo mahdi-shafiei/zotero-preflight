@@ -134,7 +134,7 @@ test('both commands now see the same arXiv id, which is the disagreement that wa
 test('the snapshot carries the arXiv id its own url already contains', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = {
     key: 'AAAAAAAA',
@@ -151,7 +151,7 @@ test('the snapshot carries the arXiv id its own url already contains', async () 
 test('the snapshot reads the id out of extra when the url does not carry one', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = {
     key: 'BBBBBBBB',
@@ -168,7 +168,7 @@ test('the snapshot reads the id out of extra when the url does not carry one', a
 test('an item with no arXiv identifier anywhere gets an empty string, not undefined', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = {
     key: 'CCCCCCCC',

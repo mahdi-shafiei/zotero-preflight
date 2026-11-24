@@ -164,6 +164,10 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
     };
   }
   context.rootURI = rootURI;
+  // Read from the manifest rather than written here: Zotero passes the add-on id into
+  // startup(), the plugin registers everything under it, and a literal in the fixture would
+  // let the two drift apart silently.
+  context.addonID = require('../../plugin/manifest.json').applications.zotero.id;
   context.menuCalls = menuCalls;
   context.ftlCalls = ftlCalls;
   context.chromeCalls = chromeCalls;

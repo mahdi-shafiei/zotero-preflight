@@ -9,7 +9,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 test('a failed lookup is listed with its message, and Stop cancels the rest with no preview', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   context.Zotero.alert = (_window, title, message) => alerts.push(message);
   const items = ['A', 'B', 'C'].map((key) => ({ key, libraryID: 1, itemTypeID: 2, getDisplayTitle: () => `Paper ${key}` }));

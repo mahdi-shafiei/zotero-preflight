@@ -164,7 +164,7 @@ async function startedContext(existing = []) {
   const context = makeBootstrapContext();
   const collections = withCollections(context, existing);
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   return { context, collections };
 }
 

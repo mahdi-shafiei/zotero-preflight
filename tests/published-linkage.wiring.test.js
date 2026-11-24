@@ -43,7 +43,7 @@ const PAIR = () => [
 async function reconcile({ publishedDoi }) {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = PAIR();
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });

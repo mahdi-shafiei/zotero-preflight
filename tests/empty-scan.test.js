@@ -11,7 +11,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 async function startedPlugin() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   return { context, alerts };

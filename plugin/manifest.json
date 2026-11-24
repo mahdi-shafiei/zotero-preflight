@@ -9,7 +9,7 @@
   },
   "applications": {
     "zotero": {
-      "id": "paper-reconciler@example.com",
+      "id": "paper-reconciler@mahdi-shafiei.github.io",
       "update_url": "https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/update.json",
       "strict_min_version": "10.0",
       "strict_max_version": "10.0.*"

@@ -34,7 +34,7 @@ function makeItem(library, id) {
 async function startedPlugin(library) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ rootURI: context.rootURI });
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   const scanned = [];
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
