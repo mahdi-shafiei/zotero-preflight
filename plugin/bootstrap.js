@@ -1558,8 +1558,30 @@ var PaperReconciler = {
     });
   },
 
+  // Whether the attachment's file is on this machine: true, false, or undefined when it cannot be
+  // known. Only a definite false reports "Missing file" (core/health.js), so an attachment that
+  // offers no check, a linked URL, or a check that throws can never raise a false alarm.
+  //
+  // Until this was set here, nothing in the plugin set `fileExists`: only test fixtures did, so the
+  // rule passed every test and never fired on a real library. Zotero 10.0.6's fileExists()
+  // (data/item.js:3183) is a stat through getFilePathAsync plus in-memory state updates
+  // (_updateAttachmentStates, item.js:3128): no database write and no notifier event. It throws for
+  // a linked-URL attachment, which has no file, so those are not asked.
+  async safeAttachmentFileExists(attachment) {
+    if (typeof attachment?.fileExists !== 'function') return undefined;
+    const linkedURL = Zotero?.Attachments?.LINK_MODE_LINKED_URL;
+    if (linkedURL !== undefined && attachment.attachmentLinkMode === linkedURL) return undefined;
+    try {
+      return Boolean(await attachment.fileExists());
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not check the file of ${attachment?.key}: ${error}`);
+      return undefined;
+    }
+  },
+
   async zoteroAttachmentToHealthSnapshot(attachment, options = {}) {
     const attachmentText = await this.safeGetAttachmentText(attachment, options);
+    const fileExists = await this.safeAttachmentFileExists(attachment);
     return {
       key: attachment.key,
       id: attachment.id,
@@ -1567,6 +1589,7 @@ var PaperReconciler = {
       parentItemID: attachment.parentItemID,
       itemType: 'attachment',
       itemTypeID: attachment.itemTypeID,
+      fileExists,
       attachmentContentType: attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
       contentType: attachment.contentType || attachment.attachmentContentType || this.safeGetField(attachment, 'contentType'),
       // The text itself is deliberately NOT carried: a scan holds every snapshot at once, and on a
