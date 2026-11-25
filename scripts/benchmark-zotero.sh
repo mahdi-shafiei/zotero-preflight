@@ -42,6 +42,15 @@
 #                           Each size keeps a discarded warm-up and at least one timed repeat, and
 #                           stops repeating once it has spent its budget, so a big sweep cannot
 #                           outlast the run; the table says per row how many repeats it got.
+#   BENCH_SKIP_TEXT=1       hydrate without reading any attachment text: the serial-stage ceiling,
+#                           the part of a scan no concurrent design can take off the main thread.
+#                           Its findings lack every text-based rule, so it cannot be combined with
+#                           BENCH_APPLY=1, and its timings answer only that question.
+#   BENCH_MAX_HARDWARE_CONCURRENCY=N
+#                           cap the core count the disposable Zotero reports to N, through Gecko's
+#                           dom.maxHardwareConcurrency (verified in Zotero 10.0.6: the main window
+#                           and every worker then report N). Pair it with systemd-run's
+#                           `-p CPUQuota=` to emulate a machine with N cores; neither does it alone.
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
 #                           compare its timings with an unprofiled run)
 #   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
@@ -112,6 +121,22 @@ loadavg_file="${BENCH_LOADAVG_FILE:-/proc/loadavg}"
 # loaded: a typo should cost a second, not a cold scan of a 389,224-item library.
 if [[ -n "${BENCH_SORT_PROBE_SIZES:-}" && ! "$BENCH_SORT_PROBE_SIZES" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
   echo "BENCH_SORT_PROBE_SIZES must be positive whole numbers separated by commas: $BENCH_SORT_PROBE_SIZES" >&2
+  exit 1
+fi
+
+# Validated before anything is prepared, so a typo costs a second rather than a run.
+if [[ -n "${BENCH_MAX_HARDWARE_CONCURRENCY:-}" && ! "$BENCH_MAX_HARDWARE_CONCURRENCY" =~ ^[1-9][0-9]*$ ]]; then
+  echo "BENCH_MAX_HARDWARE_CONCURRENCY must be a positive whole number: $BENCH_MAX_HARDWARE_CONCURRENCY" >&2
+  exit 1
+fi
+if [[ -n "${BENCH_SKIP_TEXT:-}" && "$BENCH_SKIP_TEXT" != 0 && "$BENCH_SKIP_TEXT" != 1 ]]; then
+  echo "BENCH_SKIP_TEXT must be 0 or 1: $BENCH_SKIP_TEXT" >&2
+  exit 1
+fi
+# A scan hydrated without text lacks every text-based finding: applying its plan would apply a plan
+# the product never produces.
+if [[ "${BENCH_SKIP_TEXT:-0}" == 1 && "${BENCH_APPLY:-0}" == 1 ]]; then
+  echo "BENCH_SKIP_TEXT=1 cannot be combined with BENCH_APPLY=1: a plan scanned without attachment text is not one the product would apply" >&2
   exit 1
 fi
 
@@ -214,13 +239,18 @@ fi
 # Debug logging is off and Zotero runs without -ZoteroDebugText: it writes every SQL statement, so
 # it would be timed along with the scan, and seeding 100,000 records wrote a 1.6 GB log. The driver
 # reports its own failures in the result file instead.
-pr_prepare_disposable_profile paper-reconciler-bench \
-  'user_pref("extensions.zotero.showPostUpgradeBanner", false);' \
-  'user_pref("extensions.zotero.sync.reminder.setUp.enabled", false);' \
-  'user_pref("extensions.zotero.sync.reminder.autoSync.enabled", false);' \
-  'user_pref("extensions.zotero.sync.autoSync", false);' \
-  'user_pref("extensions.zotero.debug.log", false);' \
+bench_prefs=(
+  'user_pref("extensions.zotero.showPostUpgradeBanner", false);'
+  'user_pref("extensions.zotero.sync.reminder.setUp.enabled", false);'
+  'user_pref("extensions.zotero.sync.reminder.autoSync.enabled", false);'
+  'user_pref("extensions.zotero.sync.autoSync", false);'
+  'user_pref("extensions.zotero.debug.log", false);'
   'user_pref("extensions.zotero.debug.store", false);'
+)
+if [[ -n "${BENCH_MAX_HARDWARE_CONCURRENCY:-}" ]]; then
+  bench_prefs+=("user_pref(\"dom.maxHardwareConcurrency\", ${BENCH_MAX_HARDWARE_CONCURRENCY});")
+fi
+pr_prepare_disposable_profile paper-reconciler-bench "${bench_prefs[@]}"
 
 # Taken here, after every cheap check above: a bad profile name or an open database should cost a
 # second, not a wait on a lock. Held on a descriptor this shell keeps open, which is flock(1)'s own
@@ -353,6 +383,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
     PAPER_RECONCILER_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
+    PAPER_RECONCILER_BENCH_SKIP_TEXT="${BENCH_SKIP_TEXT:-0}" \
     PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES="${BENCH_SORT_PROBE_SIZES:-}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
@@ -563,6 +594,33 @@ for (const run of measure.runs) {
     s(p.wait ?? 0).padStart(7), s(p.hydrate).padStart(10), s(p.scan).padStart(7), s(p.preview).padStart(10), String(run.actions).padStart(8),
     run.lag.maxMs.toFixed(0).padStart(17), String(run.lag.over100).padStart(13), String(run.lag.over1000).padStart(10),
     run.valid ? '' : ` INVALID: ${run.invalidReason}`].join(' '));
+}
+// The scan profile: where hydration goes, each rule phase, memory, and the attachment mix. A figure
+// the run could not take prints as '-', never as 0.
+const ms = (v) => (v === null || v === undefined ? '-' : s(v));
+console.log('');
+console.log('hydration  text reads  text chars    text s  file checks  file s  serial s (rest)' + (measure.runs.some((r) => r.skippedText) ? '   [no-text run: text reads skipped]' : ''));
+for (const run of measure.runs) {
+  const h = run.hydration || {};
+  const n = (v) => (v === null || v === undefined ? '-' : String(v));
+  console.log([run.label.padEnd(10), n(h.textReads).padStart(10), n(h.textChars).padStart(11), ms(h.textMs).padStart(9),
+    n(h.fileChecks).padStart(12), ms(h.fileMs).padStart(7), ms(h.otherMs).padStart(16)].join(' '));
+}
+for (const run of measure.runs) {
+  const phases = run.rulePhasesMs || {};
+  const names = run.rulePhasesSeen || [];
+  console.log(`rule phases ${run.label}: ${names.length ? names.map((p) => `${p} ${ms(phases[p])} s`).join(', ') : '(none reported)'}`);
+}
+for (const run of measure.runs) {
+  if (!run.memory) { console.log(`memory ${run.label}: not read`); continue; }
+  const gib = (v) => (v === null || v === undefined ? '-' : (v / 1073741824).toFixed(2));
+  console.log(`memory ${run.label} (GiB, resident/residentPeak -- two instruments, never merged): `
+    + run.memory.map((m) => `${m.at} ${gib(m.resident)}/${gib(m.residentPeak)}`).join(', '));
+}
+const mix = measure.runs[0]?.attachments;
+if (mix) {
+  const types = Object.entries(mix.byContentType || {}).sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t} ${c}`).join(', ');
+  console.log(`attachments: ${types || '(none)'}; file present ${mix.fileExists.present}, missing ${mix.fileExists.missing}, unknown ${mix.fileExists.unknown}`);
 }
 if (measure.apply) {
   const a = measure.apply;

@@ -1493,6 +1493,149 @@ function createProgressLog({ now, write }) {
 // One measured scan.
 
 /**
+ * Process memory as the host reports it, through Gecko's memory reporter: `resident` and
+ * `residentPeak` (both measured readable from plugin code in Zotero 10.0.6 on 2026-11-24, and
+ * different instruments -- at one instant the peak read BELOW the current value -- so they are
+ * recorded side by side and never merged). Null where there is no reporter, as in the node tests:
+ * an unread figure is not a measurement of nothing.
+ *
+ * @returns {Function|null} a reader returning {resident, residentPeak}, or null
+ */
+function hostMemoryReader() {
+  if (typeof Components === 'undefined' || !Components || !Components.classes) return null;
+  let manager;
+  try {
+    manager = Components.classes['@mozilla.org/memory-reporter-manager;1']
+      .getService(Components.interfaces.nsIMemoryReporterManager);
+  } catch (error) {
+    // No reporter in this host: memory goes unmeasured rather than failing the run.
+    return null;
+  }
+  const field = (name) => {
+    try {
+      const value = manager[name];
+      return Number.isFinite(value) ? value : null;
+    } catch (error) {
+      // One unreadable attribute leaves that figure unmeasured; the other may still read.
+      return null;
+    }
+  };
+  return () => ({ resident: field('resident'), residentPeak: field('residentPeak') });
+}
+
+/**
+ * Wrap the plugin's own per-attachment reads for one hydration, and restore them after.
+ *
+ * Times and counts every text read and file check, so hydration splits into the attachment work
+ * and the rest -- the rest being the data-layer load that has to stay on the main thread, which
+ * bounds every speedup a concurrent design can buy. With `skipText`, text reads return '' without
+ * running: the serial-stage ceiling. Wrapping the methods on the plugin object reaches every call,
+ * because hydration calls them through `this`; no product code knows it is being measured.
+ *
+ * A method the plugin does not have leaves its figures null, never zero.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} tuning now, skipText
+ * @returns {{stats: object, restore: Function}}
+ */
+function instrumentHydration(rootContext, { now, skipText = false }) {
+  const hasText = typeof rootContext.safeGetAttachmentText === 'function';
+  const hasFile = typeof rootContext.safeAttachmentFileExists === 'function';
+  const counted = (present) => (present ? 0 : null);
+  const stats = {
+    textReads: counted(hasText),
+    textChars: counted(hasText),
+    textMs: counted(hasText),
+    textSkipped: counted(hasText),
+    fileChecks: counted(hasFile),
+    fileMs: counted(hasFile)
+  };
+  const originals = {};
+  if (hasText) {
+    const original = rootContext.safeGetAttachmentText;
+    originals.safeGetAttachmentText = original;
+    rootContext.safeGetAttachmentText = async function profiledAttachmentText(...args) {
+      if (skipText) {
+        stats.textSkipped += 1;
+        return '';
+      }
+      const started = now();
+      const text = await original.apply(this, args);
+      stats.textMs += now() - started;
+      stats.textReads += 1;
+      stats.textChars += typeof text === 'string' ? text.length : 0;
+      return text;
+    };
+  }
+  if (hasFile) {
+    const original = rootContext.safeAttachmentFileExists;
+    originals.safeAttachmentFileExists = original;
+    rootContext.safeAttachmentFileExists = async function profiledFileExists(...args) {
+      const started = now();
+      const exists = await original.apply(this, args);
+      stats.fileMs += now() - started;
+      stats.fileChecks += 1;
+      return exists;
+    };
+  }
+  return { stats, restore: () => Object.assign(rootContext, originals) };
+}
+
+/**
+ * Time each rule phase of a scan from the phase names it reports through onYield.
+ *
+ * A phase runs from its first report to the next phase's first report; the first from the scan's
+ * start and the last to its end. The scan reports a phase only every `yieldEvery` records
+ * (maybeYield, core/health.js), so a boundary is known to within one yield interval, and a phase
+ * that never reaches one is never seen: it is listed by its absence and its time folds into the
+ * phase before it, never reported as zero.
+ *
+ * @param {Function} now the clock
+ * @returns {{onYield: Function, seen: Function, durations: Function}}
+ */
+function createRulePhaseClock(now) {
+  const firstSeen = new Map();
+  return {
+    onYield(phase) {
+      if (!firstSeen.has(phase)) firstSeen.set(phase, now());
+    },
+    seen: () => [...firstSeen.keys()],
+    durations(startAt, endAt) {
+      const order = [...firstSeen.entries()];
+      const out = {};
+      order.forEach(([phase, at], index) => {
+        const from = index === 0 ? startAt : at;
+        const to = index + 1 < order.length ? order[index + 1][1] : endAt;
+        out[phase] = to - from;
+      });
+      return out;
+    }
+  };
+}
+
+/**
+ * The attachment mix of a hydrated library: child attachments by content type, and by what a
+ * file check said -- present, missing, or unknown (no check, a linked URL, or a check that failed).
+ *
+ * @param {object[]} snapshots hydrated records
+ * @returns {{byContentType: object, fileExists: object}}
+ */
+function countAttachments(snapshots = []) {
+  const byContentType = {};
+  const fileExists = { present: 0, missing: 0, unknown: 0 };
+  for (const snapshot of snapshots) {
+    for (const attachment of snapshot.attachments || []) {
+      const type = attachment.contentType || attachment.attachmentContentType || '(none)';
+      byContentType[type] = (byContentType[type] || 0) + 1;
+      if (attachment.fileExists === true) fileExists.present += 1;
+      else if (attachment.fileExists === false) fileExists.missing += 1;
+      else fileExists.unknown += 1;
+    }
+  }
+  return { byContentType, fileExists };
+}
+
+/**
  * Run Scan Current Library's phases through the plugin's own methods and time each one, ending
  * when the preview window has loaded and been cancelled.
  *
@@ -1501,8 +1644,16 @@ function createProgressLog({ now, write }) {
  *   onPhase(name), told each phase's name as it starts and 'done' at the end
  * @returns {Promise<object>} the run
  */
-async function measureLibraryScan(rootContext, { libraryID, now, keepPlan = false, driverOptions = {}, onPhase = () => {} }) {
+async function measureLibraryScan(rootContext, {
+  libraryID, now, keepPlan = false, driverOptions = {}, onPhase = () => {}, skipText = false, memory = hostMemoryReader()
+}) {
   const options = rootContext.readHealthOptions();
+  const readMemory = typeof memory === 'function' ? memory : null;
+  const memoryReadings = readMemory ? [] : null;
+  const readMemoryAt = (at) => {
+    if (readMemory) memoryReadings.push({ at, ...readMemory() });
+  };
+  readMemoryAt('start');
   const marks = [];
   // Each mark ends one phase and starts the next; onPhase hears the name of the one starting.
   const mark = (next) => {
@@ -1515,25 +1666,47 @@ async function measureLibraryScan(rootContext, { libraryID, now, keepPlan = fals
   // The command waits for the library's item data between its search and hydration.
   await rootContext.waitForLibraryItemData?.(libraryID);
   mark('hydrate');
-  const { snapshots, itemByRef } = await rootContext.hydrateHealthItemIDs(ids, options);
+  const hydration = instrumentHydration(rootContext, { now, skipText });
+  let hydrated;
+  try {
+    hydrated = await rootContext.hydrateHealthItemIDs(ids, options);
+  } finally {
+    hydration.restore();
+  }
+  const { snapshots, itemByRef } = hydrated;
+  readMemoryAt('hydrated');
+  // The rule phases are timed from the scan's own reports, through a copy of the options so that
+  // hydration's reports (phase 'load') never reach this clock.
+  const rulePhases = createRulePhaseClock(now);
+  const scanOptions = {
+    ...options,
+    onYield: async (index, phase) => {
+      rulePhases.onYield(phase);
+      if (typeof options.onYield === 'function') await options.onYield(index, phase);
+    }
+  };
   mark('scan');
   const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
     items: snapshots,
     scope: { kind: 'library', libraryID, itemCount: ids.length },
-    options
+    options: scanOptions
   });
   mark('partition');
+  readMemoryAt('scanned');
   const { plan } = await rootContext.partitionDeclined(scanned);
   mark('preview');
   const preview = await rootContext.openPreviewThenCancel(rootContext, driverOptions, plan, { settleMs: 0, now });
   mark('done');
-  const [ids0, ids1, waited, hydrated, scannedAt, partitioned, previewed] = marks;
+  readMemoryAt('done');
+  const [ids0, ids1, waited, hydratedAt, scannedAt, partitioned, previewed] = marks;
+  const hydrateMs = hydratedAt - waited;
+  const { stats } = hydration;
   const run = {
     phasesMs: {
       ids: ids1 - ids0,
       wait: waited - ids1,
-      hydrate: hydrated - waited,
-      scan: scannedAt - hydrated,
+      hydrate: hydrateMs,
+      scan: scannedAt - hydratedAt,
       partition: partitioned - scannedAt,
       preview: previewed - partitioned
     },
@@ -1544,6 +1717,17 @@ async function measureLibraryScan(rootContext, { libraryID, now, keepPlan = fals
     byRule: plan?.summary?.byRule || [],
     previewLoadedMs: preview?.loadedAfterMs ?? null,
     previewCancelled: Boolean(preview?.cancelled),
+    // Hydration split into the attachment work and the rest. The rest is known only when both
+    // halves were measured; otherwise it is null, not hydrate minus nothing.
+    hydration: {
+      ...stats,
+      otherMs: stats.textMs === null || stats.fileMs === null ? null : hydrateMs - stats.textMs - stats.fileMs
+    },
+    skippedText: Boolean(skipText),
+    rulePhasesMs: rulePhases.durations(hydratedAt, scannedAt),
+    rulePhasesSeen: rulePhases.seen(),
+    memory: memoryReadings,
+    attachments: countAttachments(snapshots),
     valid: true,
     invalidReason: ''
   };
@@ -1995,8 +2179,11 @@ async function runDisposableBench(rootContext = root, options = {}) {
       progress.note('sort cost by notice size (cold)');
       sortCost.push(await measureViewSortCost(rootContext, { ...probeTuning, at: 'before the scans' }));
     }
+    // The serial-stage ceiling: hydration without any text read. The script refuses it beside an
+    // apply, because such a plan lacks every text-based finding.
+    const skipText = env('PAPER_RECONCILER_BENCH_SKIP_TEXT') === '1';
     const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
-      libraryID, now: clock.now, keepPlan, driverOptions: options,
+      libraryID, now: clock.now, keepPlan, driverOptions: options, skipText,
       onPhase: (phase) => progress.note(`${label} ${phase}`)
     }));
     // Labelled in place, never copied, so the last run keeps the plan the apply step needs.

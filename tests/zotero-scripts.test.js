@@ -676,3 +676,50 @@ test('CONTROL: a quiet machine is not delayed by the settle window', (t) => {
   assert.doesNotMatch(run.stdout, /waiting for the machine to settle/i, 'nothing to wait for');
   assert.match(run.stderr, /wrote no seed result/);
 });
+
+// BENCH_MAX_HARDWARE_CONCURRENCY emulates a smaller machine's reported core count through Gecko's
+// dom.maxHardwareConcurrency (verified in Zotero 10.0.6: the main window and every worker then
+// report it). The fake Zotero prints what the prepared profile's user.js says about it.
+const SHOW_CORE_PREF = 'p=""; while [ $# -gt 0 ]; do if [ "$1" = -profile ]; then p="$2"; fi; shift; done; '
+  + 'grep -h "maxHardwareConcurrency" "$p/user.js" >&2 || echo "no core-count pref" >&2';
+
+test('the benchmark writes the core-count cap into the profile when asked', (t) => {
+  const { bin } = fakeZotero(t, SHOW_CORE_PREF);
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.cores'), BENCH_SIZE: '10', BENCH_MAX_HARDWARE_CONCURRENCY: '2' });
+  assert.match(run.stderr, /user_pref\("dom\.maxHardwareConcurrency", 2\);/);
+});
+
+test('the benchmark leaves the core count alone when not asked', (t) => {
+  const { bin } = fakeZotero(t, SHOW_CORE_PREF);
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nocores'), BENCH_SIZE: '10' });
+  assert.match(run.stderr, /no core-count pref/);
+});
+
+test('the benchmark refuses a core count that is not a positive whole number', (t) => {
+  for (const bad of ['0', 'two', '2.5', '-1']) {
+    const { bin } = fakeZotero(t);
+    const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
+      ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `paper-reconciler-bench.badcores${bad.replace(/\W/g, '')}`), BENCH_SIZE: '10', BENCH_MAX_HARDWARE_CONCURRENCY: bad
+    });
+    assert.match(stderr, /BENCH_MAX_HARDWARE_CONCURRENCY must be a positive whole number/, `refused ${bad}`);
+    assert.doesNotMatch(stdout, /LAUNCHED/);
+  }
+});
+
+test('the benchmark refuses a no-text scan beside an apply', (t) => {
+  const { bin } = fakeZotero(t);
+  const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.skipapply'), BENCH_SIZE: '10', BENCH_SKIP_TEXT: '1', BENCH_APPLY: '1'
+  });
+  assert.match(stderr, /BENCH_SKIP_TEXT=1 cannot be combined with BENCH_APPLY=1/);
+  assert.doesNotMatch(stdout, /LAUNCHED/);
+});
+
+test('the benchmark refuses a no-text flag that is not 0 or 1', (t) => {
+  const { bin } = fakeZotero(t);
+  const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.skipbad'), BENCH_SIZE: '10', BENCH_SKIP_TEXT: 'yes'
+  });
+  assert.match(stderr, /BENCH_SKIP_TEXT must be 0 or 1/);
+  assert.doesNotMatch(stdout, /LAUNCHED/);
+});
