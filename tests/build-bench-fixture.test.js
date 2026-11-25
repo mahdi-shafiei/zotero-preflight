@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { planAttachment, buildLibraryCopyFixture } = require('../scripts/build-bench-fixture');
+const { planAttachment, buildLibraryCopyFixture, publishSyntheticFixture, copyVerified } = require('../scripts/build-bench-fixture');
 
 // A real library's fixture keeps what a scan reads and nothing it does not: each attachment's text
 // cache, the file itself where the text getter reads it (a PDF Zotero would re-extract, a plain-text
@@ -189,4 +189,88 @@ test('CONTROL: a finished build is at the final path, with fixture.json, and not
   assert.ok(fs.existsSync(path.join(out, 'fixture.json')));
   const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
   assert.deepEqual(siblings, [path.basename(out)]);
+});
+
+// --- a seeded synthetic library, published the same way -----------------------------------------
+//
+// The synthetic build seeds a library in a disposable profile, then publishes that data directory
+// through this module, so both kinds of fixture are finished by one implementation.
+
+function seededDataDir(t, { wal = false } = {}) {
+  const dir = path.join(tempDir(t), 'zotero-data');
+  fs.mkdirSync(path.join(dir, 'storage', 'K1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'zotero.sqlite'), 'main database');
+  fs.writeFileSync(path.join(dir, 'fulltext.sqlite'), 'content index');
+  fs.writeFileSync(path.join(dir, 'storage', 'K1', 'a.pdf'), '');
+  fs.writeFileSync(path.join(dir, 'storage', 'K1', '.zotero-ft-cache'), 'text');
+  if (wal) fs.writeFileSync(path.join(dir, 'zotero.sqlite-wal'), 'unfinished');
+  return dir;
+}
+
+const seedResult = (over = {}) => ({
+  ok: true,
+  seedMs: 5,
+  planted: { size: 10, seed: 3 },
+  attachments: { queues: { extraction: 0, attachmentIndex: 0, noteIndex: 0 }, states: { full: 1 }, placeholders: 1, contents: 1, drain: { passes: 1, stalledPasses: 0 } },
+  ...over
+});
+
+const siblingsOf = (out) => fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
+
+test('a seeded library is published as a finished synthetic fixture, and nothing is left beside it', async (t) => {
+  const dataDir = seededDataDir(t);
+  const out = path.join(tempDir(t), 'fixture');
+  const manifest = await publishSyntheticFixture({ dataDir, outDir: out, seedResult: seedResult(), zotero: '10.0.6' });
+  const written = JSON.parse(fs.readFileSync(path.join(out, 'fixture.json'), 'utf8'));
+  assert.deepEqual(Object.keys(written), ['kind', 'size', 'seed', 'attachments', 'zotero', 'builtAt', 'seedMs', 'planted', 'attachmentSeed']);
+  assert.equal(written.kind, 'synthetic');
+  assert.equal(written.size, 10);
+  assert.equal(written.seed, 3);
+  assert.equal(written.attachments, true);
+  assert.deepEqual(written.attachmentSeed.drain, { passes: 1, stalledPasses: 0 });
+  assert.equal(manifest.kind, 'synthetic');
+  assert.equal(fs.readFileSync(path.join(out, 'zotero.sqlite'), 'utf8'), 'main database');
+  assert.equal(fs.readFileSync(path.join(out, 'fulltext.sqlite'), 'utf8'), 'content index');
+  assert.equal(fs.readFileSync(path.join(out, 'storage', 'K1', '.zotero-ft-cache'), 'utf8'), 'text');
+  assert.equal(fs.statSync(path.join(out, 'storage', 'K1', 'a.pdf')).size, 0);
+  assert.deepEqual(siblingsOf(out), ['fixture']);
+});
+
+test('a library without attachments publishes with no attachment seed', async (t) => {
+  const out = path.join(tempDir(t), 'fixture');
+  await publishSyntheticFixture({ dataDir: seededDataDir(t), outDir: out, seedResult: seedResult({ attachments: null }), zotero: '10.0.6' });
+  const written = JSON.parse(fs.readFileSync(path.join(out, 'fixture.json'), 'utf8'));
+  assert.equal(written.attachments, false);
+  assert.equal(written.attachmentSeed, null);
+});
+
+test('a seed that did not succeed, or a database left open, publishes nothing', async (t) => {
+  const failed = path.join(tempDir(t), 'fixture');
+  await assert.rejects(publishSyntheticFixture({ dataDir: seededDataDir(t), outDir: failed, seedResult: seedResult({ ok: false }), zotero: '10.0.6' }), /did not succeed/);
+  assert.equal(fs.existsSync(failed), false);
+  const open = path.join(tempDir(t), 'fixture');
+  await assert.rejects(publishSyntheticFixture({ dataDir: seededDataDir(t, { wal: true }), outDir: open, seedResult: seedResult(), zotero: '10.0.6' }), /zotero\.sqlite-wal/);
+  assert.equal(fs.existsSync(open), false);
+  assert.deepEqual(siblingsOf(open), []);
+});
+
+test('a publish that fails part-way leaves nothing at the final path', async (t) => {
+  const dataDir = seededDataDir(t);
+  // A storage file the copy can stat but not read: it fails after the databases are copied. (A file,
+  // not a folder: mode 000 on a folder would also stop the temporary directory's own cleanup.)
+  fs.chmodSync(path.join(dataDir, 'storage', 'K1', 'a.pdf'), 0o000);
+  const out = path.join(tempDir(t), 'fixture');
+  await assert.rejects(publishSyntheticFixture({ dataDir, outDir: out, seedResult: seedResult(), zotero: '10.0.6' }));
+  assert.equal(fs.existsSync(out), false);
+  assert.deepEqual(siblingsOf(out), []);
+});
+
+test('a copy whose bytes differ from its source is refused, even at the same size', async (t) => {
+  const dir = tempDir(t);
+  const from = path.join(dir, 'zotero.sqlite');
+  fs.writeFileSync(from, 'main database');
+  const corrupt = async (_source, target) => fs.promises.writeFile(target, 'MAIN DATABASE');
+  await assert.rejects(copyVerified(from, path.join(dir, 'copy.sqlite'), { copy: corrupt }), /differs from its source/);
+  await copyVerified(from, path.join(dir, 'good.sqlite'));
+  assert.equal(fs.readFileSync(path.join(dir, 'good.sqlite'), 'utf8'), 'main database');
 });
