@@ -282,7 +282,11 @@ function buildSyntheticLibrary(size, seed, { attachments = false } = {}) {
     withDoi: count((r) => Boolean(r.fields.DOI)),
     tagVocabulary: vocabulary
   };
-  if (!attachments) return { records, planted };
+  return attachments ? attachSyntheticAttachments({ records, planted }, size, seed) : { records, planted };
+}
+
+// The library with its attachments: each record's own, the standalone PDFs, and their planted counts.
+function attachSyntheticAttachments({ records, planted }, size, seed) {
   const built = buildSyntheticAttachments(size, seed);
   records.forEach((record, i) => { record.attachments = built.perRecord[i]; });
   return { records, planted: { ...planted, attachments: built.planted }, standalone: built.standalone };
@@ -392,8 +396,26 @@ function syntheticText(length, seed) {
  * @returns {{perRecord: object[][], standalone: object[], planted: object}}
  */
 function buildSyntheticAttachments(size, seed) {
-  const shape = ATTACHMENT_SHAPE;
   const random = seededRandom((seed ^ 0x9E3779B9) >>> 0);
+  const { perRecord, parented, standalone } = allocateAttachmentSlots(size, random);
+  describeAttachments(parented.concat(standalone), seed, random);
+  return { perRecord, standalone, planted: tallyPlantedAttachments(perRecord, parented, standalone) };
+}
+
+// Every draw from `random` below happens in the order it always has: the same size and seed must
+// give the same library, or two fixtures built at different times stop being comparable.
+
+/**
+ * How many attachments each record has, and each one's class, link mode, content type and index
+ * state, allocated exactly to ATTACHMENT_SHAPE.
+ *
+ * @param {number} size how many regular items
+ * @param {function(): number} random the attachments' own generator
+ * @returns {{perRecord: object[][], parented: object[], standalone: object[]}} the attachments by
+ *   record, the same attachments flattened, and the standalone PDFs
+ */
+function allocateAttachmentSlots(size, random) {
+  const shape = ATTACHMENT_SHAPE;
   const spread = (counts) => shuffled(Object.entries(counts).flatMap(([k, n]) => Array(n).fill(Number(k))), random);
   const pdfCounts = spread(allocate(size, shape.pdfsPerRecord));
   const withPdf = pdfCounts.filter((k) => k > 0).length;
@@ -418,49 +440,93 @@ function buildSyntheticAttachments(size, seed) {
   assign(parentedPdfs, shape.pdfLinkModes, (a, mode) => { a.linkMode = mode === 'linkedURL' ? 'linkedURL' : 'importedURL'; });
   for (const a of standalone) a.linkMode = 'importedFile';
   assign(parented.filter((a) => a.class === null), shape.nonPdfClasses, (a, kind) => { a.class = kind; });
-
-  for (const a of parented.concat(standalone)) {
-    if (a.class === 'pdf') a.contentType = 'application/pdf';
-    else if (a.class === 'htmlImported' || a.class === 'htmlLinkedURL') a.contentType = 'text/html';
-    else if (a.class === 'other') a.contentType = 'application/octet-stream';
-    else a.contentType = null;
-    if (a.class === 'htmlLinkedURL' || a.class === 'linkedURLUntyped') a.linkMode = 'linkedURL';
-    else if (a.class !== 'pdf') a.linkMode = 'importedURL';
-  }
+  for (const a of parented.concat(standalone)) classifyAttachment(a);
   const importedPdfs = parentedPdfs.filter((a) => a.linkMode !== 'linkedURL').concat(standalone);
   assign(importedPdfs, shape.importedPdfStates, (a, state) => { a.state = state; });
   assign(parented.filter((a) => a.class === 'htmlImported'), shape.htmlImportedStates, (a, state) => { a.state = state; });
+  return { perRecord, parented, standalone };
+}
 
-  const all = parented.concat(standalone);
-  const hasFile = (a) => a.linkMode !== 'linkedURL' && a.class !== 'importedNoFile';
-  const withFile = all.filter(hasFile);
-  const missing = new Set(shuffled(withFile, random).slice(0, Math.round(withFile.length * shape.missingFileShare)));
-  const extension = { pdf: 'pdf', htmlImported: 'html', other: 'bin' };
+const CONTENT_TYPE_OF_CLASS = Object.freeze({
+  pdf: 'application/pdf',
+  htmlImported: 'text/html',
+  htmlLinkedURL: 'text/html',
+  other: 'application/octet-stream'
+});
+
+// The content type and link mode an attachment's class implies. A PDF's link mode was allocated
+// already, so only the other classes take one here.
+function classifyAttachment(a) {
+  a.contentType = CONTENT_TYPE_OF_CLASS[a.class] || null;
+  if (a.class === 'htmlLinkedURL' || a.class === 'linkedURLUntyped') a.linkMode = 'linkedURL';
+  else if (a.class !== 'pdf') a.linkMode = 'importedURL';
+}
+
+/**
+ * Give each attachment its file, its name, its URL and title, and its text and pages, in place.
+ *
+ * @param {object[]} all every attachment, parented first, then standalone
+ * @param {number} seed the library's seed, which names the files
+ * @param {function(): number} random the attachments' own generator, continued
+ * @returns {void}
+ */
+function describeAttachments(all, seed, random) {
+  const withFile = all.filter(hasSyntheticFile);
+  const missing = new Set(shuffled(withFile, random).slice(0, Math.round(withFile.length * ATTACHMENT_SHAPE.missingFileShare)));
   all.forEach((a, n) => {
     a.state = a.state || null;
-    a.file = hasFile(a) ? (missing.has(a) ? 'missing' : 'present') : null;
-    a.filename = hasFile(a) ? `bench-${seed}-${n}.${extension[a.class]}` : null;
-    a.url = a.linkMode === 'linkedURL' ? `https://example.org/bench/${seed}/attachment/${n}` : null;
-    a.title = a.class === 'pdf' ? 'Full Text PDF' : 'Snapshot';
-    a.indexedPages = null;
-    a.totalPages = null;
-    a.textLength = null;
-    a.textSeed = null;
-    if (a.state === 'full' || a.state === 'partial') {
-      const u = random();
-      a.textLength = Math.round(quantileDraw(a.class === 'pdf' ? shape.pdfTextBytes : shape.htmlTextBytes, u));
-      a.textSeed = Math.floor(random() * 4294967296);
-    }
-    if (a.class === 'pdf' && a.state === 'full') {
-      a.totalPages = Math.max(1, Math.round(quantileDraw(shape.pdfPagesFull, random())));
-      a.indexedPages = a.totalPages;
-    } else if (a.class === 'pdf' && a.state === 'partial') {
-      a.totalPages = Math.max(shape.pdfMaxPages + 1, Math.round(quantileDraw(shape.pdfPagesPartial, random())));
-      a.indexedPages = shape.pdfMaxPages;
-    }
+    describeFile(a, n, seed, missing);
+    describeText(a, random);
     delete a.record;
   });
+}
 
+const SYNTHETIC_EXTENSION = Object.freeze({ pdf: 'pdf', htmlImported: 'html', other: 'bin' });
+
+function hasSyntheticFile(a) {
+  return a.linkMode !== 'linkedURL' && a.class !== 'importedNoFile';
+}
+
+function describeFile(a, n, seed, missing) {
+  const hasFile = hasSyntheticFile(a);
+  a.file = hasFile ? (missing.has(a) ? 'missing' : 'present') : null;
+  a.filename = hasFile ? `bench-${seed}-${n}.${SYNTHETIC_EXTENSION[a.class]}` : null;
+  a.url = a.linkMode === 'linkedURL' ? `https://example.org/bench/${seed}/attachment/${n}` : null;
+  a.title = a.class === 'pdf' ? 'Full Text PDF' : 'Snapshot';
+}
+
+// Text for an indexed attachment, and pages for an indexed PDF: a partial PDF stops at the page
+// limit, as Zotero's own indexing does.
+function describeText(a, random) {
+  const shape = ATTACHMENT_SHAPE;
+  a.indexedPages = null;
+  a.totalPages = null;
+  a.textLength = null;
+  a.textSeed = null;
+  if (a.state !== 'full' && a.state !== 'partial') return;
+  const u = random();
+  a.textLength = Math.round(quantileDraw(a.class === 'pdf' ? shape.pdfTextBytes : shape.htmlTextBytes, u));
+  a.textSeed = Math.floor(random() * 4294967296);
+  if (a.class !== 'pdf') return;
+  if (a.state === 'full') {
+    a.totalPages = Math.max(1, Math.round(quantileDraw(shape.pdfPagesFull, random())));
+    a.indexedPages = a.totalPages;
+  } else {
+    a.totalPages = Math.max(shape.pdfMaxPages + 1, Math.round(quantileDraw(shape.pdfPagesPartial, random())));
+    a.indexedPages = shape.pdfMaxPages;
+  }
+}
+
+/**
+ * The counts a scan must report for the planted attachments.
+ *
+ * @param {object[][]} perRecord attachments by record
+ * @param {object[]} parented the same attachments, flattened
+ * @param {object[]} standalone the standalone PDFs
+ * @returns {object} counts by rule, class, link mode, state and file, and the text's total length
+ */
+function tallyPlantedAttachments(perRecord, parented, standalone) {
+  const all = parented.concat(standalone);
   const pdfsOf = (list) => list.filter((a) => a.class === 'pdf');
   const readableLength = (a) => (a.state === 'full' ? a.textLength : 0);
   const tally = (list, key) => {
@@ -469,7 +535,7 @@ function buildSyntheticAttachments(size, seed) {
     return out;
   };
   const parentedPdfList = pdfsOf(parented);
-  const planted = {
+  return {
     total: all.length,
     parented: parented.length,
     standalonePdfs: standalone.length,
@@ -485,7 +551,6 @@ function buildSyntheticAttachments(size, seed) {
     files: tally(all, 'file'),
     textCharacters: all.reduce((sum, a) => sum + (a.textLength || 0), 0)
   };
-  return { perRecord, standalone, planted };
 }
 
 /**
@@ -649,61 +714,112 @@ function joinPath(rootContext, dir, name) {
  *   host's states
  */
 async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSize = 500, onYield = null } = {}) {
-  const Zotero = getZotero(rootContext);
-  const libraryID = Zotero.Libraries.userLibraryID;
+  const planned = plannedAttachments(built, parentIDs);
+  let placeholders = 0;
+  let contents = 0;
+  const seeded = [];
+  for (let offset = 0; offset < planned.length; offset += batchSize) {
+    const written = await writeAttachmentBatch(rootContext, planned.slice(offset, offset + batchSize));
+    placeholders += written.placeholders;
+    contents += written.contents;
+    seeded.push(...written.saved);
+    if (typeof onYield === 'function') await onYield();
+  }
+
   const failures = [];
+  const { queues, passes, stalledPasses } = await drainHostQueues(rootContext);
+  if (!queues) failures.push("the host's full-text queues could not be read");
+  else if (Object.values(queues).some((n) => n > 0)) failures.push(`the host's full-text queues did not drain: ${JSON.stringify(queues)}`);
+  const { states, mismatched } = await readHostStates(rootContext, seeded);
+  if (Object.keys(mismatched).length) failures.push(`index state differs from the plan: ${JSON.stringify(mismatched)}`);
+  return { ok: failures.length === 0, failures, written: seeded.length, placeholders, contents, queues, drain: { passes, stalledPasses }, states };
+}
+
+// Every attachment to write, with the item its parent record was saved as; standalone PDFs last.
+function plannedAttachments(built, parentIDs) {
   const planned = [];
   built.records.forEach((record, i) => {
     for (const spec of record.attachments || []) planned.push({ spec, parentID: parentIDs[i] });
   });
   for (const spec of built.standalone || []) planned.push({ spec, parentID: null });
+  return planned;
+}
 
-  let placeholders = 0;
-  let contents = 0;
-  const seeded = [];
-  for (let offset = 0; offset < planned.length; offset += batchSize) {
-    const batch = planned.slice(offset, offset + batchSize);
-    const saved = [];
-    await Zotero.DB.executeTransaction(async () => {
-      for (const { spec, parentID } of batch) {
-        const item = new Zotero.Item('attachment');
-        item.libraryID = libraryID;
-        if (parentID !== null) item.parentID = parentID;
-        item.attachmentLinkMode = Zotero.Attachments[LINK_MODE_NAME[spec.linkMode]];
-        if (spec.contentType) item.attachmentContentType = spec.contentType;
-        if (spec.filename) item.attachmentPath = `storage:${spec.filename}`;
-        item.setField('title', spec.title);
-        if (spec.url) item.setField('url', spec.url);
-        await item.save();
-        saved.push({ item, spec });
-      }
-    });
-    for (const { item, spec } of saved) {
-      if (spec.file !== 'present') continue;
-      const dir = await Zotero.Attachments.createDirectoryForItem(item);
-      await Zotero.File.putContentsAsync(joinPath(rootContext, dir, spec.filename), '');
-      placeholders += 1;
+/**
+ * One batch: the items in a transaction, then each present file's placeholder, then each indexed
+ * attachment's text, then the host's processing of that text.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object[]} batch `{ spec, parentID }` pairs
+ * @returns {Promise<{saved: object[], placeholders: number, contents: number}>} the saved items with
+ *   their specs, and how many placeholders and texts were written
+ */
+async function writeAttachmentBatch(rootContext, batch) {
+  const Zotero = getZotero(rootContext);
+  const libraryID = Zotero.Libraries.userLibraryID;
+  const saved = [];
+  await Zotero.DB.executeTransaction(async () => {
+    for (const { spec, parentID } of batch) {
+      const item = newAttachmentItem(Zotero, spec, parentID, libraryID);
+      await item.save();
+      saved.push({ item, spec });
     }
-    for (const { item, spec } of saved) {
-      if (spec.state !== 'full' && spec.state !== 'partial') continue;
-      const content = syntheticText(spec.textLength, spec.textSeed);
-      const stats = spec.class === 'pdf'
-        ? { indexedPages: spec.indexedPages, totalPages: spec.totalPages }
-        : { indexedChars: content.length, totalChars: content.length };
-      await Zotero.Fulltext.setItemContent(libraryID, item.key, { content, ...stats }, 0);
-      contents += 1;
-    }
-    // Per batch, so the .zotero-ft-unprocessed files never hold more than one batch's text.
-    await Zotero.Fulltext.processSyncedContentNow();
-    seeded.push(...saved);
-    if (typeof onYield === 'function') await onYield();
+  });
+  const placeholders = await writePlaceholders(rootContext, saved);
+  const contents = await writeIndexedText(Zotero, saved, libraryID);
+  // Per batch, so the .zotero-ft-unprocessed files never hold more than one batch's text.
+  await Zotero.Fulltext.processSyncedContentNow();
+  return { saved, placeholders, contents };
+}
+
+function newAttachmentItem(Zotero, spec, parentID, libraryID) {
+  const item = new Zotero.Item('attachment');
+  item.libraryID = libraryID;
+  if (parentID !== null) item.parentID = parentID;
+  item.attachmentLinkMode = Zotero.Attachments[LINK_MODE_NAME[spec.linkMode]];
+  if (spec.contentType) item.attachmentContentType = spec.contentType;
+  if (spec.filename) item.attachmentPath = `storage:${spec.filename}`;
+  item.setField('title', spec.title);
+  if (spec.url) item.setField('url', spec.url);
+  return item;
+}
+
+async function writePlaceholders(rootContext, saved) {
+  const Zotero = getZotero(rootContext);
+  let written = 0;
+  for (const { item, spec } of saved) {
+    if (spec.file !== 'present') continue;
+    const dir = await Zotero.Attachments.createDirectoryForItem(item);
+    await Zotero.File.putContentsAsync(joinPath(rootContext, dir, spec.filename), '');
+    written += 1;
   }
+  return written;
+}
 
-  const { queues, passes, stalledPasses } = await drainHostQueues(rootContext);
-  if (!queues) failures.push("the host's full-text queues could not be read");
-  else if (Object.values(queues).some((n) => n > 0)) failures.push(`the host's full-text queues did not drain: ${JSON.stringify(queues)}`);
+async function writeIndexedText(Zotero, saved, libraryID) {
+  let written = 0;
+  for (const { item, spec } of saved) {
+    if (spec.state !== 'full' && spec.state !== 'partial') continue;
+    const content = syntheticText(spec.textLength, spec.textSeed);
+    const stats = spec.class === 'pdf'
+      ? { indexedPages: spec.indexedPages, totalPages: spec.totalPages }
+      : { indexedChars: content.length, totalChars: content.length };
+    await Zotero.Fulltext.setItemContent(libraryID, item.key, { content, ...stats }, 0);
+    written += 1;
+  }
+  return written;
+}
 
-  // Every planted state, as Zotero now reports it.
+/**
+ * Every planted index state, as Zotero now reports it.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object[]} seeded the saved items with their specs
+ * @returns {Promise<{states: object, mismatched: object}>} the host's states, and each planned
+ *   state the host disagrees with, as `planned->host` counts
+ */
+async function readHostStates(rootContext, seeded) {
+  const Zotero = getZotero(rootContext);
   const withState = seeded.filter(({ spec }) => spec.state !== null);
   const rows = new Map();
   for (let offset = 0; offset < withState.length; offset += 500) {
@@ -721,8 +837,7 @@ async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSi
     states[state] += 1;
     if (state !== spec.state) mismatched[`${spec.state}->${state}`] = (mismatched[`${spec.state}->${state}`] || 0) + 1;
   }
-  if (Object.keys(mismatched).length) failures.push(`index state differs from the plan: ${JSON.stringify(mismatched)}`);
-  return { ok: failures.length === 0, failures, written: seeded.length, placeholders, contents, queues, drain: { passes, stalledPasses }, states };
+  return { states, mismatched };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1773,6 +1888,23 @@ function warmScanSpread(runs) {
   return { warmRuns: warm.length, minMs, maxMs, spread: (maxMs - minMs) / minMs };
 }
 
+// Zotero's full-text queues, read before the work and after it: absent or non-empty refuses the run.
+function hostQueueFailures(hostQueues) {
+  const failures = [];
+  for (const at of ['before', 'after']) {
+    const queues = hostQueues?.[at];
+    if (!queues) {
+      failures.push(`Zotero's full-text queues ${at} the work were not measured`);
+      continue;
+    }
+    const busy = Object.entries(queues).filter(([, n]) => n > 0);
+    if (busy.length) {
+      failures.push(`Zotero had full-text work queued ${at} the work (${busy.map(([name, n]) => `${name} ${n}`).join(', ')}): it runs in the background inside the measurement`);
+    }
+  }
+  return failures;
+}
+
 /**
  * Whether a measured run may be reported, and what refused it.
  *
@@ -1799,18 +1931,7 @@ function warmScanSpread(runs) {
  * @returns {object} ok, and the failures by name
  */
 function assessRun({ quietThread, control, controlAfter, runs, apply, spread, hostQueues }) {
-  const failures = [];
-  for (const at of ['before', 'after']) {
-    const queues = hostQueues?.[at];
-    if (!queues) {
-      failures.push(`Zotero's full-text queues ${at} the work were not measured`);
-      continue;
-    }
-    const busy = Object.entries(queues).filter(([, n]) => n > 0);
-    if (busy.length) {
-      failures.push(`Zotero had full-text work queued ${at} the work (${busy.map(([name, n]) => `${name} ${n}`).join(', ')}): it runs in the background inside the measurement`);
-    }
-  }
+  const failures = hostQueueFailures(hostQueues);
   if (!quietThread) failures.push('the quiet-thread wait was not measured');
   else if (!quietThread.quiet) failures.push('the main thread never went quiet before the run');
   if (!control) failures.push('the sampler control before the work was not measured');
@@ -2454,6 +2575,40 @@ async function sampled(clock, work) {
 }
 
 /**
+ * Seed mode: build a synthetic library of PAPER_RECONCILER_BENCH_SIZE records (and attachments, when
+ * PAPER_RECONCILER_BENCH_ATTACHMENTS is 1) from PAPER_RECONCILER_BENCH_SEED, and write it into Zotero.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} run env, clock, progress and libraryID, from runDisposableBench
+ * @returns {Promise<object>} the seed's result: ok, what was planted and written, and how long it took
+ */
+async function runSeedMode(rootContext, { env, clock, progress, libraryID }) {
+  const size = Number(env('PAPER_RECONCILER_BENCH_SIZE'));
+  const seed = Number(env('PAPER_RECONCILER_BENCH_SEED') || 1);
+  if (!Number.isInteger(size) || size <= 0) throw new Error('PAPER_RECONCILER_BENCH_SIZE must be a positive integer');
+  const withAttachments = env('PAPER_RECONCILER_BENCH_ATTACHMENTS') === '1';
+  const built = buildSyntheticLibrary(size, seed, { attachments: withAttachments });
+  const started = clock.now();
+  progress.note('seed records');
+  const seeded = await seedSyntheticLibrary(rootContext, built, { onYield: () => delay(rootContext, 0) });
+  let attachments = null;
+  if (withAttachments) {
+    progress.note('seed attachments');
+    attachments = await seedSyntheticAttachments(rootContext, built, {
+      parentIDs: seeded.parentIDs,
+      onYield: () => delay(rootContext, 0)
+    });
+  }
+  const seedMs = clock.now() - started;
+  const libraryItems = (await rootContext.collectCurrentLibraryItemIDs(libraryID)).length;
+  return {
+    ok: seeded.written === size && Object.keys(seeded.rejected).length === 0 && (!attachments || attachments.ok),
+    mode: 'seed', planted: built.planted, seedMs, written: seeded.written, rejected: seeded.rejected, libraryItems,
+    attachments
+  };
+}
+
+/**
  * Seed or measure, write the result the shell script reads, and quit Zotero.
  *
  * @param {object} [rootContext] the plugin object
@@ -2480,29 +2635,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
   let result;
 
   if (mode === 'seed') {
-    const size = Number(env('PAPER_RECONCILER_BENCH_SIZE'));
-    const seed = Number(env('PAPER_RECONCILER_BENCH_SEED') || 1);
-    if (!Number.isInteger(size) || size <= 0) throw new Error('PAPER_RECONCILER_BENCH_SIZE must be a positive integer');
-    const withAttachments = env('PAPER_RECONCILER_BENCH_ATTACHMENTS') === '1';
-    const built = buildSyntheticLibrary(size, seed, { attachments: withAttachments });
-    const started = clock.now();
-    progress.note('seed records');
-    const seeded = await seedSyntheticLibrary(rootContext, built, { onYield: () => delay(rootContext, 0) });
-    let attachments = null;
-    if (withAttachments) {
-      progress.note('seed attachments');
-      attachments = await seedSyntheticAttachments(rootContext, built, {
-        parentIDs: seeded.parentIDs,
-        onYield: () => delay(rootContext, 0)
-      });
-    }
-    const seedMs = clock.now() - started;
-    const libraryItems = (await rootContext.collectCurrentLibraryItemIDs(libraryID)).length;
-    result = {
-      ok: seeded.written === size && Object.keys(seeded.rejected).length === 0 && (!attachments || attachments.ok),
-      mode, planted: built.planted, seedMs, written: seeded.written, rejected: seeded.rejected, libraryItems,
-      attachments
-    };
+    result = await runSeedMode(rootContext, { env, clock, progress, libraryID });
   } else {
     const warmRuns = Number(env('PAPER_RECONCILER_BENCH_WARM_RUNS') || 3);
     // Zotero runs its own startup work for some seconds after the window appears. A person scans
