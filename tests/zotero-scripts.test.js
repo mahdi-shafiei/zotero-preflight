@@ -220,6 +220,12 @@ test('a fixture without a database, or with an unfinished write, is refused befo
   const wal = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.walfix'), BENCH_SOURCE_DIR: open });
   assert.match(wal.stderr, /zotero\.sqlite-wal/);
   assert.doesNotMatch(wal.stdout, /LAUNCHED/);
+  // The full-text index beside it is checked the same way.
+  const openIndex = fixtureDir(t);
+  fs.writeFileSync(path.join(openIndex, 'fulltext.sqlite-journal'), 'unfinished');
+  const journal = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.journalfix'), BENCH_SOURCE_DIR: openIndex });
+  assert.match(journal.stderr, /fulltext\.sqlite-journal/);
+  assert.doesNotMatch(journal.stdout, /LAUNCHED/);
 });
 
 // A cheap refusal, so it comes before the lock and the load settle: it was after them once, and on a
@@ -287,13 +293,15 @@ test('a fixture build needs a synthetic size, a new or empty directory, and meas
 
 // A stand-in Zotero that does what a real run leaves behind: a result for its mode, and for a seed
 // a data directory with both databases and a storage folder.
-function workingZotero(t, { seedOk = true } = {}) {
+function workingZotero(t, { seedOk = true, leaveWal = false, unreadableFile = false } = {}) {
   return fakeZotero(t, [
     'data="$PAPER_RECONCILER_BENCH_DATA_DIR"',
     'if [[ "$PAPER_RECONCILER_BENCH_MODE" == seed ]]; then',
     '  mkdir -p "$data/storage/K1"; echo db > "$data/zotero.sqlite"; echo idx > "$data/fulltext.sqlite"',
     '  : > "$data/storage/K1/a.pdf"; echo text > "$data/storage/K1/.zotero-ft-cache"',
-    `  echo '{"ok": ${seedOk}, "seedMs": 5, "written": 10, "planted": {"size": 10}, "attachments": {"queues": {"extraction": 0}, "states": {}, "placeholders": 1, "contents": 1}}' > "$PAPER_RECONCILER_BENCH_RESULT"`,
+    leaveWal ? '  echo unfinished > "$data/zotero.sqlite-wal"' : '',
+    unreadableFile ? '  echo bytes > "$data/storage/K1/b.pdf"; chmod 000 "$data/storage/K1/b.pdf"' : '',
+    `  echo '{"ok": ${seedOk}, "seedMs": 5, "written": 10, "planted": {"size": 10, "seed": 1}, "attachments": {"queues": {"extraction": 0}, "states": {}, "placeholders": 1, "contents": 1, "drain": {"passes": 1, "stalledPasses": 0}}}' > "$PAPER_RECONCILER_BENCH_RESULT"`,
     'else',
     '  echo \'{"ok": true, "runs": []}\' > "$PAPER_RECONCILER_BENCH_RESULT"',
     'fi'
@@ -319,7 +327,10 @@ test('a fixture build copies the seeded data directory out, writes fixture.json,
   assert.equal(fixture.kind, 'synthetic');
   assert.equal(fixture.size, 10);
   assert.equal(fixture.attachments, true);
-  assert.deepEqual(fixture.planted, { size: 10 });
+  assert.equal(fixture.seed, 1);
+  assert.equal(fixture.zotero, '', 'the stand-in has no application.ini, so no version: it still publishes');
+  assert.deepEqual(fixture.planted, { size: 10, seed: 1 });
+  assert.deepEqual(fixture.attachmentSeed.drain, { passes: 1, stalledPasses: 0 });
   assert.equal(fs.existsSync(path.join(profile, 'bench-results', 'measure.json')), false, 'nothing was measured');
   assert.equal(fs.existsSync(path.join(profile, 'zotero-data')), false, 'the profile copy is removed once the fixture holds it');
 });
@@ -327,14 +338,13 @@ test('a fixture build copies the seeded data directory out, writes fixture.json,
 // The copy goes to a sibling and is renamed onto the final path only when complete, so a build
 // killed mid-copy leaves no directory at the final path for a later run to mistake for a fixture.
 test('a fixture build that dies during the copy leaves nothing at the final path', (t) => {
-  const { bin } = workingZotero(t);
+  // A copy that fails part-way: the seeded library holds a storage file the copy can stat but not
+  // read, so it fails after the databases are copied.
+  const { bin } = workingZotero(t, { unreadableFile: true });
   const out = tempDir(t, 'killed-fixture');
-  // A copy that fails part-way: `cp` is shadowed for the script by one that writes a file and exits 1.
-  const shim = tempDir(t, 'shim');
-  fs.mkdirSync(shim);
-  fs.writeFileSync(path.join(shim, 'cp'), '#!/usr/bin/env bash\nfor last; do :; done\nif [[ "$last" == *fixture* ]]; then mkdir -p "$last" && : > "$last/half-written"; exit 1; fi\nexec /bin/cp "$@"\n', { mode: 0o755 });
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.killcopy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out, PATH: `${shim}:${process.env.PATH}` });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.killcopy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
   assert.notEqual(run.status, 0, 'the failed copy fails the build');
+  assert.match(run.stderr, /EACCES/, 'and it failed in the copy, not before it');
   assert.equal(fs.existsSync(out), false, 'nothing at the final path');
   const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
   assert.deepEqual(siblings, [], 'no partial copy left beside it either');
@@ -347,6 +357,17 @@ test('CONTROL: a seed that did not succeed writes no fixture', (t) => {
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /no fixture was written/);
   assert.equal(fs.existsSync(path.join(out, 'zotero.sqlite')), false);
+});
+
+test('a seeded library whose database was left open writes no fixture', (t) => {
+  const { bin } = workingZotero(t, { leaveWal: true });
+  const out = tempDir(t, 'open-fixture');
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.buildwal'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /zotero\.sqlite-wal/);
+  assert.equal(fs.existsSync(out), false, 'nothing at the final path');
+  const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
+  assert.deepEqual(siblings, []);
 });
 
 test('a run that reaches its report removes the library it copied in, unless asked to keep it', (t) => {

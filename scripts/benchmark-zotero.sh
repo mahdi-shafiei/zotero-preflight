@@ -16,8 +16,9 @@
 #   BENCH_SOURCE_DIR=path   copy a whole fixture data directory -- zotero.sqlite, fulltext.sqlite and
 #                           storage/ -- into the profile and measure it. A fixture is built once:
 #                           synthetic by BENCH_FIXTURE_OUT below, a real library's by
-#                           scripts/build-bench-fixture.js. Both write its fixture.json last, so a
-#                           directory without one is an unfinished build and is refused; a
+#                           scripts/build-bench-fixture.js, which publishes both kinds and writes
+#                           fixture.json last, so a directory without one is an unfinished build and
+#                           is refused; a
 #                           synthetic fixture's supplies the planted counts the run is checked against.
 # Optional:
 #   BENCH_SEED=1            generator seed for BENCH_SIZE
@@ -26,8 +27,8 @@
 #                           routes: zero-byte files, and text through the synced-content route. Off,
 #                           the library is the one every earlier synthetic figure was taken on.
 #   BENCH_FIXTURE_OUT=dir   build a fixture instead of measuring: seed BENCH_SIZE records, then
-#                           copy the data directory to `dir` (new or empty) with a fixture.json, and
-#                           stop. A build is heavy work, not a measurement, so it takes no machine
+#                           publish the data directory to `dir` (new or empty) with a fixture.json,
+#                           through scripts/build-bench-fixture.js, and stop. A build is heavy work, not a measurement, so it takes no machine
 #                           lock and checks no load.
 #   BENCH_KEEP_DATA=1       keep the library copied into the profile after the report. By default
 #                           a run that reaches its report removes it: a fixture can be tens of GB,
@@ -128,6 +129,13 @@ require_closed_database() {
       exit 1
     fi
   done
+}
+# A library's databases: the one named, and the full-text index beside it when there is one.
+require_closed_library() {
+  local db="$1" index
+  index="$(dirname "$db")/fulltext.sqlite"
+  require_closed_database "$db"
+  if [[ -f "$index" ]]; then require_closed_database "$index"; fi
 }
 
 # A busy machine cannot be measured on, and cannot be corrected for afterwards. Runs launched while
@@ -280,14 +288,11 @@ if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
     echo "BENCH_SOURCE_DB is not a file: $BENCH_SOURCE_DB" >&2
     exit 1
   fi
-  require_closed_database "$BENCH_SOURCE_DB"
   # The full-text index beside it is part of the library a person has: Zotero 10 rebuilds a missing
   # one for the whole library in the background, in transactions every timed change then waits
   # behind (fulltext.js, startQueueDrain). Copied with the database when it is there.
+  require_closed_library "$BENCH_SOURCE_DB"
   source_fulltext="$(dirname "$BENCH_SOURCE_DB")/fulltext.sqlite"
-  if [[ -f "$source_fulltext" ]]; then
-    require_closed_database "$source_fulltext"
-  fi
 fi
 if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
   if [[ ! -f "$BENCH_SOURCE_DIR/zotero.sqlite" ]]; then
@@ -301,10 +306,7 @@ if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
     echo "BENCH_SOURCE_DIR holds no fixture.json, so it is not a finished fixture: $BENCH_SOURCE_DIR" >&2
     exit 1
   fi
-  require_closed_database "$BENCH_SOURCE_DIR/zotero.sqlite"
-  if [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]]; then
-    require_closed_database "$BENCH_SOURCE_DIR/fulltext.sqlite"
-  fi
+  require_closed_library "$BENCH_SOURCE_DIR/zotero.sqlite"
 fi
 
 # The post-upgrade and sync-reminder banners shift the layout and take focus in a fresh profile;
@@ -356,15 +358,22 @@ require_room_for() {
 # second, not a wait on the lock and the load settle. (It was after them once, and a refused copy
 # sat out a 300 s settle on a loaded machine before saying so.) The profile exists by now, so its
 # filesystem can be asked.
+# The parts of a data directory a fixture is made of, into the array named by $2: zotero.sqlite,
+# then fulltext.sqlite and storage/ when they are there.
+library_parts() {
+  local -n library_parts_out="$2"
+  library_parts_out=("$1/zotero.sqlite")
+  if [[ -f "$1/fulltext.sqlite" ]]; then library_parts_out+=("$1/fulltext.sqlite"); fi
+  if [[ -d "$1/storage" ]]; then library_parts_out+=("$1/storage"); fi
+}
+
 copy_sources=()
 if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
   copy_sources=("$BENCH_SOURCE_DB")
   [[ -f "$source_fulltext" ]] && copy_sources+=("$source_fulltext")
 fi
 if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
-  copy_sources=("$BENCH_SOURCE_DIR/zotero.sqlite")
-  [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]] && copy_sources+=("$BENCH_SOURCE_DIR/fulltext.sqlite")
-  [[ -d "$BENCH_SOURCE_DIR/storage" ]] && copy_sources+=("$BENCH_SOURCE_DIR/storage")
+  library_parts "$BENCH_SOURCE_DIR" copy_sources
 fi
 if [[ "${#copy_sources[@]}" -gt 0 ]]; then
   require_room_for "${copy_sources[@]}"
@@ -434,17 +443,19 @@ if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
   copied_library=1
 fi
 if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
-  copy_verified "$BENCH_SOURCE_DIR/zotero.sqlite" "$zotero_data_dir/zotero.sqlite"
-  if [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]]; then
-    copy_verified "$BENCH_SOURCE_DIR/fulltext.sqlite" "$zotero_data_dir/fulltext.sqlite"
-  fi
-  if [[ -d "$BENCH_SOURCE_DIR/storage" ]]; then
-    cp -a -- "$BENCH_SOURCE_DIR/storage" "$zotero_data_dir/storage"
-    if ! diff -rq -- "$BENCH_SOURCE_DIR/storage" "$zotero_data_dir/storage" >/dev/null; then
-      echo "The copy of the fixture's storage differs from its source: $BENCH_SOURCE_DIR/storage" >&2
-      exit 1
+  library_parts "$BENCH_SOURCE_DIR" source_parts
+  for part in "${source_parts[@]}"; do
+    target="$zotero_data_dir/$(basename "$part")"
+    if [[ -d "$part" ]]; then
+      cp -a -- "$part" "$target"
+      if ! diff -rq -- "$part" "$target" >/dev/null; then
+        echo "The copy of the fixture's storage differs from its source: $part" >&2
+        exit 1
+      fi
+    else
+      copy_verified "$part" "$target"
     fi
-  fi
+  done
   cp -- "$BENCH_SOURCE_DIR/fixture.json" "$results/fixture.json"
   copied_library=1
 fi
@@ -563,57 +574,19 @@ fi
 # A fixture is the data directory as the seeding Zotero left it, once that Zotero has exited:
 # both databases closed, and storage/ with every placeholder and text cache it wrote.
 if [[ "$building_fixture" == 1 ]]; then
+  # Published by the same code as a library-copy fixture (scripts/build-bench-fixture.js): only for
+  # a seed that succeeded and a closed database, built in a sibling and renamed onto
+  # BENCH_FIXTURE_OUT once fixture.json is written, so the final path is absent or finished.
   set +e
-  RESULT="$results/seed.json" node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(process.env.RESULT, "utf8")).ok === true ? 0 : 1)'
-  seed_ok=$?
+  node scripts/build-bench-fixture.js synthetic --data "$zotero_data_dir" --seed-result "$results/seed.json" \
+    --zotero "$zotero_version" --out "$BENCH_FIXTURE_OUT" > "$results/fixture-publish.log" 2>&1
+  publish_status=$?
   set -e
-  if [[ "$seed_ok" -ne 0 ]]; then
-    echo "The seed did not succeed, so no fixture was written; see $results/seed.json" >&2
+  if [[ "$publish_status" -ne 0 ]]; then
+    cat "$results/fixture-publish.log" >&2
+    echo "Publishing the fixture failed (exit $publish_status); see $results/seed.json" >&2
     exit 1
   fi
-  require_closed_database "$zotero_data_dir/zotero.sqlite"
-  [[ -f "$zotero_data_dir/fulltext.sqlite" ]] && require_closed_database "$zotero_data_dir/fulltext.sqlite"
-  # Built in a sibling and renamed onto BENCH_FIXTURE_OUT only when complete. A rename within one
-  # filesystem is atomic, so the final path is either absent or a finished fixture: a build killed
-  # mid-copy cannot leave a half-copied library there for a later run to measure.
-  fixture_building="${BENCH_FIXTURE_OUT%/}.partial-$$"
-  if [[ -e "$fixture_building" ]]; then
-    echo "A build directory is already there: $fixture_building" >&2
-    exit 1
-  fi
-  discard_fixture_build() {
-    echo "$1; nothing was written to $BENCH_FIXTURE_OUT" >&2
-    rm -rf -- "$fixture_building"
-    exit 1
-  }
-  mkdir -p -- "$fixture_building"
-  fixture_sources=("$zotero_data_dir/zotero.sqlite")
-  [[ -f "$zotero_data_dir/fulltext.sqlite" ]] && fixture_sources+=("$zotero_data_dir/fulltext.sqlite")
-  [[ -d "$zotero_data_dir/storage" ]] && fixture_sources+=("$zotero_data_dir/storage")
-  set +e
-  cp -a -- "${fixture_sources[@]}" "$fixture_building/"
-  copy_status=$?
-  set -e
-  [[ "$copy_status" -eq 0 ]] || discard_fixture_build "Copying the seeded library failed (cp exit $copy_status)"
-  set +e
-  RESULT="$results/seed.json" OUT="$fixture_building/fixture.json" ZOTERO_VERSION="$zotero_version" \
-    SIZE="$BENCH_SIZE" SEED="${BENCH_SEED:-1}" ATTACHMENTS="${BENCH_ATTACHMENTS:-0}" node -e '
-const fs = require("node:fs");
-const seed = JSON.parse(fs.readFileSync(process.env.RESULT, "utf8"));
-const fixture = {
-  kind: "synthetic", size: Number(process.env.SIZE), seed: Number(process.env.SEED),
-  attachments: process.env.ATTACHMENTS === "1", zotero: process.env.ZOTERO_VERSION,
-  builtAt: new Date().toISOString(), seedMs: seed.seedMs, planted: seed.planted,
-  attachmentSeed: seed.attachments ? { queues: seed.attachments.queues, states: seed.attachments.states,
-    placeholders: seed.attachments.placeholders, contents: seed.attachments.contents } : null
-};
-fs.writeFileSync(process.env.OUT, `${JSON.stringify(fixture, null, 2)}\n`);'
-  marker_status=$?
-  set -e
-  [[ "$marker_status" -eq 0 ]] || discard_fixture_build "Writing fixture.json failed (exit $marker_status)"
-  # Validated empty above, so removing it loses nothing; mv -T then renames onto the absent path.
-  if [[ -d "$BENCH_FIXTURE_OUT" ]]; then rmdir -- "$BENCH_FIXTURE_OUT"; fi
-  mv -T -- "$fixture_building" "$BENCH_FIXTURE_OUT"
   echo "Fixture written: $BENCH_FIXTURE_OUT ($(bytes_used "$BENCH_FIXTURE_OUT") bytes)"
   remove_copied_library
   exit 0

@@ -369,10 +369,12 @@ function parseArgs(argv) {
   const out = { kind };
   for (let i = 0; i < args.length; i += 2) {
     const name = flags[args[i]];
-    if (!name || !args[i + 1]) throw new Error(USAGE);
+    if (!name || args[i + 1] === undefined) throw new Error(USAGE);
     out[name] = args[i + 1];
   }
-  if (Object.values(flags).some((name) => !out[name])) throw new Error(USAGE);
+  // Every path must be named; the Zotero version may be empty, when benchmark-zotero.sh could not
+  // read it from the installation, as the fixture's manifest has always allowed.
+  if (Object.values(flags).some((name) => out[name] === undefined || (out[name] === '' && name !== 'zotero'))) throw new Error(USAGE);
   return out;
 }
 
