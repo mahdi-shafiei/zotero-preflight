@@ -15,7 +15,9 @@ const {
   supersededLinesOk,
   CITATION_KEY_SEED,
   CITATION_KEY_CONFLICT,
-  CITATION_KEY_SUPERSEDED
+  CITATION_KEY_SUPERSEDED,
+  waitForExtraMigration,
+  EXTRA_MIGRATION_FLAG_SQL
 } = require('../plugin/modules/e2e-driver');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
@@ -1580,4 +1582,82 @@ test('Stop pressed in a scan\'s window ends the scan at its next phase, with no 
   assert.match(outcome.messageText, /^Stopped\. The scan ended before it finished; nothing was written\.$/);
   assert.equal(outcome.stopHidden, true);
   assert.equal(outcome.closeShown, true);
+});
+
+// --- Zotero's own Extra-field migration -----------------------------------------------------
+//
+// A fresh profile's schema setup flags a one-time migration of Extra lines into real fields, and
+// Zotero runs it in the background once its startup sync has resolved (zotero.js:807, 10.0.9),
+// deleting the flag when it is done. Measured 2026-11-24 in a GitHub e2e: it landed after the
+// seeding and moved three seeded `Citation Key:` lines into the native field between the plugin's
+// preview and its apply, so the citation-key leg failed on timing alone. The fakes model the flag
+// as the settings row the host reads and deletes.
+
+function migrationHost(flagReads) {
+  const reads = [];
+  const events = [];
+  const Zotero = {
+    Schema: {},
+    DB: {
+      valueQueryAsync: async (sql) => {
+        reads.push(sql);
+        events.push('flag');
+        return flagReads.length > 1 ? flagReads.shift() : flagReads[0];
+      }
+    },
+    Promise: { delay: async () => {} }
+  };
+  return { context: { Zotero }, reads, events };
+}
+
+test('the wait reads the host flag until Zotero clears it, and reports that it waited', async () => {
+  const host = migrationHost([1, 1, 0]);
+  const outcome = await waitForExtraMigration(host.context, { pollMs: 1, timeoutMs: 1000 });
+  assert.equal(outcome.ran, true);
+  assert.equal(outcome.pendingAtStart, true);
+  assert.equal(host.reads.length, 3);
+  assert.ok(host.reads.every((sql) => sql === EXTRA_MIGRATION_FLAG_SQL));
+  assert.match(EXTRA_MIGRATION_FLAG_SQL, /setting='globalSchema' AND key='migrateExtra'/);
+});
+
+test('with no migration pending the wait reads once and goes on', async () => {
+  const host = migrationHost([0]);
+  const outcome = await waitForExtraMigration(host.context, { pollMs: 1, timeoutMs: 1000 });
+  assert.equal(outcome.ran, true);
+  assert.equal(outcome.pendingAtStart, false);
+  assert.equal(host.reads.length, 1);
+});
+
+test('CONTROL: a migration that never finishes fails the run rather than racing it', async () => {
+  const host = migrationHost([1]);
+  await assert.rejects(waitForExtraMigration(host.context, { pollMs: 1, timeoutMs: 20 }), /Extra-field migration/);
+});
+
+test('a host without Zotero.Schema reports the wait as not run, and why', async () => {
+  const outcome = await waitForExtraMigration({ Zotero: { DB: { valueQueryAsync: async () => { throw new Error('must not be asked'); } } } });
+  assert.equal(outcome.ran, false);
+  assert.match(outcome.reason, /Zotero\.Schema/);
+});
+
+test('the e2e run waits for the migration before it seeds anything', async () => {
+  const host = migrationHost([1, 0]);
+  host.context.Zotero.Libraries = { userLibraryID: 1 };
+  host.context.Zotero.Item = class {
+    constructor() { host.events.push('item'); this.fields = {}; }
+    setField(field, value) { this.fields[field] = value; }
+    setCreators() {}
+    getField(field) { return this.fields[field] || ''; }
+    async saveTx() { this.id = 1; this.key = 'SEEDED01'; }
+  };
+  host.context.Zotero.debug = () => {};
+  // No plan builders: the run stops right after its first seed, which is all this test needs.
+  await assert.rejects(runDisposableE2E(host.context, {
+    env: {
+      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
+      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
+      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+    },
+    writeTextFile: async () => {}
+  }), /unavailable/);
+  assert.deepEqual(host.events.slice(0, 3), ['flag', 'flag', 'item'], 'both flag reads come before the first seeded item');
 });

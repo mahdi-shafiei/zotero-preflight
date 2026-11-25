@@ -1632,6 +1632,46 @@ async function readScanProgressOutcome(rootContext, options, items) {
   return outcome;
 }
 
+// Zotero's one-time migration of Extra lines into real fields. A fresh profile's schema setup writes
+// this row (schema.js, _updateGlobalSchema) before any plugin starts; Zotero.Schema.migrateExtraFields
+// runs once the main pane has opened and the startup sync resolved (zotero.js:807, zoteroPane.js:876,
+// 10.0.9), and deletes the row as its last step. Nothing else marks its end: no promise is kept.
+//
+// This driver starts with the plugin, before the main pane opens, so without a wait every leg runs
+// while that migration is still to come. Measured 2026-11-24 in two GitHub runs on Zotero 10.0.8:
+// both migrated seeded records mid-run (the duplicate pair's `Citation Key:` lines in one, those and
+// the malformed citation-key record in the other); the second landed between the citation-key
+// leg's preview and its apply, so that leg failed on timing alone. Waiting on the row is waiting on
+// the host's own completion signal.
+const EXTRA_MIGRATION_FLAG_SQL = "SELECT COUNT(*) FROM settings WHERE setting='globalSchema' AND key='migrateExtra'";
+
+/**
+ * Wait until Zotero has finished migrating Extra fields, before anything is seeded.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} [tuning] pollMs, and timeoutMs: the bound, after which the run fails rather than
+ *   race the migration. 60 s is a decision, not a measurement: the migration it waits on took
+ *   67 ms for three items in the run that found it, and the e2e launch itself is bounded at 120 s.
+ * @returns {Promise<object>} ran, pendingAtStart and waitedMs; or ran false and the reason
+ * @throws {Error} when the migration is still pending at the bound
+ */
+async function waitForExtraMigration(rootContext, { pollMs = 100, timeoutMs = 60000 } = {}) {
+  const Zotero = getZotero(rootContext);
+  // Only the real host has Zotero.Schema, which owns the migration; the node fakes do not.
+  if (!Zotero?.Schema) return { ran: false, reason: 'the host has no Zotero.Schema' };
+  const started = Date.now();
+  const pendingAtStart = Number(await Zotero.DB.valueQueryAsync(EXTRA_MIGRATION_FLAG_SQL)) > 0;
+  let pending = pendingAtStart;
+  while (pending) {
+    if (Date.now() - started >= timeoutMs) {
+      throw new Error(`Zotero's Extra-field migration was still pending after ${timeoutMs} ms; seeding now would race it`);
+    }
+    await delay(rootContext, pollMs);
+    pending = Number(await Zotero.DB.valueQueryAsync(EXTRA_MIGRATION_FLAG_SQL)) > 0;
+  }
+  return { ran: true, pendingAtStart, waitedMs: Date.now() - started };
+}
+
 /**
  * Drive every leg against a live Zotero and write the result file the shell script reads.
  *
@@ -1651,6 +1691,8 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   assertDisposableE2EPaths({ profileDir, dataDir });
   if (!resultPath) throw new Error('PAPER_RECONCILER_E2E_RESULT is required');
 
+  // Before the first seed: a migration that lands later rewrites the seeded citation keys.
+  const extraMigration = await waitForExtraMigration(rootContext);
   const item = await seedDisposableItem(rootContext);
   const itemsByRef = new Map([[itemRefKey(itemRef(item)), item]]);
   const createPlan = rootContext.createOpenAlexUpdateRepairPlan || rootContext.PaperReconciler?.createOpenAlexUpdateRepairPlan;
@@ -1958,6 +2000,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     applyProgress: { outcome: progressOutcome, progressOk },
     scanProgress: { outcome: scanOutcome, scanProgressOk },
     previewDialog,
+    extraMigration,
     undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
   };
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
@@ -2002,6 +2045,8 @@ function startDisposableE2E(rootContext = root, options = {}) {
 const api = {
   assertDisposableE2EPaths,
   runDisposableE2E,
+  waitForExtraMigration,
+  EXTRA_MIGRATION_FLAG_SQL,
   PREVIEW_PROBE_ROWS,
   buildPreviewProbePlan,
   measurePreviewWindow,

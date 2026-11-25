@@ -323,6 +323,26 @@ test('the e2e script fails a result in which the scan-progress leg did not run, 
   assert.match(run.stderr, /scan-progress leg did not run: no scanWithProgress or no window watcher/);
 });
 
+// The wait for Zotero's own Extra-field migration has nothing to wait for in node, so the script
+// insists on it in the host: without it, a migration that lands after the seeding rewrites the
+// seeded citation keys between preview and apply, and the citation-key leg fails on timing alone.
+const RAN_EXTRA_MIGRATION = Object.freeze({ ran: true, pendingAtStart: true, waitedMs: 120 });
+
+test('the e2e script fails a result in which the Extra-migration wait did not run, and says why', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS,
+    scanProgress: RAN_SCAN_PROGRESS,
+    extraMigration: { ran: false, reason: 'the host has no Zotero.Schema' }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /Extra-field migration wait did not run: the host has no Zotero\.Schema/);
+});
+
 test('CONTROL: the e2e script passes a result in which every host-only leg ran and passed', () => {
   const run = runE2EWith({
     ok: true,
@@ -331,7 +351,8 @@ test('CONTROL: the e2e script passes a result in which every host-only leg ran a
     rollback: RAN_ROLLBACK,
     noticeBatching: RAN_NOTICE_BATCHING,
     applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS
+    scanProgress: RAN_SCAN_PROGRESS,
+    extraMigration: RAN_EXTRA_MIGRATION
   });
   assert.equal(run.status, 0, run.stderr);
 });
