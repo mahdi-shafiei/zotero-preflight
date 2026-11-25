@@ -166,5 +166,27 @@ test('CONTROL: room for the databases is not room for the files; the second chec
     /Not enough room/
   );
   assert.equal(reading, 2, 'both checks ran');
-  assert.equal(fs.existsSync(path.join(out, 'storage')), false, 'no file was written');
+  assert.equal(fs.existsSync(out), false, 'nothing at the final path, not even the databases');
+  const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
+  assert.deepEqual(siblings, [], 'and no partial build beside it');
+});
+
+test('a build that fails part-way leaves nothing at the final path', async (t) => {
+  const { copy, storage, out } = makeSource(t);
+  // A source file the build can stat but not read: the copy fails mid-way, after the databases and
+  // some files are already written. (Mode 000 stops a non-root reader; the temp directory's own
+  // cleanup still removes it.)
+  fs.chmodSync(path.join(storage, 'PART0002', 'b.pdf'), 0o000);
+  await assert.rejects(buildLibraryCopyFixture({ copyDir: copy, storageDir: storage, outDir: out }));
+  assert.equal(fs.existsSync(out), false);
+  const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
+  assert.deepEqual(siblings, []);
+});
+
+test('CONTROL: a finished build is at the final path, with fixture.json, and nothing beside it', async (t) => {
+  const { copy, storage, out } = makeSource(t);
+  await buildLibraryCopyFixture({ copyDir: copy, storageDir: storage, outDir: out });
+  assert.ok(fs.existsSync(path.join(out, 'fixture.json')));
+  const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
+  assert.deepEqual(siblings, [path.basename(out)]);
 });

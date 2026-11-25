@@ -225,6 +225,18 @@ test('a fixture without a database, or with an unfinished write, is refused befo
 // A cheap refusal, so it comes before the lock and the load settle: it was after them once, and on a
 // loaded machine this test sat out a 300 s settle and was then refused for load, never reaching the
 // room check. A busy load here makes that order fail fast rather than slowly.
+// A fixture is finished only when its fixture.json is there: both builders write it last, after
+// everything else is in place. A directory without one is an interrupted build, and measuring it
+// would report numbers about a half-written library rather than fail.
+test('a fixture directory without fixture.json is refused as unfinished, before launch', (t) => {
+  const { bin } = fakeZotero(t);
+  const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nojson'), BENCH_SOURCE_DIR: fixtureDir(t, { fixtureJson: false })
+  });
+  assert.match(stderr, /holds no fixture\.json/);
+  assert.doesNotMatch(stdout, /LAUNCHED/);
+});
+
 test('a copy that would not fit beside the profile is refused before anything is copied', (t) => {
   const { bin } = fakeZotero(t);
   const profile = tempDir(t, 'paper-reconciler-bench.full');
@@ -310,6 +322,22 @@ test('a fixture build copies the seeded data directory out, writes fixture.json,
   assert.deepEqual(fixture.planted, { size: 10 });
   assert.equal(fs.existsSync(path.join(profile, 'bench-results', 'measure.json')), false, 'nothing was measured');
   assert.equal(fs.existsSync(path.join(profile, 'zotero-data')), false, 'the profile copy is removed once the fixture holds it');
+});
+
+// The copy goes to a sibling and is renamed onto the final path only when complete, so a build
+// killed mid-copy leaves no directory at the final path for a later run to mistake for a fixture.
+test('a fixture build that dies during the copy leaves nothing at the final path', (t) => {
+  const { bin } = workingZotero(t);
+  const out = tempDir(t, 'killed-fixture');
+  // A copy that fails part-way: `cp` is shadowed for the script by one that writes a file and exits 1.
+  const shim = tempDir(t, 'shim');
+  fs.mkdirSync(shim);
+  fs.writeFileSync(path.join(shim, 'cp'), '#!/usr/bin/env bash\nfor last; do :; done\nif [[ "$last" == *fixture* ]]; then mkdir -p "$last" && : > "$last/half-written"; exit 1; fi\nexec /bin/cp "$@"\n', { mode: 0o755 });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.killcopy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out, PATH: `${shim}:${process.env.PATH}` });
+  assert.notEqual(run.status, 0, 'the failed copy fails the build');
+  assert.equal(fs.existsSync(out), false, 'nothing at the final path');
+  const siblings = fs.readdirSync(path.dirname(out)).filter((name) => name.startsWith(path.basename(out)));
+  assert.deepEqual(siblings, [], 'no partial copy left beside it either');
 });
 
 test('CONTROL: a seed that did not succeed writes no fixture', (t) => {

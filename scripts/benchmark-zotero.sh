@@ -16,8 +16,9 @@
 #   BENCH_SOURCE_DIR=path   copy a whole fixture data directory -- zotero.sqlite, fulltext.sqlite and
 #                           storage/ -- into the profile and measure it. A fixture is built once:
 #                           synthetic by BENCH_FIXTURE_OUT below, a real library's by
-#                           scripts/build-bench-fixture.js. Its fixture.json, when there is one,
-#                           supplies the planted counts the run is checked against.
+#                           scripts/build-bench-fixture.js. Both write its fixture.json last, so a
+#                           directory without one is an unfinished build and is refused; a
+#                           synthetic fixture's supplies the planted counts the run is checked against.
 # Optional:
 #   BENCH_SEED=1            generator seed for BENCH_SIZE
 #   BENCH_ATTACHMENTS=1     give the BENCH_SIZE records attachments in the measured shape of a real
@@ -293,6 +294,13 @@ if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
     echo "BENCH_SOURCE_DIR holds no zotero.sqlite: $BENCH_SOURCE_DIR" >&2
     exit 1
   fi
+  # The completion marker: both builders write it last, after everything it describes. Without it
+  # the directory is an interrupted build, and measuring it would report numbers about a
+  # half-written library instead of failing.
+  if [[ ! -f "$BENCH_SOURCE_DIR/fixture.json" ]]; then
+    echo "BENCH_SOURCE_DIR holds no fixture.json, so it is not a finished fixture: $BENCH_SOURCE_DIR" >&2
+    exit 1
+  fi
   require_closed_database "$BENCH_SOURCE_DIR/zotero.sqlite"
   if [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]]; then
     require_closed_database "$BENCH_SOURCE_DIR/fulltext.sqlite"
@@ -437,9 +445,7 @@ if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
       exit 1
     fi
   fi
-  if [[ -f "$BENCH_SOURCE_DIR/fixture.json" ]]; then
-    cp -- "$BENCH_SOURCE_DIR/fixture.json" "$results/fixture.json"
-  fi
+  cp -- "$BENCH_SOURCE_DIR/fixture.json" "$results/fixture.json"
   copied_library=1
 fi
 
@@ -567,12 +573,30 @@ if [[ "$building_fixture" == 1 ]]; then
   fi
   require_closed_database "$zotero_data_dir/zotero.sqlite"
   [[ -f "$zotero_data_dir/fulltext.sqlite" ]] && require_closed_database "$zotero_data_dir/fulltext.sqlite"
-  mkdir -p -- "$BENCH_FIXTURE_OUT"
+  # Built in a sibling and renamed onto BENCH_FIXTURE_OUT only when complete. A rename within one
+  # filesystem is atomic, so the final path is either absent or a finished fixture: a build killed
+  # mid-copy cannot leave a half-copied library there for a later run to measure.
+  fixture_building="${BENCH_FIXTURE_OUT%/}.partial-$$"
+  if [[ -e "$fixture_building" ]]; then
+    echo "A build directory is already there: $fixture_building" >&2
+    exit 1
+  fi
+  discard_fixture_build() {
+    echo "$1; nothing was written to $BENCH_FIXTURE_OUT" >&2
+    rm -rf -- "$fixture_building"
+    exit 1
+  }
+  mkdir -p -- "$fixture_building"
   fixture_sources=("$zotero_data_dir/zotero.sqlite")
   [[ -f "$zotero_data_dir/fulltext.sqlite" ]] && fixture_sources+=("$zotero_data_dir/fulltext.sqlite")
   [[ -d "$zotero_data_dir/storage" ]] && fixture_sources+=("$zotero_data_dir/storage")
-  cp -a -- "${fixture_sources[@]}" "$BENCH_FIXTURE_OUT/"
-  RESULT="$results/seed.json" OUT="$BENCH_FIXTURE_OUT/fixture.json" ZOTERO_VERSION="$zotero_version" \
+  set +e
+  cp -a -- "${fixture_sources[@]}" "$fixture_building/"
+  copy_status=$?
+  set -e
+  [[ "$copy_status" -eq 0 ]] || discard_fixture_build "Copying the seeded library failed (cp exit $copy_status)"
+  set +e
+  RESULT="$results/seed.json" OUT="$fixture_building/fixture.json" ZOTERO_VERSION="$zotero_version" \
     SIZE="$BENCH_SIZE" SEED="${BENCH_SEED:-1}" ATTACHMENTS="${BENCH_ATTACHMENTS:-0}" node -e '
 const fs = require("node:fs");
 const seed = JSON.parse(fs.readFileSync(process.env.RESULT, "utf8"));
@@ -584,6 +608,12 @@ const fixture = {
     placeholders: seed.attachments.placeholders, contents: seed.attachments.contents } : null
 };
 fs.writeFileSync(process.env.OUT, `${JSON.stringify(fixture, null, 2)}\n`);'
+  marker_status=$?
+  set -e
+  [[ "$marker_status" -eq 0 ]] || discard_fixture_build "Writing fixture.json failed (exit $marker_status)"
+  # Validated empty above, so removing it loses nothing; mv -T then renames onto the absent path.
+  if [[ -d "$BENCH_FIXTURE_OUT" ]]; then rmdir -- "$BENCH_FIXTURE_OUT"; fi
+  mv -T -- "$fixture_building" "$BENCH_FIXTURE_OUT"
   echo "Fixture written: $BENCH_FIXTURE_OUT ($(bytes_used "$BENCH_FIXTURE_OUT") bytes)"
   remove_copied_library
   exit 0

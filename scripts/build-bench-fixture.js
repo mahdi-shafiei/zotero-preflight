@@ -127,7 +127,10 @@ async function listFolders(storageDir, keys, concurrency) {
 }
 
 /**
- * Build the fixture.
+ * Build the fixture: into a sibling directory, renamed onto `outDir` only once everything is copied,
+ * verified and fixture.json is written. A rename within one filesystem is atomic, so `outDir` is
+ * either absent or a finished fixture -- never a half-copied library a later run would measure
+ * without knowing. A build that fails removes its sibling.
  *
  * @param {object} options copyDir, storageDir, outDir, headroomBytes, concurrency, log, and
  *   freeBytes (the free-space reading, replaceable so a test can fill the disk)
@@ -147,12 +150,27 @@ async function buildLibraryCopyFixture({ copyDir, storageDir, outDir, headroomBy
     databases.push(indexDb);
   }
   requireRoom(outDir, databases.reduce((sum, db) => sum + fs.statSync(db).size, 0), headroomBytes, freeBytes);
-  fs.mkdirSync(outDir, { recursive: true });
-  for (const db of databases) await copyVerified(db, path.join(outDir, path.basename(db)));
+  const building = `${path.resolve(outDir)}.partial-${process.pid}`;
+  if (fs.existsSync(building)) throw new Error(`A build directory is already there: ${building}`);
+  fs.mkdirSync(building, { recursive: true });
+  try {
+    const manifest = await buildInto(building, { copyDir, storageDir, outDir, databases, headroomBytes, concurrency, log, freeBytes });
+    // An empty `outDir` is replaced by the rename; an absent one is created by it.
+    if (fs.existsSync(outDir)) fs.rmdirSync(outDir);
+    fs.renameSync(building, outDir);
+    return manifest;
+  } catch (error) {
+    fs.rmSync(building, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function buildInto(building, { copyDir, storageDir, outDir, databases, headroomBytes, concurrency, log, freeBytes }) {
+  for (const db of databases) await copyVerified(db, path.join(building, path.basename(db)));
   log('databases copied');
 
   // Read from the copy, which is ours: opening the source would create a -shm beside it.
-  const rows = readAttachmentRows(path.join(outDir, 'zotero.sqlite'));
+  const rows = readAttachmentRows(path.join(building, 'zotero.sqlite'));
   log(`${rows.length} attachments; listing their folders`);
   const folders = await listFolders(storageDir, [...new Set(rows.map((row) => row.key))], concurrency);
   const plans = rows.map((row) => ({ row, plan: planAttachment(row, folders.get(row.key)) }));
@@ -175,7 +193,7 @@ async function buildLibraryCopyFixture({ copyDir, storageDir, outDir, headroomBy
 
   let verified = true;
   for (const transfer of transfers) {
-    const dir = path.join(outDir, 'storage', transfer.key);
+    const dir = path.join(building, 'storage', transfer.key);
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, transfer.to);
     if (transfer.real) {
@@ -201,8 +219,9 @@ async function buildLibraryCopyFixture({ copyDir, storageDir, outDir, headroomBy
     bytesCopied: needed,
     verified
   };
-  fs.writeFileSync(path.join(outDir, 'fixture.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  if (!verified) throw new Error(`A copied file differs in size from its source; see ${path.join(outDir, 'fixture.json')}`);
+  if (!verified) throw new Error('A copied file differs in size from its source; the build was discarded');
+  // Last, and only for a verified build: fixture.json is what says a fixture is finished.
+  fs.writeFileSync(path.join(building, 'fixture.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
 
