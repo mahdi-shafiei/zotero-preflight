@@ -198,9 +198,17 @@ test("the planted attachment counts are what the plugin's own scan reports", asy
 // item that knows its key and storage directory, the synced-content route that ends in a row
 // (fulltext.js:1079, :2073), and the extraction queue that turns an attachment with no row into a
 // MISSING one (:1491, :1453).
+//
+// It also models what makes a drain need more than one pass: another caller holding the host's
+// single indexing flag, in which case every processor returns at once having done nothing
+// (`contendedPasses`, fulltext.js:1337, :1492, :1640); a content-index backlog the index processor
+// works through one item per call (`slowBacklog`); and queued notes (`notes`), which only the note
+// processor drains.
 
-function fakeHost({ stuckQueue = false, wrongState = null } = {}) {
+function fakeHost({ stuckQueue = false, wrongState = null, contendedPasses = 0, slowBacklog = 0, notes = 0 } = {}) {
   const events = [];
+  const delays = [];
+  const queue = { contended: contendedPasses, blocked: false, backlog: slowBacklog, notes };
   const rows = new Map();
   const items = new Map();
   let nextID = 1;
@@ -259,7 +267,7 @@ function fakeHost({ stuckQueue = false, wrongState = null } = {}) {
       },
       processAttachmentExtractionQueue: async () => {
         events.push('extract');
-        if (stuckQueue) return 0;
+        if (stuckQueue || queue.blocked) return 0;
         for (const item of items.values()) {
           if (item.itemType !== 'attachment' || rows.has(item.id)) continue;
           if (item.attachmentLinkMode === 3) continue;
@@ -268,7 +276,24 @@ function fakeHost({ stuckQueue = false, wrongState = null } = {}) {
         }
         return 1;
       },
-      processAttachmentIndexQueue: async () => { events.push('index-queue'); return 0; },
+      processAttachmentIndexQueue: async () => {
+        events.push('index-queue');
+        queue.blocked = queue.contended > 0;
+        if (queue.blocked) {
+          queue.contended -= 1;
+          return 0;
+        }
+        if (queue.backlog === 0) return 0;
+        queue.backlog -= 1;
+        return 1;
+      },
+      processNoteIndexQueue: async () => {
+        events.push('note-queue');
+        if (queue.blocked) return 0;
+        const done = queue.notes;
+        queue.notes = 0;
+        return done;
+      },
       getAttachmentExtractionQueueCount: async () => {
         let n = 0;
         for (const item of items.values()) {
@@ -277,15 +302,16 @@ function fakeHost({ stuckQueue = false, wrongState = null } = {}) {
         }
         return n;
       },
-      getAttachmentIndexQueueCount: async () => 0,
-      getNoteIndexQueueCount: async () => 0
-    }
+      getAttachmentIndexQueueCount: async () => queue.backlog,
+      getNoteIndexQueueCount: async () => queue.notes
+    },
+    Promise: { delay: async (ms) => { delays.push(ms); } }
   };
   if (wrongState) {
     const real = Zotero.Fulltext.processSyncedContentNow;
     Zotero.Fulltext.processSyncedContentNow = async () => { await real(); for (const row of rows.values()) Object.assign(row, wrongState); };
   }
-  return { context: { Zotero }, events, rows, items };
+  return { context: { Zotero }, events, rows, items, delays };
 }
 
 const smallBuilt = () => {
@@ -344,9 +370,45 @@ test('an unindexed attachment is left for the host to mark missing, and the queu
 test('CONTROL: a queue that never drains fails the seed rather than leaving work for the measured run', async () => {
   const host = fakeHost({ stuckQueue: true });
   const built = smallBuilt();
-  const seeded = await seedSyntheticAttachments(host.context, built, { parentIDs: built.records.map((_, i) => i + 1), maxDrainPasses: 3 });
+  const seeded = await seedSyntheticAttachments(host.context, built, { parentIDs: built.records.map((_, i) => i + 1) });
   assert.equal(seeded.ok, false);
   assert.match(seeded.failures.join('; '), /queue/);
+  // The host's own rule (fulltext.js:1784-1800, 10.0.6): three passes in a row without progress,
+  // with a pause before each of the second and third.
+  assert.equal(seeded.drain.passes, 3);
+  assert.deepEqual(host.delays, [1000, 1000]);
+});
+
+// The drain follows Zotero's own startQueueDrain (fulltext.js:1747-1830, 10.0.6), which exists for
+// exactly this job: keep going while a pass makes progress, wait before retrying a pass that made
+// none (another caller may hold the indexing flag), and stop after three such passes in a row.
+
+test('queued notes are drained too, since the host counts them as queued work', async () => {
+  const host = fakeHost({ notes: 2 });
+  const built = smallBuilt();
+  const seeded = await seedSyntheticAttachments(host.context, built, { parentIDs: built.records.map((_, i) => i + 1) });
+  assert.equal(seeded.ok, true, seeded.failures.join('; '));
+  assert.deepEqual(seeded.queues, { extraction: 0, attachmentIndex: 0, noteIndex: 0 });
+  assert.ok(host.events.includes('note-queue'));
+});
+
+test('a drain held off by another indexer waits and retries, rather than failing the seed', async () => {
+  const host = fakeHost({ contendedPasses: 2 });
+  const built = smallBuilt();
+  const seeded = await seedSyntheticAttachments(host.context, built, { parentIDs: built.records.map((_, i) => i + 1) });
+  assert.equal(seeded.ok, true, seeded.failures.join('; '));
+  assert.deepEqual(host.delays, [1000, 1000], 'one pause before each pass that follows a pass with no progress');
+  assert.equal(seeded.drain.passes, 3);
+  assert.equal(seeded.drain.stalledPasses, 2);
+});
+
+test('a queue that keeps shrinking is drained however many passes it takes', async () => {
+  const host = fakeHost({ slowBacklog: 150 });
+  const built = smallBuilt();
+  const seeded = await seedSyntheticAttachments(host.context, built, { parentIDs: built.records.map((_, i) => i + 1) });
+  assert.equal(seeded.ok, true, seeded.failures.join('; '));
+  assert.equal(seeded.queues.attachmentIndex, 0);
+  assert.deepEqual(host.delays, [], 'no pass stalled, so none waited');
 });
 
 test('CONTROL: a host state that differs from the plan fails the seed', async () => {

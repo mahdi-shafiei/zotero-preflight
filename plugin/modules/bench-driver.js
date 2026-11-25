@@ -560,6 +560,50 @@ async function readHostQueues(rootContext) {
   return out;
 }
 
+// Three passes in a row without progress end a drain, and each such pass but the last waits first:
+// Zotero's own values in startQueueDrain (fulltext.js:1784-1800, 10.0.6).
+const DRAIN_STALL_LIMIT = 3;
+const DRAIN_STALL_WAIT_MS = 1000;
+
+/**
+ * Work Zotero's three full-text queues down to nothing, by the host's own rule for the same job
+ * (startQueueDrain, fulltext.js:1747-1830 in 10.0.6; the background drain at :2015-2065 is the
+ * same rule). Each processor, called with no time limit, drains its whole queue in one call
+ * (:1333, :1491, :1639) -- unless another caller holds the host's single indexing flag, when it
+ * returns at once having done nothing. So a pass that makes no progress is waited out and retried,
+ * and only several in a row mean the queues cannot be drained. The processors run in the host's
+ * order: content index, extraction, notes (:2051-2053; preferences_advanced.js:423-425).
+ *
+ * @param {object} rootContext the plugin object
+ * @returns {Promise<{queues: object|null, passes: number, stalledPasses: number}>} the final
+ *   queues (null when the host cannot report them), passes run, and checks that found no progress
+ */
+async function drainHostQueues(rootContext) {
+  const fulltext = getZotero(rootContext).Fulltext;
+  let previous = Infinity;
+  let stalledInARow = 0;
+  let passes = 0;
+  let stalledPasses = 0;
+  for (;;) {
+    const queues = await readHostQueues(rootContext);
+    if (!queues) return { queues, passes, stalledPasses };
+    const remaining = Object.values(queues).reduce((sum, n) => sum + n, 0);
+    if (remaining === 0) return { queues, passes, stalledPasses };
+    if (remaining < previous) stalledInARow = 0;
+    else {
+      stalledPasses += 1;
+      stalledInARow += 1;
+      if (stalledInARow >= DRAIN_STALL_LIMIT) return { queues, passes, stalledPasses };
+      await delay(rootContext, DRAIN_STALL_WAIT_MS);
+    }
+    previous = remaining;
+    passes += 1;
+    await fulltext.processAttachmentIndexQueue({});
+    await fulltext.processAttachmentExtractionQueue({});
+    await fulltext.processNoteIndexQueue({});
+  }
+}
+
 /**
  * Zotero 10.0.6's index state of one fulltextItems row, as getIndexedState decides it
  * (fulltext.js:2883): a MISSING row is unindexed whatever its counts say; PDFs count pages, every
@@ -600,10 +644,11 @@ function joinPath(rootContext, dir, name) {
  *
  * @param {object} rootContext the plugin object
  * @param {object} built from buildSyntheticLibrary with attachments
- * @param {object} tuning parentIDs (in record order), batchSize, maxDrainPasses, onYield
- * @returns {Promise<object>} ok, failures, counts, the final queues and the host's states
+ * @param {object} tuning parentIDs (in record order), batchSize, onYield
+ * @returns {Promise<object>} ok, failures, counts, the final queues, how the drain went, and the
+ *   host's states
  */
-async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSize = 500, maxDrainPasses = 100, onYield = null } = {}) {
+async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSize = 500, onYield = null } = {}) {
   const Zotero = getZotero(rootContext);
   const libraryID = Zotero.Libraries.userLibraryID;
   const failures = [];
@@ -654,12 +699,7 @@ async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSi
     if (typeof onYield === 'function') await onYield();
   }
 
-  let queues = await readHostQueues(rootContext);
-  for (let pass = 0; pass < maxDrainPasses && queues && Object.values(queues).some((n) => n > 0); pass += 1) {
-    await Zotero.Fulltext.processAttachmentExtractionQueue({});
-    await Zotero.Fulltext.processAttachmentIndexQueue({});
-    queues = await readHostQueues(rootContext);
-  }
+  const { queues, passes, stalledPasses } = await drainHostQueues(rootContext);
   if (!queues) failures.push("the host's full-text queues could not be read");
   else if (Object.values(queues).some((n) => n > 0)) failures.push(`the host's full-text queues did not drain: ${JSON.stringify(queues)}`);
 
@@ -682,7 +722,7 @@ async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSi
     if (state !== spec.state) mismatched[`${spec.state}->${state}`] = (mismatched[`${spec.state}->${state}`] || 0) + 1;
   }
   if (Object.keys(mismatched).length) failures.push(`index state differs from the plan: ${JSON.stringify(mismatched)}`);
-  return { ok: failures.length === 0, failures, written: seeded.length, placeholders, contents, queues, states };
+  return { ok: failures.length === 0, failures, written: seeded.length, placeholders, contents, queues, drain: { passes, stalledPasses }, states };
 }
 
 // ---------------------------------------------------------------------------------------------
