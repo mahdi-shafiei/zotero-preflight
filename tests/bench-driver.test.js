@@ -338,7 +338,8 @@ const VALID = () => ({
   controlAfter: { passed: true },
   runs: [{ valid: true }, { valid: true }],
   apply: { summary: { failed: 0 } },
-  spread: { spread: 0.04, warmRuns: 3 }
+  spread: { spread: 0.04, warmRuns: 3 },
+  hostQueues: { before: { extraction: 0, attachmentIndex: 0, noteIndex: 0 }, after: { extraction: 0, attachmentIndex: 0, noteIndex: 0 } }
 });
 
 test('a run is acceptable when every instrument it has says so', () => {
@@ -354,7 +355,9 @@ test('each instrument can refuse a run on its own, and says which did', () => {
     ['controlAfter', { controlAfter: { passed: false } }, /after the work/],
     ['a scan', { runs: [{ valid: true }, { valid: false, invalidReason: 'no plan' }] }, /scan/],
     ['the apply', { apply: { summary: { failed: 3 } } }, /3 changes failed/],
-    ['the spread', { spread: { spread: 0.36, warmRuns: 3 } }, /warm scans/]
+    ['the spread', { spread: { spread: 0.36, warmRuns: 3 } }, /warm scans/],
+    ['the host queues before', { hostQueues: { ...VALID().hostQueues, before: { extraction: 5, attachmentIndex: 0, noteIndex: 0 } } }, /extraction 5/],
+    ['the host queues after', { hostQueues: { ...VALID().hostQueues, after: { extraction: 0, attachmentIndex: 2, noteIndex: 0 } } }, /attachmentIndex 2/]
   ];
   for (const [what, patch, matcher] of cases) {
     const verdict = assessRun({ ...VALID(), ...patch });
@@ -399,6 +402,16 @@ test('CONTROL: an instrument that did not run cannot make a run acceptable', () 
     assert.equal(verdict.ok, false, `a missing ${missing} must refuse the run`);
     assert.match(verdict.failures.join('; '), /not measured/);
   }
+  // Zotero's full-text queues: a host that could not report them has not reported them empty.
+  for (const at of ['before', 'after']) {
+    const parts = VALID();
+    parts.hostQueues = { ...parts.hostQueues, [at]: null };
+    const verdict = assessRun(parts);
+    assert.equal(verdict.ok, false, `unread queues ${at} the work must refuse the run`);
+    assert.match(verdict.failures.join('; '), /not measured/);
+  }
+  const verdict = assessRun({ ...VALID(), hostQueues: null });
+  assert.equal(verdict.ok, false);
 });
 
 test('CONTROL: a run with no apply is still acceptable, because not every leg applies', () => {
@@ -1263,8 +1276,16 @@ function fakeBenchHost() {
   context.Zotero = {
     Libraries: { userLibraryID: 1, get: () => ({ waitForDataLoad: async (type) => { host.waitedFor = type; } }) },
     getMainWindow: () => win,
-    Utilities: { Internal: { quit: () => { host.quit = true; } } }
+    Utilities: { Internal: { quit: () => { host.quit = true; } } },
+    // Zotero 10.0.6's three full-text queue counts (fulltext.js:1313, :1468, :1619), empty as a
+    // settled library's are; host.queues lets a test fill one.
+    Fulltext: {
+      getAttachmentExtractionQueueCount: async () => host.queues.extraction,
+      getAttachmentIndexQueueCount: async () => host.queues.attachmentIndex,
+      getNoteIndexQueueCount: async () => host.queues.noteIndex
+    }
   };
+  host.queues = { extraction: 0, attachmentIndex: 0, noteIndex: 0 };
   host.run = (env) => runDisposableBench(context, {
     env: {
       PAPER_RECONCILER_BENCH_PROFILE: '/tmp/paper-reconciler-bench.t',
@@ -1385,6 +1406,9 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
   assert.deepEqual(steps, [
     'settle', 'wait for library data', 'wait for the items view',
+    // Zotero's full-text queues, read before the controls so nothing sits between the settle and
+    // the first timed point.
+    'host queues (before the work)',
     // The frame sampler's own validity, proven before any figure from it is read -- and ABOVE the
     // settle, because its positive control blocks the thread for 500 ms on purpose. Below the
     // settle it was a perturbation sitting between the control and the first timed point.
@@ -1394,8 +1418,13 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
     // The second control is the one that says whether anything else was on the thread while the
     // work ran, so it is part of every run's sequence, not an extra for apply runs.
     'sampler control (after the work)',
+    'host queues (after the work)',
     'write result'
   ]);
+  assert.deepEqual(result.hostQueues, {
+    before: { extraction: 0, attachmentIndex: 0, noteIndex: 0 },
+    after: { extraction: 0, attachmentIndex: 0, noteIndex: 0 }
+  });
   // Adjacency, asserted on its own so a future reorder fails for the right reason rather than as
   // one differing element in a list of sixteen. The control is evidence about the present only if
   // nothing runs between it and the first timed point: on the refused leg of 2026-11-19 that gap
@@ -1405,6 +1434,15 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
   assert.equal(steps[lastControl + 1], 'cold ids', 'nothing may run between the control and the first timed point');
 });
 
+test('a run over a host with full-text work queued is refused, and names the queue', async () => {
+  const host = fakeBenchHost();
+  host.queues.extraction = 7;
+  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  assert.equal(result.ok, false);
+  assert.equal(result.hostQueues.before.extraction, 7);
+  assert.match(result.failures.join('; '), /extraction 7/);
+});
+
 // The apply over a real library copy is the step whose length is unknown, so the progress file
 // counts its transactions: the first, then one line every ten seconds, then the last.
 test('an apply run writes how many of its changes it has started, as it goes', async () => {
@@ -1412,8 +1450,8 @@ test('an apply run writes how many of its changes it has started, as it goes', a
   const progressPath = '/tmp/paper-reconciler-bench.t/measure.progress';
   await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_APPLY: '1', PAPER_RECONCILER_BENCH_PROGRESS: progressPath });
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
-  assert.deepEqual(steps.slice(-5), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes',
-    'sampler control (after the work)', 'write result']);
+  assert.deepEqual(steps.slice(-6), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes',
+    'sampler control (after the work)', 'host queues (after the work)', 'write result']);
 });
 
 test('CONTROL: a run without a progress path writes nothing but its result', async () => {

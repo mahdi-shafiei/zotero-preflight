@@ -13,8 +13,29 @@
 #   BENCH_SOURCE_DB=path    copy that zotero.sqlite, and the fulltext.sqlite beside it if there
 #                           is one, into the profile and measure it. Copy a database only while
 #                           the Zotero that owns it is closed.
+#   BENCH_SOURCE_DIR=path   copy a whole fixture data directory -- zotero.sqlite, fulltext.sqlite and
+#                           storage/ -- into the profile and measure it. A fixture is built once:
+#                           synthetic by BENCH_FIXTURE_OUT below, a real library's by
+#                           scripts/build-bench-fixture.js. Its fixture.json, when there is one,
+#                           supplies the planted counts the run is checked against.
 # Optional:
 #   BENCH_SEED=1            generator seed for BENCH_SIZE
+#   BENCH_ATTACHMENTS=1     give the BENCH_SIZE records attachments in the measured shape of a real
+#                           library (bench-driver.js, ATTACHMENT_SHAPE), written through Zotero's own
+#                           routes: zero-byte files, and text through the synced-content route. Off,
+#                           the library is the one every earlier synthetic figure was taken on.
+#   BENCH_FIXTURE_OUT=dir   build a fixture instead of measuring: seed BENCH_SIZE records, then
+#                           copy the data directory to `dir` (new or empty) with a fixture.json, and
+#                           stop. A build is heavy work, not a measurement, so it takes no machine
+#                           lock and checks no load.
+#   BENCH_KEEP_DATA=1       keep the library copied into the profile after the report. By default
+#                           a run that reaches its report removes it: a fixture can be tens of GB,
+#                           and benchmark profiles are not deleted by anything. A run that fails
+#                           before its report leaves it for diagnosis; delete the profile.
+#   BENCH_COPY_HEADROOM_BYTES=1073741824
+#                           room to leave on the profile's filesystem beyond the copy itself, for
+#                           what Zotero writes during the run (its write-ahead log, the results,
+#                           the logs). A decision, not a measurement: 1 GiB.
 #   BENCH_WARM_RUNS=3       timed warm scans after one cold scan and one untimed warm-up; 0 runs
 #                           the cold scan alone, with no warm-up
 #   BENCH_APPLY=1           also apply the preview's default selection after the last scan
@@ -83,8 +104,12 @@ source scripts/lib/disposable-zotero.sh
 : "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 10 executable for the benchmark}"
 : "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable paper-reconciler-bench profile directory}"
 
-if { [[ -n "${BENCH_SIZE:-}" ]] && [[ -n "${BENCH_SOURCE_DB:-}" ]]; } || { [[ -z "${BENCH_SIZE:-}" ]] && [[ -z "${BENCH_SOURCE_DB:-}" ]]; }; then
-  echo "Set exactly one of BENCH_SIZE or BENCH_SOURCE_DB" >&2
+sources=0
+for source_var in BENCH_SIZE BENCH_SOURCE_DB BENCH_SOURCE_DIR; do
+  [[ -n "${!source_var:-}" ]] && sources=$((sources + 1))
+done
+if [[ "$sources" -ne 1 ]]; then
+  echo "Set exactly one of BENCH_SIZE, BENCH_SOURCE_DB or BENCH_SOURCE_DIR" >&2
   exit 1
 fi
 if [[ -n "${BENCH_SIZE:-}" && ! "$BENCH_SIZE" =~ ^[1-9][0-9]*$ ]]; then
@@ -121,6 +146,36 @@ loadavg_file="${BENCH_LOADAVG_FILE:-/proc/loadavg}"
 # loaded: a typo should cost a second, not a cold scan of a 389,224-item library.
 if [[ -n "${BENCH_SORT_PROBE_SIZES:-}" && ! "$BENCH_SORT_PROBE_SIZES" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
   echo "BENCH_SORT_PROBE_SIZES must be positive whole numbers separated by commas: $BENCH_SORT_PROBE_SIZES" >&2
+  exit 1
+fi
+
+if [[ -n "${BENCH_ATTACHMENTS:-}" && "$BENCH_ATTACHMENTS" != 0 && "$BENCH_ATTACHMENTS" != 1 ]]; then
+  echo "BENCH_ATTACHMENTS must be 0 or 1: $BENCH_ATTACHMENTS" >&2
+  exit 1
+fi
+if [[ "${BENCH_ATTACHMENTS:-0}" == 1 && -z "${BENCH_SIZE:-}" ]]; then
+  echo "BENCH_ATTACHMENTS=1 seeds attachments into a synthetic library, so it needs BENCH_SIZE" >&2
+  exit 1
+fi
+building_fixture=0
+if [[ -n "${BENCH_FIXTURE_OUT:-}" ]]; then
+  building_fixture=1
+  if [[ -z "${BENCH_SIZE:-}" ]]; then
+    echo "BENCH_FIXTURE_OUT builds a synthetic fixture, so it needs BENCH_SIZE; a real library's is built by scripts/build-bench-fixture.js" >&2
+    exit 1
+  fi
+  if [[ "${BENCH_APPLY:-0}" == 1 || "${BENCH_SORT_PROBE:-0}" == 1 ]]; then
+    echo "BENCH_FIXTURE_OUT builds a fixture and measures nothing, so it cannot be combined with BENCH_APPLY or BENCH_SORT_PROBE" >&2
+    exit 1
+  fi
+  if [[ -e "$BENCH_FIXTURE_OUT" && ( ! -d "$BENCH_FIXTURE_OUT" || -n "$(ls -A -- "$BENCH_FIXTURE_OUT")" ) ]]; then
+    echo "BENCH_FIXTURE_OUT must be a new or empty directory: $BENCH_FIXTURE_OUT" >&2
+    exit 1
+  fi
+fi
+copy_headroom="${BENCH_COPY_HEADROOM_BYTES:-1073741824}"
+if [[ ! "$copy_headroom" =~ ^[0-9]+$ ]]; then
+  echo "BENCH_COPY_HEADROOM_BYTES must be a whole number of bytes: $copy_headroom" >&2
   exit 1
 fi
 
@@ -233,6 +288,16 @@ if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
     require_closed_database "$source_fulltext"
   fi
 fi
+if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
+  if [[ ! -f "$BENCH_SOURCE_DIR/zotero.sqlite" ]]; then
+    echo "BENCH_SOURCE_DIR holds no zotero.sqlite: $BENCH_SOURCE_DIR" >&2
+    exit 1
+  fi
+  require_closed_database "$BENCH_SOURCE_DIR/zotero.sqlite"
+  if [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]]; then
+    require_closed_database "$BENCH_SOURCE_DIR/fulltext.sqlite"
+  fi
+fi
 
 # The post-upgrade and sync-reminder banners shift the layout and take focus in a fresh profile;
 # Zotero's own defaults for them are in app/omni.ja. Sync stays off, so nothing leaves the machine.
@@ -252,11 +317,58 @@ if [[ -n "${BENCH_MAX_HARDWARE_CONCURRENCY:-}" ]]; then
 fi
 pr_prepare_disposable_profile paper-reconciler-bench "${bench_prefs[@]}"
 
+# The allocated size of the named paths, which is what a copy of them needs on the far side, and
+# the bytes free beside the profile. Each status is captured on its own line: a df or du in a pipe
+# would report the filter's exit status, and a failed reading would read as room.
+bytes_used() {
+  local out rc
+  out="$(du -s -B1 -c -- "$@")"; rc=$?
+  [[ "$rc" -eq 0 ]] || { echo "du could not size $* (exit $rc)" >&2; exit 1; }
+  out="${out##*$'\n'}"
+  echo "${out%%[[:space:]]*}"
+}
+bytes_free() {
+  local out rc
+  out="$(df -B1 --output=avail -- "$1")"; rc=$?
+  [[ "$rc" -eq 0 ]] || { echo "df could not read the free space beside $1 (exit $rc)" >&2; exit 1; }
+  out="${out##*$'\n'}"
+  echo "${out//[[:space:]]/}"
+}
+require_room_for() {
+  local needed free
+  needed="$(bytes_used "$@")"
+  free="$(bytes_free "$ZOTERO_PROFILE")"
+  if (( free < needed + copy_headroom )); then
+    echo "Not enough room beside $ZOTERO_PROFILE: the copy needs $needed bytes plus $copy_headroom of headroom, and $free are free. Put the profile on a larger filesystem." >&2
+    exit 1
+  fi
+}
+
+# Checked here, with the other cheap refusals and before the lock: a full disk should cost a
+# second, not a wait on the lock and the load settle. (It was after them once, and a refused copy
+# sat out a 300 s settle on a loaded machine before saying so.) The profile exists by now, so its
+# filesystem can be asked.
+copy_sources=()
+if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
+  copy_sources=("$BENCH_SOURCE_DB")
+  [[ -f "$source_fulltext" ]] && copy_sources+=("$source_fulltext")
+fi
+if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
+  copy_sources=("$BENCH_SOURCE_DIR/zotero.sqlite")
+  [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]] && copy_sources+=("$BENCH_SOURCE_DIR/fulltext.sqlite")
+  [[ -d "$BENCH_SOURCE_DIR/storage" ]] && copy_sources+=("$BENCH_SOURCE_DIR/storage")
+fi
+if [[ "${#copy_sources[@]}" -gt 0 ]]; then
+  require_room_for "${copy_sources[@]}"
+fi
+
 # Taken here, after every cheap check above: a bad profile name or an open database should cost a
 # second, not a wait on a lock. Held on a descriptor this shell keeps open, which is flock(1)'s own
 # shell idiom -- re-executing the script under `flock` holds the lock just as well, but runs
 # everything above a second time, and preparing an EMPTY disposable profile twice is refused.
-if [[ "$lock_file" == none ]]; then
+if [[ "$building_fixture" == 1 ]]; then
+  echo "Machine lock: not taken -- building a fixture is heavy work, not a measurement"
+elif [[ "$lock_file" == none ]]; then
   echo "Machine lock: declined (BENCH_MACHINE_LOCK=none) -- nothing stops another session's job starting mid-run"
 else
   if ! command -v flock >/dev/null 2>&1; then
@@ -288,8 +400,10 @@ else
   echo "Machine lock: held exclusively ($lock_file); no declared heavy job is running"
 fi
 
-settle_machine
-require_quiet_machine
+if [[ "$building_fixture" != 1 ]]; then
+  settle_machine
+  require_quiet_machine
+fi
 
 results="${BENCH_RESULT_DIR:-$ZOTERO_PROFILE/bench-results}"
 mkdir -p "$results"
@@ -303,12 +417,41 @@ copy_verified() {
   fi
 }
 
+copied_library=0
 if [[ -n "${BENCH_SOURCE_DB:-}" ]]; then
   copy_verified "$BENCH_SOURCE_DB" "$zotero_data_dir/zotero.sqlite"
   if [[ -f "$source_fulltext" ]]; then
     copy_verified "$source_fulltext" "$zotero_data_dir/fulltext.sqlite"
   fi
+  copied_library=1
 fi
+if [[ -n "${BENCH_SOURCE_DIR:-}" ]]; then
+  copy_verified "$BENCH_SOURCE_DIR/zotero.sqlite" "$zotero_data_dir/zotero.sqlite"
+  if [[ -f "$BENCH_SOURCE_DIR/fulltext.sqlite" ]]; then
+    copy_verified "$BENCH_SOURCE_DIR/fulltext.sqlite" "$zotero_data_dir/fulltext.sqlite"
+  fi
+  if [[ -d "$BENCH_SOURCE_DIR/storage" ]]; then
+    cp -a -- "$BENCH_SOURCE_DIR/storage" "$zotero_data_dir/storage"
+    if ! diff -rq -- "$BENCH_SOURCE_DIR/storage" "$zotero_data_dir/storage" >/dev/null; then
+      echo "The copy of the fixture's storage differs from its source: $BENCH_SOURCE_DIR/storage" >&2
+      exit 1
+    fi
+  fi
+  if [[ -f "$BENCH_SOURCE_DIR/fixture.json" ]]; then
+    cp -- "$BENCH_SOURCE_DIR/fixture.json" "$results/fixture.json"
+  fi
+  copied_library=1
+fi
+
+# Only a library this run copied in is removed, and only from inside the disposable profile
+# (pr_resolve_data_dir refuses a data directory outside it).
+remove_copied_library() {
+  if [[ "${BENCH_KEEP_DATA:-0}" == 1 || -z "$zotero_data_dir" ]]; then return 0; fi
+  case "$zotero_data_dir" in
+    "$ZOTERO_PROFILE"/?*) rm -rf -- "$zotero_data_dir" ;;
+    *) echo "Refusing to remove a data directory outside the profile: $zotero_data_dir" >&2; return 1 ;;
+  esac
+}
 
 zotero_install="$(dirname "$(readlink -f "$ZOTERO_BIN")")"
 zotero_version="$(grep -E '^Version=' "$zotero_install/app/application.ini" 2>/dev/null | cut -d= -f2 || true)"
@@ -376,6 +519,7 @@ run_zotero() {
     PAPER_RECONCILER_BENCH_PROGRESS="$progress" \
     PAPER_RECONCILER_BENCH_SIZE="${BENCH_SIZE:-}" \
     PAPER_RECONCILER_BENCH_SEED="${BENCH_SEED:-1}" \
+    PAPER_RECONCILER_BENCH_ATTACHMENTS="${BENCH_ATTACHMENTS:-0}" \
     PAPER_RECONCILER_BENCH_WARM_RUNS="${BENCH_WARM_RUNS:-3}" \
     PAPER_RECONCILER_BENCH_APPLY="${BENCH_APPLY:-0}" \
     PAPER_RECONCILER_BENCH_APPLY_LIMIT="${BENCH_APPLY_LIMIT:-0}" \
@@ -409,11 +553,47 @@ run_zotero() {
 if [[ -n "${BENCH_SIZE:-}" ]]; then
   run_zotero seed "$results/seed.json" "$results/seed.log"
 fi
+
+# A fixture is the data directory as the seeding Zotero left it, once that Zotero has exited:
+# both databases closed, and storage/ with every placeholder and text cache it wrote.
+if [[ "$building_fixture" == 1 ]]; then
+  set +e
+  RESULT="$results/seed.json" node -e 'process.exit(JSON.parse(require("node:fs").readFileSync(process.env.RESULT, "utf8")).ok === true ? 0 : 1)'
+  seed_ok=$?
+  set -e
+  if [[ "$seed_ok" -ne 0 ]]; then
+    echo "The seed did not succeed, so no fixture was written; see $results/seed.json" >&2
+    exit 1
+  fi
+  require_closed_database "$zotero_data_dir/zotero.sqlite"
+  [[ -f "$zotero_data_dir/fulltext.sqlite" ]] && require_closed_database "$zotero_data_dir/fulltext.sqlite"
+  mkdir -p -- "$BENCH_FIXTURE_OUT"
+  fixture_sources=("$zotero_data_dir/zotero.sqlite")
+  [[ -f "$zotero_data_dir/fulltext.sqlite" ]] && fixture_sources+=("$zotero_data_dir/fulltext.sqlite")
+  [[ -d "$zotero_data_dir/storage" ]] && fixture_sources+=("$zotero_data_dir/storage")
+  cp -a -- "${fixture_sources[@]}" "$BENCH_FIXTURE_OUT/"
+  RESULT="$results/seed.json" OUT="$BENCH_FIXTURE_OUT/fixture.json" ZOTERO_VERSION="$zotero_version" \
+    SIZE="$BENCH_SIZE" SEED="${BENCH_SEED:-1}" ATTACHMENTS="${BENCH_ATTACHMENTS:-0}" node -e '
+const fs = require("node:fs");
+const seed = JSON.parse(fs.readFileSync(process.env.RESULT, "utf8"));
+const fixture = {
+  kind: "synthetic", size: Number(process.env.SIZE), seed: Number(process.env.SEED),
+  attachments: process.env.ATTACHMENTS === "1", zotero: process.env.ZOTERO_VERSION,
+  builtAt: new Date().toISOString(), seedMs: seed.seedMs, planted: seed.planted,
+  attachmentSeed: seed.attachments ? { queues: seed.attachments.queues, states: seed.attachments.states,
+    placeholders: seed.attachments.placeholders, contents: seed.attachments.contents } : null
+};
+fs.writeFileSync(process.env.OUT, `${JSON.stringify(fixture, null, 2)}\n`);'
+  echo "Fixture written: $BENCH_FIXTURE_OUT ($(bytes_used "$BENCH_FIXTURE_OUT") bytes)"
+  remove_copied_library
+  exit 0
+fi
 # Seeding takes minutes; the machine must still be quiet when the measured launch starts.
 quiet_wait_s="${BENCH_QUIET_WAIT:-300}" quiet_poll_s="${BENCH_QUIET_POLL:-10}" wait_for_quiet_machine
 run_zotero measure "$results/measure.json" "$results/measure.log"
 
-MAX_LOAD="$max_load" RESULTS="$results" ZOTERO_VERSION="$zotero_version" SOURCE="${BENCH_SOURCE_DB:+copy of $BENCH_SOURCE_DB}" SIZE="${BENCH_SIZE:-}" node <<'NODE'
+set +e
+MAX_LOAD="$max_load" RESULTS="$results" ZOTERO_VERSION="$zotero_version" SOURCE="${BENCH_SOURCE_DB:+copy of $BENCH_SOURCE_DB}${BENCH_SOURCE_DIR:+fixture $BENCH_SOURCE_DIR}" SIZE="${BENCH_SIZE:-}" node <<'NODE'
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -434,6 +614,8 @@ const loadPeak = (mode) => {
 };
 const load = (name) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), 'utf8').trim().split(' ').slice(0, 3).join(' ') : '');
 const seed = read('seed.json');
+// A fixture's planted counts stand in for the seed's: it was seeded by an earlier run.
+const fixture = read('fixture.json');
 const measure = read('measure.json');
 const summary = {
   conditions: {
@@ -793,8 +975,9 @@ console.log(`Peak resident memory: seed ${summary.peakRssMB.seed ?? '-'} MB, mea
 // A synthetic library's planted defects are known exactly, so the scan must find exactly them: a
 // run that timed a scan over the wrong records, or over fewer of them, fails here.
 let plantedFound = true;
-if (seed?.planted) {
-  const p = seed.planted;
+const plantedSource = seed?.planted || fixture?.planted;
+if (plantedSource) {
+  const p = plantedSource;
   const totals = Object.fromEntries((measure.runs.at(-1)?.byRule || []).map((r) => [r.rule, r.total]));
   const checks = [
     ['metadata / Report missing date', p.dateMissing],
@@ -802,6 +985,19 @@ if (seed?.planted) {
     ['organization / Add to review collection', p.size - p.filed],
     ['duplicates / Merge duplicate records', p.sharedDoiPairs]
   ];
+  // The attachment rules, against what was planted (bench-driver.js, buildSyntheticAttachments).
+  const a = p.attachments;
+  if (a) {
+    checks.push(
+      ['attachments / Report missing file', a.missingFilePdfs],
+      ['attachments / Report missing full-text index', a.missingTextPdfs],
+      ['attachments / Report short full-text index', a.shortTextPdfs],
+      ['attachments / Report item without PDF', a.recordsWithoutPdf],
+      ['attachments / Report multiple PDFs', a.recordsWithMultiplePdfs],
+      ['attachments / Report standalone PDF', a.standalonePdfs],
+      ['attachments / Merge duplicate PDF attachments', 0]
+    );
+  }
   for (const [rule, planted] of checks) {
     const found = totals[rule] ?? 0;
     if (found !== planted) plantedFound = false;
@@ -813,3 +1009,9 @@ if (seed?.planted) {
 console.log(`Full results: ${path.join(dir, 'summary.json')}`);
 process.exit(measure.ok && (!seed || seed.ok) && plantedFound ? 0 : 1);
 NODE
+report_status=$?
+set -e
+if [[ "$copied_library" == 1 || -n "${BENCH_SIZE:-}" ]]; then
+  remove_copied_library
+fi
+exit "$report_status"

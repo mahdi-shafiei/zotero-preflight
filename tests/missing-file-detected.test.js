@@ -6,8 +6,11 @@ const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context
 // The "Missing file" rule (core/health.js) fires on `attachment.fileExists === false`, and until
 // this change nothing in the plugin set that field: only test fixtures did, so the rule passed
 // every test and never fired on a real library. Measured 2026-11-24 on a 200-PDF sample of a real
-// library: 13 attachments had no file where the database said -- 7 empty storage folders and 5
-// database/disk filename mismatches -- and none could have been reported.
+// library copied to a case-sensitive filesystem: 13 attachments had no file under the name the
+// database gives -- 7 empty storage folders, 1 PDF absent, and 5 names differing from the
+// database's, mostly only in letter case -- and none could have been reported. A case-only
+// difference is missing or not by the filesystem's answer: Zotero's check is a plain exists()
+// (data/item.js:3052-3055), so on a case-insensitive drive such a file is present.
 //
 // The fakes below model Zotero 10.0.6's own method (data/item.js:3183): an ASYNC fileExists() that
 // resolves to a boolean, and that THROWS for a linked-URL attachment.

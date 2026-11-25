@@ -173,9 +173,12 @@ function pick(slots, count, random) {
  *
  * @param {number} size how many regular items
  * @param {number} seed the generator seed; the same pair always gives the same library
- * @returns {{records: object[], planted: object}} records to seed, and what was planted in them
+ * @param {object} [options] attachments: also give the records attachments in the measured shape
+ *   (ATTACHMENT_SHAPE). Off, the library is exactly the one built before attachments existed.
+ * @returns {{records: object[], planted: object, standalone?: object[]}} records to seed, what was
+ *   planted in them, and with attachments the standalone ones
  */
-function buildSyntheticLibrary(size, seed) {
+function buildSyntheticLibrary(size, seed, { attachments = false } = {}) {
   const random = seededRandom(seed);
   const shape = LIBRARY_SHAPE;
   const typeCounts = allocate(size, shape.itemTypes);
@@ -279,7 +282,210 @@ function buildSyntheticLibrary(size, seed) {
     withDoi: count((r) => Boolean(r.fields.DOI)),
     tagVocabulary: vocabulary
   };
-  return { records, planted };
+  if (!attachments) return { records, planted };
+  const built = buildSyntheticAttachments(size, seed);
+  records.forEach((record, i) => { record.attachments = built.perRecord[i]; });
+  return { records, planted: { ...planted, attachments: built.planted }, standalone: built.standalone };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Synthetic attachments.
+//
+// Measured 2026-11-24 on the 2026-11-23 copy of the maintainer's library (185,106 regular items,
+// not trashed; read-only, `immutable=1`), and on its live storage folder. Index states are Zotero
+// 10.0.6's own (fulltext.js:2883 getIndexedState): a row marked synced=4 (MISSING) is unindexed,
+// whatever its page counts say. Counts are allocated exactly, as for the records.
+const ATTACHMENT_SHAPE = Object.freeze({
+  // Regular items by how many PDFs they hold, linked URLs included.
+  pdfsPerRecord: Object.freeze({
+    0: 50857, 1: 116682, 2: 15226, 3: 1854, 4: 356, 5: 89, 6: 18, 7: 7, 8: 5, 10: 1, 11: 4, 12: 4,
+    13: 1, 14: 1, 15: 1
+  }),
+  // How many non-PDF attachments a record holds, by whether it holds a PDF (3 means 3 or more).
+  nonPdfPerPdfRecord: Object.freeze({ 0: 108674, 1: 22506, 2: 2499, 3: 570 }),
+  nonPdfPerPdflessRecord: Object.freeze({ 0: 47549, 1: 2962, 2: 317, 3: 29 }),
+  // Of 154,906 parented PDFs; the 22 linked files are counted as imported.
+  pdfLinkModes: Object.freeze({ linkedURL: 31333, imported: 123573 }),
+  // Of 123,755 imported PDFs, standalone ones included. Zotero never indexes a linked URL.
+  importedPdfStates: Object.freeze({ full: 122805, partial: 523, unindexed: 427 }),
+  // Of 33,473 parented non-PDF attachments. `importedNoFile` is an imported attachment with no type
+  // and no path; `other` stands for the 1,597 spreadsheets, images, archives and plain text.
+  nonPdfClasses: Object.freeze({
+    htmlImported: 11498, htmlLinkedURL: 8793, importedNoFile: 5939, linkedURLUntyped: 5646, other: 1597
+  }),
+  // Of 11,498 imported HTML attachments; 65 MISSING, 20 unavailable and 1 partial are all "not fully
+  // indexed", which is all the text getter asks (item.js:4183).
+  htmlImportedStates: Object.freeze({ full: 11412, unindexed: 86 }),
+  standalonePdfShare: 204 / 185106,
+  // A random sample (seed 20261124) of 2,000 of 136,861 imported attachments with a stored path:
+  // 16 files absent and 4 folders absent. A further 60 matched only ignoring letter case, which the
+  // maintainer's case-insensitive exFAT drive serves, so they count as present.
+  missingFileShare: 20 / 2000,
+  // extensions.zotero.fulltext.pdfMaxPages (defaults/preferences/zotero.js:114): 511 of 524 partial
+  // PDFs stop here.
+  pdfMaxPages: 100,
+  pdfPagesFull: Object.freeze([[0, 1], [0.1, 7], [0.25, 11], [0.5, 16], [0.75, 27], [0.9, 40], [0.99, 142], [1, 1578]]),
+  pdfPagesPartial: Object.freeze([[0, 102], [0.1, 115], [0.25, 142], [0.5, 182], [0.75, 272], [0.9, 466], [0.99, 2292], [1, 4912]]),
+  // `.zotero-ft-cache` sizes in bytes, a random sample (seed 20261125) of 1,987 fully indexed PDFs
+  // and 600 HTML snapshots; the text is ASCII here, so bytes are characters.
+  pdfTextBytes: Object.freeze([[0, 0], [0.05, 21395], [0.1, 29622], [0.2, 40531], [0.3, 47708], [0.4, 54426], [0.5, 61777],
+    [0.6, 69922], [0.7, 79380], [0.8, 92676], [0.9, 115021], [0.95, 147748], [0.99, 271606], [1, 1252212]]),
+  htmlTextBytes: Object.freeze([[0, 51], [0.05, 2215], [0.1, 2401], [0.2, 2649], [0.3, 2863], [0.4, 3051], [0.5, 3321],
+    [0.6, 3537], [0.7, 3761], [0.8, 4074], [0.9, 17690], [0.95, 59454], [0.99, 138367], [1, 167255]])
+});
+
+// Below the floor the plugin does not fingerprint a text (core/duplicates.js:44), and reports it as
+// short; mirrored here only to count what was planted.
+const SHORT_TEXT_FLOOR = 100;
+
+/**
+ * The value at quantile `u` of a table of [quantile, value] pairs, interpolating linearly.
+ *
+ * @param {Array<Array<number>>} table ascending quantiles from 0 to 1
+ * @param {number} u in [0, 1]
+ * @returns {number}
+ */
+function quantileDraw(table, u) {
+  for (let i = 1; i < table.length; i += 1) {
+    const [q1, v1] = table[i];
+    if (u <= q1) {
+      const [q0, v0] = table[i - 1];
+      return q1 === q0 ? v1 : v0 + ((u - q0) / (q1 - q0)) * (v1 - v0);
+    }
+  }
+  return table[table.length - 1][1];
+}
+
+/**
+ * Text of exactly `length` characters from the syllable vocabulary: lower-case words joined by
+ * single spaces, so the plugin's normalization leaves it unchanged and its normalized length is the
+ * planted one. Different seeds give different texts, so no two planted PDFs share a fingerprint.
+ *
+ * @param {number} length characters
+ * @param {number} seed
+ * @returns {string}
+ */
+function syntheticText(length, seed) {
+  if (length <= 0) return '';
+  const random = seededRandom(seed);
+  const parts = [];
+  // `joined` is the length of parts.join(' '): one separator fewer than words.
+  let joined = -1;
+  while (joined < length) {
+    const next = word(Math.floor(random() * 50000));
+    parts.push(next);
+    joined += next.length + 1;
+  }
+  let text = parts.join(' ').slice(0, length);
+  // A cut that lands on a space would leave trailing whitespace, which normalization trims.
+  if (text.endsWith(' ')) text = `${text.slice(0, -1)}x`;
+  return text;
+}
+
+/**
+ * Attachments for `size` records and the standalone PDFs beside them, in ATTACHMENT_SHAPE.
+ *
+ * Drawn from a generator of their own, so turning attachments on changes no record.
+ *
+ * @param {number} size how many regular items
+ * @param {number} seed the library's seed
+ * @returns {{perRecord: object[][], standalone: object[], planted: object}}
+ */
+function buildSyntheticAttachments(size, seed) {
+  const shape = ATTACHMENT_SHAPE;
+  const random = seededRandom((seed ^ 0x9E3779B9) >>> 0);
+  const spread = (counts) => shuffled(Object.entries(counts).flatMap(([k, n]) => Array(n).fill(Number(k))), random);
+  const pdfCounts = spread(allocate(size, shape.pdfsPerRecord));
+  const withPdf = pdfCounts.filter((k) => k > 0).length;
+  const nonPdfWith = spread(allocate(withPdf, shape.nonPdfPerPdfRecord));
+  const nonPdfWithout = spread(allocate(size - withPdf, shape.nonPdfPerPdflessRecord));
+  let w = 0;
+  let wo = 0;
+  const nonPdfCounts = pdfCounts.map((k) => (k > 0 ? nonPdfWith[w++] : nonPdfWithout[wo++]));
+
+  const perRecord = pdfCounts.map((pdfs, i) => [
+    ...Array.from({ length: pdfs }, () => ({ class: 'pdf', record: i })),
+    ...Array.from({ length: nonPdfCounts[i] }, () => ({ class: null, record: i }))
+  ]);
+  const standalone = Array.from({ length: Math.round(size * shape.standalonePdfShare) }, () => ({ class: 'pdf', record: null }));
+  const parented = perRecord.flat();
+
+  const assign = (slots, counts, apply) => {
+    const labels = shuffled(Object.entries(allocate(slots.length, counts)).flatMap(([k, n]) => Array(n).fill(k)), random);
+    slots.forEach((slot, i) => apply(slot, labels[i]));
+  };
+  const parentedPdfs = parented.filter((a) => a.class === 'pdf');
+  assign(parentedPdfs, shape.pdfLinkModes, (a, mode) => { a.linkMode = mode === 'linkedURL' ? 'linkedURL' : 'importedURL'; });
+  for (const a of standalone) a.linkMode = 'importedFile';
+  assign(parented.filter((a) => a.class === null), shape.nonPdfClasses, (a, kind) => { a.class = kind; });
+
+  for (const a of parented.concat(standalone)) {
+    if (a.class === 'pdf') a.contentType = 'application/pdf';
+    else if (a.class === 'htmlImported' || a.class === 'htmlLinkedURL') a.contentType = 'text/html';
+    else if (a.class === 'other') a.contentType = 'application/octet-stream';
+    else a.contentType = null;
+    if (a.class === 'htmlLinkedURL' || a.class === 'linkedURLUntyped') a.linkMode = 'linkedURL';
+    else if (a.class !== 'pdf') a.linkMode = 'importedURL';
+  }
+  const importedPdfs = parentedPdfs.filter((a) => a.linkMode !== 'linkedURL').concat(standalone);
+  assign(importedPdfs, shape.importedPdfStates, (a, state) => { a.state = state; });
+  assign(parented.filter((a) => a.class === 'htmlImported'), shape.htmlImportedStates, (a, state) => { a.state = state; });
+
+  const all = parented.concat(standalone);
+  const hasFile = (a) => a.linkMode !== 'linkedURL' && a.class !== 'importedNoFile';
+  const withFile = all.filter(hasFile);
+  const missing = new Set(shuffled(withFile, random).slice(0, Math.round(withFile.length * shape.missingFileShare)));
+  const extension = { pdf: 'pdf', htmlImported: 'html', other: 'bin' };
+  all.forEach((a, n) => {
+    a.state = a.state || null;
+    a.file = hasFile(a) ? (missing.has(a) ? 'missing' : 'present') : null;
+    a.filename = hasFile(a) ? `bench-${seed}-${n}.${extension[a.class]}` : null;
+    a.url = a.linkMode === 'linkedURL' ? `https://example.org/bench/${seed}/attachment/${n}` : null;
+    a.title = a.class === 'pdf' ? 'Full Text PDF' : 'Snapshot';
+    a.indexedPages = null;
+    a.totalPages = null;
+    a.textLength = null;
+    a.textSeed = null;
+    if (a.state === 'full' || a.state === 'partial') {
+      const u = random();
+      a.textLength = Math.round(quantileDraw(a.class === 'pdf' ? shape.pdfTextBytes : shape.htmlTextBytes, u));
+      a.textSeed = Math.floor(random() * 4294967296);
+    }
+    if (a.class === 'pdf' && a.state === 'full') {
+      a.totalPages = Math.max(1, Math.round(quantileDraw(shape.pdfPagesFull, random())));
+      a.indexedPages = a.totalPages;
+    } else if (a.class === 'pdf' && a.state === 'partial') {
+      a.totalPages = Math.max(shape.pdfMaxPages + 1, Math.round(quantileDraw(shape.pdfPagesPartial, random())));
+      a.indexedPages = shape.pdfMaxPages;
+    }
+    delete a.record;
+  });
+
+  const pdfsOf = (list) => list.filter((a) => a.class === 'pdf');
+  const readableLength = (a) => (a.state === 'full' ? a.textLength : 0);
+  const tally = (list, key) => {
+    const out = {};
+    for (const a of list) if (a[key] !== null) out[a[key]] = (out[a[key]] || 0) + 1;
+    return out;
+  };
+  const parentedPdfList = pdfsOf(parented);
+  const planted = {
+    total: all.length,
+    parented: parented.length,
+    standalonePdfs: standalone.length,
+    recordsWithoutAttachment: perRecord.filter((list) => list.length === 0).length,
+    recordsWithoutPdf: perRecord.filter((list) => pdfsOf(list).length === 0).length,
+    recordsWithMultiplePdfs: perRecord.filter((list) => pdfsOf(list).length > 1).length,
+    missingFilePdfs: parentedPdfList.filter((a) => a.file === 'missing').length,
+    missingTextPdfs: parentedPdfList.filter((a) => readableLength(a) === 0).length,
+    shortTextPdfs: parentedPdfList.filter((a) => readableLength(a) > 0 && readableLength(a) < SHORT_TEXT_FLOOR).length,
+    classes: tally(all, 'class'),
+    linkModes: tally(all, 'linkMode'),
+    importedStates: tally(all, 'state'),
+    files: tally(all, 'file'),
+    textCharacters: all.reduce((sum, a) => sum + (a.textLength || 0), 0)
+  };
+  return { perRecord, standalone, planted };
 }
 
 /**
@@ -297,6 +503,8 @@ async function seedSyntheticLibrary(rootContext, built, { batchSize = 500, onYie
   await collection.saveTx();
   const rejected = {};
   let written = 0;
+  // In record order, so attachment seeding can find each record's parent.
+  const parentIDs = [];
   for (let offset = 0; offset < built.records.length; offset += batchSize) {
     const batch = built.records.slice(offset, offset + batchSize);
     await Zotero.DB.executeTransaction(async () => {
@@ -315,13 +523,166 @@ async function seedSyntheticLibrary(rootContext, built, { batchSize = 500, onYie
         if (record.creators.length) item.setCreators(record.creators);
         for (const tag of record.tags) item.addTag(tag);
         if (record.filed) item.setCollections([collection.id]);
-        await item.save();
+        parentIDs.push(await item.save());
         written += 1;
       }
     });
     if (typeof onYield === 'function') await onYield();
   }
-  return { written, rejected };
+  return { written, rejected, parentIDs };
+}
+
+const LINK_MODE_NAME = Object.freeze({
+  importedFile: 'LINK_MODE_IMPORTED_FILE',
+  importedURL: 'LINK_MODE_IMPORTED_URL',
+  linkedURL: 'LINK_MODE_LINKED_URL'
+});
+
+/**
+ * Zotero's three full-text queues, read through its own counts (fulltext.js:1313, :1468, :1619 in
+ * 10.0.6). Work left in any of them is done in the background once Zotero starts, inside whatever
+ * is being measured: the 2026-11-12 copy without its index spent a whole run rebuilding it.
+ *
+ * @param {object} rootContext the plugin object
+ * @returns {Promise<object|null>} extraction, attachmentIndex and noteIndex, or null when the host
+ *   cannot say -- which is not zero
+ */
+async function readHostQueues(rootContext) {
+  const fulltext = getZotero(rootContext)?.Fulltext;
+  const readers = {
+    extraction: fulltext?.getAttachmentExtractionQueueCount,
+    attachmentIndex: fulltext?.getAttachmentIndexQueueCount,
+    noteIndex: fulltext?.getNoteIndexQueueCount
+  };
+  if (Object.values(readers).some((reader) => typeof reader !== 'function')) return null;
+  const out = {};
+  for (const [name, reader] of Object.entries(readers)) out[name] = Number(await reader.call(fulltext));
+  return out;
+}
+
+/**
+ * Zotero 10.0.6's index state of one fulltextItems row, as getIndexedState decides it
+ * (fulltext.js:2883): a MISSING row is unindexed whatever its counts say; PDFs count pages, every
+ * other type characters.
+ *
+ * @param {object|undefined} row synced, indexedPages, totalPages, indexedChars, totalChars
+ * @param {boolean} isPdf whether the attachment is a PDF
+ * @returns {string} 'full', 'partial' or 'unindexed'
+ */
+function hostIndexState(row, isPdf) {
+  if (!row || Number(row.synced) === 4) return 'unindexed';
+  const indexed = Number((isPdf ? row.indexedPages : row.indexedChars) || 0);
+  const total = Number((isPdf ? row.totalPages : row.totalChars) || 0);
+  if (!indexed) return 'unindexed';
+  return indexed < total ? 'partial' : 'full';
+}
+
+function joinPath(rootContext, dir, name) {
+  const pathUtils = rootContext.PathUtils || (typeof PathUtils !== 'undefined' ? PathUtils : null);
+  return pathUtils?.join ? pathUtils.join(dir, name) : `${dir}/${name}`;
+}
+
+/**
+ * Write the attachments of a built library, each through the route Zotero itself uses, so the
+ * library ends in the state indexing leaves and with nothing left for Zotero to do later:
+ *
+ * - the attachment item, saved in batches like the records;
+ * - a ZERO-BYTE file where the planted file is present, written before any text, because
+ *   createDirectoryForItem empties the directory it makes (attachments.js, 10.0.6);
+ * - the text of a fully or partly indexed attachment through the synced-content route,
+ *   setItemContent then processSyncedContentNow (fulltext.js:1079, :1254), which writes the
+ *   .zotero-ft-cache, the fulltextItems row and the content index in one transaction;
+ * - an unindexed attachment gets no row at all, and the extraction queue then records it missing,
+ *   exactly as it does for a file it cannot read (fulltext.js:1491, recordMissingContent).
+ *
+ * Then it drains Zotero's queues and checks that every planted index state is what Zotero reports.
+ * A seed that leaves either undone fails: the measured run would otherwise do the rest.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {object} built from buildSyntheticLibrary with attachments
+ * @param {object} tuning parentIDs (in record order), batchSize, maxDrainPasses, onYield
+ * @returns {Promise<object>} ok, failures, counts, the final queues and the host's states
+ */
+async function seedSyntheticAttachments(rootContext, built, { parentIDs, batchSize = 500, maxDrainPasses = 100, onYield = null } = {}) {
+  const Zotero = getZotero(rootContext);
+  const libraryID = Zotero.Libraries.userLibraryID;
+  const failures = [];
+  const planned = [];
+  built.records.forEach((record, i) => {
+    for (const spec of record.attachments || []) planned.push({ spec, parentID: parentIDs[i] });
+  });
+  for (const spec of built.standalone || []) planned.push({ spec, parentID: null });
+
+  let placeholders = 0;
+  let contents = 0;
+  const seeded = [];
+  for (let offset = 0; offset < planned.length; offset += batchSize) {
+    const batch = planned.slice(offset, offset + batchSize);
+    const saved = [];
+    await Zotero.DB.executeTransaction(async () => {
+      for (const { spec, parentID } of batch) {
+        const item = new Zotero.Item('attachment');
+        item.libraryID = libraryID;
+        if (parentID !== null) item.parentID = parentID;
+        item.attachmentLinkMode = Zotero.Attachments[LINK_MODE_NAME[spec.linkMode]];
+        if (spec.contentType) item.attachmentContentType = spec.contentType;
+        if (spec.filename) item.attachmentPath = `storage:${spec.filename}`;
+        item.setField('title', spec.title);
+        if (spec.url) item.setField('url', spec.url);
+        await item.save();
+        saved.push({ item, spec });
+      }
+    });
+    for (const { item, spec } of saved) {
+      if (spec.file !== 'present') continue;
+      const dir = await Zotero.Attachments.createDirectoryForItem(item);
+      await Zotero.File.putContentsAsync(joinPath(rootContext, dir, spec.filename), '');
+      placeholders += 1;
+    }
+    for (const { item, spec } of saved) {
+      if (spec.state !== 'full' && spec.state !== 'partial') continue;
+      const content = syntheticText(spec.textLength, spec.textSeed);
+      const stats = spec.class === 'pdf'
+        ? { indexedPages: spec.indexedPages, totalPages: spec.totalPages }
+        : { indexedChars: content.length, totalChars: content.length };
+      await Zotero.Fulltext.setItemContent(libraryID, item.key, { content, ...stats }, 0);
+      contents += 1;
+    }
+    // Per batch, so the .zotero-ft-unprocessed files never hold more than one batch's text.
+    await Zotero.Fulltext.processSyncedContentNow();
+    seeded.push(...saved);
+    if (typeof onYield === 'function') await onYield();
+  }
+
+  let queues = await readHostQueues(rootContext);
+  for (let pass = 0; pass < maxDrainPasses && queues && Object.values(queues).some((n) => n > 0); pass += 1) {
+    await Zotero.Fulltext.processAttachmentExtractionQueue({});
+    await Zotero.Fulltext.processAttachmentIndexQueue({});
+    queues = await readHostQueues(rootContext);
+  }
+  if (!queues) failures.push("the host's full-text queues could not be read");
+  else if (Object.values(queues).some((n) => n > 0)) failures.push(`the host's full-text queues did not drain: ${JSON.stringify(queues)}`);
+
+  // Every planted state, as Zotero now reports it.
+  const withState = seeded.filter(({ spec }) => spec.state !== null);
+  const rows = new Map();
+  for (let offset = 0; offset < withState.length; offset += 500) {
+    const ids = withState.slice(offset, offset + 500).map(({ item }) => item.id);
+    const found = await Zotero.DB.queryAsync(
+      `SELECT itemID, synced, indexedPages, totalPages, indexedChars, totalChars FROM fulltextItems WHERE itemID IN (${ids.map(() => '?').join(', ')})`,
+      ids
+    );
+    for (const row of found || []) rows.set(Number(row.itemID), row);
+  }
+  const states = { full: 0, partial: 0, unindexed: 0 };
+  const mismatched = {};
+  for (const { item, spec } of withState) {
+    const state = hostIndexState(rows.get(item.id), spec.class === 'pdf');
+    states[state] += 1;
+    if (state !== spec.state) mismatched[`${spec.state}->${state}`] = (mismatched[`${spec.state}->${state}`] || 0) + 1;
+  }
+  if (Object.keys(mismatched).length) failures.push(`index state differs from the plan: ${JSON.stringify(mismatched)}`);
+  return { ok: failures.length === 0, failures, written: seeded.length, placeholders, contents, queues, states };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1389,11 +1750,27 @@ function warmScanSpread(runs) {
  * spread catches contention during the run itself. An instrument that did not run refuses the run:
  * absence is not a pass.
  *
- * @param {object} parts quietThread, control, controlAfter, runs, apply and spread
+ * Zotero's own full-text queues are the one instrument here about the HOST rather than the thread:
+ * work left in them runs in the background during the measurement, in transactions the scan waits
+ * behind (the 2026-11-12 copy that lacked its index rebuilt it inside every timed step). They are
+ * read before the work and after it, and either reading non-empty, or absent, refuses the run.
+ *
+ * @param {object} parts quietThread, control, controlAfter, runs, apply, spread and hostQueues
  * @returns {object} ok, and the failures by name
  */
-function assessRun({ quietThread, control, controlAfter, runs, apply, spread }) {
+function assessRun({ quietThread, control, controlAfter, runs, apply, spread, hostQueues }) {
   const failures = [];
+  for (const at of ['before', 'after']) {
+    const queues = hostQueues?.[at];
+    if (!queues) {
+      failures.push(`Zotero's full-text queues ${at} the work were not measured`);
+      continue;
+    }
+    const busy = Object.entries(queues).filter(([, n]) => n > 0);
+    if (busy.length) {
+      failures.push(`Zotero had full-text work queued ${at} the work (${busy.map(([name, n]) => `${name} ${n}`).join(', ')}): it runs in the background inside the measurement`);
+    }
+  }
   if (!quietThread) failures.push('the quiet-thread wait was not measured');
   else if (!quietThread.quiet) failures.push('the main thread never went quiet before the run');
   if (!control) failures.push('the sampler control before the work was not measured');
@@ -2066,14 +2443,25 @@ async function runDisposableBench(rootContext = root, options = {}) {
     const size = Number(env('PAPER_RECONCILER_BENCH_SIZE'));
     const seed = Number(env('PAPER_RECONCILER_BENCH_SEED') || 1);
     if (!Number.isInteger(size) || size <= 0) throw new Error('PAPER_RECONCILER_BENCH_SIZE must be a positive integer');
-    const built = buildSyntheticLibrary(size, seed);
+    const withAttachments = env('PAPER_RECONCILER_BENCH_ATTACHMENTS') === '1';
+    const built = buildSyntheticLibrary(size, seed, { attachments: withAttachments });
     const started = clock.now();
+    progress.note('seed records');
     const seeded = await seedSyntheticLibrary(rootContext, built, { onYield: () => delay(rootContext, 0) });
+    let attachments = null;
+    if (withAttachments) {
+      progress.note('seed attachments');
+      attachments = await seedSyntheticAttachments(rootContext, built, {
+        parentIDs: seeded.parentIDs,
+        onYield: () => delay(rootContext, 0)
+      });
+    }
     const seedMs = clock.now() - started;
     const libraryItems = (await rootContext.collectCurrentLibraryItemIDs(libraryID)).length;
     result = {
-      ok: seeded.written === size && Object.keys(seeded.rejected).length === 0,
-      mode, planted: built.planted, seedMs, written: seeded.written, rejected: seeded.rejected, libraryItems
+      ok: seeded.written === size && Object.keys(seeded.rejected).length === 0 && (!attachments || attachments.ok),
+      mode, planted: built.planted, seedMs, written: seeded.written, rejected: seeded.rejected, libraryItems,
+      attachments
     };
   } else {
     const warmRuns = Number(env('PAPER_RECONCILER_BENCH_WARM_RUNS') || 3);
@@ -2132,6 +2520,10 @@ async function runDisposableBench(rootContext = root, options = {}) {
     // Deliberately NOT part of assessRun's verdict yet: it is a new instrument whose validity is
     // the thing being tested, and gating a run on it on day one would refuse sound runs for an
     // instrument bug. It becomes a gate once it has proven itself on a leg or two.
+    // Read here, before the controls, so nothing is inserted between the settle and the first timed
+    // point; and again after the work. Both must be empty (assessRun).
+    progress.note('host queues (before the work)');
+    const queuesBefore = await readHostQueues(rootContext);
     progress.note('frame control');
     const frameControl = await runFrameControl(clock, options.frameControlTuning);
     const windowFocus = {
@@ -2237,8 +2629,10 @@ async function runDisposableBench(rootContext = root, options = {}) {
     // true at all; one without the other cannot tell a starved run from a starved sampler.
     progress.note('sampler control (after the work)');
     const controlAfter = await runSamplerControl(clock, options.controlTuning);
+    progress.note('host queues (after the work)');
+    const hostQueues = { before: queuesBefore, after: await readHostQueues(rootContext) };
     const spread = warmScanSpread(runs);
-    const verdict = assessRun({ quietThread, control, controlAfter, runs, apply, spread });
+    const verdict = assessRun({ quietThread, control, controlAfter, runs, apply, spread, hostQueues });
     result = {
       ok: verdict.ok,
       // Named, so a refused run says which instrument refused it instead of leaving the reader to
@@ -2255,6 +2649,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
       controlAfter,
       frameControl,
       windowFocus,
+      hostQueues,
       warmScanSpread: spread,
       sortCost: sortProbe ? sortCost : null,
       warmupTotalMs: warmup ? warmup.totalMs : null,
@@ -2303,10 +2698,16 @@ function startDisposableBench(rootContext = root, options = {}) {
 
 const api = {
   LIBRARY_SHAPE,
+  ATTACHMENT_SHAPE,
   assertDisposableBenchPaths,
   allocate,
   buildSyntheticLibrary,
+  quantileDraw,
+  syntheticText,
   seedSyntheticLibrary,
+  seedSyntheticAttachments,
+  readHostQueues,
+  hostIndexState,
   createLagSampler,
   createProgressLog,
   summarizeLateness,
