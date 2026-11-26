@@ -198,6 +198,7 @@ var PaperReconciler = {
     'MERGE_UPDATE_FIELDS',
     'METADATA_UPDATE_FIELDS',
     'PDF_TEXT_FINGERPRINT_MIN_LENGTH',
+    'attachmentFingerprint',
     'attachmentRef',
     'attachmentTextSignals',
     'buildMergePlan',
@@ -1158,8 +1159,66 @@ var PaperReconciler = {
       stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
       discardUnsavedChanges: (items) => this.discardUnsavedChanges(items),
       applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, runtime),
+      attachmentFingerprint: (item) => this.attachmentFingerprintNow(item),
+      moveAttachmentChildren: (from, to) => this.moveAttachmentChildren(from, to),
       ...this.noticeDeliveryRuntime()
     };
+  },
+
+  /**
+   * A live attachment's content fingerprint now, by exactly the route the scan took.
+   *
+   * The scan grouped duplicate PDFs by core/health.js attachmentFingerprint over the snapshot
+   * zoteroAttachmentToHealthSnapshot builds; the apply re-checks those copies before trashing one,
+   * so it builds the same snapshot and asks the same function. A text read that times out gives ''
+   * and the apply refuses, which is the side to fail on.
+   *
+   * @param {object} item a Zotero attachment
+   * @returns {Promise<string>} the fingerprint, or '' when there is none
+   */
+  async attachmentFingerprintNow(item) {
+    const snapshot = await this.zoteroAttachmentToHealthSnapshot(item, this.readHealthOptions());
+    return this.PaperReconcilerCore.attachmentFingerprint(snapshot) || '';
+  },
+
+  /**
+   * Give a duplicate PDF's children and relations to the copy that is kept, before it is trashed.
+   *
+   * This is what Zotero's own merge does with a matched copy (chrome/content/zotero/mergeItems.mjs
+   * doMerge, 10.0.9 :94-122), and the plugin did none of it: a trashed copy took its annotations
+   * into the trash with it. Annotations move through Zotero's own Zotero.Items.moveChildItems
+   * (xpcom/data/items.js:1018), with the same options doMerge passes. Relations follow
+   * moveRelations (mergeItems.mjs:433-480), which that module does not export, so it is ported
+   * here. One deliberate difference: moveRelations saves both attachments itself, and here the
+   * applier saves them with the rest of the change, so they carry its notice options.
+   *
+   * @param {object} from the copy to be trashed
+   * @param {object} to the copy that is kept
+   * @returns {Promise<void>}
+   */
+  async moveAttachmentChildren(from, to) {
+    await Zotero.Items.moveChildItems(from, to, { includeTrashed: true, skipEditCheck: true });
+    const replaced = Zotero.Relations.replacedItemPredicate;
+    const fromURI = Zotero.URI.getItemURI(from);
+    const toURI = Zotero.URI.getItemURI(to);
+    const relations = from.getRelations();
+    for (const predicate of Object.keys(relations)) {
+      for (const object of relations[predicate]) {
+        if (object !== toURI) to.addRelation(predicate, object);
+      }
+    }
+    // Merge-tracking relations leave the trashed copy, so a replaced object has one subject.
+    for (const object of from.getRelationsByPredicate(replaced)) from.removeRelation(replaced, object);
+    // Items in this library that point at the trashed copy point at the kept one instead. Another
+    // library's are left to follow the merge-tracking relation, as Zotero leaves them.
+    for (const relation of await Zotero.Relations.getByObject('item', fromURI)) {
+      if (relation.predicate === replaced) continue;
+      if (relation.subject.libraryID !== to.libraryID || relation.subject.id === to.id) continue;
+      relation.subject.removeRelation(relation.predicate, fromURI);
+      relation.subject.addRelation(relation.predicate, toURI);
+      await relation.subject.save();
+    }
+    to.addRelation(replaced, fromURI);
   },
 
   /**

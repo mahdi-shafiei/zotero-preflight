@@ -323,6 +323,26 @@ test('the e2e script fails a result in which the scan-progress leg did not run, 
   assert.match(run.stderr, /scan-progress leg did not run: no scanWithProgress or no window watcher/);
 });
 
+// The PDF-merge leg needs an indexed PDF and the library scan's own route, which the node fakes do
+// not have, so the script insists on it in the host: it is the only check that a merge of records
+// holding the same PDF keeps exactly the previewed copy and moves its annotations.
+const RAN_PDF_MERGE = Object.freeze({ outcome: { ran: true, planned: true } });
+
+test('the e2e script fails a result in which the PDF-merge leg did not run, and says why', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS,
+    scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: { outcome: { ran: false, reason: 'no full-text store, attachment storage, hydration or apply runtime' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /PDF-merge leg did not run: no full-text store, attachment storage, hydration or apply runtime/);
+});
+
 // The wait for Zotero's own Extra-field migration has nothing to wait for in node, so the script
 // insists on it in the host: without it, a migration that lands after the seeding rewrites the
 // seeded citation keys between preview and apply, and the citation-key leg fails on timing alone.
@@ -337,6 +357,7 @@ test('the e2e script fails a result in which the Extra-migration wait did not ru
     noticeBatching: RAN_NOTICE_BATCHING,
     applyProgress: RAN_APPLY_PROGRESS,
     scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: RAN_PDF_MERGE,
     extraMigration: { ran: false, reason: 'the host has no Zotero.Schema' }
   });
   assert.notEqual(run.status, 0);
@@ -352,6 +373,7 @@ test('CONTROL: the e2e script passes a result in which every host-only leg ran a
     noticeBatching: RAN_NOTICE_BATCHING,
     applyProgress: RAN_APPLY_PROGRESS,
     scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: RAN_PDF_MERGE,
     extraMigration: RAN_EXTRA_MIGRATION
   });
   assert.equal(run.status, 0, run.stderr);

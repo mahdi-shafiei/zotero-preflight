@@ -21,6 +21,13 @@ function makeItem(key, calls, fields = {}) {
   };
 }
 
+// The host capabilities a previewed PDF merge is applied with (bootstrap repairApplyRuntime): both
+// copies still read as the same file, and moving a copy's children succeeds.
+const pdfMergeHost = {
+  attachmentFingerprint: async () => 'text:same-file',
+  moveAttachmentChildren: async () => {}
+};
+
 test('applyRepairPlan applies selected write actions inside transactions and uses save', async () => {
   const calls = [];
   let inTx = false;
@@ -375,6 +382,7 @@ test('applyRepairPlan labels a merge that also writes attachments as a duplicate
     selectedActionIDs: ['duplicates-1'],
     runtime: {
       getItemByRef: (ref) => ({ PDFKEEP: keep, PDFTRASH: trash }[ref.key] || null),
+      ...pdfMergeHost,
       runTx: async (fn) => fn(),
       // Mirrors the real applyMergePlans: it stages its own label in this same
       // transaction and reports how many items it wrote.
@@ -605,6 +613,7 @@ test('applyRepairPlan counts items written by both the merge and its sibling cha
     selectedActionIDs: ['duplicates-1'],
     runtime: {
       getItemByRef: (ref) => ({ PDFKEEP: keep, PDFTRASH: trash }[ref.key] || null),
+      ...pdfMergeHost,
       runTx: async (fn) => fn(),
       // The real applyMergePlans writes the survivor, the duplicate, and -- via its own PDF
       // dedupe -- the same two attachments the sibling change touches.
@@ -646,6 +655,7 @@ test('applyRepairPlan falls back to the reported count when a merge reports no i
     selectedActionIDs: ['duplicates-1'],
     runtime: {
       getItemByRef: () => keep,
+      ...pdfMergeHost,
       runTx: async (fn) => fn(),
       applyMergePlans: async () => ({ savedItemCount: 2 }),
       stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])

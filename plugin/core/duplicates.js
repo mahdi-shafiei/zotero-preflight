@@ -38,9 +38,9 @@ const MERGE_UPDATE_FIELDS = Object.freeze([...MERGE_UPDATE_ALWAYS_FIELDS, ...MER
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 const MERGE_UPDATE_SAME_TYPE_FIELD_SET = new Set(MERGE_UPDATE_SAME_TYPE_FIELDS);
 // Below this, extracted PDF text is too short to identify a file, and the stored content hash is
-// used instead. It lives here rather than beside either caller because the planner in
-// core/health.js and the applier in modules/duplicates-runtime.js must agree on it: the planner
-// shows a human which attachment will be kept, and the applier is what trashes the others.
+// used instead. It lives here rather than beside its caller because the scan and the apply must
+// agree on it: the scan groups the copies a human is shown, and the apply re-checks them with the
+// same fingerprint before trashing one (modules/health-runtime.js assertPdfMergeStillHolds).
 const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
 
 // Scripts written without spaces between words. A word count means nothing for these, so the
@@ -369,10 +369,10 @@ function isTitleAndCreatorMatch(a = {}, b = {}) {
 /**
  * Fingerprint a PDF by its extracted text, or '' when there is too little of it.
  *
- * The single implementation of this, called by the planner that previews which attachment to keep
- * and by the applier that trashes the rest. They were separate implementations of one pipeline,
- * so improving the planner's normalizer silently parted them: on text carrying an entity or a tag
- * the two produced different fingerprints, and the applier does not read the preview's decision.
+ * The single implementation of this. The scan groups duplicate PDFs by it, and the apply re-checks
+ * the copies the preview grouped by it before trashing one, through the same snapshot route
+ * (bootstrap attachmentFingerprintNow). The apply once fingerprinted with a second implementation
+ * and chose its own copy to keep; improving one normalizer silently parted the two.
  *
  * @param {string} text extracted PDF text
  * @returns {string} `text:<length>:<hash>`, or '' below the length floor

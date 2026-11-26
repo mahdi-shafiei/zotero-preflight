@@ -2,11 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/duplicates') }
   : root.PaperReconcilerCore;
-const {
-  MERGE_UPDATE_FIELDS, itemRefKey, isBlank, itemIdentity, pdfTextFingerprint, rawHashFingerprint,
-  ATTACHMENT_METADATA_FIELDS, getAttachmentField, setAttachmentField, mergeAttachmentMetadata,
-  saveInsideTransaction
-} = core;
+const { MERGE_UPDATE_FIELDS, itemRefKey, saveInsideTransaction } = core;
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
 // Fluent message id for the undo stack entry a duplicate merge leaves behind.
@@ -63,118 +59,13 @@ function collectChildItemIDs(item) {
   return [...new Set([...(attachmentIDs || []), ...(noteIDs || [])])];
 }
 
-function isPdfAttachment(item) {
-  if (!item || item.deleted) return false;
-  const contentType = item.attachmentContentType || getAttachmentField(item, 'contentType');
-  return contentType === 'application/pdf';
-}
-
-async function getAttachmentText(item, runtime) {
-  if (typeof runtime.getAttachmentText === 'function') return runtime.getAttachmentText(item);
-  return item.attachmentText;
-}
-
-function getAttachmentRawHash(item) {
-  return item.md5 || item.contentHash || item.attachmentHash || getAttachmentField(item, 'md5');
-}
-
-/**
- * Fingerprint a PDF attachment at apply time, by the same rule the plan previewed.
- *
- * Exported for one reason: core/health.js computes the fingerprint that decides which attachment
- * a plan shows as the survivor, this recomputes it when the merge is applied, and an agreement
- * nothing asserts is how the two came apart. tests/pdf-fingerprint.agreement.test.js pins it.
- *
- * Prefers a fingerprint the host offers, then the shared text fingerprint, then the stored
- * content hash. A missing full-text cache or an unreadable file yields the hash rather than
- * blocking the merge.
- *
- * @param {object} item a Zotero attachment item
- * @param {object} runtime the host adapter; may provide getAttachmentFingerprint/getAttachmentText
- * @returns {Promise<string|null>} `custom:`, `text:` or `raw:` fingerprint, or null
- */
-async function getPdfContentFingerprint(item, runtime) {
-  if (!isPdfAttachment(item)) return null;
-  try {
-    if (typeof runtime.getAttachmentFingerprint === 'function') {
-      const fingerprint = await runtime.getAttachmentFingerprint(item);
-      if (!isBlank(fingerprint)) return `custom:${fingerprint}`;
-    }
-
-    // The planner's own function, not a second implementation of it: core/health.js previews
-    // which attachment survives using exactly this, and the loop below is what trashes the rest.
-    const textFingerprint = pdfTextFingerprint(await getAttachmentText(item, runtime));
-    if (textFingerprint) return textFingerprint;
-  } catch (_error) {
-    // Missing full-text cache or inaccessible files should not block item merging.
-  }
-
-  return rawHashFingerprint(getAttachmentRawHash(item)) || null;
-}
-
-function getAttachmentSize(item, runtime) {
-  if (typeof runtime.getAttachmentSize === 'function') return runtime.getAttachmentSize(item);
-  const size = item.fileSize ?? item.size ?? item.attachmentSize ?? getAttachmentField(item, 'size');
-  const parsed = Number(size);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-async function collectAttachmentItems(parent, runtime) {
-  const attachmentIDs = typeof parent.getAttachments === 'function' ? parent.getAttachments() : [];
-  if (!attachmentIDs?.length) return [];
-  if (typeof runtime.getItemByID !== 'function') {
-    throw new Error('applyMergePlans requires getItemByID to inspect duplicate attachments');
-  }
-  const attachments = [];
-  for (const id of attachmentIDs) {
-    const item = await runtime.getItemByID(id);
-    if (item) attachments.push(item);
-  }
-  return attachments;
-}
-
-async function groupPdfAttachmentsByContent(attachments, runtime) {
-  const groups = new Map();
-  for (const attachment of attachments) {
-    const fingerprint = await getPdfContentFingerprint(attachment, runtime);
-    if (!fingerprint) continue;
-    if (!groups.has(fingerprint)) groups.set(fingerprint, []);
-    groups.get(fingerprint).push(attachment);
-  }
-  return [...groups.values()].filter((group) => group.length > 1);
-}
-
-function chooseLargestAttachment(group, runtime) {
-  return [...group].sort((a, b) => getAttachmentSize(b, runtime) - getAttachmentSize(a, runtime))[0];
-}
-
-async function dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime, savedItems) {
-  const allAttachments = [
-    ...await collectAttachmentItems(survivor, runtime),
-    ...(movedChildren || []).filter(isPdfAttachment)
-  ];
-  const uniqueAttachments = [...new Map(allAttachments.map((item) => [item.id || item.key, item])).values()];
-
-  for (const group of await groupPdfAttachmentsByContent(uniqueAttachments, runtime)) {
-    await mergePdfGroup(group, runtime, savedItems);
-  }
-}
-
-// Keep the largest PDF of a content-equivalent group, folding the others' metadata into it, and
-// trash the rest. The kept PDF is saved only when it changed, and before the ones it replaces.
-async function mergePdfGroup(group, runtime, savedItems) {
-  const keep = chooseLargestAttachment(group, runtime);
-  let keepChanged = false;
-  for (const duplicate of group) {
-    if (duplicate === keep) continue;
-    keepChanged = mergeAttachmentMetadata(keep, duplicate) || keepChanged;
-    duplicate.deleted = true;
-  }
-  if (keepChanged) await saveInsideTransaction(keep, savedItems, runtime.noticeSaveOptions || null);
-  for (const duplicate of group) {
-    if (duplicate !== keep) await saveInsideTransaction(duplicate, savedItems, runtime.noticeSaveOptions || null);
-  }
-}
+// A merge moves the duplicates' children to the survivor and trashes the duplicate records. It does
+// NOT choose between copies of a PDF, and it trashes no attachment. That choice is made once, in
+// the preview (core/health.js duplicatePdfChange), and applied by the mergeAttachmentMetadata
+// change the same action carries. A second choice made here, by a file size that reads 0 on every
+// live Zotero item, used to disagree with the preview's, and then the two changes trashed every
+// copy of the PDF between them. Reconcile Duplicates' preview holds no PDF change at all, so
+// whatever this trashed there was a PDF no preview had named.
 
 async function getChildItems(item, runtime) {
   const childIDs = collectChildItemIDs(item);
@@ -192,23 +83,20 @@ async function getChildItems(item, runtime) {
 }
 
 async function reparentDuplicateChildren(duplicates, survivor, runtime, savedItems) {
-  const movedChildren = [];
   if (survivor.id === undefined || survivor.id === null) {
     for (const duplicate of duplicates) {
       if (collectChildItemIDs(duplicate).length) {
         throw new Error(`survivor ${survivor.key} is missing id required for child reparenting`);
       }
     }
-    return movedChildren;
+    return;
   }
   for (const duplicate of duplicates) {
     for (const child of await getChildItems(duplicate, runtime)) {
       child.parentItemID = survivor.id;
       await saveInsideTransaction(child, savedItems, runtime.noticeSaveOptions || null);
-      movedChildren.push(child);
     }
   }
-  return movedChildren;
 }
 
 /**
@@ -241,8 +129,8 @@ async function applyMergePlans(plans, runtime) {
   return { savedItemCount, savedItemKeys };
 }
 
-// One plan: update the survivor, move the duplicates' children to it, merge equivalent PDFs, and
-// trash the duplicates, each save joining the caller's transaction.
+// One plan: update the survivor, move the duplicates' children to it, and trash the duplicates,
+// each save joining the caller's transaction. No attachment is trashed here (see above).
 async function applyOneMergePlan(plan, runtime, savedItems) {
   const survivorRef = plan.survivor;
   const mergeRefs = plan.mergeFrom || [];
@@ -262,8 +150,7 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
   }
   await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
-  const movedChildren = await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
-  await dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime, savedItems);
+  await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
 
   for (const dup of duplicates) {
     dup.deleted = true;
@@ -273,9 +160,7 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
 
 root.applyMergePlans = applyMergePlans;
 root.UNDO_ACTION_MERGE_DUPLICATES = UNDO_ACTION_MERGE_DUPLICATES;
-// getPdfContentFingerprint is exported for one reason: it has to agree with the fingerprint
-// core/health.js previewed, and an agreement nothing asserts is how the two came apart.
-if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, assertSafeUpdateFields, getPdfContentFingerprint, UNDO_ACTION_MERGE_DUPLICATES };
+if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, assertSafeUpdateFields, UNDO_ACTION_MERGE_DUPLICATES };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
 // bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's

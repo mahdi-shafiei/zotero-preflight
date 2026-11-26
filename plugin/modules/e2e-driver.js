@@ -1201,9 +1201,260 @@ function makeApplyRuntime(rootContext, itemsByRef) {
       if (typeof apply !== 'function') throw new Error('applyMergePlans is unavailable');
       return apply(plans, runtime);
     },
+    // Bootstrap's own, so a previewed PDF merge is re-verified and its trashed copy's children
+    // re-homed exactly as a user's apply does it. Missing, the PDF change is refused.
+    attachmentFingerprint: (item) => {
+      if (typeof rootContext.attachmentFingerprintNow !== 'function') throw new Error('attachmentFingerprintNow is unavailable');
+      return rootContext.attachmentFingerprintNow(item);
+    },
+    moveAttachmentChildren: (from, to) => {
+      if (typeof rootContext.moveAttachmentChildren !== 'function') throw new Error('moveAttachmentChildren is unavailable');
+      return rootContext.moveAttachmentChildren(from, to);
+    },
     // Bootstrap's own notice batching, so every leg's apply is heard as a user's would be.
     ...(typeof rootContext.noticeDeliveryRuntime === 'function' ? rootContext.noticeDeliveryRuntime() : {})
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The PDF-merge leg. A duplicate group whose records each hold the same PDF is the one shape where
+// a merge trashes an attachment, and the only one no other leg reaches: the duplicate pair above
+// has no attachments, so its apply never carries a mergeAttachmentMetadata change at all. The
+// change is built by the library scan (core/health.js duplicatePdfChange) from bootstrap's own
+// snapshots, so the leg runs the user's route end to end: hydrateHealthItems, createHealthScan,
+// and bootstrap's repairApplyRuntime. Three things are asserted against what Zotero stored:
+//
+// - exactly the previewed copy survives, and every other copy is trashed -- the merge once chose a
+//   copy of its own as well, and when the two choices differed both copies went to the trash;
+// - every annotation ends on the kept copy -- a trashed copy used to take its annotations with it,
+//   where Zotero's own merge moves them (mergeItems.mjs doMerge, through Items.moveChildItems);
+// - the kept copy records each trashed one as replaced (dc:replaces), as Zotero's merge does.
+//
+// Each PDF carries an annotation, so the leg does not depend on which copy the preview keeps.
+
+// Text long enough to clear PDF_TEXT_FINGERPRINT_MIN_LENGTH (100 normalized characters), so the two
+// copies are matched by their text, which is how the scan matches them in a real library.
+const PDF_MERGE_TEXT = 'Paper Reconciler disposable end to end test. This is the extracted text of one '
+  + 'paper stored twice, once under each of two duplicate records, so that a merge has two copies '
+  + 'of the same file to choose between and must keep exactly one of them.';
+const PDF_MERGE_FILENAME = 'paper-reconciler-e2e.pdf';
+const PDF_MERGE_RECORDS = 2;
+const PDF_MERGE_FULLER_FIELDS = Object.freeze({
+  publicationTitle: 'Paper Reconciler E2E Journal',
+  volume: '9',
+  issue: '1',
+  pages: '11-19'
+});
+
+function joinPath(dir, name) {
+  return typeof PathUtils !== 'undefined' && typeof PathUtils.join === 'function' ? PathUtils.join(dir, name) : `${dir}/${name}`;
+}
+
+/**
+ * Seed two duplicate records, each with the same indexed PDF and one highlight on it.
+ *
+ * The PDF is written as Zotero itself leaves an indexed attachment, the route bench-driver.js
+ * seedSyntheticAttachments uses: the attachment item, a zero-byte file written before any text
+ * (createDirectoryForItem empties the directory it makes), then the text through setItemContent and
+ * processSyncedContentNow (fulltext.js:1079, :1254 in 10.0.6). A fully indexed attachment's text
+ * getter reads that cache rather than the file (item.js:4183), so the empty file is never parsed.
+ * The annotation follows Zotero's own test helper createAnnotation (test/content/support.js:1184).
+ *
+ * @param {object} rootContext the plugin object, with `Zotero`
+ * @returns {Promise<{records: object[], pdfs: object[], annotations: object[]}>} in seed order
+ */
+async function seedDisposablePdfDuplicatePair(rootContext) {
+  const Zotero = getZotero(rootContext);
+  const libraryID = Zotero.Libraries.userLibraryID;
+  const records = [];
+  const pdfs = [];
+  const annotations = [];
+  for (let index = 0; index < PDF_MERGE_RECORDS; index += 1) {
+    const record = new Zotero.Item('journalArticle');
+    record.libraryID = libraryID;
+    record.setField('title', 'Paper Reconciler Disposable E2E PDF Duplicate');
+    record.setField('date', '2026');
+    record.setField('DOI', '10.5555/paper-reconciler-e2e-pdf-duplicate');
+    // The second record is the fuller one, so the merge keeps it and trashes the first, while the
+    // preview, with the two copies tied, keeps the copy it meets first: the FIRST record's. That
+    // is the shape that lost both copies, when the merge kept the survivor's own copy on the same
+    // tie and the preview's change then trashed it.
+    if (index === PDF_MERGE_RECORDS - 1) {
+      for (const [field, value] of Object.entries(PDF_MERGE_FULLER_FIELDS)) record.setField(field, value);
+    }
+    await record.saveTx();
+
+    const pdf = new Zotero.Item('attachment');
+    pdf.libraryID = libraryID;
+    pdf.parentID = record.id;
+    pdf.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+    pdf.attachmentContentType = 'application/pdf';
+    pdf.attachmentPath = `storage:${PDF_MERGE_FILENAME}`;
+    // The survivor's copy sorts first by title. Zotero lists a record's attachments by title by
+    // default (item.js:4280, 10.0.6), so the merge before the fix, choosing on a size tie by that
+    // order, kept the survivor's own copy while the preview kept the other -- and between them
+    // they trashed both. With equal titles the two happened to agree and the defect stayed hidden.
+    pdf.setField('title', index === PDF_MERGE_RECORDS - 1 ? 'Accepted Manuscript PDF' : 'Full Text PDF');
+    await pdf.saveTx();
+    const dir = await Zotero.Attachments.createDirectoryForItem(pdf);
+    await Zotero.File.putContentsAsync(joinPath(dir, PDF_MERGE_FILENAME), '');
+    await Zotero.Fulltext.setItemContent(libraryID, pdf.key, { content: PDF_MERGE_TEXT, indexedPages: 1, totalPages: 1 }, 0);
+
+    const annotation = new Zotero.Item('annotation');
+    annotation.libraryID = libraryID;
+    annotation.parentID = pdf.id;
+    annotation.annotationType = 'highlight';
+    annotation.annotationText = `Highlight made on copy ${index + 1}`;
+    annotation.annotationComment = `A note on copy ${index + 1}`;
+    annotation.annotationColor = '#ffd400';
+    annotation.annotationPageLabel = '1';
+    annotation.annotationSortIndex = `00000|00010${index}|00000`;
+    annotation.annotationPosition = JSON.stringify({ pageIndex: 0, rects: [[314.4, 412.8, 556.2, 609.6]] });
+    await annotation.saveTx();
+
+    records.push(record);
+    pdfs.push(pdf);
+    annotations.push(annotation);
+  }
+  await Zotero.Fulltext.processSyncedContentNow();
+  return { records, pdfs, annotations };
+}
+
+async function storedRows(Zotero, sql, ids) {
+  if (!ids.length) return [];
+  return (await Zotero.DB.queryAsync(`${sql} (${ids.map(() => '?').join(', ')})`, ids)) || [];
+}
+
+function canSeedPdfMerge(rootContext) {
+  const Zotero = getZotero(rootContext);
+  return typeof Zotero?.Fulltext?.setItemContent === 'function'
+    && typeof Zotero?.Attachments?.createDirectoryForItem === 'function'
+    && typeof rootContext.hydrateHealthItems === 'function'
+    && typeof rootContext.repairApplyRuntime === 'function';
+}
+
+// The seeded records, scanned as Scan Selection scans them, and the action carrying the PDF merge.
+async function scanPdfPair(rootContext, seeded) {
+  const options = rootContext.readHealthOptions();
+  const { snapshots, itemByRef } = await rootContext.hydrateHealthItems(seeded.records, options);
+  const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
+    items: snapshots,
+    scope: { kind: 'selection', libraryID: seeded.records[0].libraryID, itemCount: seeded.records.length },
+    options
+  });
+  const { plan } = await rootContext.partitionDeclined(scanned);
+  const hasPdfChange = (candidate) => (candidate.changes || []).some((change) => change.kind === 'mergeAttachmentMetadata');
+  return { plan, itemByRef, action: (plan.actions || []).find(hasPdfChange) || null };
+}
+
+// What the database holds for the seeded items now, by key: which are trashed, which record each
+// PDF sits under, and which PDF each annotation sits on.
+async function readStoredPdfPair(Zotero, seeded) {
+  const pdfIDs = seeded.pdfs.map((item) => item.id);
+  const keyOfID = new Map([...seeded.records, ...seeded.pdfs].map((item) => [Number(item.id), item.key]));
+  const keyOf = (id) => keyOfID.get(Number(id)) ?? null;
+  const trashed = await storedRows(Zotero, 'SELECT itemID FROM deletedItems WHERE itemID IN', [...pdfIDs, ...seeded.records.map((item) => item.id)]);
+  const parents = await storedRows(Zotero, 'SELECT itemID, parentItemID FROM itemAttachments WHERE itemID IN', pdfIDs);
+  const annotations = await storedRows(Zotero, 'SELECT itemID, parentItemID FROM itemAnnotations WHERE itemID IN', seeded.annotations.map((item) => item.id));
+  return {
+    deleted: trashed.map((row) => keyOf(row.itemID)).sort(),
+    pdfParent: Object.fromEntries(parents.map((row) => [keyOf(row.itemID), keyOf(row.parentItemID)])),
+    annotationParents: annotations.map((row) => keyOf(row.parentItemID))
+  };
+}
+
+// Whether the kept copy records every trashed copy as replaced, as Zotero's merge does.
+function replacedRecorded(Zotero, seeded, pdfChange) {
+  const byKey = (key) => seeded.pdfs.find((item) => item.key === key);
+  const keep = byKey(pdfChange.keep.key);
+  if (!keep) return false;
+  const replaced = keep.getRelationsByPredicate(Zotero.Relations.replacedItemPredicate);
+  return (pdfChange.trash || []).every((ref) => replaced.includes(Zotero.URI.getItemURI(byKey(ref.key))));
+}
+
+function seededKeysOf(seeded) {
+  const keys = (items) => items.map((item) => item.key);
+  return { records: keys(seeded.records), pdfs: keys(seeded.pdfs), annotations: keys(seeded.annotations) };
+}
+
+// The planned merge, named by key. Record i was seeded with PDF i, so the kept copy's own record is
+// known: the shape that used to lose both copies is a kept copy on a record the merge trashes.
+function plannedPdfMerge(action, seededKeys) {
+  const pdfChange = action.changes.find((change) => change.kind === 'mergeAttachmentMetadata');
+  const recordChange = action.changes.find((change) => change.kind === 'mergeDuplicateItems') || {};
+  const survivor = recordChange.survivor?.key ?? null;
+  return {
+    survivor,
+    mergeFrom: (recordChange.mergeFrom || []).map((ref) => ref.key),
+    keep: pdfChange.keep.key,
+    trash: (pdfChange.trash || []).map((ref) => ref.key),
+    keptFromTrashedRecord: seededKeys.records[seededKeys.pdfs.indexOf(pdfChange.keep.key)] !== survivor
+  };
+}
+
+/**
+ * Scan the seeded records as Scan Selection does, apply the duplicate merge, and read back from
+ * the database what became of each copy and each annotation.
+ *
+ * @param {object} rootContext the plugin object
+ * @param {Function} applyPlan applyRepairPlan
+ * @returns {Promise<object>} what was stored, with `ran` false where the host cannot seed a PDF
+ */
+async function readPdfMergeOutcome(rootContext, applyPlan) {
+  if (!canSeedPdfMerge(rootContext)) {
+    return { ran: false, reason: 'no full-text store, attachment storage, hydration or apply runtime' };
+  }
+  const Zotero = getZotero(rootContext);
+  const seeded = await seedDisposablePdfDuplicatePair(rootContext);
+  const seededKeys = seededKeysOf(seeded);
+  const { plan, itemByRef, action } = await scanPdfPair(rootContext, seeded);
+  if (!action) {
+    return { ran: true, planned: false, seededKeys, actions: (plan.actions || []).map((entry) => entry.changes.map((change) => change.kind).join('+')) };
+  }
+  const summary = await applyPlan({
+    plan,
+    selectedActionIDs: [action.id],
+    runtime: rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(itemByRef, ref))
+  });
+  const pdfChange = action.changes.find((change) => change.kind === 'mergeAttachmentMetadata');
+  return {
+    ran: true,
+    planned: true,
+    seededKeys,
+    summary: { applied: summary.applied, failed: summary.failed, results: summary.results },
+    ...plannedPdfMerge(action, seededKeys),
+    ...(await readStoredPdfPair(Zotero, seeded)),
+    replacedRecorded: replacedRecorded(Zotero, seeded, pdfChange)
+  };
+}
+
+/**
+ * Did the merge keep exactly the previewed copy, with every annotation on it?
+ *
+ * A seed whose preview keeps the survivor's own copy fails too: it no longer reaches the shape
+ * this leg is for.
+ *
+ * @param {object} outcome readPdfMergeOutcome's result
+ * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
+ *   run-zotero-e2e.sh refuses in a real host
+ */
+function assessPdfMerge(outcome = {}) {
+  if (outcome.ran !== true) return true;
+  const deleted = (key) => outcome.deleted.includes(key);
+  const surviving = () => (outcome.seededKeys?.pdfs || []).filter((key) => !deleted(key));
+  return allHold([
+    () => outcome.planned === true,
+    () => outcome.keptFromTrashedRecord === true,
+    () => outcome.summary?.failed === 0,
+    () => outcome.summary?.applied === 1,
+    () => surviving().length === 1 && surviving()[0] === outcome.keep,
+    () => outcome.trash.length === PDF_MERGE_RECORDS - 1 && outcome.trash.every(deleted),
+    () => !deleted(outcome.survivor) && outcome.mergeFrom.every(deleted),
+    () => outcome.pdfParent[outcome.keep] === outcome.survivor,
+    () => outcome.annotationParents.length === PDF_MERGE_RECORDS,
+    () => outcome.annotationParents.every((key) => key === outcome.keep),
+    () => outcome.replacedRecorded === true
+  ]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1757,11 +2008,12 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const extraMigration = await waitForExtraMigration(rootContext);
   const metadata = await runMetadataLeg(rootContext);
   const duplicates = await runDuplicatesLeg(rootContext, metadata.applyPlan);
+  const pdfMerge = await runPdfMergeLeg(rootContext, metadata.applyPlan);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...conversion, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -1824,6 +2076,13 @@ async function runDuplicatesLeg(rootContext, applyPlan) {
     && duplicateSummary.applied === duplicateActionIDs.length
     && mergeCarriedOk;
   return { createDuplicatePlan, duplicateItems, duplicatePlan, duplicateActionIDs, duplicateSummary, duplicatesUndo, mergeOutcome, mergeCarriedOk, duplicatesOk };
+}
+
+// The PDF merge, through the library scan's route. Fails open only where the host cannot seed an
+// indexed PDF (the node fakes); run-zotero-e2e.sh refuses a host result in which it did not run.
+async function runPdfMergeLeg(rootContext, applyPlan) {
+  const pdfMergeOutcome = await readPdfMergeOutcome(rootContext, applyPlan);
+  return { pdfMergeOutcome, pdfMergeOk: assessPdfMerge(pdfMergeOutcome) };
 }
 
 async function runConversionLeg(rootContext, createPlan, applyPlan) {
@@ -1995,7 +2254,7 @@ function e2eResult(parts) {
 
 function e2eOk(parts) {
   return allHold([
-    'metadataOk', 'duplicatesOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
     'scanProgressOk'
   ].map((name) => () => parts[name]));
@@ -2004,6 +2263,7 @@ function e2eOk(parts) {
 // The read-only and window legs' sections: each leg's outcome beside its verdict.
 function legSections(parts) {
   return {
+    pdfMerge: { outcome: parts.pdfMergeOutcome, pdfMergeOk: parts.pdfMergeOk },
     venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
     titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
     sharedValue: { outcome: parts.sharedValueOutcome, sharedValueOk: parts.sharedValueOk },
@@ -2340,6 +2600,10 @@ const api = {
   readApplyProgressOutcome,
   seedDisposableScanRecords,
   readScanProgressOutcome,
+  seedDisposablePdfDuplicatePair,
+  readPdfMergeOutcome,
+  assessPdfMerge,
+  PDF_MERGE_RECORDS,
   SCAN_RECORDS,
   PROGRESS_RECORDS,
   NOTICE_RECORDS,

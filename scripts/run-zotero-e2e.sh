@@ -101,6 +101,13 @@ if (!scanProgress || scanProgress.ran !== true) {
   console.error(`The scan-progress leg did not run: ${scanProgress?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The PDF-merge leg fails open in the node tests too, and is the only check that a merge of records
+// holding the same PDF keeps exactly the previewed copy and moves its annotations in a real Zotero.
+const pdfMerge = result.pdfMerge?.outcome;
+if (!pdfMerge || pdfMerge.ran !== true) {
+  console.error(`The PDF-merge leg did not run: ${pdfMerge?.reason || 'no result'}.`);
+  process.exit(1);
+}
 // The wait for Zotero's own Extra-field migration has nothing to wait for in node, so this is where
 // it is insisted on: without it, a migration landing after the seeding rewrites the seeded citation
 // keys between preview and apply, and the citation-key leg fails on timing alone.

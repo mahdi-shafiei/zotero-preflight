@@ -96,6 +96,60 @@ function removeTag(target, tag) {
   else if (Array.isArray(target.tags)) target.tags = target.tags.filter((existing) => (existing.tag || existing) !== tag);
 }
 
+/**
+ * Refuse a previewed PDF merge whose premises no longer hold, before anything is written.
+ *
+ * The preview named which copy survives and which are trashed; this applies that decision and
+ * never makes a new one. What it checks is rmlint's `original_check` for its generated removal
+ * script, with the content comparison always on rather than behind `-p`: the kept copy still
+ * exists and is not in the trash, it is not itself listed for the trash, every copy to trash still
+ * exists, and every copy is still the same file the preview grouped, by the planner's own
+ * fingerprint (core/health.js attachmentFingerprint, through the host's snapshot builder). On any
+ * failure the whole change is refused, as fclones refuses a whole group that changed since its
+ * scan; the action then fails and its transaction rolls back.
+ *
+ * Copies the preview grouped by content always have a fingerprint, so one that cannot be read now
+ * is refused too: an unverifiable copy is never trashed.
+ *
+ * @param {object} change the mergeAttachmentMetadata change
+ * @param {object} keep the live attachment the preview kept
+ * @param {object[]} duplicates the live attachments the preview trashed
+ * @param {object} runtime needs attachmentFingerprint and moveAttachmentChildren
+ * @returns {Promise<void>}
+ * @throws {Error} naming the attachment whose premise failed
+ */
+async function assertPdfMergeStillHolds(change, keep, duplicates, runtime) {
+  assertPdfMergeRuntime(runtime);
+  const keepKey = itemRefKey(change.keep);
+  if ((change.trash || []).some((ref) => itemRefKey(ref) === keepKey)) {
+    throw new Error(`attachment ${keepKey} is both kept and trashed`);
+  }
+  if (keep.deleted) throw new Error(`attachment ${keepKey}, the copy to keep, is in the trash`);
+  if (!duplicates.length) return;
+  const expected = await runtime.attachmentFingerprint(keep);
+  if (!expected) throw new Error(`attachment ${keepKey}, the copy to keep, could not be read to confirm it`);
+  for (const [index, duplicate] of duplicates.entries()) {
+    await assertSameCopy(duplicate, itemRefKey(change.trash[index]), expected, keepKey, runtime);
+  }
+}
+
+function assertPdfMergeRuntime(runtime) {
+  if (typeof runtime.attachmentFingerprint !== 'function') {
+    throw new Error('mergeAttachmentMetadata requires runtime.attachmentFingerprint to re-verify the copies');
+  }
+  if (typeof runtime.moveAttachmentChildren !== 'function') {
+    throw new Error('mergeAttachmentMetadata requires runtime.moveAttachmentChildren to keep the trashed copy\'s annotations');
+  }
+}
+
+// One copy to trash: still out of the trash, and still the same file as the copy kept.
+async function assertSameCopy(duplicate, key, expected, keepKey, runtime) {
+  if (duplicate.deleted) throw new Error(`attachment ${key} is already in the trash`);
+  if (await runtime.attachmentFingerprint(duplicate) !== expected) {
+    throw new Error(`attachment ${key} is no longer the same file as ${keepKey}`);
+  }
+}
+
 // One applier per change kind; each returns how many changes it made. A kind with no applier is
 // refused, as is any kind the plan validator would not have let through.
 const CHANGE_APPLIERS = new Map([
@@ -216,18 +270,20 @@ function applyReparentChildren(change, runtime, touched) {
   return count;
 }
 
-function applyMergeAttachmentMetadata(change, runtime, touched) {
+async function applyMergeAttachmentMetadata(change, runtime, touched) {
   const keep = getItem(runtime, change.keep);
-  let count = 0;
-  for (const ref of change.trash || []) {
-    const duplicate = getItem(runtime, ref);
+  const duplicates = (change.trash || []).map((ref) => getItem(runtime, ref));
+  await assertPdfMergeStillHolds(change, keep, duplicates, runtime);
+  for (const duplicate of duplicates) {
+    // Zotero's own order (mergeItems.mjs doMerge, 10.0.9 :94-122): re-home the children, then trash.
+    await runtime.moveAttachmentChildren(duplicate, keep);
     mergeAttachmentMetadata(keep, duplicate);
     duplicate.deleted = true;
     touch(touched, duplicate);
-    count += 1;
   }
+  if (keep.deleted) throw new Error(`no copy of ${itemRefKey(change.keep)} would survive`);
   touch(touched, keep);
-  return count;
+  return duplicates.length;
 }
 
 function applyAddTags(change, runtime, touched) {

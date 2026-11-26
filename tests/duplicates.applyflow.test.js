@@ -121,97 +121,18 @@ test('applyMergePlans reparents duplicate attachments and notes before trashing 
   ]);
 });
 
-test('applyMergePlans keeps the larger duplicate PDF, merges metadata, and trashes smaller PDF', async () => {
+// The merge chose a PDF to keep on its own once, by a size that reads 0 on a live item, and trashed
+// the others; the previewed mergeAttachmentMetadata change then trashed its pick, and every copy
+// was lost. Which copy survives is decided once, in the preview, and applied by that change alone
+// (tests/merge-keeps-previewed-pdf.test.js), so the merge itself only moves the copies.
+test('applyMergePlans moves a duplicate record\'s identical PDF to the survivor and trashes no copy', async () => {
   const calls = [];
-  const textA = 'A study about duplicate PDF detection. '.repeat(12);
-  const textB = '  a STUDY about duplicate pdf detection\n'.repeat(12);
-  const smaller = makePdfAttachment({
-    id: 100,
-    key: 'PDFSMALL',
-    parentItemID: 10,
-    text: textA,
-    size: 100,
-    fields: { title: 'Accepted Manuscript', url: 'https://example.test/pdf', note: 'smaller note' },
-    tags: [{ tag: 'reviewed', type: 1 }]
-  });
-  const larger = makePdfAttachment({
-    id: 101,
-    key: 'PDFLARGE',
-    parentItemID: 20,
-    text: textB,
-    size: 200,
-    fields: { title: '', note: 'larger note' },
-    tags: ['publisher']
-  });
-  smaller.calls = calls;
-  larger.calls = calls;
-  const childrenByID = new Map([[100, smaller], [101, larger]]);
-  const items = {
-    '1:A': {
-      id: 10,
-      key: 'A',
-      libraryID: 1,
-      isRegularItem: () => true,
-      isTopLevelItem: () => true,
-      getAttachments: () => [...childrenByID.values()].filter((item) => item.parentItemID === 10).map((item) => item.id),
-      setField: (k, v) => calls.push(['set', 'A', k, v]),
-      save: async () => calls.push(['save-parent', 'A'])
-    },
-    '1:B': {
-      id: 20,
-      key: 'B',
-      libraryID: 1,
-      isRegularItem: () => true,
-      isTopLevelItem: () => true,
-      getAttachments: () => [101],
-      save: async function save() { calls.push(['save-parent', 'B', this.deleted]); }
-    }
-  };
-
-  await applyMergePlans([
-    { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }
-  ], {
-    getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
-    getItemByID: (id) => childrenByID.get(id),
-    runTx: async (fn) => fn()
-  });
-
-  assert.equal(larger.parentItemID, 10);
-  assert.equal(larger.deleted, undefined);
-  assert.equal(larger.fields.title, 'Accepted Manuscript');
-  assert.equal(larger.fields.url, 'https://example.test/pdf');
-  assert.equal(larger.fields.note, 'larger note\n\nsmaller note');
-  assert.deepEqual(larger.tags.map((tag) => tag.tag || tag).sort(), ['publisher', 'reviewed']);
-  assert.equal(smaller.deleted, true);
-  assert.deepEqual(
-    calls.filter((call) => call[0] === 'save-attachment').map((call) => call.slice(0, 4)),
-    [
-      ['save-attachment', 'PDFLARGE', 10, false],
-      ['save-attachment', 'PDFLARGE', 10, false],
-      ['save-attachment', 'PDFSMALL', 10, true]
-    ]
-  );
-});
-
-test('applyMergePlans skips PDF dedupe when attachment text cannot be read', async () => {
-  const calls = [];
-  const survivorPdf = makePdfAttachment({
-    id: 100,
-    key: 'PDFA',
-    parentItemID: 10,
-    text: 'same content '.repeat(20),
-    size: 100
-  });
-  const unreadablePdf = makePdfAttachment({
-    id: 101,
-    key: 'PDFB',
-    parentItemID: 20,
-    text: '',
-    size: 200
-  });
+  const text = 'A study about duplicate PDF detection. '.repeat(12);
+  const survivorPdf = makePdfAttachment({ id: 100, key: 'PDFA', parentItemID: 10, text, fields: { note: 'survivor note' } });
+  const duplicatePdf = makePdfAttachment({ id: 101, key: 'PDFB', parentItemID: 20, text, fields: { note: 'duplicate note' } });
   survivorPdf.calls = calls;
-  unreadablePdf.calls = calls;
-  const childrenByID = new Map([[100, survivorPdf], [101, unreadablePdf]]);
+  duplicatePdf.calls = calls;
+  const childrenByID = new Map([[100, survivorPdf], [101, duplicatePdf]]);
   const items = {
     '1:A': {
       id: 10,
@@ -239,16 +160,17 @@ test('applyMergePlans skips PDF dedupe when attachment text cannot be read', asy
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
     getItemByID: (id) => childrenByID.get(id),
-    getAttachmentText: async (attachment) => {
-      if (attachment.key === 'PDFB') throw new Error('index unavailable');
-      return attachment.attachmentText;
-    },
     runTx: async (fn) => fn()
   });
 
-  assert.equal(unreadablePdf.parentItemID, 10);
-  assert.equal(unreadablePdf.deleted, undefined);
-  assert.deepEqual(calls.at(-1), ['save-parent', 'B', true]);
+  assert.equal(duplicatePdf.parentItemID, 10);
+  assert.equal(survivorPdf.deleted, undefined);
+  assert.equal(duplicatePdf.deleted, undefined);
+  assert.equal(survivorPdf.fields.note, 'survivor note', 'no attachment metadata is merged here either');
+  assert.deepEqual(
+    calls.filter((call) => call[0] === 'save-attachment').map((call) => call.slice(0, 4)),
+    [['save-attachment', 'PDFB', 10, false]]
+  );
 });
 
 test('applyMergePlans rejects attachment or note items before writing', async () => {
@@ -334,7 +256,7 @@ test('applyMergePlans stages exactly one undo action for the whole merge inside 
   ]);
 });
 
-test('applyMergePlans counts reparented children and trashed duplicate PDFs in the undo label', async () => {
+test('applyMergePlans counts reparented children and the trashed duplicate record in the undo label', async () => {
   const calls = [];
   const childrenByID = new Map([
     [100, { key: 'ATT', parentItemID: 20, save: async function save() { calls.push(['save-child', this.key]); } }],
@@ -449,7 +371,7 @@ test('applyMergePlans reports the identities of every item it wrote, not just ho
   assert.equal(result.savedItemKeys.length, result.savedItemCount);
 });
 
-test('applyMergePlans identities cover reparented children and trashed duplicate PDFs', async () => {
+test('applyMergePlans identities cover reparented children and the trashed duplicate record', async () => {
   const calls = [];
   const childrenByID = new Map([
     [100, { key: 'ATT', libraryID: 1, parentItemID: 20, save: async function save() { calls.push(['save-child', this.key]); } }],
