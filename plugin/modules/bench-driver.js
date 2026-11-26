@@ -184,9 +184,22 @@ function buildSyntheticLibrary(size, seed, { attachments = false } = {}) {
   const typeCounts = allocate(size, shape.itemTypes);
   const types = shuffled(Object.entries(typeCounts).flatMap(([type, n]) => Array(n).fill(type)), random);
   const slots = types.map((_, i) => i);
+  const pairing = planDuplicatePairs(size, types, slots, random);
+  const defects = planRecordDefects(size, types, slots, pairing, random);
 
-  // Duplicate copies. Each copy duplicates an original of its own type, both journal articles, so
-  // a copy never changes the type mix.
+  const vocabulary = Math.max(1, Math.round(size * shape.tagVocabularyPerItem));
+  const variantTags = Math.round(vocabulary * shape.tagCaseVariantShare);
+
+  const records = slots.map((i) => syntheticRecord(i, types[i], { seed, random, defects, vocabulary, variantTags }));
+  copyPairedFields(records, pairing);
+  const planted = plantedCounts(records, { size, seed, typeCounts, pairing, defects, vocabulary });
+  return attachments ? attachSyntheticAttachments({ records, planted }, size, seed) : { records, planted };
+}
+
+// Duplicate copies. Each copy duplicates an original of its own type, both journal articles, so
+// a copy never changes the type mix.
+function planDuplicatePairs(size, types, slots, random) {
+  const shape = LIBRARY_SHAPE;
   const totalTitleYearPairs = Math.round((size * shape.itemsSharingTitleYear) / 2);
   const sharedDoiPairs = Math.min(Math.round((size * shape.itemsSharingDoi) / 2), totalTitleYearPairs);
   const titleYearPairs = totalTitleYearPairs - sharedDoiPairs;
@@ -196,10 +209,14 @@ function buildSyntheticLibrary(size, seed, { attachments = false } = {}) {
   for (let p = 0; p < pairCount; p += 1) pairs.push([articleSlots[2 * p], articleSlots[2 * p + 1]]);
   const paired = new Set(pairs.flat());
   const free = slots.filter((i) => !paired.has(i));
+  return { sharedDoiPairs, pairCount, pairs, paired, free };
+}
 
-  // Every exact allocation below is over records whose counted property a pair cannot disturb:
-  // DOI form and date over unpaired records (pairs always carry a clean DOI and a date), and
-  // per-record properties a copy keeps as its own (tags, collection, key) over every record.
+// Every exact allocation below is over records whose counted property a pair cannot disturb:
+// DOI form and date over unpaired records (pairs always carry a clean DOI and a date), and
+// per-record properties a copy keeps as its own (tags, collection, key) over every record.
+function planRecordDefects(size, types, slots, { paired, free }, random) {
+  const shape = LIBRARY_SHAPE;
   const doiSlots = new Set();
   for (const [type, share] of Object.entries(shape.doiByType)) {
     const ofType = free.filter((i) => types[i] === type);
@@ -209,50 +226,71 @@ function buildSyntheticLibrary(size, seed, { attachments = false } = {}) {
   const urlForm = pick(doiList, Math.round(doiList.length * shape.doiUrlForm), random);
   const invalidForm = pick(doiList.filter((i) => !urlForm.has(i)), Math.round(doiList.length * shape.doiInvalid), random);
   const upperForm = pick(doiList.filter((i) => !urlForm.has(i) && !invalidForm.has(i)), Math.round(doiList.length * shape.doiUpper), random);
-  const dateMissing = pick(free, Math.round(size * shape.dateMissing), random);
-  const withAbstract = pick(slots, Math.round(size * shape.abstractPresent), random);
-  const withUrl = pick(slots, Math.round(size * shape.urlPresent), random);
-  const withExtra = pick(slots, Math.round(size * shape.extraPresent), random);
-  const withKey = pick(slots, Math.round(size * shape.citationKeyField), random);
-  const noCreators = pick(slots, Math.round(size * shape.creatorsNone), random);
-  const untagged = pick(slots, Math.round(size * shape.untagged), random);
-  const filed = pick(slots, Math.round(size * shape.filed), random);
+  return {
+    doiSlots,
+    paired,
+    urlForm,
+    invalidForm,
+    upperForm,
+    dateMissing: pick(free, Math.round(size * shape.dateMissing), random),
+    withAbstract: pick(slots, Math.round(size * shape.abstractPresent), random),
+    withUrl: pick(slots, Math.round(size * shape.urlPresent), random),
+    withExtra: pick(slots, Math.round(size * shape.extraPresent), random),
+    withKey: pick(slots, Math.round(size * shape.citationKeyField), random),
+    noCreators: pick(slots, Math.round(size * shape.creatorsNone), random),
+    untagged: pick(slots, Math.round(size * shape.untagged), random),
+    filed: pick(slots, Math.round(size * shape.filed), random)
+  };
+}
 
-  const vocabulary = Math.max(1, Math.round(size * shape.tagVocabularyPerItem));
-  const variantTags = Math.round(vocabulary * shape.tagCaseVariantShare);
-
-  const records = slots.map((i) => {
-    const type = types[i];
-    const year = 1990 + (i % 37);
-    const fields = { title: titleFor(i, random) };
-    if (!dateMissing.has(i)) fields.date = `${year}`;
-    if (doiSlots.has(i) || paired.has(i)) {
-      const doi = `10.5555/bench.${seed}.${i}`;
-      if (urlForm.has(i)) fields.DOI = `https://doi.org/${doi}`;
-      else if (invalidForm.has(i)) fields.DOI = `not-a-doi/${seed}.${i}`;
-      else if (upperForm.has(i)) fields.DOI = doi.toUpperCase();
-      else fields.DOI = doi;
-    }
-    if (withAbstract.has(i)) fields.abstractNote = abstractFor(random);
-    if (withUrl.has(i)) fields.url = `https://example.org/bench/${seed}/${i}`;
-    if (withExtra.has(i)) fields.extra = type === 'preprint' ? `arXiv: ${2000 + (i % 600)}.${String(i).padStart(5, '0')}` : `bench note ${i}`;
-    if (withKey.has(i)) fields.citationKey = `bench${seed}key${i}`;
-    if (VENUE_FIELD[type]) fields[VENUE_FIELD[type]] = `Venue ${word(i % 400)}`;
-    const authors = noCreators.has(i) ? 0 : 1 + (i % 8);
-    const creators = Array.from({ length: authors }, (_, a) => ({
-      firstName: word(7000 + ((i + a) % 500)),
-      lastName: word(8000 + ((i * 7 + a) % 3000)),
-      creatorType: 'author'
-    }));
-    const tagCount = untagged.has(i) ? 0 : shape.tagsPerTaggedItem[i % shape.tagsPerTaggedItem.length];
-    const tags = Array.from({ length: tagCount }, (_, k) => {
-      const t = (i * 31 + k * 7919) % vocabulary;
-      return t < variantTags && (i + k) % 2 === 0 ? `Bench Topic ${t}` : `bench topic ${t}`;
-    });
-    return { itemType: type, fields, creators, tags: [...new Set(tags)], filed: filed.has(i) };
+// One record: its fields, its creators and its tags, in the shape its slot was planned with.
+function syntheticRecord(i, type, { seed, random, defects, vocabulary, variantTags }) {
+  const shape = LIBRARY_SHAPE;
+  const fields = syntheticFields(i, type, { seed, random, defects });
+  const authors = defects.noCreators.has(i) ? 0 : 1 + (i % 8);
+  const creators = Array.from({ length: authors }, (_, a) => ({
+    firstName: word(7000 + ((i + a) % 500)),
+    lastName: word(8000 + ((i * 7 + a) % 3000)),
+    creatorType: 'author'
+  }));
+  const tagCount = defects.untagged.has(i) ? 0 : shape.tagsPerTaggedItem[i % shape.tagsPerTaggedItem.length];
+  const tags = Array.from({ length: tagCount }, (_, k) => {
+    const t = (i * 31 + k * 7919) % vocabulary;
+    return t < variantTags && (i + k) % 2 === 0 ? `Bench Topic ${t}` : `bench topic ${t}`;
   });
+  return { itemType: type, fields, creators, tags: [...new Set(tags)], filed: defects.filed.has(i) };
+}
 
-  // Each copy takes its original's title, date and (for a shared-DOI pair) DOI and abstract.
+// A record's fields. The title draws before the abstract, so the generator's order is the order
+// the fields are written in.
+function syntheticFields(i, type, { seed, random, defects }) {
+  const year = 1990 + (i % 37);
+  const fields = { title: titleFor(i, random) };
+  if (!defects.dateMissing.has(i)) fields.date = `${year}`;
+  if (defects.doiSlots.has(i) || defects.paired.has(i)) fields.DOI = syntheticDoi(i, seed, defects);
+  if (defects.withAbstract.has(i)) fields.abstractNote = abstractFor(random);
+  if (defects.withUrl.has(i)) fields.url = `https://example.org/bench/${seed}/${i}`;
+  if (defects.withExtra.has(i)) fields.extra = syntheticExtra(i, type);
+  if (defects.withKey.has(i)) fields.citationKey = `bench${seed}key${i}`;
+  if (VENUE_FIELD[type]) fields[VENUE_FIELD[type]] = `Venue ${word(i % 400)}`;
+  return fields;
+}
+
+// The DOI of a record that carries one, in the form its slot was planted with.
+function syntheticDoi(i, seed, { urlForm, invalidForm, upperForm }) {
+  const doi = `10.5555/bench.${seed}.${i}`;
+  if (urlForm.has(i)) return `https://doi.org/${doi}`;
+  if (invalidForm.has(i)) return `not-a-doi/${seed}.${i}`;
+  if (upperForm.has(i)) return doi.toUpperCase();
+  return doi;
+}
+
+function syntheticExtra(i, type) {
+  return type === 'preprint' ? `arXiv: ${2000 + (i % 600)}.${String(i).padStart(5, '0')}` : `bench note ${i}`;
+}
+
+// Each copy takes its original's title, date and (for a shared-DOI pair) DOI and abstract.
+function copyPairedFields(records, { pairs, sharedDoiPairs }) {
   pairs.forEach(([original, copy], p) => {
     const from = records[original].fields;
     const into = records[copy].fields;
@@ -264,25 +302,28 @@ function buildSyntheticLibrary(size, seed, { attachments = false } = {}) {
       else delete into.abstractNote;
     }
   });
+}
 
+// What was planted in the records, counted from the plan and, for the DOIs, from the records.
+function plantedCounts(records, { size, seed, typeCounts, pairing, defects, vocabulary }) {
+  const { sharedDoiPairs, pairCount } = pairing;
   const count = (predicate) => records.filter(predicate).length;
-  const planted = {
+  return {
     size,
     seed,
     itemTypes: typeCounts,
     sharedDoiPairs: Math.min(sharedDoiPairs, pairCount),
     titleYearPairs: Math.max(0, pairCount - sharedDoiPairs),
-    doiUrlForm: urlForm.size,
-    doiInvalid: invalidForm.size,
-    doiUpper: upperForm.size,
-    dateMissing: dateMissing.size,
-    citationKeyField: withKey.size,
-    filed: filed.size,
-    untagged: untagged.size,
+    doiUrlForm: defects.urlForm.size,
+    doiInvalid: defects.invalidForm.size,
+    doiUpper: defects.upperForm.size,
+    dateMissing: defects.dateMissing.size,
+    citationKeyField: defects.withKey.size,
+    filed: defects.filed.size,
+    untagged: defects.untagged.size,
     withDoi: count((r) => Boolean(r.fields.DOI)),
     tagVocabulary: vocabulary
   };
-  return attachments ? attachSyntheticAttachments({ records, planted }, size, seed) : { records, planted };
 }
 
 // The library with its attachments: each record's own, the standalone PDFs, and their planted counts.
@@ -977,11 +1018,6 @@ function instrumentNoticeTriggers(rootContext, { now }) {
   // Bounded, because this rides inside the measured commit: a run that raised thousands would cost
   // the thing it is measuring. One apply's commit raises a handful.
   const CALL_LIMIT = 64;
-  const framesAbove = () => {
-    const frames = (new Error().stack || '').split('\n').slice(1)
-      .filter((frame) => !frame.includes('instrumentedTrigger') && !frame.includes('framesAbove'));
-    return frames.slice(0, 4).map((frame) => frame.trim()).join(' <- ') || null;
-  };
   Notifier.trigger = async function instrumentedTrigger(event, type, ids, ...rest) {
     const key = `${event}/${type}`;
     // Read before this call joins the stack: the notice it fired inside, or null at the top.
@@ -989,7 +1025,7 @@ function instrumentNoticeTriggers(rootContext, { now }) {
     const depth = executing.length;
     const origin = framesAbove();
     executing.push(key);
-    const named = Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1);
+    const named = idCount(ids);
     // Recorded on ENTRY and timed on exit, so the list reads in the order the notices were RAISED.
     // Pushing it in the `finally` ordered them by completion instead, which puts a nested notice
     // before the one it fired inside -- the reverse of the story the list exists to tell. `ms` is
@@ -1013,14 +1049,7 @@ function instrumentNoticeTriggers(rootContext, { now }) {
       // Per notice, every call counts, nested included: this answers "what did this notice cost",
       // and a nested notice IS a cost of its type. It is therefore not a partition of the dispatch
       // total above, and the two must not be expected to sum to the same number.
-      const row = byKey.get(key) || { event, type, triggers: 0, ms: 0, ids: 0 };
-      row.triggers += 1;
-      row.ms += spent;
-      // `trigger` takes a single id or an array and flattens it itself
-      // (notifier.js:118-140, 10.0.6). Counting only arrays would report 0 ids for every
-      // single-item notice, and a cost per item would divide by zero rather than fail.
-      row.ids += Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1);
-      byKey.set(key, row);
+      addToNoticeRow(byKey, key, { event, type, spent, ids });
     }
   };
   return {
@@ -1031,7 +1060,7 @@ function instrumentNoticeTriggers(rootContext, { now }) {
     read: () => ({
       triggers,
       ms: triggerMs,
-      byKey: Object.fromEntries([...byKey].map(([key, row]) => [key, { ...row }])),
+      byKey: copiedRows(byKey),
       calls: calls.map((call) => ({ ...call }))
     }),
     stop() {
@@ -1039,6 +1068,34 @@ function instrumentNoticeTriggers(rootContext, { now }) {
       return { triggers, triggerMs };
     }
   };
+}
+
+// How many ids a notice names. `trigger` takes a single id or an array and flattens it itself
+// (notifier.js:118-140, 10.0.6). Counting only arrays would report 0 ids for every
+// single-item notice, and a cost per item would divide by zero rather than fail.
+function idCount(ids) {
+  return Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1);
+}
+
+// The frames that raised a trigger, nearest first, with the instrument's own frames left out.
+function framesAbove() {
+  const frames = (new Error().stack || '').split('\n').slice(1)
+    .filter((frame) => !frame.includes('instrumentedTrigger') && !frame.includes('framesAbove'));
+  return frames.slice(0, 4).map((frame) => frame.trim()).join(' <- ') || null;
+}
+
+// Adds one trigger's time and ids to its event and type's row, creating the row on first sight.
+function addToNoticeRow(byKey, key, { event, type, spent, ids }) {
+  const row = byKey.get(key) || { event, type, triggers: 0, ms: 0, ids: 0 };
+  row.triggers += 1;
+  row.ms += spent;
+  row.ids += idCount(ids);
+  byKey.set(key, row);
+}
+
+// A map's rows as a plain object, each row copied by value.
+function copiedRows(rows) {
+  return Object.fromEntries([...rows].map(([key, row]) => [key, { ...row }]));
 }
 
 /**
@@ -1081,55 +1138,18 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
   // contiguous block; a sum over a delivery and the longest uninterrupted stretch inside it are
   // different quantities, and the one a person feels is the second.
   const calls = [];
-  const CALL_LIMIT = 256;
   for (const { name, at } of observers) {
-    let target = null;
-    try {
-      target = at(Zotero);
-    } catch {
-      target = null;
-    }
+    const target = reachObserver(at, Zotero);
     if (!target || typeof target.notify !== 'function') {
       // Named as missing, never recorded as 0 ms: an observer this window does not have and one
       // that was reached and never notified are different measurements.
       missing.push(name);
       continue;
     }
-    const original = target.notify;
-    // Whether `notify` was the object's own property or its prototype's. Restoring a prototype
-    // method by assignment would leave an own copy shadowing it for the life of the window -- the
-    // instrument's own residue, invisible and permanent.
-    const ownBefore = Object.prototype.hasOwnProperty.call(target, 'notify');
     const row = { name, calls: 0, ms: 0 };
     byName.set(name, row);
     found.push(name);
-    target.notify = async function instrumentedNotify(...args) {
-      const [event, type, ids] = args;
-      // Recorded on entry and timed on exit, so the list reads in the order the observers were
-      // called rather than the order they finished -- the same correction the trigger call list
-      // needed, and for the same reason.
-      const call = {
-        name,
-        event: event ?? null,
-        type: type ?? null,
-        ids: Array.isArray(ids) ? ids.length : (ids === null || ids === undefined ? 0 : 1),
-        ms: null
-      };
-      if (calls.length < CALL_LIMIT) calls.push(call);
-      const started = now();
-      try {
-        return await original.apply(this, args);
-      } finally {
-        const spent = now() - started;
-        row.calls += 1;
-        row.ms += spent;
-        call.ms = spent;
-      }
-    };
-    restore.push(() => {
-      if (ownBefore) target.notify = original;
-      else delete target.notify;
-    });
+    restore.push(timeObserverNotify(target, { name, row, calls, now }));
   }
   if (!found.length) {
     return { available: false, found, missing, read: () => null, stop: () => ({ observers: null }) };
@@ -1140,13 +1160,55 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
     missing,
     // Copied by value, so a delta across one delivery is not defeated by the `before` growing.
     read: () => ({
-      byName: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])),
+      byName: copiedRows(byName),
       calls: calls.map((call) => ({ ...call }))
     }),
     stop() {
       for (const undo of restore) undo();
-      return { observers: Object.fromEntries([...byName].map(([name, row]) => [name, { ...row }])) };
+      return { observers: copiedRows(byName) };
     }
+  };
+}
+
+// The observer a table entry names, or null when looking it up throws.
+function reachObserver(at, Zotero) {
+  try {
+    return at(Zotero);
+  } catch {
+    return null;
+  }
+}
+
+const OBSERVER_CALL_LIMIT = 256;
+
+// Wraps one observer's `notify` to time each call into its row and the call list, and returns
+// what puts it back.
+function timeObserverNotify(target, { name, row, calls, now }) {
+  const original = target.notify;
+  // Whether `notify` was the object's own property or its prototype's. Restoring a prototype
+  // method by assignment would leave an own copy shadowing it for the life of the window -- the
+  // instrument's own residue, invisible and permanent.
+  const ownBefore = Object.prototype.hasOwnProperty.call(target, 'notify');
+  target.notify = async function instrumentedNotify(...args) {
+    const [event, type, ids] = args;
+    // Recorded on entry and timed on exit, so the list reads in the order the observers were
+    // called rather than the order they finished -- the same correction the trigger call list
+    // needed, and for the same reason.
+    const call = { name, event: event ?? null, type: type ?? null, ids: idCount(ids), ms: null };
+    if (calls.length < OBSERVER_CALL_LIMIT) calls.push(call);
+    const started = now();
+    try {
+      return await original.apply(this, args);
+    } finally {
+      const spent = now() - started;
+      row.calls += 1;
+      row.ms += spent;
+      call.ms = spent;
+    }
+  };
+  return () => {
+    if (ownBefore) target.notify = original;
+    else delete target.notify;
   };
 }
 
@@ -1240,159 +1302,218 @@ async function measureViewSortCost(rootContext, {
   shapes = SORT_PROBE_SHAPES, repeats = SORT_PROBE_REPEATS, budgetMs = SORT_PROBE_BUDGET_MS,
   at = 'unstated'
 }) {
+  const { view, provider, Notifier } = sortProbeHost(rootContext);
+  const { reason, rowCount, ids } = sortProbeTargets(provider, Notifier, view, sizes);
+  if (reason) return { at, measured: false, reason };
+
+  const sortTally = tallyProviderSorts(provider, now);
+  // The freeze as the window shows it, not only as a timer feels it. A host without rAF reports
+  // the instrument absent and null readings, never 0 ms frozen: a suspended sampler and a frozen
+  // window produce identical output, so the difference has to be said rather than inferred.
+  const frames = createFrameSampler({ now, requestAnimationFrame });
+  // The host's own dispatch, so each row says how much of its commit was the observers and how
+  // much was the merge and de-duplication that run before them.
+  const triggers = instrumentNoticeTriggers(rootContext, { now });
+  const probe = { Notifier, ids, now, frames, triggers, sortTally, schedule, repeats, budgetMs };
+  const rows = [];
+  try {
+    frames.start();
+    for (const size of sizes) {
+      for (const shape of shapes) rows.push(await probeShapeAtSize(probe, size, shape));
+    }
+  } finally {
+    frames.stop();
+    triggers.stop();
+    sortTally.restore();
+  }
+  return {
+    at,
+    measured: true,
+    rowCount,
+    sortField: sortFieldOf(view),
+    repeats,
+    budgetMs,
+    frames: frames.available,
+    rows
+  };
+}
+
+// The live items view, its row provider and the notifier, each undefined where the host has none.
+function sortProbeHost(rootContext) {
   const Zotero = getZotero(rootContext);
   const view = Zotero?.getMainWindow?.()?.ZoteroPane?.itemsView;
-  const provider = view?.rowProvider;
-  const Notifier = Zotero?.Notifier;
-  if (!provider || typeof provider._sort !== 'function') {
-    return { at, measured: false, reason: 'no items view with a sort to probe' };
-  }
+  return { view, provider: view?.rowProvider, Notifier: Zotero?.Notifier };
+}
+
+// The rows a probe names and how many the view holds, or the reason it cannot probe this view.
+function sortProbeTargets(provider, Notifier, view, sizes) {
+  const refusal = sortProbeRefusal(provider, Notifier);
+  if (refusal) return { reason: refusal };
+  const rowCount = typeof provider.rowCount === 'number' ? provider.rowCount : null;
+  const getRow = rowReader(provider, view);
+  if (!rowCount || !getRow) return { reason: 'the items view does not expose its rows' };
+  const ids = spreadTopLevelIDs(getRow, rowCount, sizes);
+  if (!ids.length) return { reason: 'the items view held no top-level rows to name' };
+  return { reason: null, rowCount, ids };
+}
+
+// Why this host's items view cannot be probed, or null when it can.
+function sortProbeRefusal(provider, Notifier) {
+  if (!provider || typeof provider._sort !== 'function') return 'no items view with a sort to probe';
   // The path the plugin pays, not a bare trigger: a one-item commit goes through a queue and
   // Notifier.commit (notice-delivery.js:130), which merges and applies event-level options. A
   // probe that called trigger() directly would be timing a different function than the one whose
   // cost it is quoted against.
   if (typeof Notifier?.Queue !== 'function' || typeof Notifier?.queue !== 'function' || typeof Notifier?.commit !== 'function') {
-    return { at, measured: false, reason: 'this host has no notifier queue to commit, so the plugin\'s own commit path cannot be timed' };
+    return 'this host has no notifier queue to commit, so the plugin\'s own commit path cannot be timed';
   }
-  const rowCount = typeof provider.rowCount === 'number' ? provider.rowCount : null;
-  const getRow = typeof provider.getRow === 'function'
-    ? (index) => provider.getRow(index)
-    : (typeof view.getRow === 'function' ? (index) => view.getRow(index) : null);
-  if (!rowCount || !getRow) return { at, measured: false, reason: 'the items view does not expose its rows' };
+  return null;
+}
 
-  // Spread across the list rather than taken from the front: a repair hits records all over a
-  // library, and the notify path looks each id up in the row map.
+// A reader of the view's rows by index: the provider's own, else the view's, else null.
+function rowReader(provider, view) {
+  if (typeof provider.getRow === 'function') return (index) => provider.getRow(index);
+  return typeof view.getRow === 'function' ? (index) => view.getRow(index) : null;
+}
+
+// Spread across the list rather than taken from the front: a repair hits records all over a
+// library, and the notify path looks each id up in the row map.
+function spreadTopLevelIDs(getRow, rowCount, sizes) {
   const ids = [];
   const wanted = Math.min(Math.max(...sizes), rowCount);
   const step = Math.max(1, Math.floor(rowCount / wanted));
   for (let index = 0; index < rowCount && ids.length < wanted; index += step) {
     const ref = getRow(index)?.ref;
-    if (ref && typeof ref.id === 'number' && (typeof ref.isTopLevelItem !== 'function' || ref.isTopLevelItem())) {
-      ids.push(ref.id);
-    }
+    if (isNameableRef(ref)) ids.push(ref.id);
   }
-  if (!ids.length) return { at, measured: false, reason: 'the items view held no top-level rows to name' };
+  return ids;
+}
 
-  let sortMs = 0;
-  let sorts = 0;
+// A top-level item with a numeric id, which is what a `modify`/`item` notice can name.
+function isNameableRef(ref) {
+  return Boolean(ref) && typeof ref.id === 'number' && (typeof ref.isTopLevelItem !== 'function' || ref.isTopLevelItem());
+}
+
+// Wraps the provider's `_sort` to count and time every call, until restore() puts it back.
+function tallyProviderSorts(provider, now) {
+  const tally = { sortMs: 0, sorts: 0 };
   const original = provider._sort;
   provider._sort = function probedSort(...args) {
     const started = now();
     try {
       return original.apply(this, args);
     } finally {
-      sorts += 1;
-      sortMs += now() - started;
+      tally.sorts += 1;
+      tally.sortMs += now() - started;
     }
   };
-  const median = (values) => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
-  // The freeze as the window shows it, not only as a timer feels it. A host without rAF reports
-  // the instrument absent and null readings, never 0 ms frozen: a suspended sampler and a frozen
-  // window produce identical output, so the difference has to be said rather than inferred.
-  const frames = createFrameSampler({ now, requestAnimationFrame });
-  // The gap that reveals a freeze is recorded by the FIRST frame AFTER it, which the refresh
-  // driver can only deliver once the thread is free -- that is, after the commit has returned.
-  // Reading the window the moment `commit` resolves therefore misses the one gap being measured:
-  // it read 0 ms of frozen window against a commit that blocked the thread for 180 ms. So wait
-  // for that frame, bounded, before reading the window; `elapsed` is taken before the wait, so
-  // nothing here lands inside the timed figure.
-  const afterNextFrame = async (before) => {
-    if (!frames.available) return null;
-    const sleep = typeof schedule === 'function' ? schedule : setTimeout;
-    for (let turn = 0; turn < 8 && frames.mark() === before; turn += 1) {
-      await new Promise((resolve) => sleep(resolve, 25));
-    }
-    return frames.since(before);
-  };
-  // The host's own dispatch, so each row says how much of its commit was the observers and how
-  // much was the merge and de-duplication that run before them.
-  const triggers = instrumentNoticeTriggers(rootContext, { now });
-  const rows = [];
-  try {
-    frames.start();
-    for (const size of sizes) {
-      for (const shape of shapes) {
-        if (size > ids.length) {
-          rows.push({
-            size, shape: shape.name, queues: null, available: ids.length, totalMs: null,
-            sortMs: null, sorts: null, triggerMs: null, mergeMs: null,
-            frameGapMs: null, frameGapMaxMs: null, repeatsUsed: 0, budgetSpent: false
-          });
-          continue;
-        }
-        const named = ids.slice(0, size);
-        const totals = [];
-        const sortTotals = [];
-        const sortCounts = [];
-        const triggerTotals = [];
-        const mergeTotals = [];
-        const worstGaps = [];
-        const shapeStarted = now();
-        let budgetSpent = false;
-        let queues = null;
-        // One discarded run at this exact size first: the first notice of a size pays for whatever
-        // the path compiles and caches, and a figure that includes that is not the steady cost.
-        for (let repeat = 0; repeat <= repeats; repeat += 1) {
-          sortMs = 0;
-          sorts = 0;
-          // Built before the clock starts. The apply builds its queues as it works and times the
-          // commit alone, so building them inside the timed region would measure the probe.
-          const built = shape.build(Notifier, named);
-          queues = built.length;
-          const framesBefore = frames.mark();
-          const triggerBefore = triggers.read();
-          const started = now();
-          await Notifier.commit(built);
-          const elapsed = now() - started;
-          const triggerAfter = triggers.read();
-          const during = await afterNextFrame(framesBefore);
-          if (repeat === 0) continue;
-          totals.push(elapsed);
-          sortTotals.push(sortMs);
-          sortCounts.push(sorts);
-          if (triggerBefore && triggerAfter) {
-            const spent = triggerAfter.ms - triggerBefore.ms;
-            triggerTotals.push(spent);
-            mergeTotals.push(elapsed - spent);
-          }
-          if (during !== null) worstGaps.push(during.length ? Math.max(...during) : 0);
-          // Checked after a timed repeat, so the budget can shorten a shape but never empty it.
-          if (now() - shapeStarted > budgetMs && repeat < repeats) {
-            budgetSpent = true;
-            break;
-          }
-        }
-        rows.push({
-          size,
-          shape: shape.name,
-          queues,
-          available: ids.length,
-          totalMs: median(totals),
-          sortMs: median(sortTotals),
-          sorts: median(sortCounts),
-          triggerMs: triggerTotals.length ? median(triggerTotals) : null,
-          mergeMs: mergeTotals.length ? median(mergeTotals) : null,
-          frameGapMs: worstGaps.length ? median(worstGaps) : null,
-          frameGapMaxMs: worstGaps.length ? Math.max(...worstGaps) : null,
-          repeatsUsed: totals.length,
-          budgetSpent
-        });
-      }
-    }
-  } finally {
-    frames.stop();
-    triggers.stop();
-    provider._sort = original;
+  tally.restore = () => { provider._sort = original; };
+  return tally;
+}
+
+// The column a view is sorted by, or null for a view that does not say.
+function sortFieldOf(view) {
+  return typeof view.getSortField === 'function' ? view.getSortField() : null;
+}
+
+function medianOf(values) {
+  return values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+}
+
+// The gap that reveals a freeze is recorded by the FIRST frame AFTER it, which the refresh
+// driver can only deliver once the thread is free -- that is, after the commit has returned.
+// Reading the window the moment `commit` resolves therefore misses the one gap being measured:
+// it read 0 ms of frozen window against a commit that blocked the thread for 180 ms. So wait
+// for that frame, bounded, before reading the window; `elapsed` is taken before the wait, so
+// nothing here lands inside the timed figure.
+async function afterNextFrame(frames, schedule, before) {
+  if (!frames.available) return null;
+  const sleep = typeof schedule === 'function' ? schedule : setTimeout;
+  for (let turn = 0; turn < 8 && frames.mark() === before; turn += 1) {
+    await new Promise((resolve) => sleep(resolve, 25));
   }
+  return frames.since(before);
+}
+
+// One size in one queue shape: a discarded warm-up, then up to `repeats` timed commits, as a row.
+async function probeShapeAtSize(probe, size, shape) {
+  const { ids, now, repeats, budgetMs } = probe;
+  if (size > ids.length) {
+    return {
+      size, shape: shape.name, queues: null, available: ids.length, totalMs: null,
+      sortMs: null, sorts: null, triggerMs: null, mergeMs: null,
+      frameGapMs: null, frameGapMaxMs: null, repeatsUsed: 0, budgetSpent: false
+    };
+  }
+  const named = ids.slice(0, size);
+  const samples = { totals: [], sortTotals: [], sortCounts: [], triggerTotals: [], mergeTotals: [], worstGaps: [] };
+  const shapeStarted = now();
+  let budgetSpent = false;
+  let queues = null;
+  // One discarded run at this exact size first: the first notice of a size pays for whatever
+  // the path compiles and caches, and a figure that includes that is not the steady cost.
+  for (let repeat = 0; repeat <= repeats; repeat += 1) {
+    const reading = await timeProbeCommit(probe, shape, named);
+    queues = reading.queues;
+    if (repeat === 0) continue;
+    addProbeReading(samples, reading);
+    // Checked after a timed repeat, so the budget can shorten a shape but never empty it.
+    if (now() - shapeStarted > budgetMs && repeat < repeats) {
+      budgetSpent = true;
+      break;
+    }
+  }
+  return probeRow(size, shape, { queues, available: ids.length, samples, budgetSpent });
+}
+
+// One commit of the shape's queues, timed, with the sorts, the dispatch and the frames inside it.
+async function timeProbeCommit({ Notifier, now, frames, triggers, sortTally, schedule }, shape, named) {
+  sortTally.sortMs = 0;
+  sortTally.sorts = 0;
+  // Built before the clock starts. The apply builds its queues as it works and times the
+  // commit alone, so building them inside the timed region would measure the probe.
+  const built = shape.build(Notifier, named);
+  const queues = built.length;
+  const framesBefore = frames.mark();
+  const triggerBefore = triggers.read();
+  const started = now();
+  await Notifier.commit(built);
+  const elapsed = now() - started;
+  const triggerAfter = triggers.read();
+  const during = await afterNextFrame(frames, schedule, framesBefore);
+  return { queues, elapsed, sortMs: sortTally.sortMs, sorts: sortTally.sorts, triggerBefore, triggerAfter, during };
+}
+
+// Adds one timed commit's figures to the shape's samples.
+function addProbeReading(samples, { elapsed, sortMs, sorts, triggerBefore, triggerAfter, during }) {
+  samples.totals.push(elapsed);
+  samples.sortTotals.push(sortMs);
+  samples.sortCounts.push(sorts);
+  if (triggerBefore && triggerAfter) {
+    const spent = triggerAfter.ms - triggerBefore.ms;
+    samples.triggerTotals.push(spent);
+    samples.mergeTotals.push(elapsed - spent);
+  }
+  if (during !== null) samples.worstGaps.push(during.length ? Math.max(...during) : 0);
+}
+
+// A shape's row: the median of each figure, and null for a figure no repeat measured.
+function probeRow(size, shape, { queues, available, samples, budgetSpent }) {
+  const { totals, sortTotals, sortCounts, triggerTotals, mergeTotals, worstGaps } = samples;
   return {
-    at,
-    measured: true,
-    rowCount,
-    sortField: typeof view.getSortField === 'function' ? view.getSortField() : null,
-    repeats,
-    budgetMs,
-    frames: frames.available,
-    rows
+    size,
+    shape: shape.name,
+    queues,
+    available,
+    totalMs: medianOf(totals),
+    sortMs: medianOf(sortTotals),
+    sorts: medianOf(sortCounts),
+    triggerMs: triggerTotals.length ? medianOf(triggerTotals) : null,
+    mergeMs: mergeTotals.length ? medianOf(mergeTotals) : null,
+    frameGapMs: worstGaps.length ? medianOf(worstGaps) : null,
+    frameGapMaxMs: worstGaps.length ? Math.max(...worstGaps) : null,
+    repeatsUsed: totals.length,
+    budgetSpent
   };
 }
 
@@ -1502,9 +1623,7 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
   const deliver = runtime.deliverNotices;
   runtime.deliverNotices = async (queues, trigger) => {
     const mark = sampler ? sampler.mark() : null;
-    // Null when no frame sampler was threaded, and null again when the window has no
-    // requestAnimationFrame: a frame gap of 0 would read as a window that never froze.
-    const frameMark = frames?.available ? frames.mark() : null;
+    const frameMark = frameMarkOf(frames);
     const sorted = sortsDuring(sorts);
     const dispatched = triggersDuring(triggers);
     const attributed = observersDuring(observers);
@@ -1516,24 +1635,13 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
       ...sorted(),
       ...dispatch,
       ...perObserver,
-      // What the observers this plugin cannot reach cost: the dispatch total less the named ones.
-      // Null unless BOTH instruments ran, because a residual with nothing named is the whole
-      // dispatch wearing a different label.
-      observerResidualMs: dispatch.triggerMs === null || perObserver.byObserver === null
-        ? null
-        : dispatch.triggerMs - perObserver.byObserver.reduce((acc, row) => acc + row.ms, 0),
-      // What the commit spent before any observer ran: the merge of however many queues it was
-      // handed, and the de-duplication of the ids they named (notifier.js:334-421, 10.0.6). Null
-      // with no instrument, never the whole commit: crediting an unmeasured dispatch to the merge
-      // would read as a finding.
-      mergeMs: dispatch.triggerMs === null || reported?.mergedMs === undefined || reported?.mergedMs === null
-        ? null
-        : reported.mergedMs - dispatch.triggerMs,
+      observerResidualMs: observerResidualMs(dispatch, perObserver),
+      mergeMs: deliveryMergeMs(dispatch, reported),
       trigger: trigger ?? null,
       changes: Array.isArray(queues) ? queues.length : null,
       ms: now() - started,
-      mergedMs: reported?.mergedMs ?? null,
-      commits: reported?.commits ?? null,
+      mergedMs: reportedFigure(reported, 'mergedMs'),
+      commits: reportedFigure(reported, 'commits'),
       stallMs: mark === null ? null : Math.max(0, ...sampler.since(mark)),
       // What a person would have seen: the longest stretch with no frame painted, inside this
       // delivery's own window rather than the run's.
@@ -1553,6 +1661,57 @@ function instrumentNoticeDeliveries(runtime, { now, sampler = null, sorts = null
   return { instrumented: true, rows };
 }
 
+// Null when no frame sampler was threaded, and null again when the window has no
+// requestAnimationFrame: a frame gap of 0 would read as a window that never froze.
+function frameMarkOf(frames) {
+  return frames?.available ? frames.mark() : null;
+}
+
+// What the observers this plugin cannot reach cost: the dispatch total less the named ones.
+// Null unless BOTH instruments ran, because a residual with nothing named is the whole
+// dispatch wearing a different label.
+function observerResidualMs(dispatch, perObserver) {
+  return dispatch.triggerMs === null || perObserver.byObserver === null
+    ? null
+    : dispatch.triggerMs - perObserver.byObserver.reduce((acc, row) => acc + row.ms, 0);
+}
+
+// What the commit spent before any observer ran: the merge of however many queues it was
+// handed, and the de-duplication of the ids they named (notifier.js:334-421, 10.0.6). Null
+// with no instrument, never the whole commit: crediting an unmeasured dispatch to the merge
+// would read as a finding.
+function deliveryMergeMs(dispatch, reported) {
+  return dispatch.triggerMs === null || reported?.mergedMs === undefined || reported?.mergedMs === null
+    ? null
+    : reported.mergedMs - dispatch.triggerMs;
+}
+
+// One figure the delivery reported about itself, or null when it reported none.
+function reportedFigure(reported, name) {
+  return reported?.[name] ?? null;
+}
+
+// The sum of a field over the rows that measured it, or null when none did.
+function sumWhereMeasured(rows, field) {
+  return rows.some((row) => row[field] !== null)
+    ? rows.reduce((acc, row) => acc + (row[field] || 0), 0)
+    : null;
+}
+
+// The largest value of a field over the rows that measured it, or null when none did.
+function maxWhereMeasured(rows, field) {
+  return rows.some((row) => row[field] !== null)
+    ? rows.reduce((acc, row) => Math.max(acc, row[field] || 0), 0)
+    : null;
+}
+
+// How many deliveries each trigger asked for, with an unnamed trigger counted as 'unnamed'.
+function countByTrigger(rows) {
+  const byTrigger = {};
+  for (const { trigger } of rows) byTrigger[trigger ?? 'unnamed'] = (byTrigger[trigger ?? 'unnamed'] || 0) + 1;
+  return byTrigger;
+}
+
 /**
  * @param {object} collected what instrumentNoticeDeliveries returned
  * @param {number|null} betweenMs the apply's total less its transactions
@@ -1562,8 +1721,7 @@ function summarizeDeliveries(collected, betweenMs) {
   if (!collected.instrumented) return collected;
   const { rows } = collected;
   const noticeMs = rows.reduce((acc, row) => acc + row.ms, 0);
-  const byTrigger = {};
-  for (const { trigger } of rows) byTrigger[trigger ?? 'unnamed'] = (byTrigger[trigger ?? 'unnamed'] || 0) + 1;
+  const byTrigger = countByTrigger(rows);
   return {
     instrumented: true,
     deliveries: rows.length,
@@ -1583,32 +1741,20 @@ function summarizeDeliveries(collected, betweenMs) {
     // The commits' two halves across the whole apply, with the same absence discipline as the
     // stalls below: a run that threaded no trigger instrument says so rather than reporting that
     // the observers were free.
-    triggerMs: rows.some((row) => row.triggerMs !== null)
-      ? rows.reduce((acc, row) => acc + (row.triggerMs || 0), 0)
-      : null,
-    mergeMs: rows.some((row) => row.mergeMs !== null)
-      ? rows.reduce((acc, row) => acc + (row.mergeMs || 0), 0)
-      : null,
+    triggerMs: sumWhereMeasured(rows, 'triggerMs'),
+    mergeMs: sumWhereMeasured(rows, 'mergeMs'),
     // A stall no sampler was given to measure is not a stall of zero. The run path went a whole
     // leg without threading one, and the report read "longest stall: 0 ms" while the run's own
     // sampler had seen 2.9 s.
-    longestStallMs: rows.some((row) => row.stallMs !== null)
-      ? rows.reduce((acc, row) => Math.max(acc, row.stallMs || 0), 0)
-      : null,
+    longestStallMs: maxWhereMeasured(rows, 'stallMs'),
     // The same discipline for frames: a run with no frame sampler, or a window whose frames were
     // suspended, reports absence rather than a window that never froze.
-    longestFrameGapMs: rows.some((row) => row.frameGapMs !== null)
-      ? rows.reduce((acc, row) => Math.max(acc, row.frameGapMs || 0), 0)
-      : null,
+    longestFrameGapMs: maxWhereMeasured(rows, 'frameGapMs'),
     // How much of the apply's sorting the host did inside a delivery. Without this the sorts are
     // one global count, and which phase pays for them is an inference: the first reading of them
     // was argued from a rule whose transaction was too short to contain a sort, not measured.
-    viewSorts: rows.some((row) => row.viewSorts !== null)
-      ? rows.reduce((acc, row) => acc + (row.viewSorts || 0), 0)
-      : null,
-    viewSortMs: rows.some((row) => row.viewSortMs !== null)
-      ? rows.reduce((acc, row) => acc + (row.viewSortMs || 0), 0)
-      : null,
+    viewSorts: sumWhereMeasured(rows, 'viewSorts'),
+    viewSortMs: sumWhereMeasured(rows, 'viewSortMs'),
     byTrigger,
     rows
   };
@@ -1825,6 +1971,12 @@ async function settleUntilControlPasses(clock, {
   quietTuning = {}, controlTuning = {}, maxWaitMs = 120000,
   waitForQuiet = waitForQuietThread, runControl = runSamplerControl, note = null
 } = {}) {
+  return settleAttempts(clock, { quietTuning, controlTuning, maxWaitMs, waitForQuiet, runControl, note });
+}
+
+// The settle's loop: a quiet wait and a control per attempt, until the control passes, cannot
+// run, or the budget is spent.
+async function settleAttempts(clock, { quietTuning, controlTuning, maxWaitMs, waitForQuiet, runControl, note }) {
   const started = clock.now();
   const attempts = [];
   let quietThread = null;
@@ -1840,19 +1992,30 @@ async function settleUntilControlPasses(clock, {
     quietThread = await waitForQuiet(clock, { ...quietTuning, maxWaitMs: Math.max(0, leftMs) });
     if (note) note('sampler control');
     control = await runControl(clock, controlTuning);
-    attempts.push({
-      atMs: clock.now() - started,
-      quiet: quietThread?.quiet ?? null,
-      controlPassed: control?.passed ?? null,
-      idleMaxMs: control?.idle?.maxMs ?? null
-    });
-    if (control?.passed) break;
-    // An absent instrument is not a busy thread. Waiting cannot make it appear, so retrying it
-    // would spin out the whole budget and then report what the first attempt already said.
-    if (control?.available === false) break;
-    if (clock.now() - started >= maxWaitMs) break;
+    attempts.push(settleAttempt(clock.now() - started, quietThread, control));
+    if (isSettleOver(control, () => clock.now() - started >= maxWaitMs)) break;
   }
   return { quietThread, control, attempts, settledMs: clock.now() - started };
+}
+
+// One attempt's record: when it ended, and what the quiet wait and the control said.
+function settleAttempt(atMs, quietThread, control) {
+  return {
+    atMs,
+    quiet: quietThread?.quiet ?? null,
+    controlPassed: control?.passed ?? null,
+    idleMaxMs: control?.idle?.maxMs ?? null
+  };
+}
+
+// Whether the settle stops after this attempt. The budget is asked last, and only when the
+// control neither passed nor was absent.
+function isSettleOver(control, isBudgetSpent) {
+  if (control?.passed) return true;
+  // An absent instrument is not a busy thread. Waiting cannot make it appear, so retrying it
+  // would spin out the whole budget and then report what the first attempt already said.
+  if (control?.available === false) return true;
+  return isBudgetSpent();
 }
 
 // The ceiling on how far a run's warm scans may disagree with each other. They repeat identical
@@ -1931,28 +2094,66 @@ function hostQueueFailures(hostQueues) {
  * @returns {object} ok, and the failures by name
  */
 function assessRun({ quietThread, control, controlAfter, runs, apply, spread, hostQueues }) {
-  const failures = hostQueueFailures(hostQueues);
-  if (!quietThread) failures.push('the quiet-thread wait was not measured');
-  else if (!quietThread.quiet) failures.push('the main thread never went quiet before the run');
-  if (!control) failures.push('the sampler control before the work was not measured');
-  else if (!control.passed) failures.push('the sampler control before the work failed');
-  if (!controlAfter) failures.push('the sampler control after the work was not measured');
-  else if (!controlAfter.passed) failures.push('the sampler control after the work failed: something else was on the thread');
-  for (const run of runs || []) {
-    if (!run.valid) failures.push(`the ${run.label || 'unlabelled'} scan was invalid: ${run.invalidReason || 'no reason given'}`);
-  }
+  const failures = [
+    ...hostQueueFailures(hostQueues),
+    ...threadInstrumentFailures({ quietThread, control, controlAfter }),
+    ...invalidScanFailures(runs)
+  ];
   if (apply && apply.summary.failed > 0) failures.push(`${apply.summary.failed} changes failed in the apply`);
-  // Required where it is APPLICABLE, which is not the same as accepting absence: a spread compares
-  // two repeats of the same work, so a run with fewer than two warm scans has none to measure. The
-  // frame-probe leg is exactly that run -- one cold scan and the controls -- and this verdict
-  // refused it for a spread that could not exist. A run that DID have repeats and reports no
-  // spread is still refused, below.
-  const warmScans = warmScansOf(runs).length;
-  if (!spread && warmScans >= 2) failures.push("the warm scans' spread was not measured, although this run had repeats to compare");
-  else if (spread && spread.spread > MAX_WARM_SCAN_SPREAD) {
-    failures.push(`the warm scans disagree by ${(spread.spread * 100).toFixed(1)}%, over the ${(MAX_WARM_SCAN_SPREAD * 100).toFixed(0)}% ceiling: the machine was not steady`);
-  }
+  failures.push(...spreadFailures(runs, spread));
   return { ok: failures.length === 0, failures };
+}
+
+// The instruments on the thread, in the order they are judged: each refuses the run when it was
+// not measured, and again when it was measured and failed.
+const THREAD_INSTRUMENTS = [
+  {
+    name: 'quietThread',
+    passed: (reading) => reading.quiet,
+    absent: 'the quiet-thread wait was not measured',
+    failed: 'the main thread never went quiet before the run'
+  },
+  {
+    name: 'control',
+    passed: (reading) => reading.passed,
+    absent: 'the sampler control before the work was not measured',
+    failed: 'the sampler control before the work failed'
+  },
+  {
+    name: 'controlAfter',
+    passed: (reading) => reading.passed,
+    absent: 'the sampler control after the work was not measured',
+    failed: 'the sampler control after the work failed: something else was on the thread'
+  }
+];
+
+function threadInstrumentFailures(readings) {
+  const failures = [];
+  for (const { name, passed, absent, failed } of THREAD_INSTRUMENTS) {
+    const reading = readings[name];
+    if (!reading) failures.push(absent);
+    else if (!passed(reading)) failures.push(failed);
+  }
+  return failures;
+}
+
+function invalidScanFailures(runs) {
+  return (runs || []).filter((run) => !run.valid)
+    .map((run) => `the ${run.label || 'unlabelled'} scan was invalid: ${run.invalidReason || 'no reason given'}`);
+}
+
+// Required where it is APPLICABLE, which is not the same as accepting absence: a spread compares
+// two repeats of the same work, so a run with fewer than two warm scans has none to measure. The
+// frame-probe leg is exactly that run -- one cold scan and the controls -- and this verdict
+// refused it for a spread that could not exist. A run that DID have repeats and reports no
+// spread is still refused, below.
+function spreadFailures(runs, spread) {
+  const warmScans = warmScansOf(runs).length;
+  if (!spread && warmScans >= 2) return ["the warm scans' spread was not measured, although this run had repeats to compare"];
+  if (spread && spread.spread > MAX_WARM_SCAN_SPREAD) {
+    return [`the warm scans disagree by ${(spread.spread * 100).toFixed(1)}%, over the ${(MAX_WARM_SCAN_SPREAD * 100).toFixed(0)}% ceiling: the machine was not steady`];
+  }
+  return [];
 }
 
 /**
@@ -2186,18 +2387,10 @@ async function measureLibraryScan(rootContext, {
   libraryID, now, keepPlan = false, driverOptions = {}, onPhase = () => {}, skipText = false, memory = hostMemoryReader()
 }) {
   const options = rootContext.readHealthOptions();
-  const readMemory = typeof memory === 'function' ? memory : null;
-  const memoryReadings = readMemory ? [] : null;
-  const readMemoryAt = (at) => {
-    if (readMemory) memoryReadings.push({ at, ...readMemory() });
-  };
+  const memoryLog = createMemoryLog(memory);
+  const readMemoryAt = memoryLog.readAt;
   readMemoryAt('start');
-  const marks = [];
-  // Each mark ends one phase and starts the next; onPhase hears the name of the one starting.
-  const mark = (next) => {
-    marks.push(now());
-    onPhase(next);
-  };
+  const { marks, mark } = createPhaseMarks(now, onPhase);
   mark('ids');
   const ids = await rootContext.collectCurrentLibraryItemIDs(libraryID);
   mark('wait');
@@ -2216,13 +2409,7 @@ async function measureLibraryScan(rootContext, {
   // The rule phases are timed from the scan's own reports, through a copy of the options so that
   // hydration's reports (phase 'load') never reach this clock.
   const rulePhases = createRulePhaseClock(now);
-  const scanOptions = {
-    ...options,
-    onYield: async (index, phase) => {
-      rulePhases.onYield(phase);
-      if (typeof options.onYield === 'function') await options.onYield(index, phase);
-    }
-  };
+  const scanOptions = optionsTimedBy(options, rulePhases);
   mark('scan');
   const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
     items: snapshots,
@@ -2236,10 +2423,57 @@ async function measureLibraryScan(rootContext, {
   const preview = await rootContext.openPreviewThenCancel(rootContext, driverOptions, plan, { settleMs: 0, now });
   mark('done');
   readMemoryAt('done');
+  const run = scanRunRecord(marks, { ids, snapshots, plan, preview, stats: hydration.stats, skipText, rulePhases, memory: memoryLog.readings });
+  const invalidReason = scanInvalidReason(snapshots, ids, preview);
+  if (invalidReason) {
+    run.valid = false;
+    run.invalidReason = invalidReason;
+  }
+  if (keepPlan) Object.defineProperties(run, {
+    plan: { value: plan, enumerable: false },
+    itemByRef: { value: itemByRef, enumerable: false }
+  });
+  return run;
+}
+
+// Each mark ends one phase and starts the next; onPhase hears the name of the one starting.
+function createPhaseMarks(now, onPhase) {
+  const marks = [];
+  const mark = (next) => {
+    marks.push(now());
+    onPhase(next);
+  };
+  return { marks, mark };
+}
+
+// Process memory read at named points of a scan, or no readings at all without a reader.
+function createMemoryLog(memory) {
+  const readMemory = typeof memory === 'function' ? memory : null;
+  const readings = readMemory ? [] : null;
+  return {
+    readings,
+    readAt: (at) => {
+      if (readMemory) readings.push({ at, ...readMemory() });
+    }
+  };
+}
+
+// The health options with the rule-phase clock told every phase the scan reports.
+function optionsTimedBy(options, rulePhases) {
+  return {
+    ...options,
+    onYield: async (index, phase) => {
+      rulePhases.onYield(phase);
+      if (typeof options.onYield === 'function') await options.onYield(index, phase);
+    }
+  };
+}
+
+// A scan's record from its phase marks and what each phase returned, valid until judged otherwise.
+function scanRunRecord(marks, { ids, snapshots, plan, preview, stats, skipText, rulePhases, memory }) {
   const [ids0, ids1, waited, hydratedAt, scannedAt, partitioned, previewed] = marks;
   const hydrateMs = hydratedAt - waited;
-  const { stats } = hydration;
-  const run = {
+  return {
     phasesMs: {
       ids: ids1 - ids0,
       wait: waited - ids1,
@@ -2251,10 +2485,8 @@ async function measureLibraryScan(rootContext, {
     totalMs: previewed - ids0,
     libraryItems: ids.length,
     scannedItems: snapshots.length,
-    actions: plan?.actions?.length || 0,
-    byRule: plan?.summary?.byRule || [],
-    previewLoadedMs: preview?.loadedAfterMs ?? null,
-    previewCancelled: Boolean(preview?.cancelled),
+    ...planFigures(plan),
+    ...previewFigures(preview),
     // Hydration split into the attachment work and the rest. The rest is known only when both
     // halves were measured; otherwise it is null, not hydrate minus nothing.
     hydration: {
@@ -2264,23 +2496,26 @@ async function measureLibraryScan(rootContext, {
     skippedText: Boolean(skipText),
     rulePhasesMs: rulePhases.durations(hydratedAt, scannedAt),
     rulePhasesSeen: rulePhases.seen(),
-    memory: memoryReadings,
+    memory,
     attachments: countAttachments(snapshots),
     valid: true,
     invalidReason: ''
   };
-  if (snapshots.length !== ids.length) {
-    run.valid = false;
-    run.invalidReason = `scanned ${snapshots.length} of ${ids.length} library items`;
-  } else if (preview?.ran && !preview.cancelled) {
-    run.valid = false;
-    run.invalidReason = 'the preview was not cancelled';
-  }
-  if (keepPlan) Object.defineProperties(run, {
-    plan: { value: plan, enumerable: false },
-    itemByRef: { value: itemByRef, enumerable: false }
-  });
-  return run;
+}
+
+function planFigures(plan) {
+  return { actions: plan?.actions?.length || 0, byRule: plan?.summary?.byRule || [] };
+}
+
+function previewFigures(preview) {
+  return { previewLoadedMs: preview?.loadedAfterMs ?? null, previewCancelled: Boolean(preview?.cancelled) };
+}
+
+// Why a scan's figures cannot be reported, or '' when they can.
+function scanInvalidReason(snapshots, ids, preview) {
+  if (snapshots.length !== ids.length) return `scanned ${snapshots.length} of ${ids.length} library items`;
+  if (preview?.ran && !preview.cancelled) return 'the preview was not cancelled';
+  return '';
 }
 
 // Wraps a runtime's transaction runner so each change's outermost transaction is timed, both
@@ -2334,7 +2569,7 @@ function timeTransactions(runtime, { now, onStart = () => {}, sorts = null }) {
  * @returns {object} valid, byRule sorted slowest first, failures, betweenMs and deliveries
  */
 function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = { instrumented: false, reason: 'the deliveries were not instrumented' }) {
-  const ruleOf = new Map((plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
+  const ruleOf = ruleNamesByAction(plan);
   const ran = results.filter((result) => result.status !== 'skipped');
   if (ran.length !== timings.length) {
     return { valid: false, invalidReason: `${timings.length} transactions for ${ran.length} results that ran`, byRule: [], failures: [], betweenMs: null, deliveries: summarizeDeliveries(collected, null) };
@@ -2343,26 +2578,8 @@ function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = 
   const failures = new Map();
   ran.forEach((result, index) => {
     const rule = ruleOf.get(result.actionID) || 'unknown rule';
-    const timing = timings[index];
-    if (!rows.has(rule)) rows.set(rule, { rule, changes: 0, applied: 0, failed: 0, totalMs: 0, insideMs: 0, transactionMs: 0, maxMs: 0, viewSorts: null, viewSortMs: null });
-    const row = rows.get(rule);
-    row.changes += 1;
-    row[result.status === 'failed' ? 'failed' : 'applied'] += 1;
-    row.totalMs += timing.totalMs;
-    row.insideMs += timing.insideMs;
-    row.transactionMs += timing.totalMs - timing.insideMs;
-    row.maxMs = Math.max(row.maxMs, timing.totalMs);
-    // Null stays null until a measured transaction contributes one, so a rule whose sorts were
-    // never watched is not reported as a rule that does not sort.
-    if (timing.viewSorts !== null) row.viewSorts = (row.viewSorts || 0) + timing.viewSorts;
-    if (timing.viewSortMs !== null) row.viewSortMs = (row.viewSortMs || 0) + timing.viewSortMs;
-    if (result.status === 'failed') {
-      const key = `${rule}\u0000${result.error}`;
-      if (!failures.has(key)) failures.set(key, { rule, error: result.error, count: 0, actionIDs: [] });
-      const failure = failures.get(key);
-      failure.count += 1;
-      if (failure.actionIDs.length < FAILURE_EXAMPLES) failure.actionIDs.push(result.actionID);
-    }
+    addToRuleRow(rows, rule, result, timings[index]);
+    if (result.status === 'failed') addRuleFailure(failures, rule, result);
   });
   const timedMs = timings.reduce((acc, timing) => acc + timing.totalMs, 0);
   return {
@@ -2374,14 +2591,45 @@ function summarizeApplyTiming(plan, results = [], timings, applyMs, collected = 
     betweenMs: applyMs - timedMs,
     // What the transactions sorted, so the report can state the remainder -- sorts in neither a
     // transaction nor a delivery -- rather than implying the two phases cover all of them.
-    viewSortsInTransactions: timings.some((timing) => timing.viewSorts !== null)
-      ? timings.reduce((acc, timing) => acc + (timing.viewSorts || 0), 0)
-      : null,
-    viewSortMsInTransactions: timings.some((timing) => timing.viewSortMs !== null)
-      ? timings.reduce((acc, timing) => acc + (timing.viewSortMs || 0), 0)
-      : null,
+    viewSortsInTransactions: sumWhereMeasured(timings, 'viewSorts'),
+    viewSortMsInTransactions: sumWhereMeasured(timings, 'viewSortMs'),
     deliveries: summarizeDeliveries(collected, applyMs - timedMs)
   };
+}
+
+// The plan's actions, or none for a plan without any.
+function planActions(plan) {
+  return plan?.actions || [];
+}
+
+// Each action's rule, by action id, as `category / label`.
+function ruleNamesByAction(plan) {
+  return new Map(planActions(plan).map((action) => [action.id, `${action.category} / ${action.label}`]));
+}
+
+// Adds one change's transaction timing to its rule's row, creating the row on first sight.
+function addToRuleRow(rows, rule, result, timing) {
+  if (!rows.has(rule)) rows.set(rule, { rule, changes: 0, applied: 0, failed: 0, totalMs: 0, insideMs: 0, transactionMs: 0, maxMs: 0, viewSorts: null, viewSortMs: null });
+  const row = rows.get(rule);
+  row.changes += 1;
+  row[result.status === 'failed' ? 'failed' : 'applied'] += 1;
+  row.totalMs += timing.totalMs;
+  row.insideMs += timing.insideMs;
+  row.transactionMs += timing.totalMs - timing.insideMs;
+  row.maxMs = Math.max(row.maxMs, timing.totalMs);
+  // Null stays null until a measured transaction contributes one, so a rule whose sorts were
+  // never watched is not reported as a rule that does not sort.
+  if (timing.viewSorts !== null) row.viewSorts = (row.viewSorts || 0) + timing.viewSorts;
+  if (timing.viewSortMs !== null) row.viewSortMs = (row.viewSortMs || 0) + timing.viewSortMs;
+}
+
+// Counts one failed change under its rule and error, naming the first FAILURE_EXAMPLES of them.
+function addRuleFailure(failures, rule, result) {
+  const key = `${rule}\u0000${result.error}`;
+  if (!failures.has(key)) failures.set(key, { rule, error: result.error, count: 0, actionIDs: [] });
+  const failure = failures.get(key);
+  failure.count += 1;
+  if (failure.actionIDs.length < FAILURE_EXAMPLES) failure.actionIDs.push(result.actionID);
 }
 
 // How many of a failure's actions are named in the result; the count says how many there were.
@@ -2400,43 +2648,69 @@ const FAILURE_EXAMPLES = 5;
  */
 async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, frames = null, withProgressWindow = false }) {
   const model = rootContext.createRepairPlanDialogModel(run.plan);
-  const ruleFor = new Map((run.plan?.actions || []).map((action) => [action.id, `${action.category} / ${action.label}`]));
-  // `rules` reaches changes Tick Safe leaves unticked. `selectedByDefault` is
-  // `action.risk === 'safe' && !isReportOnly` (repair-plan-dialog.js:168), so a rule whose risk is
-  // not safe -- `duplicates / Merge duplicate records`, 930 changes on the real library -- is never
-  // in a default selection, and no default-selection run can measure it however long it runs. A
-  // user can tick it, so its cost is worth knowing; the result says which selection was applied so
-  // the two are never read as the same measurement.
+  const ruleFor = ruleNamesByAction(run.plan);
+  const { selectionKind, selected } = selectForApply(model, ruleFor, { rules, limit, perRule });
+  // The runtime the scan command applies through, built by the same method with the same lookup,
+  // so the benchmark times the path a user's apply takes rather than a copy of it.
+  const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
+  const probes = instrumentApply(rootContext, runtime, { now, onProgress, selected, sampler, frames });
+  const progress = openApplyProgress(rootContext, run.plan, selected, withProgressWindow);
+  const applyRuntime = progress ? withProgressHooks(runtime, progress) : runtime;
+  const { summary, totalMs } = await timedApply(rootContext, { now, plan: run.plan, selected, runtime: applyRuntime, progress });
+  return {
+    selected: selected.length,
+    selectionKind,
+    totalMs,
+    summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
+    timing: applyTiming(run.plan, summary, totalMs, probes)
+  };
+}
+
+// `rules` reaches changes Tick Safe leaves unticked. `selectedByDefault` is
+// `action.risk === 'safe' && !isReportOnly` (repair-plan-dialog.js:168), so a rule whose risk is
+// not safe -- `duplicates / Merge duplicate records`, 930 changes on the real library -- is never
+// in a default selection, and no default-selection run can measure it however long it runs. A
+// user can tick it, so its cost is worth knowing; the result says which selection was applied so
+// the two are never read as the same measurement.
+function selectForApply(model, ruleFor, { rules, limit, perRule }) {
   const wanted = Array.isArray(rules) ? new Set(rules) : null;
   const selectionKind = wanted ? 'named rules' : 'default';
   const everything = model.groups.flatMap((group) => group.actions)
     .filter((view) => (wanted ? wanted.has(ruleFor.get(view.id)) : view.selectedByDefault))
     .map((view) => view.id);
-  // A bounded apply answers a question about per-change cost in minutes rather than the hours a
-  // full default selection takes. The FIRST n in plan order on purpose: that is the same prefix a
-  // timed-out full run gets through, so a bounded run and a killed one are comparable. A limit of
-  // 0, or one past the end, applies everything.
-  // `perRule` takes the first n of EVERY rule instead of a prefix of the plan. The real selection
-  // holds 304,257 applying changes across 13 rules, and its first 20 are all
-  // `metadata / Normalize DOI` -- 820 changes, 0.27% of the work -- so a prefix measures whichever
-  // rule happens to sort first and says nothing about the two rules that are 98.5% of an apply.
-  let selected;
-  if (Number(perRule) > 0) {
-    const taken = new Map();
-    selected = everything.filter((id) => {
-      const rule = ruleFor.get(id) || 'unknown rule';
-      const soFar = taken.get(rule) || 0;
-      if (soFar >= Number(perRule)) return false;
-      taken.set(rule, soFar + 1);
-      return true;
-    });
-  } else {
-    const bound = Number(limit) > 0 ? Math.min(Number(limit), everything.length) : everything.length;
-    selected = everything.slice(0, bound);
-  }
-  // The runtime the scan command applies through, built by the same method with the same lookup,
-  // so the benchmark times the path a user's apply takes rather than a copy of it.
-  const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
+  const selected = Number(perRule) > 0
+    ? firstOfEveryRule(everything, ruleFor, perRule)
+    : planPrefix(everything, limit);
+  return { selectionKind, selected };
+}
+
+// `perRule` takes the first n of EVERY rule instead of a prefix of the plan. The real selection
+// holds 304,257 applying changes across 13 rules, and its first 20 are all
+// `metadata / Normalize DOI` -- 820 changes, 0.27% of the work -- so a prefix measures whichever
+// rule happens to sort first and says nothing about the two rules that are 98.5% of an apply.
+function firstOfEveryRule(everything, ruleFor, perRule) {
+  const taken = new Map();
+  return everything.filter((id) => {
+    const rule = ruleFor.get(id) || 'unknown rule';
+    const soFar = taken.get(rule) || 0;
+    if (soFar >= Number(perRule)) return false;
+    taken.set(rule, soFar + 1);
+    return true;
+  });
+}
+
+// A bounded apply answers a question about per-change cost in minutes rather than the hours a
+// full default selection takes. The FIRST n in plan order on purpose: that is the same prefix a
+// timed-out full run gets through, so a bounded run and a killed one are comparable. A limit of
+// 0, or one past the end, applies everything.
+function planPrefix(everything, limit) {
+  const bound = Number(limit) > 0 ? Math.min(Number(limit), everything.length) : everything.length;
+  return everything.slice(0, bound);
+}
+
+// Every instrument an apply runs under, installed on the host and the runtime in the order the
+// deltas between them need.
+function instrumentApply(rootContext, runtime, { now, onProgress, selected, sampler, frames }) {
   // A runtime without a runner is passed through untouched: wrapping it would replace
   // applyRepairPlan's own default.
   // Created before the other two, because both take deltas from it. Without that the sorts are one
@@ -2452,73 +2726,83 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
     ? timeTransactions(runtime, { now, onStart: (started) => onProgress?.(started, selected.length), sorts: viewSortProbe })
     : null;
   const collected = instrumentNoticeDeliveries(runtime, { now, sampler, sorts: viewSortProbe, frames, triggers: triggerProbe, observers: observerProbe });
+  return { viewSortProbe, triggerProbe, observerProbe, timings, collected };
+}
 
-  // The apply is measured with the window the product opens, because it redraws every
-  // 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
-  // directly, which is the path without it; this opens it the way the command does
-  // (bootstrap.js:1197) and wires the same two hooks into the runtime.
-  const ruleOf = (action) => `${action?.category} / ${action?.label}`;
-  const actionsByID = new Map((run.plan?.actions || []).map((action) => [action.id, action]));
-  let progress = null;
-  if (withProgressWindow && typeof rootContext.openRunProgressWindow === 'function') {
-    const totals = new Map();
-    for (const id of selected) {
-      const action = actionsByID.get(id);
-      if (action) totals.set(ruleOf(action), (totals.get(ruleOf(action)) || 0) + 1);
-    }
-    progress = rootContext.openRunProgressWindow({
-      title: 'Benchmark apply',
-      groups: [...totals].map(([label, total]) => ({ id: label, label, total })),
-      rootURI: rootContext.rootURI,
-      chromeURI: rootContext.chromeURI,
-      windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero: rootContext.Zotero }
-    });
+// The progress window's rule label for an action, as the command's own window names it.
+function progressRuleOf(action) {
+  return `${action?.category} / ${action?.label}`;
+}
+
+// The apply is measured with the window the product opens, because it redraws every
+// 250 ms and that cost belongs inside the measured time. The bench apply called applyRepairPlan
+// directly, which is the path without it; this opens it the way the command does
+// (bootstrap.js:1197) and wires the same two hooks into the runtime.
+function openApplyProgress(rootContext, plan, selected, withProgressWindow) {
+  const actionsByID = new Map(planActions(plan).map((action) => [action.id, action]));
+  if (!withProgressWindow || typeof rootContext.openRunProgressWindow !== 'function') return null;
+  const totals = new Map();
+  for (const id of selected) {
+    const action = actionsByID.get(id);
+    if (action) totals.set(progressRuleOf(action), (totals.get(progressRuleOf(action)) || 0) + 1);
   }
-  const applyRuntime = progress
-    ? {
-      ...runtime,
-      reportProgress: ({ phase, action, result }) => {
-        if (phase === 'started') progress.started(ruleOf(action));
-        else progress.finished(ruleOf(action), { status: result?.status, title: 'Benchmark record', reason: result?.error || result?.reason || '' });
-      },
-      isStopRequested: () => progress.isStopRequested()
-    }
-    : runtime;
+  return rootContext.openRunProgressWindow({
+    title: 'Benchmark apply',
+    groups: [...totals].map(([label, total]) => ({ id: label, label, total })),
+    rootURI: rootContext.rootURI,
+    chromeURI: rootContext.chromeURI,
+    windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero: rootContext.Zotero }
+  });
+}
 
+// The runtime with the progress window's two hooks wired in, as the command wires them.
+function withProgressHooks(runtime, progress) {
+  return {
+    ...runtime,
+    reportProgress: ({ phase, action, result }) => {
+      if (phase === 'started') progress.started(progressRuleOf(action));
+      else progress.finished(progressRuleOf(action), { status: result?.status, title: 'Benchmark record', reason: result?.error || result?.reason || '' });
+    },
+    isStopRequested: () => progress.isStopRequested()
+  };
+}
+
+// The apply itself, timed from its start until the progress window has closed.
+async function timedApply(rootContext, { now, plan, selected, runtime, progress }) {
   const started = now();
   let summary;
   try {
     summary = await rootContext.applyRepairPlan({
-      plan: run.plan,
+      plan,
       selectedActionIDs: selected,
-      runtime: applyRuntime
+      runtime
     });
   } finally {
     // Closed inside the measured window on purpose: the window is part of what was timed.
     progress?.close?.();
   }
-  const totalMs = now() - started;
+  return { summary, totalMs: now() - started };
+}
+
+// Stops the apply's instruments and reports its timing: per rule when the runtime had a
+// transaction runner to time, and refused when it had none.
+function applyTiming(plan, summary, totalMs, { viewSortProbe, triggerProbe, observerProbe, timings, collected }) {
   const viewSortCounts = viewSortProbe.stop();
   triggerProbe.stop();
   const observersReached = { observersReached: observerProbe.found, observersNotReached: observerProbe.missing };
   observerProbe.stop();
+  if (timings) {
+    return { ...summarizeApplyTiming(plan, summary.results, timings, totalMs, collected), ...viewSortCounts, ...observersReached };
+  }
   return {
-    selected: selected.length,
-    selectionKind,
-    totalMs,
-    summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
-    timing: timings
-      ? { ...summarizeApplyTiming(run.plan, summary.results, timings, totalMs, collected), ...viewSortCounts, ...observersReached }
-      : {
-        valid: false,
-        invalidReason: 'the runtime has no transaction runner',
-        byRule: [],
-        failures: [],
-        betweenMs: null,
-        deliveries: summarizeDeliveries(collected, null),
-        ...viewSortCounts,
-        ...observersReached
-      }
+    valid: false,
+    invalidReason: 'the runtime has no transaction runner',
+    byRule: [],
+    failures: [],
+    betweenMs: null,
+    deliveries: summarizeDeliveries(collected, null),
+    ...viewSortCounts,
+    ...observersReached
   };
 }
 
@@ -2616,6 +2900,33 @@ async function runSeedMode(rootContext, { env, clock, progress, libraryID }) {
  * @returns {Promise<object>} the result written
  */
 async function runDisposableBench(rootContext = root, options = {}) {
+  const bench = await openBench(rootContext, options);
+  const { env, Zotero, mode, writer, resultPath, progress } = bench;
+  let result;
+
+  if (mode === 'seed') {
+    result = await runSeedMode(rootContext, bench);
+  } else {
+    result = await runMeasureMode(rootContext, options, bench);
+  }
+
+  progress.note('write result');
+  await progress.flushed();
+  await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+  debug(rootContext, `completed ${mode} with ok=${result.ok}`);
+  if (env('PAPER_RECONCILER_BENCH_QUIT') !== '0') Zotero.Utilities?.Internal?.quit?.();
+  return result;
+}
+
+// The writer the result and progress files go through: the caller's, else the plugin's own.
+function resultWriter(rootContext, options) {
+  return options.writeTextFile || ((filePath, text) => writeTextFile(rootContext, filePath, text));
+}
+
+// What every run needs before it does anything: the environment, refused unless the profile is a
+// disposable one and a result path is named, then the main window's clock, the mode and the
+// progress file.
+async function openBench(rootContext, options) {
   const env = (key) => getEnv(rootContext, options, key);
   const profileDir = env('PAPER_RECONCILER_BENCH_PROFILE');
   const dataDir = env('PAPER_RECONCILER_BENCH_DATA_DIR');
@@ -2627,216 +2938,262 @@ async function runDisposableBench(rootContext = root, options = {}) {
   const clock = windowClock(win);
   const libraryID = Zotero.Libraries.userLibraryID;
   const mode = env('PAPER_RECONCILER_BENCH_MODE') || 'measure';
-  const writer = options.writeTextFile || ((filePath, text) => writeTextFile(rootContext, filePath, text));
+  const writer = resultWriter(rootContext, options);
   const progressPath = env('PAPER_RECONCILER_BENCH_PROGRESS');
   const progress = progressPath
     ? createProgressLog({ now: clock.now, write: (text) => writer(progressPath, text) })
     : { note: () => {}, flushed: async () => {} };
-  let result;
+  return { env, resultPath, Zotero, win, clock, libraryID, mode, writer, progress };
+}
 
-  if (mode === 'seed') {
-    result = await runSeedMode(rootContext, { env, clock, progress, libraryID });
-  } else {
-    const warmRuns = Number(env('PAPER_RECONCILER_BENCH_WARM_RUNS') || 3);
-    // Zotero runs its own startup work for some seconds after the window appears. A person scans
-    // long after startup, so the cold scan should not share the main thread with it.
-    const settleMs = Number(env('PAPER_RECONCILER_BENCH_SETTLE_MS') || 10000);
-    progress.note('settle');
-    await new Promise((resolve) => clock.setTimeout(resolve, settleMs));
-    // Zotero loads a large library's item data in stages, in the background, after startup
-    // (DataObjects.loadAll). A scan begun before it finishes reads items whose childItems are not
-    // loaded and throws -- the first 100K run did. A person scans a library already on screen, so
-    // wait for the load through Zotero's own API, and say how long that took.
-    progress.note('wait for library data');
-    const loadStarted = clock.now();
-    await Zotero.Libraries.get?.(libraryID)?.waitForDataLoad?.('item');
-    const libraryLoadWaitMs = clock.now() - loadStarted;
-    // Once the library is loaded, the main window's items view builds and sorts a row for every item
-    // -- 5-9 s in one stretch at 389,224 items, after more than a quiet second. Its own
-    // waitForLoad() promise cannot be the signal: Zotero replaces it only when that refresh starts
-    // (itemTree.js, _setRowProviderUpdateHandler), so read any earlier it is the one resolved when
-    // the window mounted -- measured at 0.2 ms, with the sort still to come. The refresh is run by
-    // startup's collection selection, which awaits the same library load and then loads the view
-    // (zoteroPane.js, onCollectionSelected). Zotero runs selections one at a time (Zotero.serial, a
-    // one-at-a-time queue), so a call queued behind startup's resolves only once the view is loaded;
-    // with the selection unchanged it returns without doing anything. A window without these is not
-    // the Zotero a person scans in: fail rather than skip the wait.
-    progress.note('wait for the items view');
-    const pane = win.ZoteroPane;
-    if (typeof pane?.onCollectionSelected !== 'function') {
-      throw new Error('the main window has no collection selection to wait for');
-    }
-    const itemsView = pane.itemsView;
-    if (typeof itemsView?.waitForLoad !== 'function') throw new Error('the main window has no items view to wait for');
-    const viewStarted = clock.now();
-    await pane.onCollectionSelected();
-    if (!itemsView.collectionTreeRows?.length) {
-      throw new Error('the items view shows no collection once the collection selection settled');
-    }
-    await itemsView.waitForLoad();
-    const itemsViewWaitMs = clock.now() - viewStarted;
-    // The N every notice cost is measured at. The list sorts ROWS, and `items` in a scan row is the
-    // library's item count -- attachments and notes nest under their parents, so the two differ.
-    // Without this a per-notice figure cannot be compared with a measurement taken at a stated
-    // size, which is what the items-list sort proposal argues about.
-    const itemsViewRowCount = typeof itemsView.rowCount === 'number'
-      ? itemsView.rowCount
-      : (typeof itemsView.rowProvider?.rowCount === 'number' ? itemsView.rowProvider.rowCount : null);
-    // And the column it is sorted by, because that is what a sort costs: a locale-collated title
-    // is not a numeric column. Without it a per-notice figure cannot be compared with one taken
-    // "sorted by Title", which is how the upstream items-list proposal states its measurements.
-    const itemsViewSortField = typeof itemsView.getSortField === 'function' ? itemsView.getSortField() : null;
-    // The frame sampler's own validity, before any figure from it is read. Gecko suspends
-    // requestAnimationFrame for a window it treats as hidden, and a suspended instrument and a
-    // frozen window both report no frames -- so this runs first and says which.
-    //
-    // Deliberately NOT part of assessRun's verdict yet: it is a new instrument whose validity is
-    // the thing being tested, and gating a run on it on day one would refuse sound runs for an
-    // instrument bug. It becomes a gate once it has proven itself on a leg or two.
-    // Read here, before the controls, so nothing is inserted between the settle and the first timed
-    // point; and again after the work. Both must be empty (assessRun).
-    progress.note('host queues (before the work)');
-    const queuesBefore = await readHostQueues(rootContext);
-    progress.note('frame control');
-    const frameControl = await runFrameControl(clock, options.frameControlTuning);
-    const windowFocus = {
-      hasFocus: typeof win.document?.hasFocus === 'function' ? win.document.hasFocus() : null,
-      visibilityState: win.document?.visibilityState ?? null
-    };
-    // ADJACENCY is what makes the control evidence rather than a forecast, so the settle is the
-    // last thing that happens before the first timed point -- nothing between them.
-    //
-    // The counterexample that retired the old stopping rule ("a clean observation does not predict
-    // the next one while the bursts are decaying") applies to ANY stopping rule, the control's
-    // included. Swapping the heuristic for the control removed a bad predictor; it did not make the
-    // next window predictable. What removes the forecast is leaving no room for a burst to arrive.
-    //
-    // Measured on the refused leg of 2026-11-19: the control ran at +51.3 s and the first timed
-    // point at +54.7 s, a 1.7 s gap -- against bursts of 21 and 91 ms -- and the frame control sat
-    // inside it, blocking the thread for 500 ms deliberately as its own positive control. So the
-    // gap was not merely long, it contained a perturbation. The frame control therefore runs ABOVE,
-    // before any figure is read, and the settle runs here. The progress file's stamps measure what
-    // is left: the interval between the `sampler control` note and the first work note is the gap,
-    // and it is checked on each leg rather than assumed. (kinase-challenge-c5 asked for it.)
-    //
-    // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
-    // stall at 100K records, one second after the load ended), so wait for the thread itself.
-    const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
-    const settled = await settleUntilControlPasses(clock, {
-      controlTuning: options.controlTuning,
-      maxWaitMs: quietMaxWaitMs,
-      note: (what) => progress.note(what)
-    });
-    const quietThread = settled.quietThread;
-    const control = settled.control;
-    // Taken at TWO points, because the first attempt took it only here -- before any scan, with
-    // nothing hydrated -- and its one-item row came in 5.44x the apply's own per-commit figure. Its
-    // own control caught that and the table was discarded. The reading that an apply is compared
-    // against has to be the one taken where the apply runs; this cold one is kept beside it
-    // because the first sort after a window opens is a real cost of its own.
-    const sortProbe = env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1';
-    // The sizes are read once, before any probe runs, so a typo stops the run here rather than
-    // after a size has been measured and the table is already half wrong.
-    const probeSizes = parseProbeSizes(env('PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES'));
-    const probeTuning = { ...clock, sizes: probeSizes };
-    const sortCost = [];
-    if (sortProbe) {
-      progress.note('sort cost by notice size (cold)');
-      sortCost.push(await measureViewSortCost(rootContext, { ...probeTuning, at: 'before the scans' }));
-    }
-    // The serial-stage ceiling: hydration without any text read. The script refuses it beside an
-    // apply, because such a plan lacks every text-based finding.
-    const skipText = env('PAPER_RECONCILER_BENCH_SKIP_TEXT') === '1';
-    const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
-      libraryID, now: clock.now, keepPlan, driverOptions: options, skipText,
-      onPhase: (phase) => progress.note(`${label} ${phase}`)
-    }));
-    // Labelled in place, never copied, so the last run keeps the plan the apply step needs.
-    const runs = [Object.assign(await scan('cold', warmRuns === 0), { label: 'cold' })];
-    debug(rootContext, `cold scan ${Math.round(runs[0].totalMs)} ms`);
-    // The warm-up exists only to be discarded before warm runs; a cold-only run has none to warm.
-    const warmup = warmRuns > 0 ? await scan('warm-up', false) : null;
-    for (let i = 1; i <= warmRuns; i += 1) {
-      const run = Object.assign(await scan(`warm-${i}`, i === warmRuns), { label: `warm-${i}` });
-      runs.push(run);
-      debug(rootContext, `warm scan ${i}: ${Math.round(run.totalMs)} ms`);
-    }
-    if (sortProbe) {
-      progress.note('sort cost by notice size (warm)');
-      sortCost.push(await measureViewSortCost(rootContext, { ...probeTuning, at: 'after the scans' }));
-    }
-    let apply = null;
-    if (env('PAPER_RECONCILER_BENCH_APPLY') === '1') {
-      progress.note('apply');
-      let lastNote = -Infinity;
-      const onProgress = (done, total) => {
-        const at = clock.now();
-        if (done !== 1 && done !== total && at - lastNote < PROGRESS_EVERY_MS) return;
-        lastNote = at;
-        progress.note(`apply ${done} of ${total} changes`);
-      };
-      const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
-      const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
-      const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
-      // Semicolon-separated, because a rule name contains ' / '.
-      const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
-      apply = await sampled(clock, (sampler, frames) => applyDefaultSelection(
-        rootContext,
-        runs[runs.length - 1],
-        {
-          now: clock.now,
-          onProgress,
-          limit: applyLimit,
-          perRule: applyPerRule,
-          rules: applyRules.length ? applyRules : null,
-          sampler,
-          frames,
-          withProgressWindow: applyWithWindow
-        }
-      ));
-      debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
-    }
-    // Taken AFTER the work, and it is the instrument the load peak used to stand in for: by now
-    // this run's own work is finished, so a 500 ms block that does not read as ~500 ms means
-    // something else is on the thread. Before the work the same control proves the sampler reads
-    // true at all; one without the other cannot tell a starved run from a starved sampler.
-    progress.note('sampler control (after the work)');
-    const controlAfter = await runSamplerControl(clock, options.controlTuning);
-    progress.note('host queues (after the work)');
-    const hostQueues = { before: queuesBefore, after: await readHostQueues(rootContext) };
-    const spread = warmScanSpread(runs);
-    const verdict = assessRun({ quietThread, control, controlAfter, runs, apply, spread, hostQueues });
-    result = {
-      ok: verdict.ok,
-      // Named, so a refused run says which instrument refused it instead of leaving the reader to
-      // compare fields.
-      failures: verdict.failures,
-      mode,
-      libraryLoadWaitMs,
-      itemsViewWaitMs,
-      itemsViewRowCount,
-      itemsViewSortField,
-      quietThread,
-      settle: { attempts: settled.attempts, settledMs: settled.settledMs },
-      control,
-      controlAfter,
-      frameControl,
-      windowFocus,
-      hostQueues,
-      warmScanSpread: spread,
-      sortCost: sortProbe ? sortCost : null,
-      warmupTotalMs: warmup ? warmup.totalMs : null,
-      runs,
-      apply
-    };
+// Measure mode: settle the host, scan cold and warm, optionally apply, and judge the run.
+async function runMeasureMode(rootContext, options, bench) {
+  const { env, clock, progress, mode } = bench;
+  const warmRuns = Number(env('PAPER_RECONCILER_BENCH_WARM_RUNS') || 3);
+  const before = await prepareMeasuredHost(rootContext, options, bench);
+  const { settled } = before;
+  const quietThread = settled.quietThread;
+  const control = settled.control;
+  const sortCost = createSortCostProbe(rootContext, bench);
+  if (sortCost.enabled) await sortCost.take('cold', 'before the scans');
+  const { runs, warmup } = await measureScans(rootContext, options, { ...bench, warmRuns });
+  if (sortCost.enabled) await sortCost.take('warm', 'after the scans');
+  const apply = env('PAPER_RECONCILER_BENCH_APPLY') === '1' ? await benchApply(rootContext, bench, runs) : null;
+  // Taken AFTER the work, and it is the instrument the load peak used to stand in for: by now
+  // this run's own work is finished, so a 500 ms block that does not read as ~500 ms means
+  // something else is on the thread. Before the work the same control proves the sampler reads
+  // true at all; one without the other cannot tell a starved run from a starved sampler.
+  progress.note('sampler control (after the work)');
+  const controlAfter = await runSamplerControl(clock, options.controlTuning);
+  progress.note('host queues (after the work)');
+  const hostQueues = { before: before.queuesBefore, after: await readHostQueues(rootContext) };
+  const spread = warmScanSpread(runs);
+  const verdict = assessRun({ quietThread, control, controlAfter, runs, apply, spread, hostQueues });
+  return {
+    ok: verdict.ok,
+    // Named, so a refused run says which instrument refused it instead of leaving the reader to
+    // compare fields.
+    failures: verdict.failures,
+    mode,
+    libraryLoadWaitMs: before.libraryLoadWaitMs,
+    itemsViewWaitMs: before.itemsViewWaitMs,
+    itemsViewRowCount: before.itemsViewRowCount,
+    itemsViewSortField: before.itemsViewSortField,
+    quietThread,
+    settle: { attempts: settled.attempts, settledMs: settled.settledMs },
+    control,
+    controlAfter,
+    frameControl: before.frameControl,
+    windowFocus: before.windowFocus,
+    hostQueues,
+    warmScanSpread: spread,
+    sortCost: sortCost.result(),
+    warmupTotalMs: warmup ? warmup.totalMs : null,
+    runs,
+    apply
+  };
+}
+
+// Everything a measured run does before its first timed point: wait out Zotero's startup, read
+// what the items view shows, prove the frame sampler, read the host's queues and settle the thread.
+async function prepareMeasuredHost(rootContext, options, bench) {
+  const { env, clock, win, progress } = bench;
+  const { libraryLoadWaitMs, itemsViewWaitMs, itemsView } = await waitForSettledHost(bench);
+  const { itemsViewRowCount, itemsViewSortField } = itemsViewFacts(itemsView);
+  // The frame sampler's own validity, before any figure from it is read. Gecko suspends
+  // requestAnimationFrame for a window it treats as hidden, and a suspended instrument and a
+  // frozen window both report no frames -- so this runs first and says which.
+  //
+  // Deliberately NOT part of assessRun's verdict yet: it is a new instrument whose validity is
+  // the thing being tested, and gating a run on it on day one would refuse sound runs for an
+  // instrument bug. It becomes a gate once it has proven itself on a leg or two.
+  // Read here, before the controls, so nothing is inserted between the settle and the first timed
+  // point; and again after the work. Both must be empty (assessRun).
+  progress.note('host queues (before the work)');
+  const queuesBefore = await readHostQueues(rootContext);
+  progress.note('frame control');
+  const frameControl = await runFrameControl(clock, options.frameControlTuning);
+  const windowFocus = windowFocusOf(win);
+  // ADJACENCY is what makes the control evidence rather than a forecast, so the settle is the
+  // last thing that happens before the first timed point -- nothing between them.
+  //
+  // The counterexample that retired the old stopping rule ("a clean observation does not predict
+  // the next one while the bursts are decaying") applies to ANY stopping rule, the control's
+  // included. Swapping the heuristic for the control removed a bad predictor; it did not make the
+  // next window predictable. What removes the forecast is leaving no room for a burst to arrive.
+  //
+  // Measured on the refused leg of 2026-11-19: the control ran at +51.3 s and the first timed
+  // point at +54.7 s, a 1.7 s gap -- against bursts of 21 and 91 ms -- and the frame control sat
+  // inside it, blocking the thread for 500 ms deliberately as its own positive control. So the
+  // gap was not merely long, it contained a perturbation. The frame control therefore runs ABOVE,
+  // before any figure is read, and the settle runs here. The progress file's stamps measure what
+  // is left: the interval between the `sampler control` note and the first work note is the gap,
+  // and it is checked on each leg rather than assumed. (kinase-challenge-c5 asked for it.)
+  //
+  // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
+  // stall at 100K records, one second after the load ended), so wait for the thread itself.
+  const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
+  const settled = await settleUntilControlPasses(clock, {
+    controlTuning: options.controlTuning,
+    maxWaitMs: quietMaxWaitMs,
+    note: (what) => progress.note(what)
+  });
+  return { libraryLoadWaitMs, itemsViewWaitMs, itemsViewRowCount, itemsViewSortField, queuesBefore, frameControl, windowFocus, settled };
+}
+
+// Waits for Zotero's startup to finish with the library: a fixed settle, the library's item data,
+// then the items view.
+async function waitForSettledHost({ env, clock, win, Zotero, libraryID, progress }) {
+  // Zotero runs its own startup work for some seconds after the window appears. A person scans
+  // long after startup, so the cold scan should not share the main thread with it.
+  const settleMs = Number(env('PAPER_RECONCILER_BENCH_SETTLE_MS') || 10000);
+  progress.note('settle');
+  await new Promise((resolve) => clock.setTimeout(resolve, settleMs));
+  // Zotero loads a large library's item data in stages, in the background, after startup
+  // (DataObjects.loadAll). A scan begun before it finishes reads items whose childItems are not
+  // loaded and throws -- the first 100K run did. A person scans a library already on screen, so
+  // wait for the load through Zotero's own API, and say how long that took.
+  progress.note('wait for library data');
+  const loadStarted = clock.now();
+  await Zotero.Libraries.get?.(libraryID)?.waitForDataLoad?.('item');
+  const libraryLoadWaitMs = clock.now() - loadStarted;
+  // Once the library is loaded, the main window's items view builds and sorts a row for every item
+  // -- 5-9 s in one stretch at 389,224 items, after more than a quiet second. Its own
+  // waitForLoad() promise cannot be the signal: Zotero replaces it only when that refresh starts
+  // (itemTree.js, _setRowProviderUpdateHandler), so read any earlier it is the one resolved when
+  // the window mounted -- measured at 0.2 ms, with the sort still to come. The refresh is run by
+  // startup's collection selection, which awaits the same library load and then loads the view
+  // (zoteroPane.js, onCollectionSelected). Zotero runs selections one at a time (Zotero.serial, a
+  // one-at-a-time queue), so a call queued behind startup's resolves only once the view is loaded;
+  // with the selection unchanged it returns without doing anything. A window without these is not
+  // the Zotero a person scans in: fail rather than skip the wait.
+  progress.note('wait for the items view');
+  const { itemsView, itemsViewWaitMs } = await waitForItemsView(win, clock);
+  return { libraryLoadWaitMs, itemsViewWaitMs, itemsView };
+}
+
+// Queues behind startup's collection selection until the items view has loaded it.
+async function waitForItemsView(win, clock) {
+  const pane = win.ZoteroPane;
+  if (typeof pane?.onCollectionSelected !== 'function') {
+    throw new Error('the main window has no collection selection to wait for');
   }
+  const itemsView = pane.itemsView;
+  if (typeof itemsView?.waitForLoad !== 'function') throw new Error('the main window has no items view to wait for');
+  const viewStarted = clock.now();
+  await pane.onCollectionSelected();
+  if (!itemsView.collectionTreeRows?.length) {
+    throw new Error('the items view shows no collection once the collection selection settled');
+  }
+  await itemsView.waitForLoad();
+  return { itemsView, itemsViewWaitMs: clock.now() - viewStarted };
+}
 
-  progress.note('write result');
-  await progress.flushed();
-  await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
-  debug(rootContext, `completed ${mode} with ok=${result.ok}`);
-  if (env('PAPER_RECONCILER_BENCH_QUIT') !== '0') Zotero.Utilities?.Internal?.quit?.();
-  return result;
+function itemsViewFacts(itemsView) {
+  // The N every notice cost is measured at. The list sorts ROWS, and `items` in a scan row is the
+  // library's item count -- attachments and notes nest under their parents, so the two differ.
+  // Without this a per-notice figure cannot be compared with a measurement taken at a stated
+  // size, which is what the items-list sort proposal argues about.
+  const itemsViewRowCount = typeof itemsView.rowCount === 'number'
+    ? itemsView.rowCount
+    : (typeof itemsView.rowProvider?.rowCount === 'number' ? itemsView.rowProvider.rowCount : null);
+  // And the column it is sorted by, because that is what a sort costs: a locale-collated title
+  // is not a numeric column. Without it a per-notice figure cannot be compared with one taken
+  // "sorted by Title", which is how the upstream items-list proposal states its measurements.
+  const itemsViewSortField = sortFieldOf(itemsView);
+  return { itemsViewRowCount, itemsViewSortField };
+}
+
+// Whether the measured window had focus and how visible it was, or null for what it cannot say.
+function windowFocusOf(win) {
+  return {
+    hasFocus: typeof win.document?.hasFocus === 'function' ? win.document.hasFocus() : null,
+    visibilityState: win.document?.visibilityState ?? null
+  };
+}
+
+// Taken at TWO points, because the first attempt took it only here -- before any scan, with
+// nothing hydrated -- and its one-item row came in 5.44x the apply's own per-commit figure. Its
+// own control caught that and the table was discarded. The reading that an apply is compared
+// against has to be the one taken where the apply runs; this cold one is kept beside it
+// because the first sort after a window opens is a real cost of its own.
+function createSortCostProbe(rootContext, { env, clock, progress }) {
+  const enabled = env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1';
+  // The sizes are read once, before any probe runs, so a typo stops the run here rather than
+  // after a size has been measured and the table is already half wrong.
+  const probeSizes = parseProbeSizes(env('PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES'));
+  const probeTuning = { ...clock, sizes: probeSizes };
+  const sortCost = [];
+  return {
+    enabled,
+    async take(phase, at) {
+      progress.note(`sort cost by notice size (${phase})`);
+      sortCost.push(await measureViewSortCost(rootContext, { ...probeTuning, at }));
+    },
+    result: () => (enabled ? sortCost : null)
+  };
+}
+
+// The cold scan, the warm-up and the warm scans, each run under its own stall sampler.
+async function measureScans(rootContext, options, { env, clock, libraryID, progress, warmRuns }) {
+  // The serial-stage ceiling: hydration without any text read. The script refuses it beside an
+  // apply, because such a plan lacks every text-based finding.
+  const skipText = env('PAPER_RECONCILER_BENCH_SKIP_TEXT') === '1';
+  const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
+    libraryID, now: clock.now, keepPlan, driverOptions: options, skipText,
+    onPhase: (phase) => progress.note(`${label} ${phase}`)
+  }));
+  // Labelled in place, never copied, so the last run keeps the plan the apply step needs.
+  const runs = [Object.assign(await scan('cold', warmRuns === 0), { label: 'cold' })];
+  debug(rootContext, `cold scan ${Math.round(runs[0].totalMs)} ms`);
+  // The warm-up exists only to be discarded before warm runs; a cold-only run has none to warm.
+  const warmup = warmRuns > 0 ? await scan('warm-up', false) : null;
+  for (let i = 1; i <= warmRuns; i += 1) {
+    const run = Object.assign(await scan(`warm-${i}`, i === warmRuns), { label: `warm-${i}` });
+    runs.push(run);
+    debug(rootContext, `warm scan ${i}: ${Math.round(run.totalMs)} ms`);
+  }
+  return { runs, warmup };
+}
+
+// The apply step: the last scan's plan, applied under its own stall and frame samplers, with the
+// selection and the progress window the environment names.
+async function benchApply(rootContext, { env, clock, progress }, runs) {
+  progress.note('apply');
+  const onProgress = applyProgressNotes(clock, progress);
+  const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
+  const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
+  const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
+  // Semicolon-separated, because a rule name contains ' / '.
+  const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
+  const apply = await sampled(clock, (sampler, frames) => applyDefaultSelection(
+    rootContext,
+    runs[runs.length - 1],
+    {
+      now: clock.now,
+      onProgress,
+      limit: applyLimit,
+      perRule: applyPerRule,
+      rules: applyRules.length ? applyRules : null,
+      sampler,
+      frames,
+      withProgressWindow: applyWithWindow
+    }
+  ));
+  debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
+  return apply;
+}
+
+// The apply's progress notes: its first change, its last, and one every PROGRESS_EVERY_MS between.
+function applyProgressNotes(clock, progress) {
+  let lastNote = -Infinity;
+  const onProgress = (done, total) => {
+    const at = clock.now();
+    if (done !== 1 && done !== total && at - lastNote < PROGRESS_EVERY_MS) return;
+    lastNote = at;
+    progress.note(`apply ${done} of ${total} changes`);
+  };
+  return onProgress;
 }
 
 /**
@@ -2853,20 +3210,30 @@ function startDisposableBench(rootContext = root, options = {}) {
     try {
       await runDisposableBench(rootContext, options);
     } catch (error) {
-      debug(rootContext, error?.message || String(error));
-      const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_RESULT');
-      if (resultPath) {
-        try {
-          const writer = options.writeTextFile || ((filePath, text) => writeTextFile(rootContext, filePath, text));
-          await writer(resultPath, `${JSON.stringify({ ok: false, error: error?.message || String(error) }, null, 2)}\n`);
-        } catch (_writeError) {
-          // Keep the original failure visible in the Zotero debug log.
-        }
-      }
-      if (getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_QUIT') !== '0') getZotero(rootContext)?.Utilities?.Internal?.quit?.();
+      await reportFailedRun(rootContext, options, error);
     }
   }, 0);
   return true;
+}
+
+function errorText(error) {
+  return error?.message || String(error);
+}
+
+// A run that threw: its error in the debug log and, where a result path is named, as the result;
+// then Zotero quits unless told not to.
+async function reportFailedRun(rootContext, options, error) {
+  debug(rootContext, errorText(error));
+  const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_RESULT');
+  if (resultPath) {
+    try {
+      const writer = resultWriter(rootContext, options);
+      await writer(resultPath, `${JSON.stringify({ ok: false, error: errorText(error) }, null, 2)}\n`);
+    } catch (_writeError) {
+      // Keep the original failure visible in the Zotero debug log.
+    }
+  }
+  if (getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_QUIT') !== '0') getZotero(rootContext)?.Utilities?.Internal?.quit?.();
 }
 
 const api = {
