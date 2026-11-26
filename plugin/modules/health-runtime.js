@@ -72,11 +72,15 @@ function touch(touched, item, saveOptions = null) {
   const seen = touched.has(item);
   const existing = touched.get(item) || null;
   const merged = { ...(existing || {}), ...(saveOptions || {}) };
-  const skipDate = (seen ? existing?.skipDateModifiedUpdate === true : true)
-    && saveOptions?.skipDateModifiedUpdate === true;
-  if (skipDate) merged.skipDateModifiedUpdate = true;
+  if (keepsDateUnchanged(seen, existing, saveOptions)) merged.skipDateModifiedUpdate = true;
   else delete merged.skipDateModifiedUpdate;
   touched.set(item, Object.keys(merged).length ? merged : null);
+}
+
+// Every change to the item so far asked to leave its Date Modified alone, and so does this one.
+function keepsDateUnchanged(seen, existing, saveOptions) {
+  return (seen ? existing?.skipDateModifiedUpdate === true : true)
+    && saveOptions?.skipDateModifiedUpdate === true;
 }
 
 function mergeTag(target, tag) {
@@ -92,152 +96,185 @@ function removeTag(target, tag) {
   else if (Array.isArray(target.tags)) target.tags = target.tags.filter((existing) => (existing.tag || existing) !== tag);
 }
 
+// One applier per change kind; each returns how many changes it made. A kind with no applier is
+// refused, as is any kind the plan validator would not have let through.
+const CHANGE_APPLIERS = new Map([
+  ['reportOnly', () => 0],
+  ['mergeDuplicateItems', applyMergeDuplicateItems],
+  ['setFields', applySetFields],
+  ['setItemType', applySetItemType],
+  ['setCreators', applySetCreators],
+  ['trashItems', applyTrashItems],
+  ['reparentChildren', applyReparentChildren],
+  ['mergeAttachmentMetadata', applyMergeAttachmentMetadata],
+  ['addTags', applyAddTags],
+  ['removeTags', applyRemoveTags],
+  ['removeExtraLines', applyRemoveExtraLines],
+  ['addToReviewCollection', applyAddToReviewCollection]
+]);
+
 async function applyChange(change, runtime, touched, tally) {
-  if (change.kind === 'reportOnly') return 0;
-  if (change.kind === 'mergeDuplicateItems') {
-    if (typeof runtime.applyMergePlans !== 'function') throw new Error('mergeDuplicateItems requires runtime.applyMergePlans');
-    const merged = await runtime.applyMergePlans([change.plan || {
-      survivor: change.survivor,
-      mergeFrom: change.mergeFrom,
-      updates: change.updates || {}
-    }], runtime);
-    // The merge writes its own items and does not add them to `touched`, so what it wrote has to
-    // come back from applyMergePlans to be counted in this action's undo label. Prefer the
-    // identities: a duplicates action carries a mergeAttachmentMetadata change alongside the
-    // merge whenever the group has content-equivalent PDFs, and both paths write those same
-    // attachments, so adding the two counts would report them twice.
-    tally.hasMerge = true;
-    const mergedCount = Number(merged?.savedItemCount) || 0;
-    const mergedKeys = Array.isArray(merged?.savedItemKeys)
-      ? merged.savedItemKeys.filter((key) => typeof key === 'string')
-      : [];
-    if (mergedCount > 0 && mergedKeys.length === mergedCount) {
-      for (const key of mergedKeys) tally.mergedIdentities.add(key);
-    } else {
-      // No usable identities, so these cannot be de-duplicated against `touched`. Counting them
-      // separately can overstate, which is better than dropping them from the label entirely.
-      tally.uncountedMergedItems += mergedCount;
-    }
-    return 1;
+  const applier = CHANGE_APPLIERS.get(change.kind);
+  if (!applier) throw new Error(`unsupported repair action kind: ${change.kind}`);
+  return applier(change, runtime, touched, tally);
+}
+
+async function applyMergeDuplicateItems(change, runtime, touched, tally) {
+  if (typeof runtime.applyMergePlans !== 'function') throw new Error('mergeDuplicateItems requires runtime.applyMergePlans');
+  const merged = await runtime.applyMergePlans([change.plan || {
+    survivor: change.survivor,
+    mergeFrom: change.mergeFrom,
+    updates: change.updates || {}
+  }], runtime);
+  // The merge writes its own items and does not add them to `touched`, so what it wrote has to
+  // come back from applyMergePlans to be counted in this action's undo label. Prefer the
+  // identities: a duplicates action carries a mergeAttachmentMetadata change alongside the
+  // merge whenever the group has content-equivalent PDFs, and both paths write those same
+  // attachments, so adding the two counts would report them twice.
+  tally.hasMerge = true;
+  countMergedItems(tally, merged);
+  return 1;
+}
+
+function countMergedItems(tally, merged) {
+  const mergedCount = Number(merged?.savedItemCount) || 0;
+  const mergedKeys = Array.isArray(merged?.savedItemKeys)
+    ? merged.savedItemKeys.filter((key) => typeof key === 'string')
+    : [];
+  if (mergedCount > 0 && mergedKeys.length === mergedCount) {
+    for (const key of mergedKeys) tally.mergedIdentities.add(key);
+  } else {
+    // No usable identities, so these cannot be de-duplicated against `touched`. Counting them
+    // separately can overstate, which is better than dropping them from the label entirely.
+    tally.uncountedMergedItems += mergedCount;
   }
-  if (change.kind === 'setFields') {
-    const item = getItem(runtime, change.itemRef);
-    for (const [field, value] of Object.entries(change.fields || {})) {
-      const writableField = resolveField(runtime, item, field);
-      if (writableField) item.setField(writableField, value);
-    }
+}
+
+function applySetFields(change, runtime, touched) {
+  const item = getItem(runtime, change.itemRef);
+  for (const [field, value] of Object.entries(change.fields || {})) {
+    const writableField = resolveField(runtime, item, field);
+    if (writableField) item.setField(writableField, value);
+  }
+  touch(touched, item);
+  return Object.keys(change.fields || {}).length;
+}
+
+function applySetItemType(change, runtime, touched) {
+  const item = getItem(runtime, change.itemRef);
+  if (typeof runtime.resolveItemTypeID !== 'function') {
+    throw new Error('setItemType requires runtime.resolveItemTypeID');
+  }
+  // Zotero's setType takes an itemTypeID, not a name (xpcom/data/item.js:442), and resolving it
+  // is the host's job -- the same split as resolveField. Resolve BEFORE mutating, so an
+  // unknown type fails the action instead of calling setType(undefined).
+  const typeID = runtime.resolveItemTypeID(change.toType);
+  if (!typeID) throw new Error(`unknown item type: ${change.toType}`);
+  if (typeof item.setType !== 'function') throw new Error(`item ${item.key} does not expose setType()`);
+  item.setType(typeID);
+  // The field clear and the base-field move are Zotero's own work inside setType, so nothing
+  // here replays them; the change's `dropped` and `remapped` exist to be previewed.
+  //
+  // There is no `skipRenameFile` save option. The lever is `notifierData`, which
+  // DataObject._saveData merges into the Notifier payload -- "Pass along any 'notifierData'
+  // values, which become 'extraData' in notifier events" (dataObject.js:1049) -- and the
+  // auto-rename observer reads as extraData[id].skipRenameFile (renameFiles.mjs:224). Its pref,
+  // autoRenameFiles.onMetadataChange, defaults to TRUE, so without this a type change renames a
+  // file on disk that the preview never offered. A save option named skipRenameFile is accepted
+  // silently and does nothing.
+  touch(touched, item, { notifierData: { skipRenameFile: true } });
+  return 1;
+}
+
+function applySetCreators(change, runtime, touched) {
+  const item = getItem(runtime, change.itemRef);
+  if (typeof item.setCreators !== 'function') throw new Error(`item ${item.key} does not expose setCreators()`);
+  item.setCreators(change.creators || []);
+  touch(touched, item);
+  return 1;
+}
+
+function applyTrashItems(change, runtime, touched) {
+  let count = 0;
+  for (const ref of change.itemRefs || []) {
+    const item = getItem(runtime, ref);
+    item.deleted = true;
     touch(touched, item);
-    return Object.keys(change.fields || {}).length;
+    count += 1;
   }
-  if (change.kind === 'setItemType') {
-    const item = getItem(runtime, change.itemRef);
-    if (typeof runtime.resolveItemTypeID !== 'function') {
-      throw new Error('setItemType requires runtime.resolveItemTypeID');
-    }
-    // Zotero's setType takes an itemTypeID, not a name (xpcom/data/item.js:442), and resolving it
-    // is the host's job -- the same split as resolveField. Resolve BEFORE mutating, so an
-    // unknown type fails the action instead of calling setType(undefined).
-    const typeID = runtime.resolveItemTypeID(change.toType);
-    if (!typeID) throw new Error(`unknown item type: ${change.toType}`);
-    if (typeof item.setType !== 'function') throw new Error(`item ${item.key} does not expose setType()`);
-    item.setType(typeID);
-    // The field clear and the base-field move are Zotero's own work inside setType, so nothing
-    // here replays them; the change's `dropped` and `remapped` exist to be previewed.
-    //
-    // There is no `skipRenameFile` save option. The lever is `notifierData`, which
-    // DataObject._saveData merges into the Notifier payload -- "Pass along any 'notifierData'
-    // values, which become 'extraData' in notifier events" (dataObject.js:1049) -- and the
-    // auto-rename observer reads as extraData[id].skipRenameFile (renameFiles.mjs:224). Its pref,
-    // autoRenameFiles.onMetadataChange, defaults to TRUE, so without this a type change renames a
-    // file on disk that the preview never offered. A save option named skipRenameFile is accepted
-    // silently and does nothing.
-    touch(touched, item, { notifierData: { skipRenameFile: true } });
-    return 1;
-  }
-  if (change.kind === 'setCreators') {
-    const item = getItem(runtime, change.itemRef);
-    if (typeof item.setCreators !== 'function') throw new Error(`item ${item.key} does not expose setCreators()`);
-    item.setCreators(change.creators || []);
+  return count;
+}
+
+function applyReparentChildren(change, runtime, touched) {
+  let count = 0;
+  for (const ref of change.childRefs || []) {
+    const item = getItem(runtime, ref);
+    item.parentItemID = change.parentItemID;
     touch(touched, item);
-    return 1;
+    count += 1;
   }
-  if (change.kind === 'trashItems') {
-    let count = 0;
-    for (const ref of change.itemRefs || []) {
-      const item = getItem(runtime, ref);
-      item.deleted = true;
-      touch(touched, item);
-      count += 1;
-    }
-    return count;
+  return count;
+}
+
+function applyMergeAttachmentMetadata(change, runtime, touched) {
+  const keep = getItem(runtime, change.keep);
+  let count = 0;
+  for (const ref of change.trash || []) {
+    const duplicate = getItem(runtime, ref);
+    mergeAttachmentMetadata(keep, duplicate);
+    duplicate.deleted = true;
+    touch(touched, duplicate);
+    count += 1;
   }
-  if (change.kind === 'reparentChildren') {
-    let count = 0;
-    for (const ref of change.childRefs || []) {
-      const item = getItem(runtime, ref);
-      item.parentItemID = change.parentItemID;
-      touch(touched, item);
-      count += 1;
-    }
-    return count;
+  touch(touched, keep);
+  return count;
+}
+
+function applyAddTags(change, runtime, touched) {
+  const item = getItem(runtime, change.itemRef);
+  for (const tag of change.tags || []) mergeTag(item, tag);
+  touch(touched, item);
+  return (change.tags || []).length;
+}
+
+function applyRemoveTags(change, runtime, touched) {
+  const item = getItem(runtime, change.itemRef);
+  for (const tag of change.tags || []) removeTag(item, tag);
+  touch(touched, item);
+  return (change.tags || []).length;
+}
+
+function applyRemoveExtraLines(change, runtime, touched) {
+  const item = getItem(runtime, change.itemRef);
+  const remaining = extraWithoutLines(item.getField('extra'), change.lines);
+  if (remaining === null) {
+    throw new Error(`Extra of ${item.key} no longer holds every line previewed for removal: ${change.lines.join(' | ')}`);
   }
-  if (change.kind === 'mergeAttachmentMetadata') {
-    const keep = getItem(runtime, change.keep);
-    let count = 0;
-    for (const ref of change.trash || []) {
-      const duplicate = getItem(runtime, ref);
-      mergeAttachmentMetadata(keep, duplicate);
-      duplicate.deleted = true;
-      touch(touched, duplicate);
-      count += 1;
-    }
-    touch(touched, keep);
-    return count;
+  item.setField('extra', remaining);
+  touch(touched, item);
+  return change.lines.length;
+}
+
+async function applyAddToReviewCollection(change, runtime, touched) {
+  // This branch used to call the host only if it offered a hook -- none did -- and return 1
+  // either way, so every one of these was reported applied while nothing was written (5,000 of
+  // a real library's 7,092 default-ticked changes). A runtime that cannot do the write fails
+  // the action instead, and the write itself is the item's own collection change, saved with
+  // the action's other writes so it is counted in the undo label like any of them.
+  if (typeof runtime.findOrCreateCollection !== 'function') {
+    throw new Error('addToReviewCollection requires runtime.findOrCreateCollection');
   }
-  if (change.kind === 'addTags') {
-    const item = getItem(runtime, change.itemRef);
-    for (const tag of change.tags || []) mergeTag(item, tag);
-    touch(touched, item);
-    return (change.tags || []).length;
-  }
-  if (change.kind === 'removeTags') {
-    const item = getItem(runtime, change.itemRef);
-    for (const tag of change.tags || []) removeTag(item, tag);
-    touch(touched, item);
-    return (change.tags || []).length;
-  }
-  if (change.kind === 'removeExtraLines') {
-    const item = getItem(runtime, change.itemRef);
-    const remaining = extraWithoutLines(item.getField('extra'), change.lines);
-    if (remaining === null) {
-      throw new Error(`Extra of ${item.key} no longer holds every line previewed for removal: ${change.lines.join(' | ')}`);
-    }
-    item.setField('extra', remaining);
-    touch(touched, item);
-    return change.lines.length;
-  }
-  if (change.kind === 'addToReviewCollection') {
-    // This branch used to call the host only if it offered a hook -- none did -- and return 1
-    // either way, so every one of these was reported applied while nothing was written (5,000 of
-    // a real library's 7,092 default-ticked changes). A runtime that cannot do the write fails
-    // the action instead, and the write itself is the item's own collection change, saved with
-    // the action's other writes so it is counted in the undo label like any of them.
-    if (typeof runtime.findOrCreateCollection !== 'function') {
-      throw new Error('addToReviewCollection requires runtime.findOrCreateCollection');
-    }
-    const item = getItem(runtime, change.itemRef);
-    // Checked before the lookup, which may create the collection.
-    if (typeof item.addToCollection !== 'function') throw new Error(`item ${item.key} does not expose addToCollection()`);
-    const collection = await runtime.findOrCreateCollection(item.libraryID, change.collectionName);
-    if (!collection?.id) throw new Error(`no collection named "${change.collectionName}" could be found or created`);
-    item.addToCollection(collection.id);
-    // As Zotero's own Collection.addItems saves (xpcom/data/collection.js:414, 10.0.6): filing an
-    // item leaves its Date Modified alone. The save still marks it unsynced, so the membership
-    // syncs (dataObject.js:1208-1216).
-    touch(touched, item, { skipDateModifiedUpdate: true });
-    return 1;
-  }
-  throw new Error(`unsupported repair action kind: ${change.kind}`);
+  const item = getItem(runtime, change.itemRef);
+  // Checked before the lookup, which may create the collection.
+  if (typeof item.addToCollection !== 'function') throw new Error(`item ${item.key} does not expose addToCollection()`);
+  const collection = await runtime.findOrCreateCollection(item.libraryID, change.collectionName);
+  if (!collection?.id) throw new Error(`no collection named "${change.collectionName}" could be found or created`);
+  item.addToCollection(collection.id);
+  // As Zotero's own Collection.addItems saves (xpcom/data/collection.js:414, 10.0.6): filing an
+  // item leaves its Date Modified alone. The save still marks it unsynced, so the membership
+  // syncs (dataObject.js:1208-1216).
+  touch(touched, item, { skipDateModifiedUpdate: true });
+  return 1;
 }
 
 // A change's saves carry its notice queue when there is one, so Zotero holds the notices instead
@@ -372,86 +409,102 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   const runTx = typeof runtime.runTx === 'function' ? runtime.runTx : defaultRunTx;
   const actions = actionByID(plan);
   const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
-  const results = [];
-  // Set once a failed change's items could not be put back; nothing after it is attempted.
-  let stopReason = null;
-  const notices = noticeBatching(runtime);
-  // One place a result is kept, so the progress window hears every outcome the summary counts.
-  const record = (action, result) => {
-    results.push(result);
-    runtime.reportProgress?.({ phase: 'finished', action, result });
-  };
+  // `stopReason` is set once a failed change's items could not be put back; nothing after it is
+  // attempted.
+  const run = { runtime, runTx, results: [], stopReason: null, notices: noticeBatching(runtime) };
 
   try {
-  for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
-    const action = selected[actionIndex];
-    await maybeYield(actionIndex, runtime, 'apply');
-    // One transaction per action, so a large plan is hundreds of them back to back. Without a
-    // yield here the UI gets no turn for the whole apply.
-    // "Stop after this change": read only between changes, so the one in progress always
-    // completes with its own transaction and undo entry; what is left is not applied, not failed.
-    if (!stopReason && runtime.isStopRequested?.() === true) {
-      stopReason = 'not applied: the apply was stopped before this change';
+    for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
+      await maybeYield(actionIndex, runtime, 'apply');
+      await applySelectedAction(selected[actionIndex], run);
     }
-    runtime.reportProgress?.({ phase: 'started', action });
-    if ((action.changes || []).every((change) => change.kind === 'reportOnly')) {
-      record(action, { actionID: action.id, status: 'skipped', reason: 'report only' });
-      continue;
-    }
-    if (stopReason) {
-      record(action, { actionID: action.id, status: 'skipped', reason: stopReason });
-      continue;
-    }
-    const recorder = fetchRecorder(runtime);
-    const queue = notices?.queue() || null;
-    try {
-      let appliedChanges = 0;
-      await runTx(async () => {
-        // A delegated merge calls runtime.runTx itself; inside this transaction it must join.
-        const applied = await applyAction(action, {
-          ...runtime,
-          ...recorder.lookups,
-          runTx: joinOpenTransaction,
-          ...(queue ? { noticeSaveOptions: { notifierQueue: queue } } : {})
-        });
-        appliedChanges = applied.appliedChanges;
-        // Each action gets its own transaction so one failure cannot roll back the
-        // others, and Zotero commits one undo entry per transaction. Staging here --
-        // inside the transaction, once, after the writes -- is therefore what turns
-        // an action's many item saves into a single labelled undo step.
-        //
-        // A delegated merge runs in this same transaction, because its runTx joins
-        // it, and stages its own label first. stageAction is last-call-wins, so this
-        // call decides what the user reads: an action that merged anything must stay
-        // labelled as a merge, counting the merged records as well as any attachment
-        // writes that rode along in the same action. Report-only actions, which wrote
-        // nothing, are left unlabelled and so never reach the undo stack.
-        if (applied.savedItemCount > 0) {
-          runtime.stageUndoAction?.(
-            applied.hasMerge ? UNDO_ACTION_MERGE_DUPLICATES : UNDO_ACTION_REPAIR_METADATA,
-            { count: applied.savedItemCount }
-          );
-        }
-      });
-      record(action, { actionID: action.id, status: 'applied', appliedChanges });
-      // Held, not delivered: the whole apply is announced once, in the `finally` below. Nothing
-      // is delivered while one of these transactions is open: that is not allowed.
-      if (notices) await notices.committed(queue);
-    } catch (error) {
-      record(action, { actionID: action.id, status: 'failed', error: error?.message || String(error) });
-      stopReason = await putBackFailedChange(runtime, recorder.fetched);
-      // Its queue is dropped with its transaction, and never held: the UI never hears of a change
-      // that did not happen.
-    }
-  }
   } finally {
     // Whatever was committed is heard, even when the apply ends early.
-    if (notices) await notices.finish();
+    if (run.notices) await run.notices.finish();
   }
 
+  return applySummary(run.results, selectedActionIDs.length, selected.length);
+}
+
+// One place a result is kept, so the progress window hears every outcome the summary counts.
+function recordResult(run, action, result) {
+  run.results.push(result);
+  run.runtime.reportProgress?.({ phase: 'finished', action, result });
+}
+
+async function applySelectedAction(action, run) {
+  const { runtime } = run;
+  // One transaction per action, so a large plan is hundreds of them back to back. Without a
+  // yield here the UI gets no turn for the whole apply.
+  // "Stop after this change": read only between changes, so the one in progress always
+  // completes with its own transaction and undo entry; what is left is not applied, not failed.
+  if (!run.stopReason && runtime.isStopRequested?.() === true) {
+    run.stopReason = 'not applied: the apply was stopped before this change';
+  }
+  runtime.reportProgress?.({ phase: 'started', action });
+  if ((action.changes || []).every((change) => change.kind === 'reportOnly')) {
+    recordResult(run, action, { actionID: action.id, status: 'skipped', reason: 'report only' });
+    return;
+  }
+  if (run.stopReason) {
+    recordResult(run, action, { actionID: action.id, status: 'skipped', reason: run.stopReason });
+    return;
+  }
+  await applyInOwnTransaction(action, run);
+}
+
+async function applyInOwnTransaction(action, run) {
+  const { runtime, notices } = run;
+  const recorder = fetchRecorder(runtime);
+  const queue = notices?.queue() || null;
+  try {
+    let appliedChanges = 0;
+    await run.runTx(async () => {
+      // A delegated merge calls runtime.runTx itself; inside this transaction it must join.
+      const applied = await applyAction(action, {
+        ...runtime,
+        ...recorder.lookups,
+        runTx: joinOpenTransaction,
+        ...(queue ? { noticeSaveOptions: { notifierQueue: queue } } : {})
+      });
+      appliedChanges = applied.appliedChanges;
+      // Each action gets its own transaction so one failure cannot roll back the
+      // others, and Zotero commits one undo entry per transaction. Staging here --
+      // inside the transaction, once, after the writes -- is therefore what turns
+      // an action's many item saves into a single labelled undo step.
+      //
+      // A delegated merge runs in this same transaction, because its runTx joins
+      // it, and stages its own label first. stageAction is last-call-wins, so this
+      // call decides what the user reads: an action that merged anything must stay
+      // labelled as a merge, counting the merged records as well as any attachment
+      // writes that rode along in the same action. Report-only actions, which wrote
+      // nothing, are left unlabelled and so never reach the undo stack.
+      stageActionUndo(runtime, applied);
+    });
+    recordResult(run, action, { actionID: action.id, status: 'applied', appliedChanges });
+    // Held, not delivered: the whole apply is announced once, in the `finally` below. Nothing
+    // is delivered while one of these transactions is open: that is not allowed.
+    if (notices) await notices.committed(queue);
+  } catch (error) {
+    recordResult(run, action, { actionID: action.id, status: 'failed', error: error?.message || String(error) });
+    run.stopReason = await putBackFailedChange(runtime, recorder.fetched);
+    // Its queue is dropped with its transaction, and never held: the UI never hears of a change
+    // that did not happen.
+  }
+}
+
+function stageActionUndo(runtime, applied) {
+  if (!(applied.savedItemCount > 0)) return;
+  runtime.stageUndoAction?.(
+    applied.hasMerge ? UNDO_ACTION_MERGE_DUPLICATES : UNDO_ACTION_REPAIR_METADATA,
+    { count: applied.savedItemCount }
+  );
+}
+
+function applySummary(results, selectedCount, foundCount) {
   return {
     applied: results.filter((result) => result.status === 'applied').length,
-    skipped: results.filter((result) => result.status === 'skipped').length + Math.max(0, selectedActionIDs.length - selected.length),
+    skipped: results.filter((result) => result.status === 'skipped').length + Math.max(0, selectedCount - foundCount),
     failed: results.filter((result) => result.status === 'failed').length,
     results
   };

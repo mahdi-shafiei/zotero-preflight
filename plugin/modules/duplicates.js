@@ -260,116 +260,145 @@ async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThre
     // than the older command did with the same selection.
     enrichment
   });
-  const issues = [];
-  const actions = [];
+  const sink = { issues: [], actions: [] };
   for (let index = 0; index < groups.length; index += 1) {
-    const group = groups[index];
-    const classified = classifyDuplicateGroup(group, { confirmedPublishedDois });
-    const plan = root.buildMergePlans([group])[0];
-    const refs = [plan.survivor, ...(plan.mergeFrom || [])];
-    const actionID = `duplicates-${index + 1}`;
-    const evidence = {
-      refs: refs.map(itemRefKey),
-      duplicateClass: classified.kind,
-      evidenceTier: classified.tier
-    };
-
-    // A same-type group is the case this command always handled, and it is untouched.
-    if (classified.mergeable) {
-      const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
-      const pdfChange = duplicatePdfChange(group);
-      if (pdfChange) changes.push(pdfChange);
-      actions.push({
-        id: actionID,
-        category: 'duplicates',
-        risk: 'review',
-        label: 'Merge duplicate records',
-        itemRefs: refs,
-        changes
-      });
-      issues.push({
-        id: `issue-${actionID}`,
-        category: 'duplicates',
-        severity: 'warning',
-        itemRefs: refs,
-        title: 'Duplicate records',
-        detail: `Duplicate group with ${refs.length} records.`,
-        evidence,
-        actionIDs: [actionID]
-      });
-      continue;
-    }
-
-    // Otherwise: a type correction where the evidence justifies one, and never a merge in the same
-    // action as it -- applyAction saves a change's items only after every change has run
-    // (modules/health-runtime.js:212), so a merge beside a setItemType would see an unsaved type.
-    const corrections = [];
-    for (const change of classified.typeChanges || []) {
-      const item = group[change.index];
-      const built = typeCorrectionChange(item, change, itemTypeSchema);
-      if (built) corrections.push({ change, built, item });
-    }
-
-    const actionIDs = [];
-    for (let n = 0; n < corrections.length; n += 1) {
-      const { change, built } = corrections[n];
-      const correctionID = `${actionID}-type-${n + 1}`;
-      actionIDs.push(correctionID);
-      actions.push({
-        id: correctionID,
-        category: 'duplicates',
-        risk: 'review',
-        label: `Correct the item type of ${itemLabel(group[change.index]) || change.ref.key}`,
-        itemRefs: [change.ref],
-        changes: [built]
-      });
-    }
-
-    const report = classReport(classified.kind);
-    const reportID = `${actionID}-report`;
-    actionIDs.push(reportID);
-    actions.push({
-      id: reportID,
-      category: 'duplicates',
-      risk: 'safe',
-      label: report.title,
-      itemRefs: refs,
-      changes: [{ kind: 'reportOnly', itemRef: plan.survivor, reason: report.title.toLowerCase() }]
-    });
-    issues.push({
-      id: `issue-${actionID}`,
-      category: 'duplicates',
-      severity: 'info',
-      itemRefs: refs,
-      title: report.title,
-      detail: detailFor(report, classified, corrections),
-      evidence: {
-        ...evidence,
-        // Named, not just counted: the row has to say which value to go and fix.
-        ...(classified.sharedKey
-          ? {
-            sharedKeyField: classified.sharedKey.field,
-            sharedKeyValue: classified.sharedKey.value,
-            sharedKeyCount: classified.sharedKey.count
-          }
-          : {}),
-        members: (classified.members || []).map((m) => ({ key: m.ref?.key, declaredType: m.declaredType, fieldsSay: m.says, why: m.why }))
-      },
-      actionIDs
-    });
+    planDuplicateGroup(groups[index], index, { confirmedPublishedDois, itemTypeSchema }, sink);
   }
+  const { issues, actions } = sink;
   return createRepairPlan({
     id: `duplicates-${Date.now()}`,
-    scope: {
-      kind: scope.kind || 'selection',
-      libraryID: scope.libraryID ?? items.find((item) => item?.libraryID !== undefined)?.libraryID ?? null,
-      itemCount: scope.itemCount ?? items.length
-    },
+    scope: duplicatePlanScope(scope, items),
     issues,
     actions,
     // Without these the preview names the record it is about to trash by its database key.
     records: planRecordsFromItems(items, { issues, actions })
   });
+}
+
+function duplicatePlanScope(scope, items) {
+  return {
+    kind: scope.kind || 'selection',
+    libraryID: scope.libraryID ?? items.find((item) => item?.libraryID !== undefined)?.libraryID ?? null,
+    itemCount: scope.itemCount ?? items.length
+  };
+}
+
+// One group's actions and finding: a merge offer when it is mergeable, otherwise any justified
+// type corrections and a report.
+function planDuplicateGroup(group, index, { confirmedPublishedDois, itemTypeSchema }, sink) {
+  const classified = classifyDuplicateGroup(group, { confirmedPublishedDois });
+  const plan = root.buildMergePlans([group])[0];
+  const refs = [plan.survivor, ...(plan.mergeFrom || [])];
+  const actionID = `duplicates-${index + 1}`;
+  const evidence = {
+    refs: refs.map(itemRefKey),
+    duplicateClass: classified.kind,
+    evidenceTier: classified.tier
+  };
+
+  // A same-type group is the case this command always handled, and it is untouched.
+  if (classified.mergeable) {
+    pushMergeOffer(group, plan, { refs, actionID, evidence }, sink);
+    return;
+  }
+
+  // Otherwise: a type correction where the evidence justifies one, and never a merge in the same
+  // action as it -- applyAction saves a change's items only after every change has run
+  // (modules/health-runtime.js:212), so a merge beside a setItemType would see an unsaved type.
+  const corrections = typeCorrectionsFor(group, classified, itemTypeSchema);
+  const actionIDs = pushTypeCorrections(group, corrections, actionID, sink);
+  pushClassReport(classified, plan, corrections, { refs, actionID, actionIDs, evidence }, sink);
+}
+
+function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
+  const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
+  const pdfChange = duplicatePdfChange(group);
+  if (pdfChange) changes.push(pdfChange);
+  sink.actions.push({
+    id: actionID,
+    category: 'duplicates',
+    risk: 'review',
+    label: 'Merge duplicate records',
+    itemRefs: refs,
+    changes
+  });
+  sink.issues.push({
+    id: `issue-${actionID}`,
+    category: 'duplicates',
+    severity: 'warning',
+    itemRefs: refs,
+    title: 'Duplicate records',
+    detail: `Duplicate group with ${refs.length} records.`,
+    evidence,
+    actionIDs: [actionID]
+  });
+}
+
+function typeCorrectionsFor(group, classified, itemTypeSchema) {
+  const corrections = [];
+  for (const change of classified.typeChanges || []) {
+    const item = group[change.index];
+    const built = typeCorrectionChange(item, change, itemTypeSchema);
+    if (built) corrections.push({ change, built, item });
+  }
+  return corrections;
+}
+
+// One action per correction, each its own; returns their ids, which the report's finding lists.
+function pushTypeCorrections(group, corrections, actionID, sink) {
+  const actionIDs = [];
+  for (let n = 0; n < corrections.length; n += 1) {
+    const { change, built } = corrections[n];
+    const correctionID = `${actionID}-type-${n + 1}`;
+    actionIDs.push(correctionID);
+    sink.actions.push({
+      id: correctionID,
+      category: 'duplicates',
+      risk: 'review',
+      label: `Correct the item type of ${itemLabel(group[change.index]) || change.ref.key}`,
+      itemRefs: [change.ref],
+      changes: [built]
+    });
+  }
+  return actionIDs;
+}
+
+function pushClassReport(classified, plan, corrections, { refs, actionID, actionIDs, evidence }, sink) {
+  const report = classReport(classified.kind);
+  const reportID = `${actionID}-report`;
+  actionIDs.push(reportID);
+  sink.actions.push({
+    id: reportID,
+    category: 'duplicates',
+    risk: 'safe',
+    label: report.title,
+    itemRefs: refs,
+    changes: [{ kind: 'reportOnly', itemRef: plan.survivor, reason: report.title.toLowerCase() }]
+  });
+  sink.issues.push({
+    id: `issue-${actionID}`,
+    category: 'duplicates',
+    severity: 'info',
+    itemRefs: refs,
+    title: report.title,
+    detail: detailFor(report, classified, corrections),
+    evidence: {
+      ...evidence,
+      // Named, not just counted: the row has to say which value to go and fix.
+      ...sharedKeyEvidence(classified.sharedKey),
+      members: (classified.members || []).map((m) => ({ key: m.ref?.key, declaredType: m.declaredType, fieldsSay: m.says, why: m.why }))
+    },
+    actionIDs
+  });
+}
+
+function sharedKeyEvidence(sharedKey) {
+  if (!sharedKey) return {};
+  return {
+    sharedKeyField: sharedKey.field,
+    sharedKeyValue: sharedKey.value,
+    sharedKeyCount: sharedKey.count
+  };
 }
 
 root.createDuplicateRepairPlan = createDuplicateRepairPlan;

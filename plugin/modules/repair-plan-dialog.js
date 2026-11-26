@@ -49,58 +49,58 @@ const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
  * @returns {string}
  */
 function changeDescription(change = {}, records = null) {
-  const label = (ref) => recordLabel(ref, records);
-  switch (change.kind) {
-    case 'setFields':
-      return fieldWrites(change.fields, change.overwrite) || change.kind;
-    // Every word here comes off the payload. The planner computed the consequences from the live
-    // schema, so a Zotero release that moves a field changes this sentence without anyone editing
-    // it -- which is the point: these three field names must not exist in the preview's source.
-    case 'setItemType': {
-      const unlocking = change.unlocking || [];
-      const head = `change type from "${change.fromType}" to "${change.toType}"`;
-      const parts = [unlocking.length ? `${head} (so ${unlocking.join(', ')} can be written)` : head];
-      for (const move of change.remapped || []) parts.push(`move ${move.from} to ${move.to}`);
-      const discarding = change.discarding || [];
-      if (discarding.length) {
-        parts.push(`discard ${discarding.map((entry) => `${entry.field} ("${entry.value}")`).join(', ')}`);
-      } else if ((change.dropped || []).length) {
-        parts.push(`no values lost (${(change.dropped || []).join(', ')} are empty)`);
-      }
-      return parts.join('; ');
-    }
-    case 'setCreators': {
-      const count = (change.creators || []).length;
-      return change.overwrite
-        ? `replace creators with ${plural(count, 'name')}`
-        : `set ${plural(count, 'creator')}`;
-    }
-    case 'mergeDuplicateItems': {
-      const parts = [
-        `keep ${label(change.survivor)}`,
-        `trash ${(change.mergeFrom || []).map(label).join(', ') || '(none)'}`
-      ];
-      const updates = fieldWrites(change.updates);
-      if (updates) parts.push(updates);
-      return parts.join('; ');
-    }
-    case 'mergeAttachmentMetadata':
-      return `keep attachment ${label(change.keep)}; trash ${(change.trash || []).map(label).join(', ') || '(none)'}`;
-    case 'addTags':
-      return `add tags: ${quoteList(change.tags)}`;
-    case 'removeTags':
-      return `remove tags: ${quoteList(change.tags)}`;
-    case 'removeExtraLines':
-      return `remove ${quoteList(change.lines)} from extra`;
-    case 'addToReviewCollection':
-      // Said in the row because the applier creates the collection on first use.
-      return `add to collection "${change.collectionName}", creating it if it does not exist`;
-    case 'reportOnly':
-      return `${change.reason || 'reported only'}`;
-    default:
-      return change.kind || '';
-  }
+  const describe = CHANGE_DESCRIBERS.get(change.kind);
+  return describe ? describe(change, (ref) => recordLabel(ref, records)) : change.kind || '';
 }
+
+// Every word here comes off the payload. The planner computed the consequences from the live
+// schema, so a Zotero release that moves a field changes this sentence without anyone editing
+// it -- which is the point: these three field names must not exist in the preview's source.
+function describeTypeChange(change) {
+  const unlocking = change.unlocking || [];
+  const head = `change type from "${change.fromType}" to "${change.toType}"`;
+  const parts = [unlocking.length ? `${head} (so ${unlocking.join(', ')} can be written)` : head];
+  for (const move of change.remapped || []) parts.push(`move ${move.from} to ${move.to}`);
+  const discarding = change.discarding || [];
+  if (discarding.length) {
+    parts.push(`discard ${discarding.map((entry) => `${entry.field} ("${entry.value}")`).join(', ')}`);
+  } else if ((change.dropped || []).length) {
+    parts.push(`no values lost (${(change.dropped || []).join(', ')} are empty)`);
+  }
+  return parts.join('; ');
+}
+
+function describeCreatorsChange(change) {
+  const count = (change.creators || []).length;
+  return change.overwrite
+    ? `replace creators with ${plural(count, 'name')}`
+    : `set ${plural(count, 'creator')}`;
+}
+
+function describeItemMerge(change, label) {
+  const parts = [
+    `keep ${label(change.survivor)}`,
+    `trash ${(change.mergeFrom || []).map(label).join(', ') || '(none)'}`
+  ];
+  const updates = fieldWrites(change.updates);
+  if (updates) parts.push(updates);
+  return parts.join('; ');
+}
+
+// One describer per change kind, each given the change and a ref-to-label function.
+const CHANGE_DESCRIBERS = new Map([
+  ['setFields', (change) => fieldWrites(change.fields, change.overwrite) || change.kind],
+  ['setItemType', describeTypeChange],
+  ['setCreators', describeCreatorsChange],
+  ['mergeDuplicateItems', describeItemMerge],
+  ['mergeAttachmentMetadata', (change, label) => `keep attachment ${label(change.keep)}; trash ${(change.trash || []).map(label).join(', ') || '(none)'}`],
+  ['addTags', (change) => `add tags: ${quoteList(change.tags)}`],
+  ['removeTags', (change) => `remove tags: ${quoteList(change.tags)}`],
+  ['removeExtraLines', (change) => `remove ${quoteList(change.lines)} from extra`],
+  // Said in the row because the applier creates the collection on first use.
+  ['addToReviewCollection', (change) => `add to collection "${change.collectionName}", creating it if it does not exist`],
+  ['reportOnly', (change) => `${change.reason || 'reported only'}`]
+]);
 
 function changeSummary(action = {}, records = null) {
   const parts = (action.changes || [])
@@ -160,13 +160,20 @@ function actionView(action = {}, { records = null, findings = [] } = {}) {
     category: action.category || 'other',
     risk: action.risk || 'review',
     label: action.label || action.id,
-    itemRefs: action.itemRefs || [],
-    refLabels: (action.itemRefs || []).map((ref) => recordLabel(ref, records)),
-    refSummary: (action.itemRefs || []).map((ref) => recordLabel(ref, records)).join('; ') || '(none)',
+    ...refViews(action, records),
     changeSummary: changeSummary(action, records),
     findings,
     selectedByDefault: action.risk === 'safe' && !isReportOnlyAction(action),
     reportOnly: isReportOnlyAction(action)
+  };
+}
+
+// The records an action names, as refs and as the labels the preview shows for them.
+function refViews(action, records) {
+  return {
+    itemRefs: action.itemRefs || [],
+    refLabels: (action.itemRefs || []).map((ref) => recordLabel(ref, records)),
+    refSummary: (action.itemRefs || []).map((ref) => recordLabel(ref, records)).join('; ') || '(none)'
   };
 }
 
@@ -220,8 +227,20 @@ const ruleTotalKey = (reportOnly, rule) => `${reportOnly ? 'report' : 'apply'}\u
  * @returns {object[]} the sections that have rows
  */
 function previewSections(groups = [], plan = {}) {
+  const totals = ruleTotals(plan);
+  const dismissedByRule = dismissedCountsByRule(groups);
+  const { sections, rules } = rulesBySection(groups);
+  for (const rule of rules.values()) finishRule(rule, totals, dismissedByRule);
+  return sections.filter((section) => section.rules.length);
+}
+
+function ruleTotals(plan) {
   const totals = new Map();
   for (const entry of plan.summary?.byRule || []) totals.set(ruleTotalKey(entry.reportOnly, entry.rule), entry.total);
+  return totals;
+}
+
+function dismissedCountsByRule(groups) {
   const dismissedByRule = new Map();
   for (const group of groups.filter((candidate) => candidate.dismissed)) {
     for (const view of group.actions || []) {
@@ -229,7 +248,11 @@ function previewSections(groups = [], plan = {}) {
       dismissedByRule.set(key, (dismissedByRule.get(key) || 0) + 1);
     }
   }
+  return dismissedByRule;
+}
 
+// Every row, under its section and rule, in the order the groups list them.
+function rulesBySection(groups) {
   const sections = ['apply', 'report', 'dismissed'].map((id) => ({ id, title: SECTION_TITLES[id], rules: [] }));
   const byID = new Map(sections.map((section) => [section.id, section]));
   const rules = new Map();
@@ -238,34 +261,38 @@ function previewSections(groups = [], plan = {}) {
       const sectionID = group.dismissed ? 'dismissed' : view.reportOnly ? 'report' : 'apply';
       const key = `${sectionID}\u0000${ruleName(view)}`;
       if (!rules.has(key)) {
-        const rule = {
-          key,
-          section: sectionID,
-          rule: ruleName(view),
-          label: view.label,
-          category: view.category,
-          categoryLabel: categoryLabel(view.category),
-          reportOnly: view.reportOnly,
-          actions: []
-        };
+        const rule = newRule(key, sectionID, view);
         rules.set(key, rule);
         byID.get(sectionID).rules.push(rule);
       }
       rules.get(key).actions.push(view);
     }
   }
+  return { sections, rules };
+}
 
-  for (const rule of rules.values()) {
-    const risks = [...new Set(rule.actions.map((view) => view.risk))];
-    rule.risk = risks.length === 1 ? risks[0] : 'review';
-    rule.shown = rule.actions.length;
-    rule.bulkSelectable = rule.section === 'apply' && rule.actions.every((view) => view.risk === 'safe');
-    const totalKey = ruleTotalKey(rule.reportOnly, rule.rule);
-    rule.total = rule.section === 'dismissed'
-      ? rule.shown
-      : Math.max(rule.shown, (totals.get(totalKey) || 0) - (dismissedByRule.get(totalKey) || 0));
-  }
-  return sections.filter((section) => section.rules.length);
+function newRule(key, sectionID, view) {
+  return {
+    key,
+    section: sectionID,
+    rule: ruleName(view),
+    label: view.label,
+    category: view.category,
+    categoryLabel: categoryLabel(view.category),
+    reportOnly: view.reportOnly,
+    actions: []
+  };
+}
+
+function finishRule(rule, totals, dismissedByRule) {
+  const risks = [...new Set(rule.actions.map((view) => view.risk))];
+  rule.risk = risks.length === 1 ? risks[0] : 'review';
+  rule.shown = rule.actions.length;
+  rule.bulkSelectable = rule.section === 'apply' && rule.actions.every((view) => view.risk === 'safe');
+  const totalKey = ruleTotalKey(rule.reportOnly, rule.rule);
+  rule.total = rule.section === 'dismissed'
+    ? rule.shown
+    : Math.max(rule.shown, (totals.get(totalKey) || 0) - (dismissedByRule.get(totalKey) || 0));
 }
 
 /**
@@ -285,22 +312,42 @@ function createRepairPlanDialogModel(plan = {}, options = {}) {
   // slices. It sliced to 500 in plan order, which on a library scan meant the first 500 metadata
   // rows and nothing a later rule found. The text-prompt fallback still asks for its 50.
   const maxActions = options.maxActions ? Math.max(1, Number(options.maxActions)) : Infinity;
-  const groups = [];
   // The findings this user already declined, rendered from the live plan so the preview can offer
   // them back. Nothing about them is persisted beyond the key: declinedKey hashes an action's
   // changes, so the declines still in force are exactly the ones this scan would re-propose, and
   // those are the only ones worth restoring. See core/declined.js partitionDeclinedFromPlan.
-  const dismissedPlan = options.dismissed && Array.isArray(options.dismissed.actions)
-    ? options.dismissed
-    : null;
-  const groupByCategory = new Map();
+  const dismissedPlan = dismissedPlanOf(options);
   const visibleActions = (plan.actions || []).slice(0, maxActions);
   // Duck-typed rather than `instanceof Map`: a Map built in another realm -- a sub-script's
   // sandbox, a vm in the tests -- fails `instanceof` here, and the labels would go silently
   // missing while every row fell back to a database key.
   const records = isRecordMap(plan.records) ? plan.records : null;
-  const findings = findingsByActionID(plan);
+  const groups = groupViewsByCategory(visibleActions, records, findingsByActionID(plan));
+  // One group, last, and flagged rather than given a category -- a dismissed finding keeps its own
+  // category, and burying these among the live rows is how a user would restore one by accident.
+  const dismissedGroup = dismissedGroupOf(dismissedPlan, records, maxActions);
+  if (dismissedGroup) groups.push(dismissedGroup);
 
+  return {
+    planID: plan.id || '',
+    scope: plan.scope || {},
+    summary: plan.summary || { issueCount: 0, actionCount: 0, byCategory: {} },
+    ...modelCounts(plan, visibleActions, dismissedPlan),
+    groups,
+    sections: previewSections(groups, plan)
+  };
+}
+
+function dismissedPlanOf(options) {
+  return options.dismissed && Array.isArray(options.dismissed.actions)
+    ? options.dismissed
+    : null;
+}
+
+// The rows, one group per category, in the order the plan first names each category.
+function groupViewsByCategory(visibleActions, records, findings) {
+  const groups = [];
+  const groupByCategory = new Map();
   for (const action of visibleActions) {
     const view = actionView(action, { records, findings: findings.get(action.id) || [] });
     if (!groupByCategory.has(view.category)) {
@@ -310,34 +357,31 @@ function createRepairPlanDialogModel(plan = {}, options = {}) {
     }
     groupByCategory.get(view.category).actions.push(view);
   }
+  return groups;
+}
 
-  // One group, last, and flagged rather than given a category -- a dismissed finding keeps its own
-  // category, and burying these among the live rows is how a user would restore one by accident.
-  if (dismissedPlan && dismissedPlan.actions.length) {
-    const dismissedFindings = findingsByActionID(dismissedPlan);
-    const dismissedRecords = isRecordMap(dismissedPlan.records) ? dismissedPlan.records : records;
-    groups.push({
-      category: 'dismissed',
-      dismissed: true,
-      actions: dismissedPlan.actions.slice(0, maxActions).map((action) => ({
-        ...actionView(action, { records: dismissedRecords, findings: dismissedFindings.get(action.id) || [] }),
-        dismissed: true,
-        // Never pre-selected: restoring a finding and applying it are two decisions, and a row
-        // that arrives ticked would make the second one for the user.
-        selectedByDefault: false
-      }))
-    });
-  }
-
+function dismissedGroupOf(dismissedPlan, records, maxActions) {
+  if (!dismissedPlan || !dismissedPlan.actions.length) return null;
+  const dismissedFindings = findingsByActionID(dismissedPlan);
+  const dismissedRecords = isRecordMap(dismissedPlan.records) ? dismissedPlan.records : records;
   return {
-    planID: plan.id || '',
-    scope: plan.scope || {},
-    summary: plan.summary || { issueCount: 0, actionCount: 0, byCategory: {} },
+    category: 'dismissed',
+    dismissed: true,
+    actions: dismissedPlan.actions.slice(0, maxActions).map((action) => ({
+      ...actionView(action, { records: dismissedRecords, findings: dismissedFindings.get(action.id) || [] }),
+      dismissed: true,
+      // Never pre-selected: restoring a finding and applying it are two decisions, and a row
+      // that arrives ticked would make the second one for the user.
+      selectedByDefault: false
+    }))
+  };
+}
+
+function modelCounts(plan, visibleActions, dismissedPlan) {
+  return {
     truncated: Boolean(plan.truncated || plan.summary?.truncated || (plan.actions || []).length > visibleActions.length),
     hiddenActionCount: Math.max(0, (plan.actions || []).length - visibleActions.length),
-    dismissedCount: dismissedPlan ? dismissedPlan.actions.length : 0,
-    groups,
-    sections: previewSections(groups, plan)
+    dismissedCount: dismissedPlan ? dismissedPlan.actions.length : 0
   };
 }
 
@@ -421,6 +465,10 @@ async function openRepairPlanDialog(plan = {}, { rootURI = '', chromeURI = '', w
     windowServices
   });
   if (!opened?.window) return null;
+  return dialogAnswer(plan, io, dismissed);
+}
+
+function dialogAnswer(plan, io, dismissed) {
   if (!io.accepted) return { cancelled: true, selected: [], dismissed: [], restored: [] };
   return {
     cancelled: false,

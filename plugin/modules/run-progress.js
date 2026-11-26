@@ -16,36 +16,12 @@ function createRunProgress({ title, groups = [], total: runTotal = null, describ
   const counts = { applied: 0, failed: 0, skipped: 0 };
   let done = 0;
   const total = runTotal ?? groups.reduce((sum, group) => sum + (Number(group.total) || 0), 0);
-  // A group without a total -- a phase that has no honest count -- is indeterminate.
-  const byID = new Map(groups.map((group) => [group.id, {
-    id: group.id,
-    label: group.label,
-    indeterminate: group.total === null || group.total === undefined,
-    total: Number(group.total) || 0,
-    done: 0,
-    state: 'waiting',
-    measured: 0,
-    measuredMs: 0,
-    startedAt: null
-  }]));
+  const byID = new Map(groups.map((group) => [group.id, groupProgress(group)]));
   const order = groups.map((group) => group.id);
   const failures = [];
   let stopRequested = false;
   let finished = false;
   let message = '';
-
-  // Each rule's remaining changes times its own mean so far; null until every rule with changes
-  // left has one measured. Only changes that ran are measured: a skipped one cost nothing.
-  function etaMs() {
-    let sum = 0;
-    for (const group of byID.values()) {
-      const remaining = group.total - group.done;
-      if (remaining <= 0) continue;
-      if (!group.measured) return null;
-      sum += remaining * (group.measuredMs / group.measured);
-    }
-    return sum;
-  }
 
   return {
     // Stop is honoured by the run between changes; the model records the request and says so.
@@ -64,18 +40,7 @@ function createRunProgress({ title, groups = [], total: runTotal = null, describ
     // A phase reporting how far it has got: it is the one under way, and every phase before it is
     // over -- complete, whatever its last report said.
     progress(groupID, groupDone) {
-      const at = order.indexOf(groupID);
-      if (at < 0) return;
-      for (const [index, id] of order.entries()) {
-        const group = byID.get(id);
-        if (index < at) {
-          group.state = 'done';
-          if (!group.indeterminate) group.done = group.total;
-        }
-      }
-      const group = byID.get(groupID);
-      group.state = 'active';
-      if (!group.indeterminate) group.done = Math.min(Number(groupDone) || 0, group.total);
+      markPhaseProgress(order, byID, groupID, groupDone);
     },
     started(groupID) {
       const group = byID.get(groupID);
@@ -85,36 +50,92 @@ function createRunProgress({ title, groups = [], total: runTotal = null, describ
       done += 1;
       counts[status] = (counts[status] || 0) + 1;
       const group = byID.get(groupID);
-      if (group) {
-        group.done += 1;
-        if ((status === 'applied' || status === 'failed') && group.startedAt !== null) {
-          group.measured += 1;
-          group.measuredMs += now() - group.startedAt;
-        }
-        group.startedAt = null;
-      }
+      if (group) finishGroupChange(group, status, now);
       if (status === 'failed') failures.push({ title: recordTitle, reason });
     },
     view() {
-      const view = {
-        title,
-        done,
-        total,
-        ...counts,
-        groups: [...byID.values()].map(({ id, label, done: groupDone, total: groupTotal, state, indeterminate }) => ({
-          id, label, done: groupDone, total: groupTotal, state, indeterminate
-        })),
-        failures: failures.map((failure) => ({ ...failure })),
-        etaMs: finished || !estimate ? null : etaMs(),
-        // Phases run one after another, so one still to come shows no count; rules run interleaved.
-        phased,
-        stopRequested,
-        finished,
-        message
-      };
-      return { ...view, summary: describe(view) };
+      return progressView({ title, done, total, counts, byID, failures, finished, estimate, phased, stopRequested, message, describe });
     }
   };
+}
+
+// A group without a total -- a phase that has no honest count -- is indeterminate.
+function groupProgress(group) {
+  return {
+    id: group.id,
+    label: group.label,
+    indeterminate: group.total === null || group.total === undefined,
+    total: Number(group.total) || 0,
+    done: 0,
+    state: 'waiting',
+    measured: 0,
+    measuredMs: 0,
+    startedAt: null
+  };
+}
+
+// Each rule's remaining changes times its own mean so far; null until every rule with changes
+// left has one measured. Only changes that ran are measured: a skipped one cost nothing.
+function etaMsOf(byID) {
+  let sum = 0;
+  for (const group of byID.values()) {
+    const remaining = group.total - group.done;
+    if (remaining <= 0) continue;
+    if (!group.measured) return null;
+    sum += remaining * (group.measuredMs / group.measured);
+  }
+  return sum;
+}
+
+// A phase reporting how far it has got: it is the one under way, and every phase before it is over.
+function markPhaseProgress(order, byID, groupID, groupDone) {
+  const at = order.indexOf(groupID);
+  if (at < 0) return;
+  for (const [index, id] of order.entries()) {
+    const group = byID.get(id);
+    if (index < at) {
+      group.state = 'done';
+      if (!group.indeterminate) group.done = group.total;
+    }
+  }
+  const group = byID.get(groupID);
+  group.state = 'active';
+  if (!group.indeterminate) group.done = Math.min(Number(groupDone) || 0, group.total);
+}
+
+// One change of a group ended; one that ran is measured from its start.
+function finishGroupChange(group, status, now) {
+  group.done += 1;
+  if ((status === 'applied' || status === 'failed') && group.startedAt !== null) {
+    group.measured += 1;
+    group.measuredMs += now() - group.startedAt;
+  }
+  group.startedAt = null;
+}
+
+function groupViews(byID) {
+  return [...byID.values()].map(({ id, label, done: groupDone, total: groupTotal, state, indeterminate }) => ({
+    id, label, done: groupDone, total: groupTotal, state, indeterminate
+  }));
+}
+
+// What the window shows, as plain values, with the summary line built from it.
+function progressView({ title, done, total, counts, byID, failures, finished, estimate, phased, stopRequested, message, describe }) {
+  const view = {
+    title,
+    done,
+    total,
+    ...counts,
+    groups: groupViews(byID),
+    failures: failures.map((failure) => ({ ...failure })),
+    etaMs: finished || !estimate ? null : etaMsOf(byID),
+    // Phases run one after another, so one still to come shows no count; rules run interleaved.
+    phased,
+    stopRequested,
+    finished,
+    message
+  };
+  return { ...view, summary: describe(view) };
 }
 
 const count = (n) => Number(n || 0).toLocaleString('en-US');
@@ -153,15 +174,7 @@ function openRunProgressWindow({
     stamp += 1;
     io.updatedAt = stamp;
   };
-  const opened = dialogUtils().openAddonDialog?.({
-    rootURI,
-    chromeURI,
-    fileName: 'run-progress.xhtml',
-    name: 'paper-reconciler-run-progress',
-    features: 'chrome,dialog=no,centerscreen,resizable=yes',
-    io,
-    windowServices: windowServices || {}
-  }) || { url: '', window: null, opener: null };
+  const opened = openProgressDialog({ rootURI, chromeURI, windowServices }, io);
   return {
     io,
     opened,
@@ -175,6 +188,18 @@ function openRunProgressWindow({
     close() { io.closeRequested = true; refresh(); },
     view: () => run.view()
   };
+}
+
+function openProgressDialog({ rootURI, chromeURI, windowServices }, io) {
+  return dialogUtils().openAddonDialog?.({
+    rootURI,
+    chromeURI,
+    fileName: 'run-progress.xhtml',
+    name: 'paper-reconciler-run-progress',
+    features: 'chrome,dialog=no,centerscreen,resizable=yes',
+    io,
+    windowServices: windowServices || {}
+  }) || { url: '', window: null, opener: null };
 }
 
 const runProgressApi = { createRunProgress, openRunProgressWindow };

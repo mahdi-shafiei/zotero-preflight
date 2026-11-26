@@ -156,17 +156,23 @@ async function dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime,
   const uniqueAttachments = [...new Map(allAttachments.map((item) => [item.id || item.key, item])).values()];
 
   for (const group of await groupPdfAttachmentsByContent(uniqueAttachments, runtime)) {
-    const keep = chooseLargestAttachment(group, runtime);
-    let keepChanged = false;
-    for (const duplicate of group) {
-      if (duplicate === keep) continue;
-      keepChanged = mergeAttachmentMetadata(keep, duplicate) || keepChanged;
-      duplicate.deleted = true;
-    }
-    if (keepChanged) await saveInsideTransaction(keep, savedItems, runtime.noticeSaveOptions || null);
-    for (const duplicate of group) {
-      if (duplicate !== keep) await saveInsideTransaction(duplicate, savedItems, runtime.noticeSaveOptions || null);
-    }
+    await mergePdfGroup(group, runtime, savedItems);
+  }
+}
+
+// Keep the largest PDF of a content-equivalent group, folding the others' metadata into it, and
+// trash the rest. The kept PDF is saved only when it changed, and before the ones it replaces.
+async function mergePdfGroup(group, runtime, savedItems) {
+  const keep = chooseLargestAttachment(group, runtime);
+  let keepChanged = false;
+  for (const duplicate of group) {
+    if (duplicate === keep) continue;
+    keepChanged = mergeAttachmentMetadata(keep, duplicate) || keepChanged;
+    duplicate.deleted = true;
+  }
+  if (keepChanged) await saveInsideTransaction(keep, savedItems, runtime.noticeSaveOptions || null);
+  for (const duplicate of group) {
+    if (duplicate !== keep) await saveInsideTransaction(duplicate, savedItems, runtime.noticeSaveOptions || null);
   }
 }
 
@@ -224,33 +230,7 @@ async function applyMergePlans(plans, runtime) {
     // entry per transaction, so the whole merge is undone as a single step. The
     // label is staged once at the end, counting the items actually written.
     const savedItems = new Set();
-    for (const plan of plans) {
-      const survivorRef = plan.survivor;
-      const mergeRefs = plan.mergeFrom || [];
-      assertSafeUpdateFields(plan.updates || {});
-      assertDistinctRefs(survivorRef, mergeRefs);
-
-      const survivor = runtime.getItemByRef(survivorRef);
-      assertRegularTopLevelItem(survivor, survivorRef, 'survivor');
-      const duplicates = mergeRefs.map((ref) => {
-        const item = runtime.getItemByRef(ref);
-        assertRegularTopLevelItem(item, ref, 'duplicate');
-        return item;
-      });
-
-      for (const [field, value] of Object.entries(plan.updates || {})) {
-        survivor.setField(field, value);
-      }
-      await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
-
-      const movedChildren = await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
-      await dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime, savedItems);
-
-      for (const dup of duplicates) {
-        dup.deleted = true;
-        await saveInsideTransaction(dup, savedItems, runtime.noticeSaveOptions || null);
-      }
-    }
+    for (const plan of plans) await applyOneMergePlan(plan, runtime, savedItems);
 
     savedItemCount = savedItems.size;
     savedItemKeys = [...savedItems].filter((identity) => typeof identity === 'string');
@@ -259,6 +239,36 @@ async function applyMergePlans(plans, runtime) {
     }
   });
   return { savedItemCount, savedItemKeys };
+}
+
+// One plan: update the survivor, move the duplicates' children to it, merge equivalent PDFs, and
+// trash the duplicates, each save joining the caller's transaction.
+async function applyOneMergePlan(plan, runtime, savedItems) {
+  const survivorRef = plan.survivor;
+  const mergeRefs = plan.mergeFrom || [];
+  assertSafeUpdateFields(plan.updates || {});
+  assertDistinctRefs(survivorRef, mergeRefs);
+
+  const survivor = runtime.getItemByRef(survivorRef);
+  assertRegularTopLevelItem(survivor, survivorRef, 'survivor');
+  const duplicates = mergeRefs.map((ref) => {
+    const item = runtime.getItemByRef(ref);
+    assertRegularTopLevelItem(item, ref, 'duplicate');
+    return item;
+  });
+
+  for (const [field, value] of Object.entries(plan.updates || {})) {
+    survivor.setField(field, value);
+  }
+  await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
+
+  const movedChildren = await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
+  await dedupePdfAttachmentsForSurvivor(survivor, movedChildren, runtime, savedItems);
+
+  for (const dup of duplicates) {
+    dup.deleted = true;
+    await saveInsideTransaction(dup, savedItems, runtime.noticeSaveOptions || null);
+  }
 }
 
 root.applyMergePlans = applyMergePlans;

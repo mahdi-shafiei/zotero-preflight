@@ -24,17 +24,21 @@ function resolveDialogURL({ rootURI = '', chromeURI = '', fileName = '', content
 
 function getMainWindow(windowServices = {}) {
   if (windowServices.mainWindow?.openDialog) return windowServices.mainWindow;
-  const zotero = windowServices.Zotero;
-  if (typeof zotero?.getMainWindow === 'function') {
-    const win = zotero.getMainWindow();
-    if (win?.openDialog) return win;
-  }
-  const services = windowServices.Services || windowServices;
-  if (typeof services?.wm?.getMostRecentWindow === 'function') {
-    const win = services.wm.getMostRecentWindow('navigator:browser');
-    if (win?.openDialog) return win;
-  }
-  return null;
+  return zoteroMainWindow(windowServices.Zotero)
+    || recentBrowserWindow(windowServices.Services || windowServices)
+    || null;
+}
+
+function zoteroMainWindow(zotero) {
+  if (typeof zotero?.getMainWindow !== 'function') return null;
+  const win = zotero.getMainWindow();
+  return win?.openDialog ? win : null;
+}
+
+function recentBrowserWindow(services) {
+  if (typeof services?.wm?.getMostRecentWindow !== 'function') return null;
+  const win = services.wm.getMostRecentWindow('navigator:browser');
+  return win?.openDialog ? win : null;
 }
 
 function getWindowWatcher(windowServices = {}) {
@@ -53,15 +57,8 @@ function getWindowWatcher(windowServices = {}) {
  * @param {object} [options] rootURI, chromeURI, fileName, name, features, io, windowServices
  * @returns {{url: string, window: object|null, opener: string|null}} opener names the route taken
  */
-function openAddonDialog({
-  rootURI = '',
-  chromeURI = '',
-  fileName = '',
-  name = '',
-  features = 'chrome,centerscreen',
-  io = null,
-  windowServices = {}
-} = {}) {
+function openAddonDialog(options = {}) {
+  const { rootURI, chromeURI, fileName, name, features, io, windowServices } = addonDialogOptions(options);
   const url = resolveDialogURL({ rootURI, chromeURI, fileName });
   if (!url) return { url, window: null, opener: null };
 
@@ -75,16 +72,31 @@ function openAddonDialog({
   }
 
   const windowWatcher = getWindowWatcher(windowServices);
-  if (typeof windowWatcher?.openWindow === 'function') {
-    if (io && typeof io === 'object' && !io.wrappedJSObject) io.wrappedJSObject = io;
-    return {
-      url,
-      window: windowWatcher.openWindow(null, url, name, features, io),
-      opener: 'windowWatcher'
-    };
-  }
+  if (typeof windowWatcher?.openWindow === 'function') return openThroughWatcher(windowWatcher, { url, name, features, io });
 
   return { url, window: null, opener: null };
+}
+
+function addonDialogOptions({
+  rootURI = '',
+  chromeURI = '',
+  fileName = '',
+  name = '',
+  features = 'chrome,centerscreen',
+  io = null,
+  windowServices = {}
+} = {}) {
+  return { rootURI, chromeURI, fileName, name, features, io, windowServices };
+}
+
+// The watcher route hands `io` across a realm boundary, so it carries its own wrappedJSObject.
+function openThroughWatcher(windowWatcher, { url, name, features, io }) {
+  if (io && typeof io === 'object' && !io.wrappedJSObject) io.wrappedJSObject = io;
+  return {
+    url,
+    window: windowWatcher.openWindow(null, url, name, features, io),
+    opener: 'windowWatcher'
+  };
 }
 
 const api = {

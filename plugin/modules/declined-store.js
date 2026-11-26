@@ -56,18 +56,55 @@ async function readDeclinedKeys(host) {
     raw = await io.readUTF8(path);
   } catch (error) {
     // A missing file is the normal first run, not a problem worth logging loudly.
-    if (error?.name !== 'NotFoundError') debug(host, `could not read ${path}: ${error?.message || error}`);
+    if (!isNotFound(error)) debug(host, `could not read ${path}: ${errorText(error)}`);
     return new Set();
   }
+  return declinedKeysIn(raw, host);
+}
 
+function declinedKeysIn(raw, host) {
   try {
     const parsed = JSON.parse(raw);
     const declined = parsed?.declined;
     if (!declined || typeof declined !== 'object' || Array.isArray(declined)) return new Set();
     return new Set(Object.keys(declined));
   } catch (error) {
-    debug(host, `ignoring a store that did not parse: ${error?.message || error}`);
+    debug(host, `ignoring a store that did not parse: ${errorText(error)}`);
     return new Set();
+  }
+}
+
+function isNotFound(error) {
+  return error?.name === 'NotFoundError';
+}
+
+function errorText(error) {
+  return `${error?.message || error}`;
+}
+
+// The keys a caller passed that can be keys at all: non-empty strings.
+function usableKeys(keys) {
+  return (keys || []).filter((key) => typeof key === 'string' && key);
+}
+
+// The store's `declined` object as the file holds it; throws when the file cannot be read or parsed.
+async function storedDeclines(io, path) {
+  return JSON.parse(await io.readUTF8(path))?.declined || {};
+}
+
+// Write the store, reporting failure rather than throwing it.
+async function writeDeclines(host, io, path, declined, { createDirectory = false } = {}) {
+  try {
+    if (createDirectory && typeof io.makeDirectory === 'function') {
+      await io.makeDirectory(path.slice(0, path.lastIndexOf('/')), { createAncestors: true, ignoreExisting: true });
+    }
+    // Pretty-printed on purpose: this is a file a person may want to read, edit or delete, and it
+    // is the only way to un-decline something.
+    await io.writeUTF8(path, `${JSON.stringify({ version: STORE_VERSION, declined }, null, 2)}\n`);
+    return true;
+  } catch (error) {
+    debug(host, `could not write ${path}: ${errorText(error)}`);
+    return false;
   }
 }
 
@@ -83,7 +120,7 @@ async function readDeclinedKeys(host) {
  * @returns {Promise<number>} how many keys the store now holds that it did not before
  */
 async function recordDeclinedKeys(host, keys = []) {
-  const wanted = [...new Set((keys || []).filter((key) => typeof key === 'string' && key))];
+  const wanted = [...new Set(usableKeys(keys))];
   if (!wanted.length) return 0;
 
   const path = declinedStorePath(host);
@@ -93,36 +130,35 @@ async function recordDeclinedKeys(host, keys = []) {
     return 0;
   }
 
+  const declined = await datedDeclines(host, io, path);
+  const added = addDeclines(declined, wanted);
+  if (!(await writeDeclines(host, io, path, declined, { createDirectory: true }))) return 0;
+  return added;
+}
+
+// The keys already declined, each with the date it was first declined.
+async function datedDeclines(host, io, path) {
   const existing = await readDeclinedKeys(host);
   const declined = {};
   for (const key of existing) declined[key] = null;
 
   let previous = {};
   try {
-    previous = JSON.parse(await io.readUTF8(path))?.declined || {};
+    previous = await storedDeclines(io, path);
   } catch (_error) {
     previous = {};
   }
   // Keep the date a key was first declined; re-declining is not a new event.
   for (const key of Object.keys(declined)) declined[key] = previous[key] || new Date().toISOString();
+  return declined;
+}
 
+function addDeclines(declined, wanted) {
   let added = 0;
   for (const key of wanted) {
     if (declined[key]) continue;
     declined[key] = new Date().toISOString();
     added += 1;
-  }
-
-  try {
-    if (typeof io.makeDirectory === 'function') {
-      await io.makeDirectory(path.slice(0, path.lastIndexOf('/')), { createAncestors: true, ignoreExisting: true });
-    }
-    // Pretty-printed on purpose: this is a file a person may want to read, edit or delete, and it
-    // is the only way to un-decline something.
-    await io.writeUTF8(path, `${JSON.stringify({ version: STORE_VERSION, declined }, null, 2)}\n`);
-  } catch (error) {
-    debug(host, `could not write ${path}: ${error?.message || error}`);
-    return 0;
   }
   return added;
 }
@@ -143,27 +179,43 @@ async function recordDeclinedKeys(host, keys = []) {
  * @returns {Promise<number>} how many were removed
  */
 async function forgetDeclinedKeys(host, keys = []) {
-  const wanted = new Set((keys || []).filter((key) => typeof key === 'string' && key));
+  const wanted = new Set(usableKeys(keys));
   if (!wanted.size) return 0;
 
   const path = declinedStorePath(host);
   const io = hostIOUtils(host);
-  if (!path || typeof io?.writeUTF8 !== 'function' || typeof io?.readUTF8 !== 'function') {
+  if (!canRewriteStore(path, io)) {
     debug(host, 'nowhere to write, so the dismissal is still remembered');
     return 0;
   }
 
+  const previous = await declinesToForgetFrom(host, io, path);
+  if (!previous) return 0;
+  const { declined, removed } = withoutKeys(previous, wanted);
+  if (!removed) return 0;
+  if (!(await writeDeclines(host, io, path, declined))) return 0;
+  return removed;
+}
+
+function canRewriteStore(path, io) {
+  return Boolean(path) && typeof io?.writeUTF8 === 'function' && typeof io?.readUTF8 === 'function';
+}
+
+async function declinesToForgetFrom(host, io, path) {
   let previous = {};
   try {
-    previous = JSON.parse(await io.readUTF8(path))?.declined || {};
+    previous = await storedDeclines(io, path);
   } catch (error) {
     // No file, or an unreadable one, means nothing is declined -- so there is nothing to forget,
     // and reporting a removal would be a lie about state this function never saw.
-    if (error?.name !== 'NotFoundError') debug(host, `ignoring a store that did not parse: ${error?.message || error}`);
-    return 0;
+    if (!isNotFound(error)) debug(host, `ignoring a store that did not parse: ${errorText(error)}`);
+    return null;
   }
-  if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return 0;
+  if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return null;
+  return previous;
+}
 
+function withoutKeys(previous, wanted) {
   const declined = {};
   let removed = 0;
   for (const [key, when] of Object.entries(previous)) {
@@ -175,15 +227,7 @@ async function forgetDeclinedKeys(host, keys = []) {
     // file is not a new decline for the keys that stay.
     declined[key] = when;
   }
-  if (!removed) return 0;
-
-  try {
-    await io.writeUTF8(path, `${JSON.stringify({ version: STORE_VERSION, declined }, null, 2)}\n`);
-  } catch (error) {
-    debug(host, `could not write ${path}: ${error?.message || error}`);
-    return 0;
-  }
-  return removed;
+  return { declined, removed };
 }
 
 const declinedStoreApi = { declinedStorePath, readDeclinedKeys, recordDeclinedKeys, forgetDeclinedKeys };

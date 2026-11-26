@@ -250,15 +250,22 @@ function buildPreviewFieldChanges(current = {}, incoming = {}, { showReplacement
   const fields = {};
   let risk = 'safe';
   for (const field of METADATA_UPDATE_FIELDS) {
-    const value = incoming[field];
-    if (value === undefined || value === null || `${value}`.trim() === '') continue;
-    if (sameValue(current[field], value)) continue;
-    const held = `${current[field] ?? ''}`.trim();
-    if (held && !showReplacements && !replacesExistingValue(field, held, value)) continue;
-    if (held) risk = 'review';
-    fields[field] = `${value}`.trim();
+    const offer = previewFieldOffer(field, current[field], incoming[field], showReplacements);
+    if (!offer) continue;
+    if (offer.held) risk = 'review';
+    fields[field] = offer.value;
   }
   return { fields, risk };
+}
+
+// The value the preview offers for one field, and what the item holds there, or null when the
+// field is not offered: nothing incoming, nothing different, or a held value it may not replace.
+function previewFieldOffer(field, currentValue, value, showReplacements) {
+  if (value === undefined || value === null || `${value}`.trim() === '') return null;
+  if (sameValue(currentValue, value)) return null;
+  const held = `${currentValue ?? ''}`.trim();
+  if (held && !showReplacements && !replacesExistingValue(field, held, value)) return null;
+  return { held, value: `${value}`.trim() };
 }
 
 // The item's creator ENTRIES, not the author names creatorName can extract from them. setCreators
@@ -311,12 +318,10 @@ function reportOnlyAction(id, category, severity, item, title, detail, reason) {
  * @returns {Promise<object>} a repair plan
  */
 async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
-  const fetcher = runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem;
-  // A patent is not an OpenAlex record. Where the runtime supplies a patent lookup -- it only does
-  // when a USPTO key is set -- a patent item is asked about there instead. Without one this is
-  // undefined and a patent takes the OpenAlex path exactly as before, which finds nothing and
-  // reports "No match": no request to USPTO, and no finding implying one failed.
-  const patentFetcher = runtime.fetchPatentMetadataForItem;
+  const lookup = openAlexLookup(runtime);
+  const { isCancelled, reportProgress } = lookup;
+  const sink = { issues: [], actions: [] };
+
   // The loop below must stay SEQUENTIAL -- one lookup in flight, never a batch. USPTO documents a
   // burst limit of 1 per API key ("you should not run any requests in parallel at all for the same
   // API key") and names submitting more than one request at a time as the cause of a 429. This
@@ -325,116 +330,156 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
   // 2026-11-09: 45 sequential requests at three pacings produced zero 429s, so the sequential
   // pattern needs no throttle on top -- it needs to stay sequential. Two tests in tests/uspto.test.js
   // fail if a second lookup ever starts before the first resolves.
-  const showReplacements = runtime.showReplacements === true;
-  const reportProgress = typeof runtime.reportProgress === 'function' ? runtime.reportProgress : () => {};
-  const isCancelled = typeof runtime.isCancelled === 'function' ? runtime.isCancelled : () => false;
-  const issues = [];
-  const actions = [];
-
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     if (isCancelled()) {
       reportProgress({ item, index, status: 'cancelled', message: 'Cancelled' });
       break;
     }
-    const ref = itemRef(item || {});
-    const refKey = item?.key ? itemRefKey(ref) : `item-${index + 1}`;
-    if (!isMetadataUpdateCandidate(item)) {
-      reportProgress({ item, index, status: 'unsupported', message: 'Unsupported item' });
-      const report = reportOnlyAction(`openalex-unsupported-${refKey}`, 'metadata', 'info', item, 'Unsupported item', 'The selected item cannot be updated from OpenAlex.', 'unsupported item');
-      issues.push(report.issue);
-      actions.push(report.action);
-      continue;
-    }
-
-    try {
-      const current = zoteroItemToMetadata(item);
-      const isPatent = `${item.itemType || ''}` === 'patent' && typeof patentFetcher === 'function';
-      reportProgress({ item, index, status: 'checking', message: isPatent ? 'Looking up USPTO metadata' : 'Looking up OpenAlex metadata' });
-      const incoming = isPatent ? await patentFetcher(item) : await fetcher(current);
-      if (!incoming) {
-        reportProgress({ item, index, status: 'unchanged', message: 'No OpenAlex match' });
-        continue;
-      }
-
-      const { fields, risk: fieldRisk } = buildPreviewFieldChanges(current, incoming, { showReplacements });
-      const changes = [];
-      // First in the action, by contract: the field writes below are resolved against the item's
-      // type at apply time, and a preprint refuses the venue fields outright.
-      const conversion = typeConversionChange(item, ref, fields, runtime.itemTypeSchema);
-      if (conversion) changes.push(conversion);
-      if (Object.keys(fields).length) {
-        changes.push({ kind: 'setFields', itemRef: ref, fields, overwrite: fieldRisk === 'review' });
-      }
-
-      const incomingCreators = Array.isArray(incoming.creators) ? incoming.creators : [];
-      // "Longer" rather than "the item has none"; showReplacements still widens it to anything.
-      if (incomingCreators.length && (acceptsIncomingCreators(currentCreators(item), incomingCreators) || showReplacements)) {
-        changes.push({ kind: 'setCreators', itemRef: ref, creators: incomingCreators, overwrite: true });
-      }
-
-      if (!changes.length) {
-        reportProgress({ item, index, status: 'unchanged', message: 'No metadata changes' });
-        continue;
-      }
-      const actionID = `openalex-update-${refKey}`;
-      // A type change clears fields, so an action carrying one is never applied as safe.
-      const risk = conversion || fieldRisk === 'review' || (hasCurrentCreators(item) && incomingCreators.length) ? 'review' : 'safe';
-      reportProgress({
-        item,
-        index,
-        status: 'updates',
-        message: `${changes.length} metadata ${changes.length === 1 ? 'change' : 'changes'} available`
-      });
-      actions.push({
-        id: actionID,
-        category: 'metadata',
-        risk,
-        label: `Update metadata from OpenAlex for ${item.key}`,
-        itemRefs: [ref],
-        changes
-      });
-      issues.push({
-        id: `issue-${actionID}`,
-        category: 'metadata',
-        severity: 'warning',
-        itemRefs: [ref],
-        title: conversion ? 'Preprint has been published' : 'OpenAlex metadata update available',
-        detail: conversion
-          ? `OpenAlex has journal metadata this preprint has no fields for. Becoming a ${conversion.toType} makes them writable and clears the fields that type does not define.`
-          : `OpenAlex ${incoming.matchSource || 'metadata'} match can improve this item.`,
-        evidence: conversion
-          ? {
-            matchSource: incoming.matchSource || 'openalex',
-            fields: Object.keys(fields),
-            unlocking: conversion.unlocking,
-            dropped: conversion.dropped,
-            discarding: conversion.discarding.map((entry) => entry.field)
-          }
-          : { matchSource: incoming.matchSource || 'openalex', fields: Object.keys(fields) },
-        actionIDs: [actionID]
-      });
-    } catch (error) {
-      reportProgress({ item, index, status: 'failed', message: error?.message || String(error) });
-      const report = reportOnlyAction(`openalex-failed-${refKey}`, 'metadata', 'warning', item, 'OpenAlex lookup failed', 'OpenAlex metadata lookup failed for this item.', error?.message || String(error));
-      issues.push(report.issue);
-      actions.push(report.action);
-    }
+    await planOneOpenAlexUpdate(item, index, lookup, sink);
   }
 
+  const { issues, actions } = sink;
   const plan = createRepairPlan({
     id: `openalex-${Date.now()}`,
-    scope: {
-      kind: runtime.scope?.kind || 'selection',
-      libraryID: runtime.scope?.libraryID ?? items.find((item) => item?.libraryID !== undefined)?.libraryID ?? null,
-      itemCount: items.length
-    },
+    scope: openAlexPlanScope(runtime, items),
     issues,
     actions,
     records: planRecordsFromItems(items, { issues, actions })
   });
   validateRepairPlan(plan);
   return plan;
+}
+
+// The fetchers and callbacks the update reads off its runtime, read once, as they always were.
+function openAlexLookup(runtime) {
+  // A patent is not an OpenAlex record. Where the runtime supplies a patent lookup -- it only does
+  // when a USPTO key is set -- a patent item is asked about there instead. Without one this is
+  // undefined and a patent takes the OpenAlex path exactly as before, which finds nothing and
+  // reports "No match": no request to USPTO, and no finding implying one failed.
+  return {
+    runtime,
+    fetcher: runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem,
+    patentFetcher: runtime.fetchPatentMetadataForItem,
+    showReplacements: runtime.showReplacements === true,
+    reportProgress: typeof runtime.reportProgress === 'function' ? runtime.reportProgress : () => {},
+    isCancelled: typeof runtime.isCancelled === 'function' ? runtime.isCancelled : () => false
+  };
+}
+
+function openAlexPlanScope(runtime, items) {
+  return {
+    kind: runtime.scope?.kind || 'selection',
+    libraryID: runtime.scope?.libraryID ?? items.find((item) => item?.libraryID !== undefined)?.libraryID ?? null,
+    itemCount: items.length
+  };
+}
+
+// A finding with nothing to apply, as reportOnlyAction builds it: issue first, then action.
+function pushReport(sink, report) {
+  sink.issues.push(report.issue);
+  sink.actions.push(report.action);
+}
+
+async function planOneOpenAlexUpdate(item, index, lookup, sink) {
+  const { reportProgress } = lookup;
+  const ref = itemRef(item || {});
+  const refKey = item?.key ? itemRefKey(ref) : `item-${index + 1}`;
+  if (!isMetadataUpdateCandidate(item)) {
+    reportProgress({ item, index, status: 'unsupported', message: 'Unsupported item' });
+    pushReport(sink, reportOnlyAction(`openalex-unsupported-${refKey}`, 'metadata', 'info', item, 'Unsupported item', 'The selected item cannot be updated from OpenAlex.', 'unsupported item'));
+    return;
+  }
+  try {
+    await planCandidateUpdate(item, index, { ref, refKey }, lookup, sink);
+  } catch (error) {
+    reportProgress({ item, index, status: 'failed', message: error?.message || String(error) });
+    pushReport(sink, reportOnlyAction(`openalex-failed-${refKey}`, 'metadata', 'warning', item, 'OpenAlex lookup failed', 'OpenAlex metadata lookup failed for this item.', error?.message || String(error)));
+  }
+}
+
+async function planCandidateUpdate(item, index, { ref, refKey }, lookup, sink) {
+  const { fetcher, patentFetcher, reportProgress, showReplacements } = lookup;
+  const current = zoteroItemToMetadata(item);
+  const isPatent = `${item.itemType || ''}` === 'patent' && typeof patentFetcher === 'function';
+  reportProgress({ item, index, status: 'checking', message: isPatent ? 'Looking up USPTO metadata' : 'Looking up OpenAlex metadata' });
+  const incoming = isPatent ? await patentFetcher(item) : await fetcher(current);
+  if (!incoming) {
+    reportProgress({ item, index, status: 'unchanged', message: 'No OpenAlex match' });
+    return;
+  }
+
+  const { fields, risk: fieldRisk } = buildPreviewFieldChanges(current, incoming, { showReplacements });
+    // First in the action, by contract: the field writes below are resolved against the item's
+    // type at apply time, and a preprint refuses the venue fields outright.
+  const conversion = typeConversionChange(item, ref, fields, lookup.runtime.itemTypeSchema);
+  const incomingCreators = Array.isArray(incoming.creators) ? incoming.creators : [];
+  const changes = openAlexChanges({ item, ref, fields, fieldRisk, conversion, incomingCreators, showReplacements });
+  if (!changes.length) {
+    reportProgress({ item, index, status: 'unchanged', message: 'No metadata changes' });
+    return;
+  }
+  const actionID = `openalex-update-${refKey}`;
+    // A type change clears fields, so an action carrying one is never applied as safe.
+  const risk = openAlexActionRisk(item, conversion, fieldRisk, incomingCreators);
+  reportProgress({
+    item,
+    index,
+    status: 'updates',
+    message: `${changes.length} metadata ${changes.length === 1 ? 'change' : 'changes'} available`
+  });
+  sink.actions.push({
+    id: actionID,
+    category: 'metadata',
+    risk,
+    label: `Update metadata from OpenAlex for ${item.key}`,
+    itemRefs: [ref],
+    changes
+  });
+  sink.issues.push(openAlexUpdateIssue(actionID, ref, conversion, incoming, fields));
+}
+
+function openAlexActionRisk(item, conversion, fieldRisk, incomingCreators) {
+  return conversion || fieldRisk === 'review' || (hasCurrentCreators(item) && incomingCreators.length) ? 'review' : 'safe';
+}
+
+function openAlexChanges({ item, ref, fields, fieldRisk, conversion, incomingCreators, showReplacements }) {
+  const changes = [];
+  if (conversion) changes.push(conversion);
+  if (Object.keys(fields).length) {
+    changes.push({ kind: 'setFields', itemRef: ref, fields, overwrite: fieldRisk === 'review' });
+  }
+  // "Longer" rather than "the item has none"; showReplacements still widens it to anything.
+  if (incomingCreators.length && (acceptsIncomingCreators(currentCreators(item), incomingCreators) || showReplacements)) {
+    changes.push({ kind: 'setCreators', itemRef: ref, creators: incomingCreators, overwrite: true });
+  }
+  return changes;
+}
+
+function openAlexUpdateIssue(actionID, ref, conversion, incoming, fields) {
+  return {
+    id: `issue-${actionID}`,
+    category: 'metadata',
+    severity: 'warning',
+    itemRefs: [ref],
+    title: conversion ? 'Preprint has been published' : 'OpenAlex metadata update available',
+    detail: conversion
+      ? `OpenAlex has journal metadata this preprint has no fields for. Becoming a ${conversion.toType} makes them writable and clears the fields that type does not define.`
+      : `OpenAlex ${incoming.matchSource || 'metadata'} match can improve this item.`,
+    evidence: openAlexUpdateEvidence(conversion, incoming, fields),
+    actionIDs: [actionID]
+  };
+}
+
+function openAlexUpdateEvidence(conversion, incoming, fields) {
+  if (!conversion) return { matchSource: incoming.matchSource || 'openalex', fields: Object.keys(fields) };
+  return {
+    matchSource: incoming.matchSource || 'openalex',
+    fields: Object.keys(fields),
+    unlocking: conversion.unlocking,
+    dropped: conversion.dropped,
+    discarding: conversion.discarding.map((entry) => entry.field)
+  };
 }
 
 /**
@@ -449,50 +494,15 @@ async function createOpenAlexUpdateRepairPlan(items = [], runtime = {}) {
  * @returns {Promise<object[]>} one result per item
  */
 async function updateItemsFromOpenAlex(items = [], runtime = {}) {
-  const runTx = typeof runtime.runTx === 'function' ? runtime.runTx : async (fn) => fn();
-  const fetcher = runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem;
-  const overwrite = runtime.overwrite !== false;
+  const update = {
+    runtime,
+    runTx: typeof runtime.runTx === 'function' ? runtime.runTx : async (fn) => fn(),
+    fetcher: runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem,
+    overwrite: runtime.overwrite !== false
+  };
   const results = [];
-
   for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (!isMetadataUpdateCandidate(item)) {
-      results.push(skippedResult(item, index, 'unsupported item'));
-      continue;
-    }
-
-    try {
-      const current = zoteroItemToMetadata(item);
-      const incoming = await fetcher(current);
-      if (!incoming) {
-        results.push(skippedResult(item, index, 'no OpenAlex match'));
-        continue;
-      }
-
-      const plan = buildMetadataUpdatePlan(current, incoming, { overwrite });
-      if (!plan.changed) {
-        results.push(skippedResult(item, index, 'no metadata changes'));
-        continue;
-      }
-
-      let applied = { fields: [], creators: 0 };
-      await runTx(async () => {
-        applied = await applyOpenAlexUpdatePlan(item, plan, runtime);
-      });
-      results.push({
-        key: resultKey(item, index),
-        status: 'updated',
-        matchSource: incoming.matchSource || 'openalex',
-        fields: applied.fields,
-        creators: applied.creators
-      });
-    } catch (error) {
-      results.push({
-        key: resultKey(item, index),
-        status: 'failed',
-        error: error?.message || String(error)
-      });
-    }
+    results.push(await updateOneItemFromOpenAlex(items[index], index, update));
   }
 
   return {
@@ -501,6 +511,36 @@ async function updateItemsFromOpenAlex(items = [], runtime = {}) {
     failed: results.filter((result) => result.status === 'failed').length,
     results
   };
+}
+
+async function updateOneItemFromOpenAlex(item, index, { runtime, runTx, fetcher, overwrite }) {
+  if (!isMetadataUpdateCandidate(item)) return skippedResult(item, index, 'unsupported item');
+  try {
+    const current = zoteroItemToMetadata(item);
+    const incoming = await fetcher(current);
+    if (!incoming) return skippedResult(item, index, 'no OpenAlex match');
+
+    const plan = buildMetadataUpdatePlan(current, incoming, { overwrite });
+    if (!plan.changed) return skippedResult(item, index, 'no metadata changes');
+
+    let applied = { fields: [], creators: 0 };
+    await runTx(async () => {
+      applied = await applyOpenAlexUpdatePlan(item, plan, runtime);
+    });
+    return {
+      key: resultKey(item, index),
+      status: 'updated',
+      matchSource: incoming.matchSource || 'openalex',
+      fields: applied.fields,
+      creators: applied.creators
+    };
+  } catch (error) {
+    return {
+      key: resultKey(item, index),
+      status: 'failed',
+      error: error?.message || String(error)
+    };
+  }
 }
 
 const api = {
