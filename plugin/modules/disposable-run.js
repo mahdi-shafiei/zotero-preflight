@@ -48,14 +48,17 @@ function assertDisposablePaths({ profileDir, dataDir } = {}, { prefix, label }) 
 function getEnv(rootContext, options, key) {
   if (options.env && Object.prototype.hasOwnProperty.call(options.env, key)) return options.env[key];
   try {
-    const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
-    const services = options.services || rootContext.Services || globalServices;
-    const value = services?.env?.get?.(key);
+    const value = getServices(rootContext, options)?.env?.get?.(key);
     if (value !== undefined && value !== null && value !== '') return value;
   } catch (_error) {
     return '';
   }
   return '';
+}
+
+function getServices(rootContext, options) {
+  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
+  return options.services || rootContext.Services || globalServices;
 }
 
 function getZotero(rootContext) {
@@ -97,6 +100,10 @@ async function waitForMainWindow(rootContext, { timeoutMs = 15000, pollMs = 250 
   const Zotero = getZotero(rootContext);
   if (typeof Zotero?.getMainWindow !== 'function') return null;
   if (Zotero.uiReadyPromise) await Promise.race([Zotero.uiReadyPromise, delay(rootContext, timeoutMs)]);
+  return pollForLoadedMainWindow(rootContext, Zotero, { timeoutMs, pollMs });
+}
+
+async function pollForLoadedMainWindow(rootContext, Zotero, { timeoutMs, pollMs }) {
   for (let waited = 0; waited < timeoutMs; waited += pollMs) {
     const win = Zotero.getMainWindow();
     if (win?.document?.readyState === 'complete') return win;
@@ -108,6 +115,7 @@ async function waitForMainWindow(rootContext, { timeoutMs = 15000, pollMs = 250 
 const api = {
   assertDisposablePaths,
   disposableGetEnv: getEnv,
+  disposableGetServices: getServices,
   disposableGetZotero: getZotero,
   disposableWriteTextFile: writeTextFile,
   disposableDelay: delay,

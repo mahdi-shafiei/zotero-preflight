@@ -10,6 +10,7 @@ const shared = typeof require === 'function' && typeof module !== 'undefined' &&
 const {
   assertDisposablePaths,
   disposableGetEnv: getEnv,
+  disposableGetServices: getServices,
   disposableGetZotero: getZotero,
   disposableWriteTextFile: defaultWriteTextFile,
   disposableDelay: delay,
@@ -159,13 +160,9 @@ async function seedDisposableTitleCreatorPair(rootContext) {
  * @returns {Promise<object>}
  */
 async function readTitleCreatorOutcome(rootContext, items, createDuplicatePlan) {
-  const creatorKeys = [...new Set(items.flatMap((item) => (
-    typeof item.getCreators === 'function' ? item.getCreators().flatMap((creator) => Object.keys(creator)) : []
-  )))].sort();
+  const creatorKeys = creatorFieldNames(items);
   const firstCreator = typeof items[0]?.getCreators === 'function' ? items[0].getCreators()[0] : null;
-  const plan = await createDuplicatePlan(items, {
-    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
-  });
+  const plan = await createDuplicatePlan(items, { scope: selectionScopeOf(items) });
   const merges = plan.actions.filter((action) => action.changes.some((change) => change.kind === 'mergeDuplicateItems'));
   return {
     ran: true,
@@ -227,21 +224,25 @@ async function seedDisposableSharedValueGroup(rootContext) {
  * @returns {Promise<object>}
  */
 async function readSharedValueOutcome(rootContext, items, createDuplicatePlan) {
-  const plan = await createDuplicatePlan(items, {
-    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
-  });
+  const plan = await createDuplicatePlan(items, { scope: selectionScopeOf(items) });
   const issue = (plan.issues || [])[0] || {};
-  const merges = (plan.actions || []).filter((action) => (action.changes || []).some((change) => change.kind === 'mergeDuplicateItems'));
+  const merges = actionsWithChange(plan, 'mergeDuplicateItems');
   return {
     ran: true,
     seededItems: items.length,
     plannedActions: (plan.actions || []).length,
     proposedActions: nonReportActionIDs(plan).length,
     mergeProposed: merges.length > 0,
+    ...sharedKeyEvidenceOf(issue),
+    detail: `${issue.detail ?? ''}`
+  };
+}
+
+function sharedKeyEvidenceOf(issue) {
+  return {
     duplicateClass: `${issue.evidence?.duplicateClass ?? ''}`,
     sharedKeyField: `${issue.evidence?.sharedKeyField ?? ''}`,
-    sharedKeyCount: issue.evidence?.sharedKeyCount ?? null,
-    detail: `${issue.detail ?? ''}`
+    sharedKeyCount: issue.evidence?.sharedKeyCount ?? null
   };
 }
 
@@ -395,15 +396,14 @@ async function readPublishedLinkageOutcome(rootContext, items, createDuplicatePl
     concurrency: 1
   });
 
-  const scope = { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length };
+  const scope = selectionScopeOf(items);
   const read = async (options) => {
     const plan = await createDuplicatePlan(items, { scope, ...options });
     const issue = (plan.issues || [])[0] || null;
-    const corrections = (plan.actions || []).filter((action) => (action.changes || []).some((change) => change.kind === 'setItemType'));
+    const corrections = actionsWithChange(plan, 'setItemType');
     return {
       plannedActions: (plan.actions || []).length,
-      duplicateClass: issue ? `${issue.evidence?.duplicateClass ?? ''}` : null,
-      evidenceTier: issue ? issue.evidence?.evidenceTier ?? null : null,
+      ...classEvidenceOf(issue),
       typeCorrectionProposed: corrections.length > 0
     };
   };
@@ -469,20 +469,23 @@ function readConversionOutcome(plan, item) {
     .find((entry) => entry.kind === 'setItemType');
   if (!change) return { planned: false };
   const read = (field) => `${item?.getField?.(field) ?? ''}`;
-  const emptied = [...(change.dropped || [])].filter((field) => !read(field));
-  const stillSet = [...(change.dropped || [])].filter((field) => read(field));
+  const dropped = change.dropped || [];
+  const remapped = change.remapped || [];
+  const unlocking = change.unlocking || [];
+  const emptied = [...dropped].filter((field) => !read(field));
+  const stillSet = [...dropped].filter((field) => read(field));
   return {
     planned: true,
     itemType: `${item?.itemType ?? ''}`,
-    dropped: [...(change.dropped || [])],
-    remapped: [...(change.remapped || [])].map((move) => `${move.from}->${move.to}`),
-    unlocking: [...(change.unlocking || [])],
+    dropped: [...dropped],
+    remapped: [...remapped].map((move) => `${move.from}->${move.to}`),
+    unlocking: [...unlocking],
     stillSet,
-    droppedMatches: stillSet.length === 0 && emptied.length === (change.dropped || []).length,
+    droppedMatches: stillSet.length === 0 && emptied.length === dropped.length,
     // The reason the conversion was offered: these must now be readable.
-    unlocked: Object.fromEntries([...(change.unlocking || [])].map((field) => [field, read(field)])),
+    unlocked: Object.fromEntries([...unlocking].map((field) => [field, read(field)])),
     // repository is based on publisher, so Zotero moves the value rather than dropping it.
-    moved: Object.fromEntries([...(change.remapped || [])].map((move) => [move.to, read(move.to)]))
+    moved: Object.fromEntries([...remapped].map((move) => [move.to, read(move.to)]))
   };
 }
 
@@ -531,6 +534,12 @@ async function readVenueOutcome(rootContext, item) {
     venueField: `${snapshot.venueField ?? ''}`,
     reportedMissingVenue: titles.includes('Missing venue'),
     provenanceReported: Boolean(provenance),
+    ...provenanceEvidenceOf(provenance)
+  };
+}
+
+function provenanceEvidenceOf(provenance) {
+  return {
     markerFound: provenance ? `${provenance.evidence?.markerFound ?? ''}` : '',
     provenanceVenueField: provenance ? `${provenance.evidence?.venueField ?? ''}` : ''
   };
@@ -640,17 +649,19 @@ function readCitationKeyConflict(scan, item) {
  */
 function supersededLinesOk(superseded = {}) {
   const { redundantKey, rewrittenFieldKey, keptLine } = CITATION_KEY_SUPERSEDED;
-  return JSON.stringify(superseded.redundantKinds) === JSON.stringify(['removeExtraLines'])
-    && JSON.stringify(superseded.malformedKinds) === JSON.stringify(['setFields', 'removeExtraLines'])
-    && superseded.redundantKeyAfter === redundantKey
-    && superseded.redundantExtraAfter === keptLine
-    && superseded.malformedProposedKey !== ''
-    && superseded.malformedKeyAfter === superseded.malformedProposedKey
-    && superseded.malformedExtraAfter === keptLine
-    && JSON.stringify(superseded.rewrittenKinds) === JSON.stringify(['removeExtraLines'])
-    && superseded.rewrittenConflicts === 0
-    && superseded.rewrittenKeyAfter === rewrittenFieldKey
-    && superseded.rewrittenExtraAfter === keptLine;
+  return allHold([
+    () => JSON.stringify(superseded.redundantKinds) === JSON.stringify(['removeExtraLines']),
+    () => JSON.stringify(superseded.malformedKinds) === JSON.stringify(['setFields', 'removeExtraLines']),
+    () => superseded.redundantKeyAfter === redundantKey,
+    () => superseded.redundantExtraAfter === keptLine,
+    () => superseded.malformedProposedKey !== '',
+    () => superseded.malformedKeyAfter === superseded.malformedProposedKey,
+    () => superseded.malformedExtraAfter === keptLine,
+    () => JSON.stringify(superseded.rewrittenKinds) === JSON.stringify(['removeExtraLines']),
+    () => superseded.rewrittenConflicts === 0,
+    () => superseded.rewrittenKeyAfter === rewrittenFieldKey,
+    () => superseded.rewrittenExtraAfter === keptLine
+  ]);
 }
 
 // The citation key one item is offered, or "".
@@ -793,14 +804,9 @@ async function scanReviewCollection(rootContext, items) {
  * @returns {Promise<object>} what each step measured, with `ran` false when the host cannot scan
  */
 async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
-  if (typeof rootContext.zoteroItemToHealthSnapshot !== 'function'
-    || typeof rootContext.PaperReconcilerCore?.createHealthScan !== 'function') {
-    return { ran: false, reason: 'snapshot builder or health scan unavailable' };
-  }
+  if (!canScanForReview(rootContext)) return { ran: false, reason: 'snapshot builder or health scan unavailable' };
   const first = await scanReviewCollection(rootContext, items);
-  const names = [...new Set(first.actions.flatMap((action) => (action.changes || [])
-    .filter((change) => change.kind === 'addToReviewCollection')
-    .map((change) => `${change.collectionName}`)))];
+  const names = reviewCollectionNames(first.actions);
   const byRef = new Map(items.map((item) => [itemRefKey(itemRef(item)), item]));
   const Zotero = getZotero(rootContext);
   // Filing an item leaves its stored Date Modified alone, as Zotero's own add-to-collection does
@@ -816,10 +822,7 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
     runtime: makeApplyRuntime(rootContext, byRef)
   });
   const datesAfter = await storedDates();
-  const libraryID = items[0]?.libraryID ?? null;
-  const named = names.length === 1 && typeof Zotero?.Collections?.getByLibrary === 'function'
-    ? Zotero.Collections.getByLibrary(libraryID).filter((collection) => collection.name === names[0])
-    : [];
+  const named = collectionsNamed(Zotero, names, items[0]?.libraryID ?? null);
   const collectionID = named.length === 1 ? named[0].id : null;
   const second = await scanReviewCollection(rootContext, items);
   return {
@@ -832,6 +835,30 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
     collectionsNamed: named.length,
     filed: items.filter((item) => collectionID !== null && (item.getCollections?.() || []).includes(collectionID)).length,
     secondScanOffers: second.actions.length,
+    ...reviewDateCounts(datesReadable, datesBefore, datesAfter)
+  };
+}
+
+function canScanForReview(rootContext) {
+  return typeof rootContext.zoteroItemToHealthSnapshot === 'function'
+    && typeof rootContext.PaperReconcilerCore?.createHealthScan === 'function';
+}
+
+function reviewCollectionNames(actions) {
+  return [...new Set(actions.flatMap((action) => (action.changes || [])
+    .filter((change) => change.kind === 'addToReviewCollection')
+    .map((change) => `${change.collectionName}`)))];
+}
+
+// The library's collections carrying the one name the scan offered, or none when it offered more.
+function collectionsNamed(Zotero, names, libraryID) {
+  return names.length === 1 && typeof Zotero?.Collections?.getByLibrary === 'function'
+    ? Zotero.Collections.getByLibrary(libraryID).filter((collection) => collection.name === names[0])
+    : [];
+}
+
+function reviewDateCounts(datesReadable, datesBefore, datesAfter) {
+  return {
     datesReadable,
     datesSeededInPast: datesReadable
       ? datesBefore.filter((date) => `${date}` === REVIEW_COLLECTION_SEEDED_AT).length
@@ -913,12 +940,8 @@ async function storedField(Zotero, item, field) {
  */
 async function readRollbackOutcome(rootContext, item, applyPlan) {
   const Zotero = getZotero(rootContext);
-  if (typeof rootContext.discardUnsavedChanges !== 'function') {
-    return { ran: false, reason: 'the host offers no discardUnsavedChanges' };
-  }
-  if (typeof Zotero?.DB?.valueQueryAsync !== 'function' || typeof Zotero?.ItemFields?.getID !== 'function') {
-    return { ran: false, reason: 'the stored fields cannot be read back' };
-  }
+  const unavailable = rollbackUnavailable(rootContext, Zotero);
+  if (unavailable) return { ran: false, reason: unavailable };
   const plan = rollbackProbePlan(item);
   const summary = await applyPlan({
     plan,
@@ -935,6 +958,15 @@ async function readRollbackOutcome(rootContext, item, applyPlan) {
     loadedDOI: `${item.getField('DOI') || ''}`,
     hasChanged: typeof item.hasChanged === 'function' ? item.hasChanged() : null
   };
+}
+
+// Why this host cannot run the rollback leg, or null when it can.
+function rollbackUnavailable(rootContext, Zotero) {
+  if (typeof rootContext.discardUnsavedChanges !== 'function') return 'the host offers no discardUnsavedChanges';
+  if (typeof Zotero?.DB?.valueQueryAsync !== 'function' || typeof Zotero?.ItemFields?.getID !== 'function') {
+    return 'the stored fields cannot be read back';
+  }
+  return null;
 }
 
 // Notice batching. An apply holds each change's notices in a Zotero.Notifier.Queue and
@@ -979,7 +1011,7 @@ function noticeProbePlan(items) {
   });
   return {
     id: 'e2e-notice-probe',
-    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length },
+    scope: selectionScopeOf(items),
     summary: { issueCount: 0, actionCount: actions.length, byCategory: { metadata: actions.length } },
     issues: [],
     actions
@@ -1004,6 +1036,29 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
   if (typeof Zotero?.Notifier?.registerObserver !== 'function') {
     return { ran: false, reason: 'this host cannot be listened to' };
   }
+  const deliveries = recordNoticeDeliveries(runtime);
+  const isApplyTransactionOpen = trackApplyTransactions(runtime);
+  const indexByID = new Map(items.map((item, index) => [item.id, index]));
+  const heard = [];
+  const observerID = Zotero.Notifier.registerObserver({
+    notify(event, type, ids) {
+      if (event !== 'modify' || type !== 'item') return;
+      const ours = ids.filter((id) => indexByID.has(id));
+      if (ours.length) heard.push({ ours, total: ids.length, insideApplyTransaction: isApplyTransactionOpen() });
+    }
+  }, ['item'], 'paper-reconciler-e2e-notices');
+  let summary;
+  try {
+    const plan = noticeProbePlan(items);
+    summary = await applyPlan({ plan, selectedActionIDs: plan.actions.map((action) => action.id), runtime });
+  } finally {
+    Zotero.Notifier.unregisterObserver(observerID);
+  }
+  return noticeBatchingOutcome(summary, deliveries, heard, indexByID);
+}
+
+// What each delivery carried and committed, as the runtime reports it.
+function recordNoticeDeliveries(runtime) {
   // The leg is about how a batch is delivered. There is no schedule left to defeat -- every
   // change is held until the apply ends -- so the clock is here only because the runtime reports a
   // delivery's cost from it.
@@ -1021,6 +1076,11 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
     clock += 1000;
     return reported;
   };
+  return { batchSizes, commitCounts };
+}
+
+// Whether one of the apply's transactions is open, as the runtime runs them.
+function trackApplyTransactions(runtime) {
   // The apply's own transactions only: Zotero.DB.inTransaction() is true for Zotero's background
   // transactions too, which say nothing about this apply.
   let applyTransactionOpen = false;
@@ -1029,22 +1089,10 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
     applyTransactionOpen = true;
     try { return await runTx(fn); } finally { applyTransactionOpen = false; }
   };
-  const indexByID = new Map(items.map((item, index) => [item.id, index]));
-  const heard = [];
-  const observerID = Zotero.Notifier.registerObserver({
-    notify(event, type, ids) {
-      if (event !== 'modify' || type !== 'item') return;
-      const ours = ids.filter((id) => indexByID.has(id));
-      if (ours.length) heard.push({ ours, total: ids.length, insideApplyTransaction: applyTransactionOpen });
-    }
-  }, ['item'], 'paper-reconciler-e2e-notices');
-  let summary;
-  try {
-    const plan = noticeProbePlan(items);
-    summary = await applyPlan({ plan, selectedActionIDs: plan.actions.map((action) => action.id), runtime });
-  } finally {
-    Zotero.Notifier.unregisterObserver(observerID);
-  }
+  return () => applyTransactionOpen;
+}
+
+function noticeBatchingOutcome(summary, { batchSizes, commitCounts }, heard, indexByID) {
   const results = summary.results || [];
   return {
     ran: true,
@@ -1093,13 +1141,16 @@ function readUndoEntry(rootContext) {
   try {
     const entry = Zotero?.UndoHistory?.getUndoAction?.();
     if (!entry?.action) return null;
-    let label = null;
-    try {
-      label = Zotero?.ftl?.formatValueSync?.(entry.action, entry.actionArgs || {}) ?? null;
-    } catch (_error) {
-      label = null;
-    }
-    return { action: entry.action, actionArgs: entry.actionArgs ?? null, label };
+    return { action: entry.action, actionArgs: entry.actionArgs ?? null, label: undoLabelOf(Zotero, entry) };
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The entry's label as Fluent formats it, or null when it cannot.
+function undoLabelOf(Zotero, entry) {
+  try {
+    return Zotero?.ftl?.formatValueSync?.(entry.action, entry.actionArgs || {}) ?? null;
   } catch (_error) {
     return null;
   }
@@ -1240,37 +1291,61 @@ function measurePreviewWindow(win) {
  * @returns {{ok: boolean, failures: string[]}}
  */
 function assessPreviewLayout(measurement = {}) {
+  if (!measurement.opened) return { ok: false, failures: ['the preview dialog did not open'] };
+  const failures = [
+    ...drawingFailures(measurement),
+    ...buttonFailures(measurement),
+    ...rowListFailures(measurement.list),
+    ...cancelFailures(measurement)
+  ];
+  return { ok: failures.length === 0, failures };
+}
+
+// A preview drawn at all: no prompt in its place, a stylesheet, and ticks whose glyph has a size.
+function drawingFailures(measurement) {
   const failures = [];
-  if (!measurement.opened) {
-    failures.push('the preview dialog did not open');
-    return { ok: false, failures };
-  }
   if (measurement.promptOpened) failures.push(`a ${measurement.promptOpened} opened in place of the preview`);
   if (!(measurement.styleSheets > 0)) failures.push('the preview loaded no stylesheet, so it draws unstyled');
   const glyph = measurement.tickGlyph;
   if (!(measurement.ticks > 0)) failures.push('the preview drew no tick for the probe rows');
   else if (!(glyph?.width > 0 && glyph?.height > 0)) failures.push('a tick\'s checkbox glyph has no size, so it is not drawn');
+  return failures;
+}
+
+function buttonFailures(measurement) {
+  const failures = [];
   const buttons = measurement.buttons || [];
   for (const wanted of ['Cancel', 'Apply']) {
     if (!buttons.some((button) => button.label.startsWith(wanted))) failures.push(`the preview has no ${wanted} button`);
   }
   for (const button of buttons) {
-    const inside = button.width > 0 && button.height > 0
-      && button.top >= -LAYOUT_SLACK_PX && button.left >= -LAYOUT_SLACK_PX
-      && button.bottom <= measurement.innerHeight + LAYOUT_SLACK_PX
-      && button.right <= measurement.innerWidth + LAYOUT_SLACK_PX;
-    if (!inside) {
+    if (!isInsideWindow(button, measurement)) {
       failures.push(`${button.label} lies outside the window (top ${button.top}, bottom ${button.bottom} in a ${measurement.innerWidth}x${measurement.innerHeight} window)`);
     }
   }
-  const list = measurement.list;
-  if (!list) failures.push('the preview has no row list');
-  else if (!(list.scrollHeight > list.clientHeight)) {
-    failures.push(`the row list does not scroll (scrollHeight ${list.scrollHeight}, clientHeight ${list.clientHeight}), so it grows past the window instead`);
+  return failures;
+}
+
+function isInsideWindow(button, measurement) {
+  return button.width > 0 && button.height > 0
+    && button.top >= -LAYOUT_SLACK_PX && button.left >= -LAYOUT_SLACK_PX
+    && button.bottom <= measurement.innerHeight + LAYOUT_SLACK_PX
+    && button.right <= measurement.innerWidth + LAYOUT_SLACK_PX;
+}
+
+function rowListFailures(list) {
+  if (!list) return ['the preview has no row list'];
+  if (!(list.scrollHeight > list.clientHeight)) {
+    return [`the row list does not scroll (scrollHeight ${list.scrollHeight}, clientHeight ${list.clientHeight}), so it grows past the window instead`];
   }
+  return [];
+}
+
+function cancelFailures(measurement) {
+  const failures = [];
   if (!measurement.cancelled) failures.push('pressing Cancel did not cancel the preview');
   if (measurement.selectedAfterCancel !== 0) failures.push(`a cancelled preview selected ${measurement.selectedAfterCancel} actions`);
-  return { ok: failures.length === 0, failures };
+  return failures;
 }
 
 /**
@@ -1290,45 +1365,13 @@ function assessPreviewLayout(measurement = {}) {
  * @returns {Promise<object>} ran, cancelled, promptOpened, loadedAfterMs, selected
  */
 async function openPreviewThenCancel(rootContext, options, plan, { settleMs = PREVIEW_SETTLE_MS, onSettled = null, now = Date.now } = {}) {
-  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
-  const services = options.services || rootContext.Services || globalServices;
-  const watcher = services?.ww;
+  const watcher = windowWatcherOf(rootContext, options);
   if (typeof rootContext.selectRepairActions !== 'function' || typeof watcher?.registerNotification !== 'function') {
     return { ran: false };
   }
 
-  let promptOpened = '';
-  let cancelled = false;
-  let loadedAfterMs = null;
-  const started = now();
-  const observer = {
-    observe(subject, topic) {
-      if (topic !== 'domwindowopened') return;
-      const win = subject;
-      win.addEventListener('load', () => {
-        loadedAfterMs = now() - started;
-        win.setTimeout(() => {
-          const type = win.document?.documentElement?.getAttribute?.('windowtype') || '';
-          if (type !== PREVIEW_WINDOW_TYPE) {
-            promptOpened = type || win.document?.documentElement?.getAttribute?.('id') || 'window';
-            win.close?.();
-            return;
-          }
-          onSettled?.(win);
-          // The real button, as a person would press it, so this is the shipped cancel path.
-          const cancel = Array.from(win.document.querySelectorAll('.pr-footer button'))
-            .find((button) => button.getAttribute('label') === 'Cancel');
-          if (cancel?.doCommand) {
-            cancel.doCommand();
-            cancelled = true;
-          } else {
-            win.close?.();
-          }
-        }, settleMs);
-      }, { once: true });
-    }
-  };
-
+  const probe = { promptOpened: '', cancelled: false, loadedAfterMs: null };
+  const observer = previewCancelObserver(probe, { settleMs, onSettled, now, started: now() });
   watcher.registerNotification(observer);
   let answer;
   try {
@@ -1336,7 +1379,46 @@ async function openPreviewThenCancel(rootContext, options, plan, { settleMs = PR
   } finally {
     watcher.unregisterNotification(observer);
   }
-  return { ran: true, cancelled, promptOpened, loadedAfterMs, selected: Array.from(answer?.selected || []) };
+  return { ran: true, cancelled: probe.cancelled, promptOpened: probe.promptOpened, loadedAfterMs: probe.loadedAfterMs, selected: Array.from(answer?.selected || []) };
+}
+
+// A window that is not the preview -- the text-prompt fallback, say -- is recorded and closed, so a
+// broken route fails the caller rather than hanging it.
+function closeStrayWindow(win, probe, type) {
+  probe.promptOpened = type || win.document?.documentElement?.getAttribute?.('id') || 'window';
+  win.close?.();
+}
+
+// Each window that opens: once loaded and settled, the preview is handed on and cancelled, and any
+// other window is recorded and closed.
+function previewCancelObserver(probe, { settleMs, onSettled, now, started }) {
+  return {
+    observe(subject, topic) {
+      if (topic !== 'domwindowopened') return;
+      const win = subject;
+      win.addEventListener('load', () => {
+        probe.loadedAfterMs = now() - started;
+        win.setTimeout(() => settlePreviewWindow(win, probe, onSettled), settleMs);
+      }, { once: true });
+    }
+  };
+}
+
+function settlePreviewWindow(win, probe, onSettled) {
+  const type = windowTypeOf(win);
+  if (type !== PREVIEW_WINDOW_TYPE) {
+    closeStrayWindow(win, probe, type);
+    return;
+  }
+  onSettled?.(win);
+  // The real button, as a person would press it, so this is the shipped cancel path.
+  const cancel = footerButton(win, 'Cancel');
+  if (cancel?.doCommand) {
+    cancel.doCommand();
+    probe.cancelled = true;
+  } else {
+    win.close?.();
+  }
 }
 
 /**
@@ -1416,7 +1498,7 @@ function progressProbePlan(items) {
   });
   return {
     id: 'e2e-progress-probe',
-    scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length },
+    scope: selectionScopeOf(items),
     summary: { issueCount: 0, actionCount: actions.length, byCategory: { metadata: actions.length } },
     issues: [],
     actions
@@ -1441,40 +1523,17 @@ async function waitUntil(rootContext, predicate, { timeoutMs = 10000, pollMs = 5
  * @returns {Promise<object>} what was measured, with `ran` false when no window can be watched for
  */
 async function readApplyProgressOutcome(rootContext, options, items) {
-  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
-  const services = options.services || rootContext.Services || globalServices;
-  const watcher = services?.ww;
+  const watcher = windowWatcherOf(rootContext, options);
   if (typeof rootContext.applyWithProgress !== 'function' || typeof watcher?.registerNotification !== 'function') {
     return { ran: false, reason: 'no applyWithProgress or no window watcher' };
   }
-  let progressWindow = null;
-  const observer = {
-    observe(subject, topic) {
-      if (topic !== 'domwindowopened') return;
-      subject.addEventListener('load', () => {
-        if (subject.document?.documentElement?.getAttribute?.('windowtype') === RUN_PROGRESS_WINDOW_TYPE) progressWindow = subject;
-      }, { once: true });
-    }
-  };
-  const button = (label) => (progressWindow
-    ? Array.from(progressWindow.document.querySelectorAll('.pr-footer button')).find((node) => node.getAttribute('label') === label)
-    : null);
+  const watched = { progressWindow: null };
+  const observer = windowLoadObserver((win, type) => {
+    if (type === RUN_PROGRESS_WINDOW_TYPE) watched.progressWindow = win;
+  });
+  const button = (label) => (watched.progressWindow ? footerButton(watched.progressWindow, label) : null);
   const runtime = makeApplyRuntime(rootContext, new Map(items.map((item) => [itemRefKey(itemRef(item)), item])));
-  let transactions = 0;
-  let stopPressed = false;
-  const runTx = runtime.runTx;
-  runtime.runTx = async (fn) => {
-    transactions += 1;
-    if (transactions === 2) {
-      await waitUntil(rootContext, () => progressWindow?.document?.readyState === 'complete');
-      const stop = button('Stop after this change');
-      if (typeof stop?.doCommand === 'function') {
-        stop.doCommand();
-        stopPressed = true;
-      }
-    }
-    return runTx(fn);
-  };
+  const stop = stopOnSecondTransaction(rootContext, runtime, watched, button);
   // With its window open, the apply ends on the window's last line and raises no alert. Counted
   // rather than shown: a real alert is modal and would hold the leg until someone dismissed it.
   const Zotero = getZotero(rootContext);
@@ -1497,25 +1556,47 @@ async function readApplyProgressOutcome(rootContext, options, items) {
     Zotero.alert = alert;
   }
   await delay(rootContext, PROGRESS_REDRAW_MS);
-  const doc = progressWindow?.document || null;
-  const read = (id) => doc?.getElementById(id) || null;
-  const outcome = {
+  const outcome = applyProgressOutcome(watched.progressWindow, summary, stop.pressed, alerts);
+  closeProgressWindow(watched.progressWindow, button);
+  return outcome;
+}
+
+// Press the window's Stop as the apply's second change begins, once the window has loaded.
+function stopOnSecondTransaction(rootContext, runtime, watched, button) {
+  const stop = { pressed: false };
+  let transactions = 0;
+  const runTx = runtime.runTx;
+  runtime.runTx = async (fn) => {
+    transactions += 1;
+    if (transactions === 2) {
+      await waitUntil(rootContext, () => watched.progressWindow?.document?.readyState === 'complete');
+      if (pressButton(button('Stop after this change'), 'doCommand')) stop.pressed = true;
+    }
+    return runTx(fn);
+  };
+  return stop;
+}
+
+function applyProgressOutcome(progressWindow, summary, stopPressed, alerts) {
+  const read = elementReader(progressWindow);
+  return {
     ran: true,
     opened: Boolean(progressWindow),
     stopPressed,
     statuses: Array.from(summary.results || [], (result) => result.status),
-    barValue: read('bar')?.getAttribute('value') ?? null,
-    barMax: read('bar')?.getAttribute('max') ?? null,
-    ruleRows: read('groups')?.children?.length ?? null,
+    ...progressBarState(read),
     messageText: read('message')?.getAttribute('value') ?? '',
-    stopHidden: read('stop')?.hidden === true,
-    closeShown: read('close') ? read('close').hidden !== true : false,
+    ...stopAndCloseState(read),
     alerts
   };
-  const close = button('Close');
-  if (typeof close?.doCommand === 'function') close.doCommand();
-  else progressWindow?.close?.();
-  return outcome;
+}
+
+function progressBarState(read) {
+  return {
+    barValue: read('bar')?.getAttribute('value') ?? null,
+    barMax: read('bar')?.getAttribute('max') ?? null,
+    ruleRows: read('groups')?.children?.length ?? null
+  };
 }
 
 // A scan's progress window. A real scan of a few records ends in milliseconds, before its
@@ -1557,57 +1638,43 @@ async function seedDisposableScanRecords(rootContext) {
  * @returns {Promise<object>} what was measured, with `ran` false when no window can be watched for
  */
 async function readScanProgressOutcome(rootContext, options, items) {
-  const globalServices = typeof globalThis !== 'undefined' ? globalThis.Services : null;
-  const services = options.services || rootContext.Services || globalServices;
-  const watcher = services?.ww;
+  const watcher = windowWatcherOf(rootContext, options);
   if (typeof rootContext.scanWithProgress !== 'function' || typeof rootContext.hydrateHealthItems !== 'function'
     || typeof watcher?.registerNotification !== 'function') {
     return { ran: false, reason: 'no scanWithProgress or no window watcher' };
   }
-  let progressWindow = null;
-  let previewOpened = false;
-  const observer = {
-    observe(subject, topic) {
-      if (topic !== 'domwindowopened') return;
-      subject.addEventListener('load', () => {
-        const type = subject.document?.documentElement?.getAttribute?.('windowtype');
-        if (type === RUN_PROGRESS_WINDOW_TYPE) progressWindow = subject;
-        // A preview means Stop did not stop the scan. Close it, so the run is not left on a modal.
-        if (type === REPAIR_PLAN_WINDOW_TYPE) {
-          previewOpened = true;
-          subject.close?.();
-        }
-      }, { once: true });
+  const watched = { progressWindow: null, previewOpened: false };
+  const observer = windowLoadObserver((win, type) => {
+    if (type === RUN_PROGRESS_WINDOW_TYPE) watched.progressWindow = win;
+    // A preview means Stop did not stop the scan. Close it, so the run is not left on a modal.
+    if (type === REPAIR_PLAN_WINDOW_TYPE) {
+      watched.previewOpened = true;
+      win.close?.();
     }
-  };
-  const button = (label) => (progressWindow
-    ? Array.from(progressWindow.document.querySelectorAll('.pr-footer button')).find((node) => node.getAttribute('label') === label)
-    : null);
+  });
+  const button = (label) => (watched.progressWindow ? footerButton(watched.progressWindow, label) : null);
   let stopPressed = false;
   const hydrate = async (hydrateOptions) => {
     const loaded = await rootContext.hydrateHealthItems(items, hydrateOptions);
-    await waitUntil(rootContext, () => progressWindow?.document?.readyState === 'complete');
-    const stop = button('Stop after this change');
-    if (typeof stop?.doCommand === 'function') {
-      stop.doCommand();
-      stopPressed = true;
-    }
+    await waitUntil(rootContext, () => watched.progressWindow?.document?.readyState === 'complete');
+    if (pressButton(button('Stop after this change'), 'doCommand')) stopPressed = true;
     return loaded;
   };
   watcher.registerNotification(observer);
   let result;
   try {
-    result = await rootContext.scanWithProgress(items.length, {
-      kind: 'selection',
-      libraryID: items[0]?.libraryID ?? null,
-      itemCount: items.length
-    }, hydrate);
+    result = await rootContext.scanWithProgress(items.length, selectionScopeOf(items), hydrate);
   } finally {
     watcher.unregisterNotification(observer);
   }
   await delay(rootContext, PROGRESS_REDRAW_MS);
-  const doc = progressWindow?.document || null;
-  const read = (id) => doc?.getElementById(id) || null;
+  const outcome = scanProgressOutcome(watched, stopPressed, result);
+  closeProgressWindow(watched.progressWindow, button);
+  return outcome;
+}
+
+function scanProgressOutcome({ progressWindow, previewOpened }, stopPressed, result) {
+  const read = elementReader(progressWindow);
   const text = (node) => `${node?.getAttribute?.('value') ?? node?.textContent ?? ''}`;
   // Each phase row: its label, its count, and whether it is the phase under way.
   const rows = Array.from(read('groups')?.children || [], (row) => {
@@ -1615,7 +1682,7 @@ async function readScanProgressOutcome(rootContext, options, items) {
     const active = /\brp-active\b/.test(row.getAttribute('class') || '');
     return `${text(label)}:${text(count)}${active ? ':active' : ''}`;
   });
-  const outcome = {
+  return {
     ran: true,
     opened: Boolean(progressWindow),
     stopPressed,
@@ -1623,13 +1690,8 @@ async function readScanProgressOutcome(rootContext, options, items) {
     previewOpened,
     rows,
     messageText: text(read('message')),
-    stopHidden: read('stop')?.hidden === true,
-    closeShown: read('close') ? read('close').hidden !== true : false
+    ...stopAndCloseState(read)
   };
-  const close = button('Close');
-  if (typeof close?.doCommand === 'function') close.doCommand();
-  else progressWindow?.close?.();
-  return outcome;
 }
 
 // Zotero's one-time migration of Extra lines into real fields. A fresh profile's schema setup writes
@@ -1693,6 +1755,20 @@ async function runDisposableE2E(rootContext = root, options = {}) {
 
   // Before the first seed: a migration that lands later rewrites the seeded citation keys.
   const extraMigration = await waitForExtraMigration(rootContext);
+  const metadata = await runMetadataLeg(rootContext);
+  const duplicates = await runDuplicatesLeg(rootContext, metadata.applyPlan);
+  const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
+  const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
+  const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
+  const windows = await runWindowLegs(rootContext, options, metadata.item);
+  const result = e2eResult({ ...metadata, ...duplicates, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
+  await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+  debug(rootContext, `completed with ok=${result.ok}`);
+  return result;
+}
+
+async function runMetadataLeg(rootContext) {
   const item = await seedDisposableItem(rootContext);
   const itemsByRef = new Map([[itemRefKey(itemRef(item)), item]]);
   const createPlan = rootContext.createOpenAlexUpdateRepairPlan || rootContext.PaperReconciler?.createOpenAlexUpdateRepairPlan;
@@ -1717,6 +1793,11 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   });
   const metadataUndo = readUndoEntry(rootContext);
 
+  const metadataOk = summary.failed === 0 && summary.applied === selectedActionIDs.length;
+  return { item, createPlan, applyPlan, plan, selectedActionIDs, summary, metadataUndo, metadataOk };
+}
+
+async function runDuplicatesLeg(rootContext, applyPlan) {
   // The duplicate-merge path is the one whose undo entry depends on stageAction ordering inside
   // a transaction shared with applyMergePlans, so it needs exercising separately.
   const createDuplicatePlan = rootContext.createDuplicateRepairPlan
@@ -1724,9 +1805,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   if (typeof createDuplicatePlan !== 'function') throw new Error('createDuplicateRepairPlan is unavailable');
   const duplicateItems = await seedDisposableDuplicatePair(rootContext);
   const duplicatesByRef = new Map(duplicateItems.map((seeded) => [itemRefKey(itemRef(seeded)), seeded]));
-  const duplicatePlan = await createDuplicatePlan(duplicateItems, {
-    scope: { kind: 'selection', libraryID: duplicateItems[0]?.libraryID ?? null, itemCount: duplicateItems.length }
-  });
+  const duplicatePlan = await createDuplicatePlan(duplicateItems, { scope: selectionScopeOf(duplicateItems) });
   const duplicateActionIDs = nonReportActionIDs(duplicatePlan);
   const duplicateSummary = await applyPlan({
     plan: duplicatePlan,
@@ -1736,6 +1815,18 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const duplicatesUndo = readUndoEntry(rootContext);
   const mergeOutcome = readMergeOutcome(duplicatePlan, duplicatesByRef);
 
+  // The merge must also have DONE something: every field the plan said it would carry has to be
+  // readable on the survivor afterwards, and every field the survivor brought has to still be
+  // there. An applied merge that wrote nothing is what this leg used to assert.
+  const mergeCarriedOk = mergeCarriedLegOk(mergeOutcome);
+  const duplicatesOk = duplicateActionIDs.length > 0
+    && duplicateSummary.failed === 0
+    && duplicateSummary.applied === duplicateActionIDs.length
+    && mergeCarriedOk;
+  return { createDuplicatePlan, duplicateItems, duplicatePlan, duplicateActionIDs, duplicateSummary, duplicatesUndo, mergeOutcome, mergeCarriedOk, duplicatesOk };
+}
+
+async function runConversionLeg(rootContext, createPlan, applyPlan) {
   // The preprint -> journalArticle conversion. This leg exists because the unit tests cannot
   // reach the two things that decide whether it is correct: Zotero's real schema, which says
   // which fields a preprint has, and setType's real behaviour, which does the clearing and the
@@ -1756,31 +1847,12 @@ async function runDisposableE2E(rootContext = root, options = {}) {
     runtime: makeApplyRuntime(rootContext, preprintByRef)
   });
   const conversion = readConversionOutcome(preprintPlan, preprint);
-  // Without a schema there is nothing to assert beyond "no conversion was offered", which is the
-  // documented fail-closed path rather than a failure.
-  const conversionOk = !itemTypeSchema
-    ? conversion.planned === false
-    : conversion.planned
-      && preprintSummary.failed === 0
-      && preprintSummary.applied === preprintActionIDs.length
-      && conversion.itemType === 'journalArticle'
-      && conversion.droppedMatches
-      && conversion.unlocking.length > 0
-      && conversion.unlocking.every((field) => conversion.unlocked[field])
-      && conversion.remapped.every((move) => conversion.moved[move.split('->')[1]]);
+  const conversionOk = conversionLegOk(itemTypeSchema, conversion, preprintSummary, preprintActionIDs);
 
-  const metadataOk = summary.failed === 0 && summary.applied === selectedActionIDs.length;
-  // The merge must also have DONE something: every field the plan said it would carry has to be
-  // readable on the survivor afterwards, and every field the survivor brought has to still be
-  // there. An applied merge that wrote nothing is what this leg used to assert.
-  const mergeCarriedOk = mergeOutcome.planned
-    && mergeOutcome.plannedUpdates.length > 0
-    && CARRIED_FIELDS.every((field) => mergeOutcome.carried[field])
-    && KEPT_FIELDS.every((field) => mergeOutcome.kept[field]);
-  const duplicatesOk = duplicateActionIDs.length > 0
-    && duplicateSummary.failed === 0
-    && duplicateSummary.applied === duplicateActionIDs.length
-    && mergeCarriedOk;
+  return { itemTypeSchema, preprintPlan, preprintActionIDs, preprintSummary, conversion, conversionOk };
+}
+
+function undoLegOk(rootContext, metadataUndo, duplicatesUndo) {
   // Only assert where the host can produce an undo entry, so a build with undo disabled does not
   // fail the leg -- but where it can, both entries must carry the right action AND a label that
   // actually resolved. Checking the action alone would record an unresolved label and still pass,
@@ -1791,10 +1863,13 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const expectedRepairAction = rootContext.UNDO_ACTION_REPAIR_METADATA
     || rootContext.PaperReconciler?.UNDO_ACTION_REPAIR_METADATA;
   const undoAvailable = typeof getZotero(rootContext)?.UndoHistory?.getUndoAction === 'function';
-  const undoOk = !undoAvailable
+  return !undoAvailable
     || (undoEntryMatches(metadataUndo, expectedRepairAction)
       && undoEntryMatches(duplicatesUndo, expectedMergeAction));
 
+}
+
+async function runReadOnlyLegs(rootContext, createDuplicatePlan, applyPlan) {
   // The venue leg. It writes nothing: the seed, the snapshot and the scan are the whole test,
   // because what was wrong was a READ.
   const conferencePaper = await seedDisposableConferencePaper(rootContext);
@@ -1803,13 +1878,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   // the way the undo and schema checks do for a host that cannot answer -- the real run always
   // has both, and `ran` is recorded so a run that skipped this is visible in the result rather
   // than reading as a pass.
-  const venueOk = !venueOutcome.ran || (venueOutcome.ran
-    && venueOutcome.venue === CONFERENCE_SEED_FIELDS.proceedingsTitle
-    && venueOutcome.venueField === 'proceedingsTitle'
-    && venueOutcome.reportedMissingVenue === false
-    && venueOutcome.provenanceReported
-    && venueOutcome.markerFound === 'url'
-    && venueOutcome.provenanceVenueField === 'proceedingsTitle');
+  const venueOk = venueLegOk(venueOutcome);
 
   // The title-and-creator leg. Read-only, like the venue one: the seed and the plan are the test.
   // Deliberately NOT fail-open -- everything it needs (Zotero.Item, setCreators,
@@ -1817,114 +1886,57 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   // leg that forgives a missing route cannot report the route missing.
   const titleCreatorItems = await seedDisposableTitleCreatorPair(rootContext);
   const titleCreatorOutcome = await readTitleCreatorOutcome(rootContext, titleCreatorItems, createDuplicatePlan);
-  const titleCreatorOk = titleCreatorOutcome.mergeProposed
-    && titleCreatorOutcome.lastName === TITLE_CREATOR_AUTHOR.lastName
-    && titleCreatorOutcome.firstInitial === TITLE_CREATOR_AUTHOR.firstName.charAt(0)
-    // fieldMode 0 is a two-part personal name, which is what creatorMatchKeys takes an initial
-    // from. A host that returned the API JSON form instead would have no fieldMode at all.
-    && titleCreatorOutcome.fieldMode === 0
-    && titleCreatorOutcome.creatorKeys.includes('lastName')
-    && titleCreatorOutcome.creatorKeys.includes('firstName')
-    && titleCreatorOutcome.creatorKeys.includes('fieldMode');
+  const titleCreatorOk = titleCreatorLegOk(titleCreatorOutcome);
 
   // Eleven real records held together by one DOI. Read-only, and not fail-open -- the whole
   // claim is that the host does NOT propose anything here, so a leg that could skip itself would
   // be indistinguishable from the rule not firing.
   const sharedValueItems = await seedDisposableSharedValueGroup(rootContext);
   const sharedValueOutcome = await readSharedValueOutcome(rootContext, sharedValueItems, createDuplicatePlan);
-  const sharedValueOk = sharedValueOutcome.duplicateClass === 'dataDefect'
-    && sharedValueOutcome.mergeProposed === false
-    && sharedValueOutcome.proposedActions === 0
-    && sharedValueOutcome.sharedKeyField === 'DOI'
-    && sharedValueOutcome.sharedKeyCount === SHARED_VALUE_RECORDS;
+  const sharedValueOk = sharedValueLegOk(sharedValueOutcome);
 
   // The pair that must be withheld, with the control that must still group travelling in the
   // same seed. Asserting only the absence would pass on a pipeline that had stopped finding
   // anything at all.
   const contradictionItems = await seedDisposableContradictingGroup(rootContext);
   const contradictionOutcome = await readContradictionOutcome(rootContext, contradictionItems, createDuplicatePlan);
-  const contradictionOk = contradictionOutcome.mergesProposed === 1
-    && contradictionOutcome.withheldKeyAppears === false
-    && contradictionOutcome.mergedKeys.length === 2
-    && contradictionOutcome.mergedKeys.includes(contradictionItems[0]?.key)
-    && contradictionOutcome.mergedKeys.includes(contradictionItems[2]?.key);
+  const contradictionOk = contradictionLegOk(contradictionOutcome, contradictionItems);
 
   // The linkage supplier run over live items, and openRxiv's prefix carrying the group. The
   // registry answer is stubbed inside the collector call -- the e2e must not reach the network --
   // but the keying, the classifier and the tier are the shipped path.
   const linkageItems = await seedDisposablePreprintBesidePublished(rootContext);
   const linkageOutcome = await readPublishedLinkageOutcome(rootContext, linkageItems, createDuplicatePlan);
-  const linkageOk = linkageOutcome.duplicateClass === 'preprintAndPublished'
-    && linkageOutcome.confirmedCount === 1
-    && linkageOutcome.evidenceTier === 2
-    // With the host's schema the repair is offered; without it the scan reports instead, and asserting
-    // that path too is why this is a condition rather than a skip.
-    && linkageOutcome.typeCorrectionProposed === linkageOutcome.schemaAvailable
-    // The control, in the same leg: without the supplier's answer the identical group is tier 3
-    // and offers nothing, which is what every one of these groups did before the linkage supplier.
-    && linkageOutcome.unsuppliedTier === 3
-    && linkageOutcome.unsuppliedTypeCorrectionProposed === false;
+  const linkageOk = linkageLegOk(linkageOutcome);
 
   // The native citation key. Fail open only where the venue leg does, for a driver loaded without
   // bootstrap's snapshot builder; the real run always has it, and `ran` is recorded.
   const citationKeyItems = await seedDisposableCitationKeyRecords(rootContext);
   const citationKeyOutcome = await readCitationKeyOutcome(rootContext, citationKeyItems, applyPlan);
-  const citationKeyOk = !citationKeyOutcome.ran || (citationKeyOutcome.snapshotKey === CITATION_KEY_SEED
-    && citationKeyOutcome.offeredToKeyed === 0
-    && citationKeyOutcome.offeredToKeyless === 1
-    && citationKeyOutcome.proposedKinds.every((kind) => kind === 'setFields')
-    && citationKeyOutcome.proposedKey !== ''
-    && citationKeyOutcome.failed === 0
-    && citationKeyOutcome.applied === 4
-    && citationKeyOutcome.writtenKey === citationKeyOutcome.proposedKey
-    && citationKeyOutcome.extraAfter === ''
-    && citationKeyOutcome.secondScanWrites === 0
-    && citationKeyOutcome.conflict.reported === 1
-    && citationKeyOutcome.conflict.fieldKey === CITATION_KEY_CONFLICT.fieldKey
-    && citationKeyOutcome.conflict.extraKey === CITATION_KEY_CONFLICT.extraKey
-    && citationKeyOutcome.conflict.writesOffered === 0
-    && supersededLinesOk(citationKeyOutcome.superseded));
+  const citationKeyOk = citationKeyLegOk(citationKeyOutcome);
 
   // The review collection. Fails open only where the citation-key leg does; run-zotero-e2e.sh
   // refuses a host result in which it did not run.
   const unfiledItems = await seedDisposableUnfiledRecords(rootContext);
   const reviewCollectionOutcome = await readReviewCollectionOutcome(rootContext, unfiledItems, applyPlan);
-  const reviewCollectionOk = !reviewCollectionOutcome.ran || (reviewCollectionOutcome.offered === REVIEW_COLLECTION_RECORDS
-    && reviewCollectionOutcome.collectionNames.length === 1
-    && reviewCollectionOutcome.failed === 0
-    && reviewCollectionOutcome.applied === REVIEW_COLLECTION_RECORDS
-    && reviewCollectionOutcome.collectionsNamed === 1
-    && reviewCollectionOutcome.filed === REVIEW_COLLECTION_RECORDS
-    && reviewCollectionOutcome.secondScanOffers === 0
-    // Filing leaves Date Modified alone; run-zotero-e2e.sh refuses a host result without the dates.
-    && (reviewCollectionOutcome.datesReadable !== true || (reviewCollectionOutcome.datesSeededInPast === REVIEW_COLLECTION_RECORDS
-      && reviewCollectionOutcome.datesKept === REVIEW_COLLECTION_RECORDS)));
+  const reviewCollectionOk = reviewCollectionLegOk(reviewCollectionOutcome);
 
   // The rollback. Fails open only where the host cannot put items back or read stored fields (the
   // node fakes); run-zotero-e2e.sh refuses a host result in which it did not run.
   const rollbackItem = await seedDisposableRollbackRecord(rootContext);
   const rollbackOutcome = await readRollbackOutcome(rootContext, rollbackItem, applyPlan);
-  const rollbackOk = !rollbackOutcome.ran || (rollbackOutcome.statuses.join(',') === 'failed,applied'
-    && rollbackOutcome.storedDOI === ROLLBACK_SEED.doi
-    && rollbackOutcome.loadedDOI === ROLLBACK_SEED.doi
-    && rollbackOutcome.storedTitle === ROLLBACK_SEED.retitle
-    && rollbackOutcome.hasChanged === false);
+  const rollbackOk = rollbackLegOk(rollbackOutcome);
 
   // Notice batching. Fails open only where the host holds no notices (the node fakes);
   // run-zotero-e2e.sh refuses a host result in which it did not run.
   const noticeItems = await seedDisposableNoticeRecords(rootContext);
   const noticeOutcome = await readNoticeBatchingOutcome(rootContext, noticeItems, applyPlan);
-  const noticeOk = !noticeOutcome.ran || (noticeOutcome.applied === NOTICE_RECORDS
-    && noticeOutcome.failed === 0
-    // One delivery, carrying every change, committed once: the whole apply is one notice naming
-    // every record. A host that delivered per change, or split a batch per item, fails all three.
-    && noticeOutcome.batchSizes.join(',') === String(NOTICE_RECORDS)
-    && noticeOutcome.commitCounts.join(',') === '1'
-    && noticeOutcome.noticesHeard === 1
-    && noticeOutcome.itemsPerNotice.join(',') === String(NOTICE_RECORDS)
-    && noticeOutcome.heardOrder.join(',') === Array.from({ length: NOTICE_RECORDS }, (_, index) => index).join(',')
-    && noticeOutcome.heardInsideApplyTransaction === 0);
+  const noticeOk = noticeLegOk(noticeOutcome);
 
+  return { venueOutcome, venueOk, titleCreatorOutcome, titleCreatorOk, sharedValueOutcome, sharedValueOk, contradictionOutcome, contradictionOk, linkageOutcome, linkageOk, citationKeyOutcome, citationKeyOk, reviewCollectionOutcome, reviewCollectionOk, rollbackOutcome, rollbackOk, noticeOutcome, noticeOk };
+}
+
+async function runWindowLegs(rootContext, options, item) {
   // Last, so a failure here cannot mask any leg above. It needs the main window up: the driver
   // starts with the plugin, and a modal preview opens over the main window.
   await waitForMainWindow(rootContext);
@@ -1938,75 +1950,246 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   // a host result in which it did not run.
   const progressItems = await seedDisposableProgressRecords(rootContext);
   const progressOutcome = await readApplyProgressOutcome(rootContext, options, progressItems);
-  const progressOk = !progressOutcome.ran || (progressOutcome.opened === true
-    && progressOutcome.stopPressed === true
-    && progressOutcome.statuses.join(',') === 'applied,applied,skipped,skipped'
-    && progressOutcome.barValue === `${PROGRESS_RECORDS}`
-    && progressOutcome.barMax === `${PROGRESS_RECORDS}`
-    && progressOutcome.ruleRows === 1
-    && /^Stopped\./.test(progressOutcome.messageText)
-    && progressOutcome.stopHidden === true
-    && progressOutcome.closeShown === true
-    && progressOutcome.alerts === 0);
+  const progressOk = progressLegOk(progressOutcome);
 
   // A scan's progress window, and its Stop. Fails open only where no window can be watched for
   // (the node fakes); run-zotero-e2e.sh refuses a host result in which it did not run. The metadata
   // count depends on scanYieldEvery, so only its shape is required.
   const scanItems = await seedDisposableScanRecords(rootContext);
   const scanOutcome = await readScanProgressOutcome(rootContext, options, scanItems);
-  const scanProgressOk = !scanOutcome.ran || (scanOutcome.opened === true
-    && scanOutcome.stopPressed === true
-    && scanOutcome.result === null
-    && scanOutcome.previewOpened === false
-    && scanOutcome.rows[0] === 'Loading records:Done'
-    && new RegExp(`^Checking metadata:[\\d,]+ / ${SCAN_RECORDS}:active$`).test(scanOutcome.rows[1] || '')
-    && /^Stopped\. The scan ended before it finished; nothing was written\.$/.test(scanOutcome.messageText)
-    && scanOutcome.stopHidden === true
-    && scanOutcome.closeShown === true);
+  const scanProgressOk = scanProgressLegOk(scanOutcome);
 
-  const result = {
-    ok: metadataOk && duplicatesOk && undoOk && conversionOk && venueOk && titleCreatorOk
-      && sharedValueOk && contradictionOk && linkageOk && citationKeyOk && reviewCollectionOk && rollbackOk && noticeOk && previewOk && progressOk
-      && scanProgressOk,
+  return { previewDialog, previewOk, progressOutcome, progressOk, scanOutcome, scanProgressOk };
+}
+
+// The result file run-zotero-e2e.sh reads: `ok` over every leg, then one section per leg.
+function e2eResult(parts) {
+  return {
+    ok: e2eOk(parts),
     seededItems: 1,
-    plannedActions: plan.actions.length,
-    selectedActionIDs,
-    summary,
+    plannedActions: parts.plan.actions.length,
+    selectedActionIDs: parts.selectedActionIDs,
+    summary: parts.summary,
     duplicates: {
-      seededItems: duplicateItems.length,
-      plannedActions: duplicatePlan.actions.length,
-      selectedActionIDs: duplicateActionIDs,
-      summary: duplicateSummary,
-      merge: mergeOutcome,
-      mergeCarriedOk
+      seededItems: parts.duplicateItems.length,
+      plannedActions: parts.duplicatePlan.actions.length,
+      selectedActionIDs: parts.duplicateActionIDs,
+      summary: parts.duplicateSummary,
+      merge: parts.mergeOutcome,
+      mergeCarriedOk: parts.mergeCarriedOk
     },
     preprintConversion: {
-      schemaAvailable: Boolean(itemTypeSchema),
-      plannedActions: preprintPlan.actions.length,
-      selectedActionIDs: preprintActionIDs,
-      summary: preprintSummary,
-      outcome: conversion,
-      conversionOk
+      schemaAvailable: Boolean(parts.itemTypeSchema),
+      plannedActions: parts.preprintPlan.actions.length,
+      selectedActionIDs: parts.preprintActionIDs,
+      summary: parts.preprintSummary,
+      outcome: parts.conversion,
+      conversionOk: parts.conversionOk
     },
-    venue: { outcome: venueOutcome, venueOk },
-    titleCreator: { outcome: titleCreatorOutcome, titleCreatorOk },
-    sharedValue: { outcome: sharedValueOutcome, sharedValueOk },
-    contradiction: { outcome: contradictionOutcome, contradictionOk },
-    publishedLinkage: { outcome: linkageOutcome, linkageOk },
-    citationKey: { outcome: citationKeyOutcome, citationKeyOk },
-    reviewCollection: { outcome: reviewCollectionOutcome, reviewCollectionOk },
-    rollback: { outcome: rollbackOutcome, rollbackOk },
-    noticeBatching: { outcome: noticeOutcome, noticeOk },
-    applyProgress: { outcome: progressOutcome, progressOk },
-    scanProgress: { outcome: scanOutcome, scanProgressOk },
-    previewDialog,
-    extraMigration,
-    undo: { metadata: metadataUndo, duplicates: duplicatesUndo }
+    ...legSections(parts),
+    previewDialog: parts.previewDialog,
+    extraMigration: parts.extraMigration,
+    undo: { metadata: parts.metadataUndo, duplicates: parts.duplicatesUndo }
   };
-  const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
-  await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
-  debug(rootContext, `completed with ok=${result.ok}`);
-  return result;
+}
+
+function e2eOk(parts) {
+  return allHold([
+    'metadataOk', 'duplicatesOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
+    'scanProgressOk'
+  ].map((name) => () => parts[name]));
+}
+
+// The read-only and window legs' sections: each leg's outcome beside its verdict.
+function legSections(parts) {
+  return {
+    venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
+    titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
+    sharedValue: { outcome: parts.sharedValueOutcome, sharedValueOk: parts.sharedValueOk },
+    contradiction: { outcome: parts.contradictionOutcome, contradictionOk: parts.contradictionOk },
+    publishedLinkage: { outcome: parts.linkageOutcome, linkageOk: parts.linkageOk },
+    citationKey: { outcome: parts.citationKeyOutcome, citationKeyOk: parts.citationKeyOk },
+    reviewCollection: { outcome: parts.reviewCollectionOutcome, reviewCollectionOk: parts.reviewCollectionOk },
+    rollback: { outcome: parts.rollbackOutcome, rollbackOk: parts.rollbackOk },
+    noticeBatching: { outcome: parts.noticeOutcome, noticeOk: parts.noticeOk },
+    applyProgress: { outcome: parts.progressOutcome, progressOk: parts.progressOk },
+    scanProgress: { outcome: parts.scanOutcome, scanProgressOk: parts.scanProgressOk }
+  };
+}
+
+// Without a schema there is nothing to assert beyond "no conversion was offered", which is the
+// documented fail-closed path rather than a failure.
+function conversionLegOk(itemTypeSchema, conversion, preprintSummary, preprintActionIDs) {
+  if (!itemTypeSchema) return conversion.planned === false;
+  return allHold([
+    () => conversion.planned,
+    () => preprintSummary.failed === 0,
+    () => preprintSummary.applied === preprintActionIDs.length,
+    () => conversion.itemType === 'journalArticle',
+    () => conversion.droppedMatches,
+    () => conversion.unlocking.length > 0,
+    () => conversion.unlocking.every((field) => conversion.unlocked[field]),
+    () => conversion.remapped.every((move) => conversion.moved[move.split('->')[1]])
+  ]);
+}
+
+function mergeCarriedLegOk(mergeOutcome) {
+  return allHold([
+    () => mergeOutcome.planned,
+    () => mergeOutcome.plannedUpdates.length > 0,
+    () => CARRIED_FIELDS.every((field) => mergeOutcome.carried[field]),
+    () => KEPT_FIELDS.every((field) => mergeOutcome.kept[field])
+  ]);
+}
+
+function venueLegOk(venueOutcome) {
+  return !venueOutcome.ran || allHold([
+    () => venueOutcome.ran,
+    () => venueOutcome.venue === CONFERENCE_SEED_FIELDS.proceedingsTitle,
+    () => venueOutcome.venueField === 'proceedingsTitle',
+    () => venueOutcome.reportedMissingVenue === false,
+    () => venueOutcome.provenanceReported,
+    () => venueOutcome.markerFound === 'url',
+    () => venueOutcome.provenanceVenueField === 'proceedingsTitle'
+  ]);
+}
+
+function titleCreatorLegOk(titleCreatorOutcome) {
+  return allHold([
+    () => titleCreatorOutcome.mergeProposed,
+    () => titleCreatorOutcome.lastName === TITLE_CREATOR_AUTHOR.lastName,
+    () => titleCreatorOutcome.firstInitial === TITLE_CREATOR_AUTHOR.firstName.charAt(0),
+    // fieldMode 0 is a two-part personal name, which is what creatorMatchKeys takes an initial
+    // from. A host that returned the API JSON form instead would have no fieldMode at all.
+    () => titleCreatorOutcome.fieldMode === 0,
+    () => titleCreatorOutcome.creatorKeys.includes('lastName'),
+    () => titleCreatorOutcome.creatorKeys.includes('firstName'),
+    () => titleCreatorOutcome.creatorKeys.includes('fieldMode')
+  ]);
+}
+
+function sharedValueLegOk(sharedValueOutcome) {
+  return allHold([
+    () => sharedValueOutcome.duplicateClass === 'dataDefect',
+    () => sharedValueOutcome.mergeProposed === false,
+    () => sharedValueOutcome.proposedActions === 0,
+    () => sharedValueOutcome.sharedKeyField === 'DOI',
+    () => sharedValueOutcome.sharedKeyCount === SHARED_VALUE_RECORDS
+  ]);
+}
+
+function contradictionLegOk(contradictionOutcome, contradictionItems) {
+  return allHold([
+    () => contradictionOutcome.mergesProposed === 1,
+    () => contradictionOutcome.withheldKeyAppears === false,
+    () => contradictionOutcome.mergedKeys.length === 2,
+    () => contradictionOutcome.mergedKeys.includes(contradictionItems[0]?.key),
+    () => contradictionOutcome.mergedKeys.includes(contradictionItems[2]?.key)
+  ]);
+}
+
+function linkageLegOk(linkageOutcome) {
+  return allHold([
+    () => linkageOutcome.duplicateClass === 'preprintAndPublished',
+    () => linkageOutcome.confirmedCount === 1,
+    () => linkageOutcome.evidenceTier === 2,
+    // With the host's schema the repair is offered; without it the scan reports instead, and asserting
+    // that path too is why this is a condition rather than a skip.
+    () => linkageOutcome.typeCorrectionProposed === linkageOutcome.schemaAvailable,
+    // The control, in the same leg: without the supplier's answer the identical group is tier 3
+    // and offers nothing, which is what every one of these groups did before the linkage supplier.
+    () => linkageOutcome.unsuppliedTier === 3,
+    () => linkageOutcome.unsuppliedTypeCorrectionProposed === false
+  ]);
+}
+
+function citationKeyLegOk(citationKeyOutcome) {
+  return !citationKeyOutcome.ran || allHold([
+    () => citationKeyOutcome.snapshotKey === CITATION_KEY_SEED,
+    () => citationKeyOutcome.offeredToKeyed === 0,
+    () => citationKeyOutcome.offeredToKeyless === 1,
+    () => citationKeyOutcome.proposedKinds.every((kind) => kind === 'setFields'),
+    () => citationKeyOutcome.proposedKey !== '',
+    () => citationKeyOutcome.failed === 0,
+    () => citationKeyOutcome.applied === 4,
+    () => citationKeyOutcome.writtenKey === citationKeyOutcome.proposedKey,
+    () => citationKeyOutcome.extraAfter === '',
+    () => citationKeyOutcome.secondScanWrites === 0,
+    () => citationKeyOutcome.conflict.reported === 1,
+    () => citationKeyOutcome.conflict.fieldKey === CITATION_KEY_CONFLICT.fieldKey,
+    () => citationKeyOutcome.conflict.extraKey === CITATION_KEY_CONFLICT.extraKey,
+    () => citationKeyOutcome.conflict.writesOffered === 0,
+    () => supersededLinesOk(citationKeyOutcome.superseded)
+  ]);
+}
+
+function reviewCollectionLegOk(reviewCollectionOutcome) {
+  return !reviewCollectionOutcome.ran || allHold([
+    () => reviewCollectionOutcome.offered === REVIEW_COLLECTION_RECORDS,
+    () => reviewCollectionOutcome.collectionNames.length === 1,
+    () => reviewCollectionOutcome.failed === 0,
+    () => reviewCollectionOutcome.applied === REVIEW_COLLECTION_RECORDS,
+    () => reviewCollectionOutcome.collectionsNamed === 1,
+    () => reviewCollectionOutcome.filed === REVIEW_COLLECTION_RECORDS,
+    () => reviewCollectionOutcome.secondScanOffers === 0,
+    // Filing leaves Date Modified alone; run-zotero-e2e.sh refuses a host result without the dates.
+    () => (reviewCollectionOutcome.datesReadable !== true || (reviewCollectionOutcome.datesSeededInPast === REVIEW_COLLECTION_RECORDS && reviewCollectionOutcome.datesKept === REVIEW_COLLECTION_RECORDS))
+  ]);
+}
+
+function rollbackLegOk(rollbackOutcome) {
+  return !rollbackOutcome.ran || allHold([
+    () => rollbackOutcome.statuses.join(',') === 'failed,applied',
+    () => rollbackOutcome.storedDOI === ROLLBACK_SEED.doi,
+    () => rollbackOutcome.loadedDOI === ROLLBACK_SEED.doi,
+    () => rollbackOutcome.storedTitle === ROLLBACK_SEED.retitle,
+    () => rollbackOutcome.hasChanged === false
+  ]);
+}
+
+function noticeLegOk(noticeOutcome) {
+  return !noticeOutcome.ran || allHold([
+    () => noticeOutcome.applied === NOTICE_RECORDS,
+    () => noticeOutcome.failed === 0,
+    // One delivery, carrying every change, committed once: the whole apply is one notice naming
+    // every record. A host that delivered per change, or split a batch per item, fails all three.
+    () => noticeOutcome.batchSizes.join(',') === String(NOTICE_RECORDS),
+    () => noticeOutcome.commitCounts.join(',') === '1',
+    () => noticeOutcome.noticesHeard === 1,
+    () => noticeOutcome.itemsPerNotice.join(',') === String(NOTICE_RECORDS),
+    () => noticeOutcome.heardOrder.join(',') === Array.from({ length: NOTICE_RECORDS }, (_, index) => index).join(','),
+    () => noticeOutcome.heardInsideApplyTransaction === 0
+  ]);
+}
+
+function progressLegOk(progressOutcome) {
+  return !progressOutcome.ran || allHold([
+    () => progressOutcome.opened === true,
+    () => progressOutcome.stopPressed === true,
+    () => progressOutcome.statuses.join(',') === 'applied,applied,skipped,skipped',
+    () => progressOutcome.barValue === `${PROGRESS_RECORDS}`,
+    () => progressOutcome.barMax === `${PROGRESS_RECORDS}`,
+    () => progressOutcome.ruleRows === 1,
+    () => /^Stopped\./.test(progressOutcome.messageText),
+    () => progressOutcome.stopHidden === true,
+    () => progressOutcome.closeShown === true,
+    () => progressOutcome.alerts === 0
+  ]);
+}
+
+function scanProgressLegOk(scanOutcome) {
+  return !scanOutcome.ran || allHold([
+    () => scanOutcome.opened === true,
+    () => scanOutcome.stopPressed === true,
+    () => scanOutcome.result === null,
+    () => scanOutcome.previewOpened === false,
+    () => scanOutcome.rows[0] === 'Loading records:Done',
+    () => new RegExp(`^Checking metadata:[\\d,]+ / ${SCAN_RECORDS}:active$`).test(scanOutcome.rows[1] || ''),
+    () => /^Stopped\. The scan ended before it finished; nothing was written\.$/.test(scanOutcome.messageText),
+    () => scanOutcome.stopHidden === true,
+    () => scanOutcome.closeShown === true
+  ]);
 }
 
 /**
@@ -2040,6 +2223,85 @@ function startDisposableE2E(rootContext = root, options = {}) {
     }
   }, 0);
   return true;
+}
+
+function windowWatcherOf(rootContext, options) {
+  return getServices(rootContext, options)?.ww;
+}
+
+function windowTypeOf(win) {
+  return win.document?.documentElement?.getAttribute?.('windowtype') || '';
+}
+
+// Calls `onLoaded(win, windowtype)` once for each window that opens, when it has loaded.
+function windowLoadObserver(onLoaded) {
+  return {
+    observe(subject, topic) {
+      if (topic !== 'domwindowopened') return;
+      subject.addEventListener('load', () => onLoaded(subject, windowTypeOf(subject)), { once: true });
+    }
+  };
+}
+
+function footerButton(win, label) {
+  return Array.from(win.document.querySelectorAll('.pr-footer button')).find((node) => node.getAttribute('label') === label);
+}
+
+// Press a button the way a person would, if it is there to press; says whether it was.
+function pressButton(button, method) {
+  if (typeof button?.[method] !== 'function') return false;
+  button[method]();
+  return true;
+}
+
+function closeProgressWindow(progressWindow, button) {
+  if (!pressButton(button('Close'), 'doCommand')) progressWindow?.close?.();
+}
+
+function elementReader(win) {
+  const doc = win?.document || null;
+  return (id) => doc?.getElementById(id) || null;
+}
+
+function stopAndCloseState(read) {
+  return {
+    stopHidden: read('stop')?.hidden === true,
+    closeShown: read('close') ? read('close').hidden !== true : false
+  };
+}
+
+// Every check in order, stopping at the first that fails: the && chain a leg's verdict was, with each
+// condition its own function so a later one may rely on an earlier one having held. It returns what
+// the chain returned -- the first falsy value, or the last -- because that value is the result's.
+function allHold(checks) {
+  let held = true;
+  for (const check of checks) {
+    held = check();
+    if (!held) return held;
+  }
+  return held;
+}
+
+function selectionScopeOf(items) {
+  return { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length };
+}
+
+function actionsWithChange(plan, kind) {
+  return (plan.actions || []).filter((action) => (action.changes || []).some((change) => change.kind === kind));
+}
+
+// Every field name the items' creators carry, sorted.
+function creatorFieldNames(items) {
+  return [...new Set(items.flatMap((item) => (
+    typeof item.getCreators === 'function' ? item.getCreators().flatMap((creator) => Object.keys(creator)) : []
+  )))].sort();
+}
+
+function classEvidenceOf(issue) {
+  return {
+    duplicateClass: issue ? `${issue.evidence?.duplicateClass ?? ''}` : null,
+    evidenceTier: issue ? issue.evidence?.evidenceTier ?? null : null
+  };
 }
 
 const api = {
