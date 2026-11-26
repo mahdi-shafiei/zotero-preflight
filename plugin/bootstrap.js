@@ -1494,9 +1494,41 @@ var PaperReconciler = {
     }
   },
 
+  // The file's size in bytes, or undefined when it cannot be known. Read the way Zotero's own
+  // getFileSize does in toResponseJSONAsync (data/item.js:6199-6212, the same lines in 10.0.6 and
+  // 10.0.9): the synchronous getFilePath() (item.js:2899), then IOUtils.stat(path).size. Zotero.Item has no size property of any spelling,
+  // so until this was set the snapshot said 0 for every real attachment and the "keep the larger
+  // copy" tie-break in preferredAttachmentKeep (core/health.js) compared 0 with 0.
+  //
+  // Only a file fileExists() has just found is asked, so a linked URL (which has no file), a missing
+  // file and an unknown state never cost a stat. A stat that throws -- the file went between the
+  // two calls, or the path is unreadable -- leaves the size unknown rather than 0 as if measured.
+  async safeAttachmentFileSize(attachment, fileExists) {
+    const io = this.attachmentStatter(attachment, fileExists);
+    if (!io) return undefined;
+    try {
+      const path = attachment.getFilePath();
+      if (!path) return undefined;
+      const { size } = await io.stat(path);
+      return Number.isFinite(size) && size >= 0 ? size : undefined;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not read the size of ${attachment?.key}: ${error}`);
+      return undefined;
+    }
+  },
+
+  // IOUtils, when this attachment's file is one to stat: found present a moment ago, with a path
+  // getter, on a host that has IOUtils. Null otherwise, and then no stat is made.
+  attachmentStatter(attachment, fileExists) {
+    if (fileExists !== true || typeof attachment?.getFilePath !== 'function') return null;
+    const io = typeof IOUtils !== 'undefined' ? IOUtils : null;
+    return typeof io?.stat === 'function' ? io : null;
+  },
+
   async zoteroAttachmentToHealthSnapshot(attachment, options = {}) {
     const attachmentText = await this.safeGetAttachmentText(attachment, options);
     const fileExists = await this.safeAttachmentFileExists(attachment);
+    const size = await this.safeAttachmentFileSize(attachment, fileExists);
     return {
       key: attachment.key,
       id: attachment.id,
@@ -1515,7 +1547,7 @@ var PaperReconciler = {
       // without this the snapshot had none -- so those two signals would have been dead on a real
       // library while passing against any fixture that set the field itself.
       filename: this.safeGetAttachmentFilename(attachment),
-      size: Number(attachment.attachmentSize ?? attachment.fileSize ?? attachment.size ?? 0),
+      size,
       fields: {
         title: this.safeGetField(attachment, 'title'),
         url: this.safeGetField(attachment, 'url'),

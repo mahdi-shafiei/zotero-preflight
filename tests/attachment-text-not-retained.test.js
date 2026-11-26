@@ -27,7 +27,6 @@ function pdfAttachment(id, key, text) {
     parentItemID: 10,
     attachmentContentType: 'application/pdf',
     attachmentText: Promise.resolve(text),
-    attachmentSize: 4096,
     getField: () => '',
     getTags: () => []
   };

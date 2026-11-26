@@ -343,6 +343,26 @@ test('the e2e script fails a result in which the PDF-merge leg did not run, and 
   assert.match(run.stderr, /PDF-merge leg did not run: no full-text store, attachment storage, hydration or apply runtime/);
 });
 
+// The attachment-size leg needs a real host's IOUtils and attachment storage, which the node fakes
+// do not have, so the script insists on it in the host.
+const RAN_ATTACHMENT_SIZE = Object.freeze({ outcome: { ran: true, expectedBytes: 69, storedSize: 69, linkedSize: null } });
+
+test('the e2e script fails a result in which the attachment-size leg did not run, and says why', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS,
+    scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: RAN_PDF_MERGE,
+    attachmentSize: { outcome: { ran: false, reason: 'no attachment storage or snapshot builder' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /attachment-size leg did not run: no attachment storage or snapshot builder/);
+});
+
 // The wait for Zotero's own Extra-field migration has nothing to wait for in node, so the script
 // insists on it in the host: without it, a migration that lands after the seeding rewrites the
 // seeded citation keys between preview and apply, and the citation-key leg fails on timing alone.
@@ -358,6 +378,7 @@ test('the e2e script fails a result in which the Extra-migration wait did not ru
     applyProgress: RAN_APPLY_PROGRESS,
     scanProgress: RAN_SCAN_PROGRESS,
     pdfMerge: RAN_PDF_MERGE,
+    attachmentSize: RAN_ATTACHMENT_SIZE,
     extraMigration: { ran: false, reason: 'the host has no Zotero.Schema' }
   });
   assert.notEqual(run.status, 0);
@@ -374,6 +395,7 @@ test('CONTROL: the e2e script passes a result in which every host-only leg ran a
     applyProgress: RAN_APPLY_PROGRESS,
     scanProgress: RAN_SCAN_PROGRESS,
     pdfMerge: RAN_PDF_MERGE,
+    attachmentSize: RAN_ATTACHMENT_SIZE,
     extraMigration: RAN_EXTRA_MIGRATION
   });
   assert.equal(run.status, 0, run.stderr);

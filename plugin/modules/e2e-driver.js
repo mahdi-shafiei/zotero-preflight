@@ -2009,11 +2009,12 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const metadata = await runMetadataLeg(rootContext);
   const duplicates = await runDuplicatesLeg(rootContext, metadata.applyPlan);
   const pdfMerge = await runPdfMergeLeg(rootContext, metadata.applyPlan);
+  const attachmentSize = await runAttachmentSizeLeg(rootContext);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -2083,6 +2084,84 @@ async function runDuplicatesLeg(rootContext, applyPlan) {
 async function runPdfMergeLeg(rootContext, applyPlan) {
   const pdfMergeOutcome = await readPdfMergeOutcome(rootContext, applyPlan);
   return { pdfMergeOutcome, pdfMergeOk: assessPdfMerge(pdfMergeOutcome) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The attachment-size leg. Zotero.Item has no size property, so bootstrap reads a file's size with
+// IOUtils.stat, as Zotero's own getFileSize does (data/item.js:6199-6212 in 10.0.6). The node fakes
+// hand bootstrap an IOUtils of their own, so only a real host shows that the global is reachable
+// from the plugin's scope and that the snapshot then carries the file's real byte count. A file
+// of known length is written, and a linked URL -- which has no file -- must come back with none.
+
+// ASCII only, so its length in characters is its length in bytes.
+const ATTACHMENT_SIZE_CONTENT = 'Paper Reconciler disposable end to end test: a file of known length.\n';
+const ATTACHMENT_SIZE_FILENAME = 'paper-reconciler-e2e-size.txt';
+
+async function seedSizedAttachments(rootContext) {
+  const Zotero = getZotero(rootContext);
+  const record = new Zotero.Item('journalArticle');
+  record.libraryID = Zotero.Libraries.userLibraryID;
+  record.setField('title', 'Paper Reconciler Disposable E2E Attachment Size');
+  await record.saveTx();
+  const stored = new Zotero.Item('attachment');
+  stored.libraryID = record.libraryID;
+  stored.parentID = record.id;
+  stored.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+  stored.attachmentContentType = 'text/plain';
+  stored.attachmentPath = `storage:${ATTACHMENT_SIZE_FILENAME}`;
+  await stored.saveTx();
+  const dir = await Zotero.Attachments.createDirectoryForItem(stored);
+  await Zotero.File.putContentsAsync(joinPath(dir, ATTACHMENT_SIZE_FILENAME), ATTACHMENT_SIZE_CONTENT);
+  const linked = new Zotero.Item('attachment');
+  linked.libraryID = record.libraryID;
+  linked.parentID = record.id;
+  linked.attachmentLinkMode = Zotero.Attachments.LINK_MODE_LINKED_URL;
+  linked.setField('url', 'https://example.org/paper-reconciler-e2e-size');
+  await linked.saveTx();
+  return { stored, linked };
+}
+
+/**
+ * Snapshot a stored file of known length and a linked URL through bootstrap's own builder.
+ *
+ * @param {object} rootContext the plugin object
+ * @returns {Promise<object>} the expected and reported sizes, with `ran` false where the host
+ *   cannot store a file (the node fakes)
+ */
+async function readAttachmentSizeOutcome(rootContext) {
+  const Zotero = getZotero(rootContext);
+  if (typeof Zotero?.Attachments?.createDirectoryForItem !== 'function' || typeof rootContext.zoteroAttachmentToHealthSnapshot !== 'function') {
+    return { ran: false, reason: 'no attachment storage or snapshot builder' };
+  }
+  const { stored, linked } = await seedSizedAttachments(rootContext);
+  const options = rootContext.readHealthOptions();
+  const storedSnapshot = await rootContext.zoteroAttachmentToHealthSnapshot(stored, options);
+  const linkedSnapshot = await rootContext.zoteroAttachmentToHealthSnapshot(linked, options);
+  return {
+    ran: true,
+    expectedBytes: ATTACHMENT_SIZE_CONTENT.length,
+    storedSize: storedSnapshot.size ?? null,
+    storedFileExists: storedSnapshot.fileExists ?? null,
+    linkedSize: linkedSnapshot.size ?? null
+  };
+}
+
+/**
+ * Did the snapshot carry the stored file's real size, and none for the linked URL?
+ *
+ * @param {object} outcome readAttachmentSizeOutcome's result
+ * @returns {boolean} true where the leg could not run, which run-zotero-e2e.sh refuses in a host
+ */
+function assessAttachmentSize(outcome = {}) {
+  if (outcome.ran !== true) return true;
+  return outcome.expectedBytes > 0
+    && outcome.storedSize === outcome.expectedBytes
+    && outcome.linkedSize === null;
+}
+
+async function runAttachmentSizeLeg(rootContext) {
+  const attachmentSizeOutcome = await readAttachmentSizeOutcome(rootContext);
+  return { attachmentSizeOutcome, attachmentSizeOk: assessAttachmentSize(attachmentSizeOutcome) };
 }
 
 async function runConversionLeg(rootContext, createPlan, applyPlan) {
@@ -2254,7 +2333,7 @@ function e2eResult(parts) {
 
 function e2eOk(parts) {
   return allHold([
-    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
     'scanProgressOk'
   ].map((name) => () => parts[name]));
@@ -2264,6 +2343,7 @@ function e2eOk(parts) {
 function legSections(parts) {
   return {
     pdfMerge: { outcome: parts.pdfMergeOutcome, pdfMergeOk: parts.pdfMergeOk },
+    attachmentSize: { outcome: parts.attachmentSizeOutcome, attachmentSizeOk: parts.attachmentSizeOk },
     venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
     titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
     sharedValue: { outcome: parts.sharedValueOutcome, sharedValueOk: parts.sharedValueOk },
@@ -2599,6 +2679,8 @@ const api = {
   seedDisposableProgressRecords,
   readApplyProgressOutcome,
   seedDisposableScanRecords,
+  readAttachmentSizeOutcome,
+  assessAttachmentSize,
   readScanProgressOutcome,
   seedDisposablePdfDuplicatePair,
   readPdfMergeOutcome,

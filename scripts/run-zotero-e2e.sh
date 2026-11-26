@@ -108,6 +108,13 @@ if (!pdfMerge || pdfMerge.ran !== true) {
   console.error(`The PDF-merge leg did not run: ${pdfMerge?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The attachment-size leg fails open in the node tests too, and is the only check that bootstrap
+// reaches IOUtils from the plugin's scope and that a snapshot carries a stored file's real size.
+const attachmentSize = result.attachmentSize?.outcome;
+if (!attachmentSize || attachmentSize.ran !== true) {
+  console.error(`The attachment-size leg did not run: ${attachmentSize?.reason || 'no result'}.`);
+  process.exit(1);
+}
 // The wait for Zotero's own Extra-field migration has nothing to wait for in node, so this is where
 // it is insisted on: without it, a migration landing after the seeding rewrites the seeded citation
 // keys between preview and apply, and the citation-key leg fails on timing alone.

@@ -28,7 +28,6 @@ function pdf(id, key, { exists, linkMode = 0, throws = false } = {}) {
     attachmentContentType: 'application/pdf',
     attachmentLinkMode: linkMode,
     attachmentText: Promise.resolve(LONG),
-    attachmentSize: 4096,
     getField: () => '',
     getTags: () => [],
     calls

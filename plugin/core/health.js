@@ -2325,8 +2325,11 @@ function attachmentFingerprint(attachment = {}) {
     || rawHashFingerprint(attachment.md5 || attachment.contentHash || attachment.attachmentHash || '');
 }
 
+// A snapshot's `size` is undefined when the host could not measure the file (bootstrap's
+// safeAttachmentFileSize), and that orders as 0 here: a copy whose file was measured is kept over
+// one whose file was missing or unreadable.
 function attachmentSize(attachment = {}) {
-  const parsed = Number(attachment.size ?? attachment.fileSize ?? attachment.attachmentSize ?? 0);
+  const parsed = Number(attachment.size ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 

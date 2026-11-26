@@ -737,7 +737,9 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
     parentItemID: 10,
     attachmentContentType: 'application/pdf',
     attachmentText: 'full text '.repeat(30),
-    attachmentSize: 123,
+    // Zotero.Item has no size property; the size comes from a stat of getFilePath()'s path.
+    fileExists: async () => true,
+    getFilePath: () => '/storage/PDF/paper.pdf',
     getField: (field) => ({ title: 'PDF title', url: 'https://example.test/pdf' }[field] || ''),
     getTags: () => [{ tag: 'pdf-tag' }]
   };
@@ -763,6 +765,7 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
   await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 20 ? attachment : null) };
+  context.IOUtils = { stat: async (path) => ({ size: path === '/storage/PDF/paper.pdf' ? 123 : 0 }) };
   context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items, options }) => {
     calls.push(['snapshot', items[0].attachments[0].key, items[0].attachments[0].size]);
     calls.push(['abstract', items[0].abstractNote]);
@@ -1032,7 +1035,6 @@ test('attachment snapshots resolve the attachmentText promise', async () => {
     parentItemID: 10,
     attachmentContentType: 'application/pdf',
     attachmentText: Promise.resolve('real extracted text '.repeat(20)),
-    attachmentSize: 4096,
     getField: () => '',
     getTags: () => []
   };
@@ -1083,7 +1085,6 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
     parentItemID: 11,
     attachmentContentType: 'application/pdf',
     attachmentText: new Promise(() => {}),
-    attachmentSize: 4096,
     getField: () => '',
     getTags: () => []
   };
