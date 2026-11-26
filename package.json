@@ -4,6 +4,7 @@
   "version": "0.3.3",
   "scripts": {
     "package:xpi": "bash scripts/package-xpi.sh",
-    "test": "node --test"
+    "test": "node --test",
+    "lint": "bash scripts/lint.sh"
   }
 }

@@ -2,3 +2,4 @@ dist/
 # The written documentation under docs/ is private working material. The user guides are not.
 docs/*
 !docs/guides/
+tools/lint/node_modules/

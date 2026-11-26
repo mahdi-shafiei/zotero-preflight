@@ -1,0 +1,8 @@
+{
+  "name": "paper-reconciler-lint",
+  "private": true,
+  "description": "The linter CI runs over the plugin's JavaScript, kept apart from the root package so nothing it installs reaches the XPI, the release job or a plain npm ci at the root.",
+  "devDependencies": {
+    "eslint": "10.4.1"
+  }
+}

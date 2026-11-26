@@ -34,6 +34,23 @@ jobs:
       - name: Run tests
         run: npm test
 
+  # Rule 2: no function above complexity 10 or longer than 50 lines, with no exceptions. The linter
+  # comes from tools/lint's own lockfile, so the root package stays dependency-free and nothing it
+  # installs reaches the XPI or the release job.
+  lint:
+    name: Rule 2 lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Install the pinned linter
+        run: npm ci --prefix tools/lint
+      - name: No function above complexity 10 or 50 lines
+        run: npm run lint
+
   package:
     name: Package XPI
     runs-on: ubuntu-latest
