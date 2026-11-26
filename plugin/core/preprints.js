@@ -156,9 +156,18 @@ function extractPreprintContext({ url = '', extra = '' } = {}, { extractArxivId 
  */
 async function fetchPreprintMetadata(context, { fetchArxiv, fetchCrossref } = {}) {
   if (!context?.source) return null;
-  if (context.source === 'arxiv' && context.arxivId && fetchArxiv) return fetchArxiv(context.arxivId);
-  if (PREPRINT_SOURCES[context.source]?.doiBacked && context.doi && fetchCrossref) return fetchCrossref(context.doi);
+  if (canAskArxiv(context, fetchArxiv)) return fetchArxiv(context.arxivId);
+  if (canAskCrossref(context, fetchCrossref)) return fetchCrossref(context.doi);
   return null;
+}
+
+function canAskArxiv(context, fetchArxiv) {
+  return Boolean(context.source === 'arxiv' && context.arxivId && fetchArxiv);
+}
+
+// A DOI-backed server is asked through Crossref, by the DOI the context carries.
+function canAskCrossref(context, fetchCrossref) {
+  return Boolean(PREPRINT_SOURCES[context.source]?.doiBacked && context.doi && fetchCrossref);
 }
 
 const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, isPreprintDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };

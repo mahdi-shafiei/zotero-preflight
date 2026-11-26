@@ -63,19 +63,26 @@ const ARXIV_PATTERNS = [
  * @returns {string|null}
  */
 function extractArxivId({ url = '', extra = '' } = {}) {
+  return firstArxivId(`${url}`) || arxivIdFromStructuredExtra(extra);
+}
+
+// The id the first matching pattern captures, lowercased, or null.
+function firstArxivId(text) {
   for (const pattern of ARXIV_PATTERNS) {
-    const fromUrl = `${url}`.match(pattern);
-    if (fromUrl?.[1]) return fromUrl[1].toLowerCase();
+    const match = text.match(pattern);
+    if (match?.[1]) return match[1].toLowerCase();
   }
-  // A structured line: the field marker begins it, so "Listed as: Papers: arXiv:..." cannot match
-  // while "arXiv:2401.12345 [cs.LG]" and a `Citation Key:` line above it both can. Anchored per
-  // line rather than at the start of the field, because Extra holds several fields at once.
+  return null;
+}
+
+// A structured line: the field marker begins it, so "Listed as: Papers: arXiv:..." cannot match
+// while "arXiv:2401.12345 [cs.LG]" and a `Citation Key:` line above it both can. Anchored per line
+// rather than at the start of the field, because Extra holds several fields at once.
+function arxivIdFromStructuredExtra(extra) {
   for (const line of `${extra}`.split('\n')) {
     if (!/^[ \t]*arxiv[ \t]*(?:id)?[ \t]*[:=]/i.test(line)) continue;
-    for (const pattern of ARXIV_PATTERNS) {
-      const match = line.match(pattern);
-      if (match?.[1]) return match[1].toLowerCase();
-    }
+    const id = firstArxivId(line);
+    if (id) return id;
   }
   return null;
 }
@@ -214,14 +221,22 @@ async function fetchArxivMetadata(arxivId, { fetchImpl = fetch, timeoutMs } = {}
 async function fetchCrossrefMetadata(doi, { fetchImpl = fetch, timeoutMs } = {}) {
   const data = await fetchJsonWithRetry(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, { fetchImpl, retries: 3, baseDelayMs: 50, timeoutMs });
   if (!data) return null;
-  const work = data.message || data;
+  return crossrefWorkMetadata(data.message || data, doi);
+}
+
+function crossrefWorkMetadata(work, doi) {
   const year = work?.issued?.['date-parts']?.[0]?.[0];
   return {
-    title: Array.isArray(work.title) ? (work.title[0] || '') : (work.title || ''),
+    title: crossrefTitleOf(work),
     year: year ? String(year) : '',
     url: work.URL || '',
     DOI: doi
   };
+}
+
+// Crossref's `title` is an array; the first entry is the title and the rest are alternates.
+function crossrefTitleOf(work) {
+  return Array.isArray(work.title) ? (work.title[0] || '') : (work.title || '');
 }
 
 /**
@@ -272,19 +287,19 @@ function publishedDoiFrom(value) {
  * @returns {Promise<string>} a normalized published DOI, or ''
  */
 async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMetadata, fetchOpenAlex = fetchOpenAlexMetadata, ...request } = {}) {
-  const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
-  const ownDoi = normalizePreprintDoi(`${base.DOI || ''}`) || '';
+  const context = preprintContextOf(base);
+  const ownDoi = ownNormalizedDoiOf(base);
   // No preprint context and no preprint DOI means there is nothing to ask about, and asking would
   // spend a request per selected item to learn that.
-  if (!context?.source && !isPreprintDoi(ownDoi)) return '';
+  if (!hasPreprintIdentity(context, ownDoi)) return '';
 
   // arXiv is STATING where its own deposit was published, so its answer counts even when the item
   // already carries that DOI -- which is the usual shape, because core (like Zotero) will not group
   // a pair whose DOIs conflict, so a preprint sitting beside its published record is generally
   // already holding the published DOI. Requiring the stated DOI to differ from the item's own made
   // this yield nothing for exactly those groups.
-  if (context?.source === 'arxiv' && context.arxivId) {
-    const fromArxiv = publishedDoiFrom((await safeResolve((id) => fetchArxiv(id, request), context.arxivId))?.DOI);
+  if (isArxivContext(context)) {
+    const fromArxiv = publishedDoiOfAnswer(await safeResolve((id) => fetchArxiv(id, request), context.arxivId));
     if (fromArxiv) return fromArxiv;
   }
 
@@ -292,9 +307,36 @@ async function publishedDoiFromRegistries(base = {}, { fetchArxiv = fetchArxivMe
   // It is worth asking only when what we would ask with is a PREPRINT's identifier, in which case
   // a published DOI in the reply is the linkage. With a published DOI already in hand there is no
   // preprint to link from, and asking would spend a request to learn nothing.
-  const queryDoi = isPreprintDoi(ownDoi) ? ownDoi : (isPreprintDoi(context?.doi || '') ? context.doi : '');
+  const queryDoi = preprintQueryDoi(ownDoi, context);
   if (!queryDoi) return '';
-  return publishedDoiFrom((await safeResolve((doi) => fetchOpenAlex(doi, request), queryDoi))?.DOI);
+  return publishedDoiOfAnswer(await safeResolve((doi) => fetchOpenAlex(doi, request), queryDoi));
+}
+
+// A registry's answer, reduced to the published DOI it states, or ''.
+function publishedDoiOfAnswer(answer) {
+  return publishedDoiFrom(answer?.DOI);
+}
+
+function ownNormalizedDoiOf(base) {
+  return normalizePreprintDoi(`${base.DOI || ''}`) || '';
+}
+
+function preprintContextOf(base) {
+  return extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
+}
+
+function hasPreprintIdentity(context, ownDoi) {
+  return Boolean(context?.source) || isPreprintDoi(ownDoi);
+}
+
+function isArxivContext(context) {
+  return context?.source === 'arxiv' && Boolean(context.arxivId);
+}
+
+// The preprint DOI to ask OpenAlex with: the item's own when it is one, else the context's.
+function preprintQueryDoi(ownDoi, context) {
+  if (isPreprintDoi(ownDoi)) return ownDoi;
+  return isPreprintDoi(context?.doi || '') ? context.doi : '';
 }
 
 /**
@@ -324,13 +366,13 @@ async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetada
   const askCrossref = (doi) => fetchCrossref(doi, request);
   const askOpenAlex = (doi) => fetchOpenAlex(doi, request);
   let merged = { ...base };
-  const context = extractPreprintContext({ url: base.url || '', extra: base.extra || '' }, { extractArxivId });
+  const context = preprintContextOf(base);
   const preprintData = await safeResolve((ctx) => fetchPreprintMetadata(ctx, { fetchArxiv: askArxiv, fetchCrossref: askCrossref }), context);
   merged = mergeArxivMetadata(merged, preprintData);
-  if (base.DOI && (!preprintData || preprintData.DOI?.toLowerCase() !== base.DOI.toLowerCase())) {
+  if (crossrefMayAddToPreprint(base, preprintData)) {
     merged = mergeArxivMetadata(merged, await safeResolve(askCrossref, base.DOI));
   }
-  if (base.DOI && (!merged.title || !merged.year)) {
+  if (openAlexMayFillBlanks(base, merged)) {
     merged = mergeArxivMetadata(merged, await safeResolve(askOpenAlex, base.DOI));
   }
   // Beside the merged metadata rather than in it. This enrichment fills blanks and never overrules
@@ -350,6 +392,15 @@ async function enrichMetadataFromResolvers(base, { fetchArxiv = fetchArxivMetada
   merged.publishedDoi = publishedDoiFrom(preprintData?.DOI)
     || await publishedDoiFromRegistries(base, { fetchArxiv: async () => preprintData, fetchOpenAlex, ...request });
   return merged;
+}
+
+// Crossref is asked about the item's DOI unless the preprint source already answered for it.
+function crossrefMayAddToPreprint(base, preprintData) {
+  return Boolean(base.DOI) && (!preprintData || preprintData.DOI?.toLowerCase() !== base.DOI.toLowerCase());
+}
+
+function openAlexMayFillBlanks(base, merged) {
+  return Boolean(base.DOI) && (!merged.title || !merged.year);
 }
 
 const arxivApi = {

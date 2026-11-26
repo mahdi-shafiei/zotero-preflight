@@ -291,20 +291,25 @@ function setAttachmentField(item, field, value) {
  */
 function mergeTags(target, source) {
   if (typeof source?.getTags !== 'function' || typeof target?.addTag !== 'function') return false;
-  const existing = new Set(
-    (typeof target.getTags === 'function' ? target.getTags() || [] : [])
-      .map((tag) => tag?.tag || tag?.name || tag)
-      .filter(Boolean)
-  );
+  const existing = new Set(tagNamesOf(target));
   let changed = false;
   for (const tag of source.getTags() || []) {
-    const tagName = tag?.tag || tag?.name || tag;
+    const tagName = tagNameOf(tag);
     if (!tagName || existing.has(tagName)) continue;
     target.addTag(tagName, tag?.type);
     existing.add(tagName);
     changed = true;
   }
   return changed;
+}
+
+// A tag as Zotero returns it ({tag, type}), as some callers build it ({name}), or a bare string.
+function tagNameOf(tag) {
+  return tag?.tag || tag?.name || tag;
+}
+
+function tagNamesOf(item) {
+  return (typeof item.getTags === 'function' ? item.getTags() || [] : []).map(tagNameOf).filter(Boolean);
 }
 
 /**
@@ -600,24 +605,46 @@ function withRequestHeaders(fetchImpl, headers = {}) {
 async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 2, baseDelayMs = 100, timeoutMs = 10000, circuit = null } = {}) {
   const host = requestHost(url);
   const breaker = circuitFor(host);
-  const threshold = Number(circuit?.failureThreshold) > 0
-    ? Number(circuit.failureThreshold)
-    : DEFAULT_CIRCUIT_FAILURE_THRESHOLD;
-  const resetMs = Number(circuit?.resetMs) >= 0 ? Number(circuit.resetMs) : DEFAULT_CIRCUIT_RESET_MS;
-  const now = typeof circuit?.now === 'function' ? circuit.now : Date.now;
+  const policy = circuitPolicy(circuit);
 
   // Open, and still inside the reset window: fail fast, and fail as UNAVAILABILITY. Returning
   // null here would make an open breaker read as "this record is not in the registry", which is
   // the defect this repository spent a change removing -- the user would be told their
   // library needs nothing because the plugin had stopped asking.
   const isTrial = Boolean(breaker.openedAt);
+  refuseWhileOpen(host, breaker, policy, isTrial);
+  const verdicts = breakerVerdicts(breaker, policy, isTrial);
+
+  let lastFailure = 'no response';
+  for (let attempt = 0; attempt < retries; attempt++) {
+    const outcome = await attemptFetch(url, readBody, { fetchImpl, timeoutMs, host }, verdicts);
+    if (outcome.settled) return outcome.body;
+    lastFailure = outcome.failure;
+    if (attempt < retries - 1) await sleep(baseDelayMs * (attempt + 1));
+  }
+  throw verdicts.failed(unreachableError(host, retries, lastFailure));
+}
+
+// A caller's breaker settings, each falling back to the default when absent or out of range.
+function circuitPolicy(circuit) {
+  return {
+    threshold: Number(circuit?.failureThreshold) > 0 ? Number(circuit.failureThreshold) : DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
+    resetMs: Number(circuit?.resetMs) >= 0 ? Number(circuit.resetMs) : DEFAULT_CIRCUIT_RESET_MS,
+    now: typeof circuit?.now === 'function' ? circuit.now : Date.now
+  };
+}
+
+function refuseWhileOpen(host, breaker, { threshold, resetMs, now }, isTrial) {
   if (isTrial && now() - breaker.openedAt < resetMs) {
     throw new ServiceUnavailableError(
       `${host} is not being called: ${threshold} consecutive failures, retrying in ${Math.max(0, Math.ceil((resetMs - (now() - breaker.openedAt)) / 1000))}s`,
       UNAVAILABLE_CIRCUIT_OPEN
     );
   }
+}
 
+// How an attempt's verdict moves the host's breaker.
+function breakerVerdicts(breaker, { threshold, now }, isTrial) {
   // A host that answers -- with a record, with nothing, or with a status that settles the
   // question -- is a healthy host. Closing on an answered absence matters: a scan over records a
   // registry genuinely lacks would otherwise trip the breaker on its own.
@@ -639,50 +666,58 @@ async function fetchBodyWithRetry(url, readBody, { fetchImpl = fetch, retries = 
     if (breaker.failures >= threshold) breaker.openedAt = now();
     return error;
   };
+  return { answered, failed };
+}
 
-  let lastFailure = 'no response';
-  for (let attempt = 0; attempt < retries; attempt++) {
-    try {
-      const res = await withTimeout((signal) => fetchImpl(url, signal ? { signal } : undefined), timeoutMs);
-      if (res.ok) {
-        const body = await withTimeout(() => readBody(res), timeoutMs);
-        answered();
-        return body;
-      }
-      if (res.status === RATE_LIMITED_HTTP_STATUS) {
-        throw failed(new ServiceUnavailableError(
-          `${host} unavailable: HTTP ${RATE_LIMITED_HTTP_STATUS}, rate limited, not retried`,
-          UNAVAILABLE_RATE_LIMITED
-        ));
-      }
-      if (UNAUTHORIZED_HTTP_STATUSES.has(res.status)) {
-        throw failed(new ServiceUnavailableError(
-          `${host} unavailable: HTTP ${res.status}, credentials or budget refused, not retried`,
-          UNAVAILABLE_CREDENTIALS
-        ));
-      }
-      // Only a status we can read establishes absence. A response that reports failure without
-      // one cannot be classified, so it is retried and then reported as unavailable -- the same
-      // treatment as a network error, and the conservative direction.
-      if (Number.isFinite(res.status) && !TRANSIENT_HTTP_STATUSES.has(res.status)) {
-        answered();
-        return null;
-      }
-      lastFailure = Number.isFinite(res.status) ? `HTTP ${res.status}` : 'response not ok';
-    } catch (error) {
-      // The rate-limit and credentials verdicts above are final; they must not be swallowed into
-      // another attempt, and `failed` has already counted them.
-      if (error instanceof ServiceUnavailableError) throw error;
-      // A network failure or an unreadable body is worth another attempt, and is unavailability
-      // rather than absence if the attempts run out.
-      lastFailure = error?.message ? `${error.message}` : 'request failed';
+// One request. Settled with a body (or null for an answered absence), or a failure worth retrying;
+// a final verdict -- rate limited, credentials refused -- throws.
+async function attemptFetch(url, readBody, { fetchImpl, timeoutMs, host }, verdicts) {
+  try {
+    const res = await withTimeout((signal) => fetchImpl(url, signal ? { signal } : undefined), timeoutMs);
+    if (res.ok) {
+      const body = await withTimeout(() => readBody(res), timeoutMs);
+      verdicts.answered();
+      return { settled: true, body };
     }
-    if (attempt < retries - 1) await sleep(baseDelayMs * (attempt + 1));
+    return settleUnansweredResponse(res, host, verdicts);
+  } catch (error) {
+    // The rate-limit and credentials verdicts are final; they must not be swallowed into
+    // another attempt, and `failed` has already counted them.
+    if (error instanceof ServiceUnavailableError) throw error;
+    // A network failure or an unreadable body is worth another attempt, and is unavailability
+    // rather than absence if the attempts run out.
+    return { settled: false, failure: error?.message ? `${error.message}` : 'request failed' };
   }
-  throw failed(new ServiceUnavailableError(
+}
+
+function settleUnansweredResponse(res, host, verdicts) {
+  if (res.status === RATE_LIMITED_HTTP_STATUS) {
+    throw verdicts.failed(new ServiceUnavailableError(
+      `${host} unavailable: HTTP ${RATE_LIMITED_HTTP_STATUS}, rate limited, not retried`,
+      UNAVAILABLE_RATE_LIMITED
+    ));
+  }
+  if (UNAUTHORIZED_HTTP_STATUSES.has(res.status)) {
+    throw verdicts.failed(new ServiceUnavailableError(
+      `${host} unavailable: HTTP ${res.status}, credentials or budget refused, not retried`,
+      UNAVAILABLE_CREDENTIALS
+    ));
+  }
+  // Only a status we can read establishes absence. A response that reports failure without
+  // one cannot be classified, so it is retried and then reported as unavailable -- the same
+  // treatment as a network error, and the conservative direction.
+  if (Number.isFinite(res.status) && !TRANSIENT_HTTP_STATUSES.has(res.status)) {
+    verdicts.answered();
+    return { settled: true, body: null };
+  }
+  return { settled: false, failure: Number.isFinite(res.status) ? `HTTP ${res.status}` : 'response not ok' };
+}
+
+function unreachableError(host, retries, lastFailure) {
+  return new ServiceUnavailableError(
     `${host} unavailable after ${retries} attempt${retries === 1 ? '' : 's'}: ${lastFailure}`,
     UNAVAILABLE_UNREACHABLE
-  ));
+  );
 }
 
 /**

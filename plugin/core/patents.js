@@ -134,6 +134,11 @@ async function fetchUsptoPatentMetadata(patentNumber, { fetchImpl = fetch, apiKe
   // it rather than rebuilding it, which is what keeps the timeout attached; see withRequestHeaders.
   const withKey = withRequestHeaders(fetchImpl, { [USPTO_API_KEY_HEADER]: key, accept: 'application/json' });
   const data = await fetchJsonWithRetry(url, { fetchImpl: withKey, retries, baseDelayMs, timeoutMs });
+  return patentMetadataOrNull(data);
+}
+
+// A search answer as patent metadata, or null when it holds nothing this plugin maps.
+function patentMetadataOrNull(data) {
   if (!data) return null;
   const mapped = patentMetadataFromUspto(data);
   return Object.keys(mapped).length ? mapped : null;

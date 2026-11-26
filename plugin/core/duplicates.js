@@ -161,12 +161,15 @@ function creatorMatchKeys(creators = []) {
   for (const creator of creators || []) {
     const last = normalizeComparisonText(creator?.lastName ?? creator?.last ?? '');
     if (!last) continue;
-    const initial = Number(creator?.fieldMode) === 1
-      ? ''
-      : normalizeComparisonText(creator?.firstName ?? creator?.first ?? '').charAt(0);
-    keys.push(`${last}|${initial}`);
+    keys.push(`${last}|${creatorInitial(creator)}`);
   }
   return keys;
+}
+
+// A one-field name has no first name, so its key carries no initial.
+function creatorInitial(creator) {
+  if (Number(creator?.fieldMode) === 1) return '';
+  return normalizeComparisonText(creator?.firstName ?? creator?.first ?? '').charAt(0);
 }
 
 /**
@@ -477,16 +480,21 @@ function normalizeDuplicateOptions(options) {
 function similarityScore(a, b, weights = WEIGHTS) {
   const normalizedWeights = normalizeWeights(weights);
   let score = 0;
-  if (a.doi && b.doi && a.doi === b.doi) score += normalizedWeights.doi;
-  if (a.arxivId && b.arxivId && a.arxivId === b.arxivId) score += normalizedWeights.arxivId;
-  if (a.title && b.title && a.title === b.title && isDiscriminatingTitle(a.title)) {
+  if (sameKnownValue(a, b, 'doi')) score += normalizedWeights.doi;
+  if (sameKnownValue(a, b, 'arxivId')) score += normalizedWeights.arxivId;
+  if (sameKnownValue(a, b, 'title') && isDiscriminatingTitle(a.title)) {
     score += normalizedWeights.title;
   }
-  if (a.year && b.year && a.year === b.year) score += normalizedWeights.year;
-  if (a.abstract && b.abstract && a.abstract === b.abstract && isDiscriminatingAbstract(a.abstract)) {
+  if (sameKnownValue(a, b, 'year')) score += normalizedWeights.year;
+  if (sameKnownValue(a, b, 'abstract') && isDiscriminatingAbstract(a.abstract)) {
     score += normalizedWeights.abstract;
   }
   return score;
+}
+
+// Both fingerprints carry this key, and carry the same value for it.
+function sameKnownValue(a, b, key) {
+  return a[key] && b[key] && a[key] === b[key];
 }
 
 /**

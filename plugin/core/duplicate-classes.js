@@ -66,6 +66,14 @@ function venueText(item) {
   return '';
 }
 
+// What a venue and a locator each say, as the verdict's `why` lines.
+function publishedEvidence(venue, locator) {
+  const lines = [];
+  if (venue) lines.push(`venue "${venue}"`);
+  if (locator) lines.push('volume, issue or pages');
+  return lines;
+}
+
 /**
  * What a single record is, judged against its own fields, with the tier of that judgement.
  *
@@ -98,8 +106,7 @@ function recordVerdict(item = {}) {
   const normalizedDoi = doiIdentityKey(doi);
 
   if (venue || locator) {
-    if (venue) why.push(`venue "${venue}"`);
-    if (locator) why.push('volume, issue or pages');
+    why.push(...publishedEvidence(venue, locator));
     return { says: 'published', tier: EVIDENCE_TIERS.INFERRED, contradicted: !PAPER_TYPES.includes(declaredType), declaredType, doi: normalizedDoi, why };
   }
 
@@ -256,13 +263,21 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   // outcome that must never happen here. Measured: 113 records carrying one arXiv DOI produced 112
   // tier-1 `-> preprint` proposals, because the venue safeguard cannot fire on records that have
   // no venue (none of the 113 had one).
-  if (items.length > MAX_DUPLICATE_SET_SIZE) {
-    const sharedKey = sharedKeyOf(items);
-    if (sharedKey) return { ...result('dataDefect', EVIDENCE_TIERS.NONE, false), sharedKey };
-  }
+  const defect = dataDefectClass(items, result);
+  if (defect) return defect;
   const declaredTypes = new Set(members.map((m) => m.declaredType));
   if (declaredTypes.size === 1) return result('sameType', EVIDENCE_TIERS.NONE, true);
+  return classifyMixedTypes(members, confirmedPublishedDois, result);
+}
 
+function dataDefectClass(items, result) {
+  if (items.length <= MAX_DUPLICATE_SET_SIZE) return null;
+  const sharedKey = sharedKeyOf(items);
+  return sharedKey ? { ...result('dataDefect', EVIDENCE_TIERS.NONE, false), sharedKey } : null;
+}
+
+// A group whose members declare more than one type.
+function classifyMixedTypes(members, confirmedPublishedDois, result) {
   // A software member vetoes the group before anything else is considered. The code is a distinct
   // artifact of the same work, so merging the set would take the software with it -- 405 of this
   // library's sets. No tier of evidence turns this into a merge, which is why the veto comes first.
@@ -286,31 +301,37 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
 
   const preprints = members.filter((m) => m.declaredType === 'preprint');
   const published = members.filter((m) => m.says === 'published' && PAPER_TYPES.includes(m.declaredType));
-  if (preprints.length && published.length) {
-    // The caller's set holds the published DOIs a registry tied to a preprint. Matched on the
-    // record's own normalized DOI -- never on the `why` text, which is prose for a human.
-    // Keyed here rather than trusting the caller's formatting: the set is the one half of this
-    // comparison that comes from outside the module, and a caller handing over a registry's
-    // answer verbatim -- a doi.org URL, mixed case -- must not silently match nothing.
-    const confirmedKeys = isKeySet(confirmedPublishedDois)
-      ? new Set([...confirmedPublishedDois].map((value) => doiIdentityKey(`${value || ''}`)).filter(Boolean))
-      : null;
-    const confirmed = confirmedKeys
-      ? published.find((m) => m.doi && confirmedKeys.has(m.doi))
-      : null;
-    // The linkage decides the tier, and the tier decides whether anything is proposed.
-    if (!confirmed) return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
-    return result('preprintAndPublished', EVIDENCE_TIERS.LINKAGE, false, preprints.map((m) => ({
-      index: m.index,
-      ref: m.ref,
-      fromType: 'preprint',
-      toType: confirmed.declaredType,
-      tier: EVIDENCE_TIERS.LINKAGE,
-      why: [`a registry ties this preprint to the published record`]
-    })));
-  }
+  if (preprints.length && published.length) return classifyPreprintBesidePublished(preprints, published, confirmedPublishedDois, result);
 
   return result('unclassified', EVIDENCE_TIERS.NONE, false);
+}
+
+function classifyPreprintBesidePublished(preprints, published, confirmedPublishedDois, result) {
+  const confirmed = confirmedPublishedMember(published, confirmedPublishedDois);
+  // The linkage decides the tier, and the tier decides whether anything is proposed.
+  if (!confirmed) return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
+  return result('preprintAndPublished', EVIDENCE_TIERS.LINKAGE, false, preprints.map((m) => ({
+    index: m.index,
+    ref: m.ref,
+    fromType: 'preprint',
+    toType: confirmed.declaredType,
+    tier: EVIDENCE_TIERS.LINKAGE,
+    why: [`a registry ties this preprint to the published record`]
+  })));
+}
+
+// The caller's set holds the published DOIs a registry tied to a preprint. Matched on the record's
+// own normalized DOI -- never on the `why` text, which is prose for a human. Keyed here rather than
+// trusting the caller's formatting: the set is the one half of this comparison that comes from
+// outside the module, and a caller handing over a registry's answer verbatim -- a doi.org URL,
+// mixed case -- must not silently match nothing.
+function confirmedPublishedMember(published, confirmedPublishedDois) {
+  const confirmedKeys = isKeySet(confirmedPublishedDois)
+    ? new Set([...confirmedPublishedDois].map((value) => doiIdentityKey(`${value || ''}`)).filter(Boolean))
+    : null;
+  return confirmedKeys
+    ? published.find((m) => m.doi && confirmedKeys.has(m.doi))
+    : null;
 }
 
 // What each refused class means, in the words a person reads. The kind is a machine name and

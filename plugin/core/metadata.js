@@ -61,6 +61,18 @@ function cloneCreator(creator) {
  * @returns {{fields: object, creators: object[], changed: boolean}}
  */
 function buildMetadataUpdatePlan(current = {}, incoming = {}, { overwrite = true } = {}) {
+  const fields = changedFields(current, incoming, overwrite);
+  const creators = creatorsToSupply(current, incoming, overwrite);
+
+  return {
+    fields,
+    creators,
+    changed: Object.keys(fields).length > 0 || creators.length > 0
+  };
+}
+
+// The incoming fields that would change the item, trimmed; blanks never overwrite.
+function changedFields(current, incoming, overwrite) {
   const fields = {};
   for (const field of METADATA_UPDATE_FIELDS) {
     const value = incoming[field];
@@ -69,18 +81,17 @@ function buildMetadataUpdatePlan(current = {}, incoming = {}, { overwrite = true
     if (sameValue(current[field], value)) continue;
     fields[field] = `${value}`.trim();
   }
+  return fields;
+}
 
+// The incoming creators, copied, when they may replace the item's: always under overwrite, and
+// otherwise only when the item has none.
+function creatorsToSupply(current, incoming, overwrite) {
   const currentCreators = current.creators || [];
   const shouldUpdateCreators = overwrite || !currentCreators.length;
-  const creators = Array.isArray(incoming.creators) && incoming.creators.length && shouldUpdateCreators
+  return Array.isArray(incoming.creators) && incoming.creators.length && shouldUpdateCreators
     ? incoming.creators.map(cloneCreator)
     : [];
-
-  return {
-    fields,
-    creators,
-    changed: Object.keys(fields).length > 0 || creators.length > 0
-  };
 }
 
 const metadataApi = {

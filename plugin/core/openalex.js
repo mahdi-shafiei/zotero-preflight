@@ -110,18 +110,24 @@ function splitCreatorName(displayName = '') {
   if (!name) return null;
   if (isOrganisationName(name)) return singleFieldCreator(name);
 
-  // Exactly one comma is the inverted "Family, Given" convention. More than one means the string
-  // is not one name -- the corpus holds two authors and two degrees in a single field -- and
-  // guessing a split there would invent structure the source never carried.
   const commaParts = name.split(',');
-  if (commaParts.length === 2) {
-    const family = commaParts[0].trim();
-    const given = commaParts[1].trim();
-    if (family && given) return { firstName: given, lastName: family, creatorType: 'author' };
-    return singleFieldCreator(name);
-  }
-  if (commaParts.length > 2) return singleFieldCreator(name);
+  if (commaParts.length > 1) return splitCommaName(name, commaParts);
+  return splitSpacedName(name);
+}
 
+// Exactly one comma is the inverted "Family, Given" convention. More than one means the string is
+// not one name -- the corpus holds two authors and two degrees in a single field -- and guessing a
+// split there would invent structure the source never carried.
+function splitCommaName(name, commaParts) {
+  if (commaParts.length > 2) return singleFieldCreator(name);
+  const family = commaParts[0].trim();
+  const given = commaParts[1].trim();
+  if (family && given) return { firstName: given, lastName: family, creatorType: 'author' };
+  return singleFieldCreator(name);
+}
+
+// A name with no comma: the family name is the last word, with any lowercase particles before it.
+function splitSpacedName(name) {
   const parts = name.split(' ').filter(Boolean);
   if (parts.length === 1) return singleFieldCreator(name);
 
@@ -167,6 +173,34 @@ function assignNonBlank(target, key, value) {
   if (value !== undefined && value !== null && `${value}`.trim() !== '') target[key] = `${value}`.trim();
 }
 
+// A work's DOI as its identity key, from `ids.doi` where OpenAlex gives one.
+function openAlexDoiOf(work) {
+  return doiIdentityKey(work?.ids?.doi || work?.doi || '');
+}
+
+function openAlexAbstractOf(work) {
+  return reconstructAbstract(work?.abstract_inverted_index || {});
+}
+
+function openAlexLandingPageOf(work) {
+  return work?.primary_location?.landing_page_url || '';
+}
+
+function openAlexPublicationDateOf(work) {
+  return work.publication_date || (work.publication_year ? String(work.publication_year) : '');
+}
+
+// The venue fields, each '' where OpenAlex has nothing, so assignNonBlank skips it.
+function openAlexVenueOf(work) {
+  const source = work?.primary_location?.source;
+  const biblio = work?.biblio;
+  return {
+    publicationTitle: source?.display_name || '',
+    volume: biblio?.volume || '',
+    issue: biblio?.issue || ''
+  };
+}
+
 /**
  * An OpenAlex work as Zotero fields, for the metadata updater.
  *
@@ -178,19 +212,20 @@ function assignNonBlank(target, key, value) {
  */
 function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
   const out = {};
-  const doi = doiIdentityKey(work?.ids?.doi || work?.doi || '');
-  const publicationDate = work.publication_date || (work.publication_year ? String(work.publication_year) : '');
+  const doi = openAlexDoiOf(work);
+  const publicationDate = openAlexPublicationDateOf(work);
   const pages = formatPages(work?.biblio || {});
-  const abstractNote = reconstructAbstract(work?.abstract_inverted_index || {});
+  const abstractNote = openAlexAbstractOf(work);
   const creators = hydrateZoteroCreatorsFromAuthorships(work?.authorships || []);
+  const venue = openAlexVenueOf(work);
 
   assignNonBlank(out, 'title', work.display_name || work.title || '');
   assignNonBlank(out, 'date', publicationDate);
   assignNonBlank(out, 'DOI', doi);
   assignNonBlank(out, 'url', pickOpenAlexUrl(work));
-  assignNonBlank(out, 'publicationTitle', work?.primary_location?.source?.display_name || '');
-  assignNonBlank(out, 'volume', work?.biblio?.volume || '');
-  assignNonBlank(out, 'issue', work?.biblio?.issue || '');
+  assignNonBlank(out, 'publicationTitle', venue.publicationTitle);
+  assignNonBlank(out, 'volume', venue.volume);
+  assignNonBlank(out, 'issue', venue.issue);
   assignNonBlank(out, 'pages', pages);
   assignNonBlank(out, 'language', work.language || '');
   assignNonBlank(out, 'abstractNote', abstractNote);
@@ -207,14 +242,14 @@ function hydrateZoteroMetadataFromOpenAlexWork(work = {}) {
  * @returns {object} title, year, DOI, url, and abstract or creators when present
  */
 function hydrateFromOpenAlexWork(work = {}) {
-  const doi = doiIdentityKey(work?.ids?.doi || work?.doi || '');
+  const doi = openAlexDoiOf(work);
   const out = {
     title: work.display_name || '',
     year: work.publication_year ? String(work.publication_year) : '',
     DOI: doi || '',
-    url: work?.primary_location?.landing_page_url || ''
+    url: openAlexLandingPageOf(work)
   };
-  const abstractNote = reconstructAbstract(work?.abstract_inverted_index || {});
+  const abstractNote = openAlexAbstractOf(work);
   const creators = hydrateCreatorsFromAuthorships(work?.authorships || []);
   if (abstractNote) out.abstractNote = abstractNote;
   if (creators.length) out.creators = creators;
@@ -313,15 +348,24 @@ function hasAuthorOverlap(queryCreators = [], authorships = []) {
  * @returns {boolean}
  */
 function isHighConfidenceTitleMatch(itemMetadata = {}, work = {}) {
+  if (!titlesMatch(itemMetadata, work)) return false;
+  if (!knownYearsAgree(itemMetadata, work)) return false;
+  return hasAuthorOverlap(itemMetadata.creators || [], work.authorships || []);
+}
+
+// Equal normalized titles, and never two blank ones.
+function titlesMatch(itemMetadata, work) {
   const currentTitle = normalizeComparableTitle(itemMetadata.title || '');
   const workTitle = normalizeComparableTitle(work.display_name || work.title || '');
-  if (!currentTitle || currentTitle !== workTitle) return false;
+  return Boolean(currentTitle) && currentTitle === workTitle;
+}
 
+// A year missing on either side is no disagreement.
+function knownYearsAgree(itemMetadata, work) {
   const currentYear = extractYear(itemMetadata.year || itemMetadata.date || '');
   const workYear = extractYear(work.publication_year || work.publication_date || '');
-  if (currentYear && workYear && currentYear !== workYear) return false;
-
-  return hasAuthorOverlap(itemMetadata.creators || [], work.authorships || []);
+  if (!currentYear || !workYear) return true;
+  return currentYear === workYear;
 }
 
 // The key travels as a bearer token, not in the query string. OpenAlex documents both forms and
@@ -356,10 +400,7 @@ function withOpenAlexKey(fetchImpl, apiKey) {
  * @throws {ServiceUnavailableError} when OpenAlex never answered
  */
 async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey, timeoutMs } = {}) {
-  const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
-  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs });
-  if (!data) return null;
-  const work = data?.results?.[0];
+  const work = await fetchOpenAlexWorkByDoi(doi, { fetchImpl, apiKey, timeoutMs });
   if (!work) return null;
   const md = hydrateFromOpenAlexWork(work);
   if (!md.DOI) md.DOI = (doi || '').toLowerCase();
@@ -380,18 +421,34 @@ async function fetchOpenAlexMetadata(doi, { fetchImpl = fetch, apiKey, timeoutMs
  * @throws {ServiceUnavailableError} when OpenAlex never answered
  */
 async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fetch, apiKey, timeoutMs } = {}) {
+  const request = { fetchImpl, apiKey, timeoutMs };
   const doi = doiIdentityKey(itemMetadata.DOI || itemMetadata.doi || '');
-  if (doi) {
-    const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
-      const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs });
-    const work = data?.results?.[0];
-    if (!work) return null;
-    const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
-    if (!metadata.DOI) metadata.DOI = doi;
-    metadata.matchSource = 'doi';
-    return metadata;
-  }
+  if (doi) return fetchZoteroMetadataByDoi(doi, request);
+  return fetchZoteroMetadataByTitle(itemMetadata, request);
+}
 
+// The retry policy every OpenAlex request shares, with the key applied as a header.
+function openAlexRequestOptions({ fetchImpl, apiKey, timeoutMs }) {
+  return { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs };
+}
+
+// The one work OpenAlex files under this DOI, or undefined.
+async function fetchOpenAlexWorkByDoi(doi, request) {
+  const encodedDoi = encodeURIComponent(`https://doi.org/${doi}`);
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?filter=doi:${encodedDoi}&per-page=1`, openAlexRequestOptions(request));
+  return data?.results?.[0];
+}
+
+async function fetchZoteroMetadataByDoi(doi, request) {
+  const work = await fetchOpenAlexWorkByDoi(doi, request);
+  if (!work) return null;
+  const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
+  if (!metadata.DOI) metadata.DOI = doi;
+  metadata.matchSource = 'doi';
+  return metadata;
+}
+
+async function fetchZoteroMetadataByTitle(itemMetadata, request) {
   // Sanitized for the query as well as for the comparison: the raw title is what OpenAlex's
   // own matcher is asked about, so cleaning only the comparison key would still send it "<i>"
   // and the gate might never see the right candidate to match.
@@ -399,7 +456,7 @@ async function fetchOpenAlexMetadataForItem(itemMetadata = {}, { fetchImpl = fet
   if (!title) return null;
   const year = extractYear(itemMetadata.year || itemMetadata.date || '');
   const filters = year ? `&filter=publication_year:${encodeURIComponent(year)}` : '';
-  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}`, { fetchImpl: withOpenAlexKey(fetchImpl, apiKey), retries: 3, baseDelayMs: 50, timeoutMs });
+  const data = await fetchJsonWithRetry(`https://api.openalex.org/works?search=${encodeURIComponent(title)}&per-page=5${filters}`, openAlexRequestOptions(request));
   const work = (data?.results || []).find((candidate) => isHighConfidenceTitleMatch(itemMetadata, candidate));
   if (!work) return null;
   const metadata = hydrateZoteroMetadataFromOpenAlexWork(work);
