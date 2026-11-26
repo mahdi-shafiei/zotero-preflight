@@ -301,10 +301,15 @@ const NON_REGULAR_ITEM_TYPES = new Set(['note', 'attachment', 'annotation']);
 
 function isRegularItemSnapshot(item = {}) {
   if (!item?.key || item.deleted) return false;
-  if (typeof item.isRegularItem === 'function' && !item.isRegularItem()) return false;
-  if (typeof item.isTopLevelItem === 'function' && !item.isTopLevelItem()) return false;
+  if (liveItemSaysNotRegular(item)) return false;
   if (NON_REGULAR_ITEM_TYPES.has(item.itemType) || NON_REGULAR_ITEM_TYPES.has(item.itemTypeID)) return false;
   return !isAttachmentLike(item);
+}
+
+// A live Zotero item answers for itself; a snapshot has no such methods and is judged by its type.
+function liveItemSaysNotRegular(item) {
+  if (typeof item.isRegularItem === 'function' && !item.isRegularItem()) return true;
+  return typeof item.isTopLevelItem === 'function' && !item.isTopLevelItem();
 }
 
 function stripDoiUrlArtifacts(doi = '') {
@@ -508,14 +513,17 @@ function normalizePatentNumber(value = '') {
  * @returns {string} a normalized patent number, or ''
  */
 function patentNumberFrom(item = {}) {
-  const url = `${getField(item, 'url') || item.url || ''}`;
-  const host = url.match(/^[a-z]+:\/\/([^/?#]+)/i)?.[1]?.toLowerCase() || '';
-  if (PATENT_URL_HOSTS.includes(host)) {
-    const fromUrl = normalizePatentNumber(decodeURIComponent(url.slice(url.indexOf(host) + host.length)));
-    if (fromUrl) return fromUrl;
-  }
+  const fromUrl = patentNumberFromUrl(`${getField(item, 'url') || item.url || ''}`);
+  if (fromUrl) return fromUrl;
   const labelled = `${getExtra(item)}`.match(PATENT_EXTRA_LINE_RX)?.[1];
   return labelled ? normalizePatentNumber(labelled) : '';
+}
+
+// The number in a patent office's own url, or '' for any other host.
+function patentNumberFromUrl(url) {
+  const host = url.match(/^[a-z]+:\/\/([^/?#]+)/i)?.[1]?.toLowerCase() || '';
+  if (!PATENT_URL_HOSTS.includes(host)) return '';
+  return normalizePatentNumber(decodeURIComponent(url.slice(url.indexOf(host) + host.length)));
 }
 
 // The fields that identify a patent. `place` and `legalStatus` are deliberately absent: both are
@@ -542,11 +550,13 @@ function missingPatentFields(item = {}) {
   const missing = [];
   if (isBlank(getField(item, 'patentNumber') || item.patentNumber)) missing.push('patentNumber');
   if (!hasInventor(item)) missing.push('inventor');
-  for (const field of PATENT_IDENTIFYING_FIELDS) {
-    if (field === 'patentNumber') continue;
-    if (isBlank(getField(item, field) || item[field])) missing.push(field);
-  }
+  missing.push(...missingIdentifyingFields(item));
   return missing;
+}
+
+// The identifying fields other than the number, which is asked first and separately.
+function missingIdentifyingFields(item) {
+  return PATENT_IDENTIFYING_FIELDS.filter((field) => field !== 'patentNumber' && isBlank(getField(item, field) || item[field]));
 }
 
 /**
@@ -649,11 +659,12 @@ function isSupplementaryAttachment(attachment = {}) {
   const url = `${getAttachmentField(attachment, 'url') ?? ''}`;
 
   if (SUPPLEMENTARY_FILENAME_RX.test(filename) || SUPPLEMENTARY_FILENAME_RX.test(title)) return true;
-  for (const candidate of [filename, url]) {
-    // A query string or fragment sits after the extension in a url and would otherwise hide it.
-    if (SUPPLEMENTARY_FILE_EXTENSION_RX.test(`${candidate}`.split(/[?#]/)[0])) return true;
-  }
-  return false;
+  return [filename, url].some(hasSupplementaryExtension);
+}
+
+// A query string or fragment sits after the extension in a url and would otherwise hide it.
+function hasSupplementaryExtension(candidate) {
+  return SUPPLEMENTARY_FILE_EXTENSION_RX.test(`${candidate}`.split(/[?#]/)[0]);
 }
 
 /**
@@ -1119,8 +1130,12 @@ function createCitationKeyAllocator(taken = new Set()) {
 
 function makeCitationKey(item = {}, allocator = createCitationKeyAllocator()) {
   const title = asciiKeyText(getField(item, 'title') || item.title || item.key || 'item');
-  const year = `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || 'nodate';
+  const year = citationKeyYear(item);
   return allocator.allocate(`${(title.split(' ').slice(0, 3).join('-') || 'item')}-${year}`);
+}
+
+function citationKeyYear(item) {
+  return `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || 'nodate';
 }
 
 function makeAction(id, category, risk, label, itemRefs, changes) {
@@ -1150,15 +1165,11 @@ function summarize(issues, actions, { truncated = false, totalIssues = issues.le
  * @returns {object} the plan
  * @throws {Error} when validation is on and the plan is malformed
  */
-function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions, byRule = null, records = null } = {}) {
-  const normalizedScope = {
-    kind: scope.kind || 'selection',
-    libraryID: scope.libraryID ?? null,
-    itemCount: scope.itemCount ?? 0
-  };
+function createRepairPlan(options = {}) {
+  const { id, scope, issues, actions, validate, truncated, totalIssues, totalActions, byRule, records } = planOptionsWithDefaults(options);
   const plan = {
     id,
-    scope: normalizedScope,
+    scope: planScopeOf(scope),
     summary: summarize(issues, actions, { truncated, totalIssues: totalIssues ?? issues.length, totalActions: totalActions ?? actions.length }),
     issues,
     actions
@@ -1179,6 +1190,18 @@ function createRepairPlan({ id = `scan-${Date.now()}`, scope = {}, issues = [], 
   if (isRecordMap(records) && records.size) plan.records = records;
   if (validate) validateRepairPlan(plan);
   return plan;
+}
+
+function planOptionsWithDefaults({ id = `scan-${Date.now()}`, scope = {}, issues = [], actions = [], validate = true, truncated = false, totalIssues, totalActions, byRule = null, records = null } = {}) {
+  return { id, scope, issues, actions, validate, truncated, totalIssues, totalActions, byRule, records };
+}
+
+function planScopeOf(scope) {
+  return {
+    kind: scope.kind || 'selection',
+    libraryID: scope.libraryID ?? null,
+    itemCount: scope.itemCount ?? 0
+  };
 }
 
 /**
@@ -1220,21 +1243,11 @@ function makeCollector(options = {}) {
   const issues = [];
   const orphans = { rule: 'findings without an action', issues: 0 };
 
-  const ruleFor = (action) => {
-    const reportOnly = isReportOnlyAction(action);
-    const rule = `${action.category} / ${action.label}`;
-    const key = `${reportOnly ? 'report' : 'apply'}\u0000${rule}`;
-    if (!rules.has(key)) {
-      rules.set(key, { rule, category: action.category, label: action.label, reportOnly, total: 0, shown: 0, issues: 0 });
-    }
-    return rules.get(key);
-  };
-
   return {
     stats,
     addAction(action) {
       stats.totalActions += 1;
-      const rule = ruleFor(action);
+      const rule = collectorRuleFor(rules, action);
       rule.total += 1;
       if (rule.shown >= maxActions) {
         stats.truncated = true;
@@ -1248,10 +1261,7 @@ function makeCollector(options = {}) {
     // An issue is kept while it explains a kept action, and counts against that action's rule.
     addIssue(issue) {
       stats.totalIssues += 1;
-      const actionIDs = issue.actionIDs || [];
-      const owner = actionIDs.length
-        ? actionIDs.map((id) => ruleOfAction.get(id)).find(Boolean)
-        : orphans;
+      const owner = issueOwner(issue, ruleOfAction, orphans);
       if (!owner || owner.issues >= maxIssues) {
         stats.truncated = true;
         return false;
@@ -1261,12 +1271,34 @@ function makeCollector(options = {}) {
       return true;
     },
     finish() {
-      const byRule = [...rules.values()].map(({ rule, category, label, reportOnly, total, shown }) => ({
-        rule, category, label, reportOnly, total, shown
-      }));
-      return { actions, issues, truncated: stats.truncated, byRule };
+      return { actions, issues, truncated: stats.truncated, byRule: ruleSummaries(rules) };
     }
   };
+}
+
+// The collector's bucket for an action's rule, created on first use.
+function collectorRuleFor(rules, action) {
+  const reportOnly = isReportOnlyAction(action);
+  const rule = `${action.category} / ${action.label}`;
+  const key = `${reportOnly ? 'report' : 'apply'}\u0000${rule}`;
+  if (!rules.has(key)) {
+    rules.set(key, { rule, category: action.category, label: action.label, reportOnly, total: 0, shown: 0, issues: 0 });
+  }
+  return rules.get(key);
+}
+
+// The rule an issue counts against: its first kept action's, or the orphans' when it names none.
+function issueOwner(issue, ruleOfAction, orphans) {
+  const actionIDs = issue.actionIDs || [];
+  return actionIDs.length
+    ? actionIDs.map((id) => ruleOfAction.get(id)).find(Boolean)
+    : orphans;
+}
+
+function ruleSummaries(rules) {
+  return [...rules.values()].map(({ rule, category, label, reportOnly, total, shown }) => ({
+    rule, category, label, reportOnly, total, shown
+  }));
 }
 
 // Every field on a change that names an item, so a ref cannot slip through unvalidated by
@@ -1292,14 +1324,17 @@ function assertRefHasKey(ref, where) {
  * @returns {{title: string, year: string, itemType: string}}
  */
 function itemLabel(item = {}) {
-  const year = getField(item, 'year')
-    || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0]
-    || '';
+  const year = yearOf(item);
   return {
     title: sanitizeFieldText(cleanString(getField(item, 'title') || item.title || '')),
     year: cleanString(year),
     itemType: cleanString(item.itemType || getField(item, 'itemType') || '')
   };
+}
+
+// The `year` field where the item has one, else the first four-digit year in its date.
+function yearOf(item) {
+  return getField(item, 'year') || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || '';
 }
 
 // Every ref the plan names anywhere, so the preview cannot be handed a row it has no label for.
@@ -1324,15 +1359,17 @@ function isRecordMap(value) {
 function planRefKeys(plan = {}) {
   const keys = new Set();
   const add = (ref) => { if (ref?.key) keys.add(itemRefKey(ref)); };
-  for (const action of plan.actions || []) {
-    for (const ref of action.itemRefs || []) add(ref);
-    for (const change of action.changes || []) {
-      for (const field of REF_FIELDS) add(change[field]);
-      for (const field of REF_LIST_FIELDS) for (const ref of change[field] || []) add(ref);
-    }
-  }
+  for (const action of plan.actions || []) visitActionRefs(action, add);
   for (const issue of plan.issues || []) for (const ref of issue.itemRefs || []) add(ref);
   return keys;
+}
+
+function visitActionRefs(action, visit) {
+  for (const ref of action.itemRefs || []) visit(ref);
+  for (const change of action.changes || []) {
+    for (const field of REF_FIELDS) visit(change[field]);
+    for (const field of REF_LIST_FIELDS) for (const ref of change[field] || []) visit(ref);
+  }
 }
 
 /**
@@ -1376,51 +1413,62 @@ function planRecordsFromItems(items = [], plan = {}) {
 function validateRepairPlan(plan) {
   if (!plan || typeof plan !== 'object') throw new Error('repair plan is required');
   if (!plan.scope?.kind) throw new Error('repair plan requires scope.kind');
-  for (const action of plan.actions || []) {
-    if (!action.id) throw new Error('repair action requires id');
-    // The plan is the boundary between every planner and every applier, and it was validated for
-    // scope, id and change kind but never for the refs it carries. itemRefKey exists in several
-    // copies that agree on any ref with a key and disagree only without one -- core throws, a
-    // driver returns 'local:undefined', the dialog renders 'local:unknown'. A keyless ref would
-    // therefore have been shown to the user as a row and then thrown on apply. Rejecting it here
-    // makes those branches unreachable, which is the fix; consolidating the copies would only
-    // have made them agree about a plan that should never have been built.
-    for (const ref of action.itemRefs || []) assertRefHasKey(ref, `action ${action.id}`);
-    // A type change has to be an action's first change, and this is a contract rather than a
-    // comment because two separate mechanisms depend on it and both fail quietly.
-    //
-    // Zotero resolves a field NAME against the item's current type -- bootstrap's
-    // resolveZoteroField reads item.itemTypeID -- and applyChange walks an action's changes in
-    // order, so a setFields placed before the type change resolves against the type being left
-    // behind. And the applier saves its touched items in the order they were touched, while
-    // Zotero throws "Cannot change type in loadIn mode" (item.js:455) when a child is written
-    // before the parent's new type is persisted; touching the parent first is what orders those
-    // saves. One rule removes both.
-    const changes = action.changes || [];
-    for (let index = 1; index < changes.length; index += 1) {
-      if (changes[index]?.kind === 'setItemType') {
-        throw new Error(`setItemType must be the first change in action ${action.id}`);
-      }
-    }
-    for (const change of action.changes || []) {
-      if (!ALLOWED_ACTION_KIND_SET.has(change.kind)) {
-        throw new Error(`unsupported repair action kind: ${change.kind}`);
-      }
-      for (const field of REF_FIELDS) {
-        if (change[field] !== undefined) assertRefHasKey(change[field], `${change.kind}.${field}`);
-      }
-      for (const field of REF_LIST_FIELDS) {
-        if (change[field] === undefined) continue;
-        for (const ref of change[field]) assertRefHasKey(ref, `${change.kind}.${field}`);
-      }
-      // A removal with nothing to remove would apply as a successful write of nothing.
-      if (change.kind === 'removeExtraLines'
-        && !(Array.isArray(change.lines) && change.lines.length && change.lines.every((line) => typeof line === 'string'))) {
-        throw new Error(`removeExtraLines requires lines in action ${action.id}`);
-      }
+  for (const action of plan.actions || []) validateRepairAction(action);
+  return true;
+}
+
+function validateRepairAction(action) {
+  if (!action.id) throw new Error('repair action requires id');
+  // The plan is the boundary between every planner and every applier, and it was validated for
+  // scope, id and change kind but never for the refs it carries. itemRefKey exists in several
+  // copies that agree on any ref with a key and disagree only without one -- core throws, a
+  // driver returns 'local:undefined', the dialog renders 'local:unknown'. A keyless ref would
+  // therefore have been shown to the user as a row and then thrown on apply. Rejecting it here
+  // makes those branches unreachable, which is the fix; consolidating the copies would only
+  // have made them agree about a plan that should never have been built.
+  for (const ref of action.itemRefs || []) assertRefHasKey(ref, `action ${action.id}`);
+  // A type change has to be an action's first change, and this is a contract rather than a
+  // comment because two separate mechanisms depend on it and both fail quietly.
+  //
+  // Zotero resolves a field NAME against the item's current type -- bootstrap's
+  // resolveZoteroField reads item.itemTypeID -- and applyChange walks an action's changes in
+  // order, so a setFields placed before the type change resolves against the type being left
+  // behind. And the applier saves its touched items in the order they were touched, while
+  // Zotero throws "Cannot change type in loadIn mode" (item.js:455) when a child is written
+  // before the parent's new type is persisted; touching the parent first is what orders those
+  // saves. One rule removes both.
+  assertTypeChangeFirst(action);
+  for (const change of action.changes || []) validateRepairChange(change, action.id);
+}
+
+function assertTypeChangeFirst(action) {
+  const changes = action.changes || [];
+  for (let index = 1; index < changes.length; index += 1) {
+    if (changes[index]?.kind === 'setItemType') {
+      throw new Error(`setItemType must be the first change in action ${action.id}`);
     }
   }
-  return true;
+}
+
+function validateRepairChange(change, actionID) {
+  if (!ALLOWED_ACTION_KIND_SET.has(change.kind)) {
+    throw new Error(`unsupported repair action kind: ${change.kind}`);
+  }
+  for (const field of REF_FIELDS) {
+    if (change[field] !== undefined) assertRefHasKey(change[field], `${change.kind}.${field}`);
+  }
+  for (const field of REF_LIST_FIELDS) {
+    if (change[field] === undefined) continue;
+    for (const ref of change[field]) assertRefHasKey(ref, `${change.kind}.${field}`);
+  }
+  // A removal with nothing to remove would apply as a successful write of nothing.
+  if (change.kind === 'removeExtraLines' && !hasLinesToRemove(change)) {
+    throw new Error(`removeExtraLines requires lines in action ${actionID}`);
+  }
+}
+
+function hasLinesToRemove(change) {
+  return Boolean(Array.isArray(change.lines) && change.lines.length && change.lines.every((line) => typeof line === 'string'));
 }
 
 function normalizeScope(scope, items) {
@@ -1484,244 +1532,283 @@ async function addMetadataIssues(items, issues, actions, options = {}) {
   const regularItems = items.filter(isRegularItemSnapshot);
   for (let itemIndex = 0; itemIndex < regularItems.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'metadata');
-    const item = regularItems[itemIndex];
-    const ref = itemRef(item);
-    const refKey = itemRefKey(ref);
-    const rawDoi = getField(item, 'DOI') || item.DOI || '';
-    const normalizedDoi = normalizeDoi(rawDoi);
+    addItemMetadataIssues(regularItems[itemIndex], doiGroups, issues, actions);
+  }
+  addDuplicateDoiIssues(doiGroups, issues, actions);
+}
 
-    // A blank DOI is decided here and never reaches the checks below: an empty string does not
-    // match the DOI pattern, so falling through reported every DOI-less webpage and program as
-    // malformed. On a type that does not normally carry a DOI, a blank one is no finding at all.
-    if (isBlank(rawDoi)) {
-      if (expectsDoi(item)) addBlankDoiIssue(item, ref, refKey, issues, actions);
-    } else if (normalizedDoi !== cleanString(rawDoi).toLowerCase() && validDoi(normalizedDoi)) {
-      const actionID = `metadata-normalize-doi-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Normalize DOI', [ref], [
-        { kind: 'setFields', itemRef: ref, fields: { DOI: normalizedDoi }, overwrite: true }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unnormalized DOI', 'The DOI can be normalized safely.', { current: rawDoi, normalized: normalizedDoi }, [actionID]));
-    } else if (!validDoi(normalizedDoi)) {
-      const actionID = `metadata-invalid-doi-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report invalid DOI', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `invalid DOI: ${rawDoi}` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Malformed DOI', 'The DOI does not match the DOI pattern.', { DOI: rawDoi }, [actionID]));
-    }
+// Every metadata rule, for one item, in the order the plan lists their findings.
+function addItemMetadataIssues(item, doiGroups, issues, actions) {
+  const ref = itemRef(item);
+  const target = { ref, refKey: itemRefKey(ref), issues, actions };
+  const rawDoi = getField(item, 'DOI') || item.DOI || '';
+  const normalizedDoi = normalizeDoi(rawDoi);
+  addDoiFormIssues(item, target, rawDoi, normalizedDoi);
+  if (!isBlank(normalizedDoi) && validDoi(normalizedDoi)) {
+    if (!doiGroups.has(normalizedDoi)) doiGroups.set(normalizedDoi, []);
+    doiGroups.get(normalizedDoi).push(ref);
+  }
+  addIsbnIssues(item, target);
+  addPatentIssues(item, target);
+  addPageTitleIssue(item, target);
+  addBlankTitleAndDateIssues(item, target);
+  addMissingVenueIssue(item, target);
+  addArxivDoiUrlIssues(item, target);
+  addCorrectionNoticeIssue(item, target);
+  addReferringRecordIssue(item, target);
+  addSupplementaryRecordIssue(item, target, rawDoi, normalizedDoi);
+  addOpenAlexMismatchIssue(item, target, rawDoi);
+  addPreprintProvenanceIssue(item, target, rawDoi);
+}
 
-    if (!isBlank(normalizedDoi) && validDoi(normalizedDoi)) {
-      if (!doiGroups.has(normalizedDoi)) doiGroups.set(normalizedDoi, []);
-      doiGroups.get(normalizedDoi).push(ref);
-    }
+// One finding about one record: its action, then the issue explaining it, both naming the record
+// and keyed by the action id the preview and the applier use.
+function pushFinding(target, { actionID, category, risk, label, changes, severity, title, detail, evidence }) {
+  target.actions.push(makeAction(actionID, category, risk, label, [target.ref], changes));
+  target.issues.push(makeIssue(`issue-${actionID}`, category, severity, [target.ref], title, detail, evidence, [actionID]));
+}
 
-    // An ISBN the item holds should be a valid one, whatever the type: if the field has a value,
-    // its checksum either holds or the value is wrong. Reported rather than repaired -- a failed
-    // checksum says the ISBN is wrong, not what the right one would be.
-    const rawIsbn = getField(item, 'ISBN') || item.ISBN || '';
-    if (!isBlank(rawIsbn) && !normalizeIsbn(rawIsbn)) {
-      const actionID = `metadata-invalid-isbn-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report invalid ISBN', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `invalid ISBN: ${rawIsbn}` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Malformed ISBN', 'The ISBN does not pass its check digit.', { ISBN: rawIsbn }, [actionID]));
-    } else if (isBlank(rawIsbn) && expectsIsbn(item)) {
-      // The same shape as the DOI recovery: the item may already carry its ISBN in extra or in
-      // the url, where an importer left it. Only on the types that normally have one.
-      const recovered = firstIsbn(`${getField(item, 'extra') || item.extra || ''}\n${getField(item, 'url') || item.url || ''}`);
-      if (recovered) {
-        const actionID = `metadata-recover-isbn-${refKey}`;
-        actions.push(makeAction(actionID, 'metadata', 'review', 'Fill ISBN from the item', [ref], [
-          { kind: 'setFields', itemRef: ref, fields: { ISBN: recovered }, overwrite: false }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'ISBN can be recovered', 'The item has no ISBN, but one appears in its own fields.', { field: 'ISBN', recovered }, [actionID]));
-      }
-    }
+// A metadata finding the user resolves by hand: its action writes nothing.
+function reportMetadataFinding(target, { id, label, reason, ...issue }) {
+  pushFinding(target, {
+    actionID: `metadata-${id}-${target.refKey}`, category: 'metadata', risk: 'safe', label,
+    changes: [{ kind: 'reportOnly', itemRef: target.ref, reason }], ...issue
+  });
+}
 
-    // A patent is the one type this plugin's hygiene ignored entirely, while the library holds 58
-    // of them. The number can often be recovered from the item itself; the rest cannot be, because
-    // patent metadata needs a source this plugin has no key for -- api.uspto.gov answers 401
-    // unauthenticated -- so the remaining gaps are reported rather than repaired.
-    if (cleanString(item.itemType || '') === 'patent') {
-      const storedNumber = getField(item, 'patentNumber') || item.patentNumber || '';
-      const recoveredNumber = isBlank(storedNumber) ? patentNumberFrom(item) : '';
-      if (recoveredNumber) {
-        const actionID = `metadata-recover-patent-number-${refKey}`;
-        actions.push(makeAction(actionID, 'metadata', 'review', 'Fill patent number from the item', [ref], [
-          { kind: 'setFields', itemRef: ref, fields: { patentNumber: recoveredNumber }, overwrite: false }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Patent number can be recovered', 'The patent has no number, but one appears in its own fields.', { field: 'patentNumber', recovered: recoveredNumber }, [actionID]));
-      }
+// A metadata finding whose action writes fields, shown in the preview before anything is written.
+function fillMetadataFinding(target, { id, risk, label, fields, overwrite, ...issue }) {
+  pushFinding(target, {
+    actionID: `metadata-${id}-${target.refKey}`, category: 'metadata', risk, label,
+    changes: [{ kind: 'setFields', itemRef: target.ref, fields, overwrite }], ...issue
+  });
+}
 
-      // ONE finding per item rather than one per field. 53 of the 58 items measured are missing
-      // six fields each, which would be over three hundred rows -- the noise the DOI type gate
-      // exists to avoid. A number that is recoverable is reported as the fill above, not as a gap.
-      const missing = missingPatentFields(item).filter((field) => !(field === 'patentNumber' && recoveredNumber));
-      if (missing.length) {
-        const actionID = `metadata-patent-incomplete-${refKey}`;
-        actions.push(makeAction(actionID, 'metadata', 'safe', 'Report incomplete patent record', [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: `patent is missing ${missing.join(', ')}` }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Incomplete patent record', `The patent record is missing ${missing.join(', ')}.`, { missing }, [actionID]));
-      }
-    }
+function reportOnlyChange(ref, reason) {
+  return { kind: 'reportOnly', itemRef: ref, reason };
+}
 
-    // A title scraped from a publisher page carries the site's name after a separator. Only
-    // stripped where the item's own url corroborates the trailing segment as a site name, so a
-    // title that merely contains a dash is left alone; see cleanPageTitle.
-    const storedTitle = getField(item, 'title') || item.title || '';
-    const cleanedTitle = cleanPageTitle(storedTitle, getField(item, 'url') || item.url || '');
-    if (cleanedTitle && cleanedTitle !== storedTitle) {
-      const actionID = `metadata-page-title-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'review', 'Strip the site name from the title', [ref], [
-        { kind: 'setFields', itemRef: ref, fields: { title: cleanedTitle }, overwrite: true }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Title carries a site name', 'The title ends with the name of the site it was saved from.', { current: storedTitle, cleaned: cleanedTitle }, [actionID]));
-    }
+function isParentless(item) {
+  return item.parentItemID === null || item.parentItemID === undefined;
+}
 
-    // Every item type has a title and a date. A venue is not like them, so it is asked separately.
-    for (const [field, title] of [['title', 'Missing title'], ['date', 'Missing date']]) {
-      if (isBlank(getField(item, field) || item[field])) {
-        const actionID = `metadata-${field}-${refKey}`;
-        actions.push(makeAction(actionID, 'metadata', 'safe', `Report ${title.toLowerCase()}`, [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: `${field} is blank` }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], title, `${field} is blank.`, { field }, [actionID]));
-      }
-    }
+function addDoiFormIssues(item, target, rawDoi, normalizedDoi) {
+  // A blank DOI is decided here and never reaches the checks below: an empty string does not
+  // match the DOI pattern, so falling through reported every DOI-less webpage and program as
+  // malformed. On a type that does not normally carry a DOI, a blank one is no finding at all.
+  if (isBlank(rawDoi)) {
+    if (expectsDoi(item)) addBlankDoiIssue(item, target.ref, target.refKey, target.issues, target.actions);
+  } else if (normalizedDoi !== cleanString(rawDoi).toLowerCase() && validDoi(normalizedDoi)) {
+    fillMetadataFinding(target, {
+      id: 'normalize-doi', risk: 'safe', label: 'Normalize DOI', fields: { DOI: normalizedDoi }, overwrite: true,
+      severity: 'warning', title: 'Unnormalized DOI', detail: 'The DOI can be normalized safely.', evidence: { current: rawDoi, normalized: normalizedDoi }
+    });
+  } else if (!validDoi(normalizedDoi)) {
+    reportMetadataFinding(target, {
+      id: 'invalid-doi', label: 'Report invalid DOI', reason: `invalid DOI: ${rawDoi}`,
+      severity: 'warning', title: 'Malformed DOI', detail: 'The DOI does not match the DOI pattern.', evidence: { DOI: rawDoi }
+    });
+  }
+}
 
-    // The venue, asked only of a type that has one and named as that type names it. This was in
-    // the loop above, keyed on `publicationTitle` for every item type, which reported a missing
-    // venue on a conferencePaper holding a proceedingsTitle and on the 27 types that have no
-    // venue field at all -- a book, a patent, a thesis. Both are noise in a preview a human has
-    // to read, and noise is what teaches a reader to skip the rows that matter.
-    const venueField = venueFieldName(item);
-    if (venueField && isBlank(getField(item, 'publicationTitle') || item.publicationTitle)) {
-      const actionID = `metadata-venue-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report missing venue', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `${venueField} is blank` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Missing venue', `${venueField} is blank.`, { field: venueField }, [actionID]));
-    }
+// An ISBN the item holds should be a valid one, whatever the type: if the field has a value,
+// its checksum either holds or the value is wrong. Reported rather than repaired -- a failed
+// checksum says the ISBN is wrong, not what the right one would be.
+function addIsbnIssues(item, target) {
+  const rawIsbn = getField(item, 'ISBN') || item.ISBN || '';
+  if (!isBlank(rawIsbn) && !normalizeIsbn(rawIsbn)) {
+    reportMetadataFinding(target, {
+      id: 'invalid-isbn', label: 'Report invalid ISBN', reason: `invalid ISBN: ${rawIsbn}`,
+      severity: 'warning', title: 'Malformed ISBN', detail: 'The ISBN does not pass its check digit.', evidence: { ISBN: rawIsbn }
+    });
+  } else if (isBlank(rawIsbn) && expectsIsbn(item)) {
+    addIsbnRecovery(item, target);
+  }
+}
 
-    const arxivFromDoiUrl = arxivIdFromDoiUrl(getField(item, 'url') || item.url || '');
-    if (arxivFromDoiUrl?.id) {
-      const rewrittenUrl = `https://arxiv.org/abs/${arxivFromDoiUrl.id}`;
-      const currentUrl = getField(item, 'url') || item.url || '';
-      if (rewrittenUrl !== currentUrl) {
-        const actionID = `metadata-arxiv-doi-url-${refKey}`;
-        // Only the URL changes; the DOI field is left untouched.
-        actions.push(makeAction(actionID, 'metadata', 'safe', 'Point arXiv URL at the arXiv page', [ref], [
-          { kind: 'setFields', itemRef: ref, fields: { url: rewrittenUrl }, overwrite: true }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'arXiv URL goes through doi.org', 'The URL resolves an arXiv DOI through doi.org; the arXiv page is the direct link.', { current: currentUrl, rewritten: rewrittenUrl }, [actionID]));
-      }
-    } else if (arxivFromDoiUrl?.unparseable) {
-      const actionID = `metadata-unparseable-arxiv-url-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report unparseable arXiv URL', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `unparseable arXiv id in doi.org URL: ${arxivFromDoiUrl.unparseable}` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'Unparseable arXiv URL', 'The URL is a doi.org arXiv link but the identifier did not validate, so it was left alone.', { extracted: arxivFromDoiUrl.unparseable }, [actionID]));
-    }
+// The same shape as the DOI recovery: the item may already carry its ISBN in extra or in
+// the url, where an importer left it. Only on the types that normally have one.
+function addIsbnRecovery(item, target) {
+  const recovered = firstIsbn(`${getField(item, 'extra') || item.extra || ''}\n${getField(item, 'url') || item.url || ''}`);
+  if (!recovered) return;
+  fillMetadataFinding(target, {
+    id: 'recover-isbn', risk: 'review', label: 'Fill ISBN from the item', fields: { ISBN: recovered }, overwrite: false,
+    severity: 'warning', title: 'ISBN can be recovered', detail: 'The item has no ISBN, but one appears in its own fields.', evidence: { field: 'ISBN', recovered }
+  });
+}
 
-    if (isCorrectionNotice(item)) {
-      const actionID = `metadata-correction-notice-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report correction notice', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'correction notice; excluded from duplicate merging' }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref], 'Correction notice', 'The title marks this as a correction, erratum, retraction or addendum. It shares its title with the article it corrects, so it is held out of duplicate merging.', { title: getField(item, 'title') || item.title || '' }, [actionID]));
-    }
-
-    // Detected and held out of merge candidacy is where this used to end, which leaves the record
-    // dead: it inherits the article's title and carries no authors. Naming the parent is what makes
-    // it recoverable, so the one finding carries the parent DOI whenever the suffix convention that
-    // identified the record also says what it was minted on. Reported rather than rewritten --
-    // changing this record's DOI to its parent's would make two records claim one article, and
-    // which of the two to keep is not a decision to make for the user.
-    // Its own finding rather than the correction-notice one, because it is not a correction: the
-    // row names the convention it matched, so a user who disagrees can see what was read off the
-    // title instead of being told their commentary article is an erratum.
-    const referringKind = referringRecordKind(item);
-    if (referringKind) {
-      const actionID = `metadata-referring-record-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report record about another work', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `${referringKind}; excluded from duplicate merging` }
-      ]));
-      issues.push(makeIssue(
-        `issue-${actionID}`,
-        'metadata',
-        'info',
-        [ref],
-        'Record about another work',
-        `The title marks this as ${referringKind}. Such a record repeats the title or the abstract of the work it is about, so it is held out of duplicate merging rather than being merged into it.`,
-        { title: getField(item, 'title') || item.title || '', referringKind },
-        [actionID]
-      ));
-    }
-
-    if (isSupplementaryRecord(item)) {
-      const parentDoi = supplementaryParentDoi(normalizedDoi);
-      const actionID = `metadata-supplementary-record-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report supplementary record', [ref], [
-        {
-          kind: 'reportOnly',
-          itemRef: ref,
-          reason: parentDoi
-            ? `supplementary record of ${parentDoi}; excluded from duplicate merging`
-            : 'supplementary record; excluded from duplicate merging'
-        }
-      ]));
-      issues.push(makeIssue(
-        `issue-${actionID}`,
-        'metadata',
-        'info',
-        [ref],
-        'Supplementary record',
-        parentDoi
-          ? `This is a supporting-information or media deposit of ${parentDoi}. It inherits that article's title, so it is held out of duplicate merging.`
-          : 'This is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.',
-        parentDoi ? { DOI: rawDoi, parentDOI: parentDoi } : { DOI: rawDoi },
-        [actionID]
-      ));
-    }
-
-    const extra = getExtra(item);
-    const openAlexDoi = item.openAlexDoi || item.openalexDoi || extractExtraLine(extra, 'OpenAlex DOI');
-    if (!isBlank(rawDoi) && !isBlank(openAlexDoi) && normalizeDoi(rawDoi) !== normalizeDoi(openAlexDoi)) {
-      const actionID = `metadata-openalex-mismatch-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report OpenAlex mismatch', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `OpenAlex DOI ${openAlexDoi} differs from item DOI ${rawDoi}` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', [ref], 'OpenAlex mismatch', 'The stored OpenAlex DOI does not match the item DOI.', { DOI: rawDoi, openAlexDoi }, [actionID]));
-    }
-
-    // PROVENANCE, not identity -- which is the whole correction here. This was called
-    // "Preprint-to-published candidate" and gated on a `publicationTitle` the item holds, so it
-    // could never fire on a `preprint` (that type has no such field, and getField returns '' for
-    // a field absent from the type -- xpcom/data/item.js:286) and could only read a venue on 3 of
-    // Zotero's 40 item types. Its name promised the preprint case and its gate delivered a
-    // different one.
-    //
-    // What it can honestly report is the other case, and it is a real one: a record that IS
-    // published -- it has a DOI and a venue -- while a field still points at a preprint server,
-    // so the url a reader follows, or the DOI a citation resolves, may be the preprint rather
-    // than the published version. A real `preprint` item is excluded here and handled where the
-    // evidence exists: the OpenAlex updater's type conversion.
-    const itemTypeName = `${item.itemType || getField(item, 'itemType') || ''}`;
-    const venue = getField(item, 'publicationTitle') || item.publicationTitle || '';
-    const markerFound = preprintMarkerSource(item);
-    if (markerFound && itemTypeName !== 'preprint' && !isBlank(rawDoi) && !isBlank(venue)) {
-      const actionID = `metadata-preprint-provenance-${refKey}`;
-      actions.push(makeAction(actionID, 'metadata', 'safe', 'Report preprint provenance on a published record', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `${markerFound} points at a preprint server on a record with a DOI and a venue` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'info', [ref],
-        'Published record with preprint provenance',
-        `This record has a DOI and a venue, and its ${markerFound} still points at a preprint server. Check that it describes the published version rather than the deposit.`,
-        { markerFound, venue, venueField: venueFieldName(item) ?? '', DOI: rawDoi },
-        [actionID]));
-    }
+// A patent is the one type this plugin's hygiene ignored entirely, while the library holds 58
+// of them. The number can often be recovered from the item itself; the rest cannot be, because
+// patent metadata needs a source this plugin has no key for -- api.uspto.gov answers 401
+// unauthenticated -- so the remaining gaps are reported rather than repaired.
+function addPatentIssues(item, target) {
+  if (cleanString(item.itemType || '') !== 'patent') return;
+  const storedNumber = getField(item, 'patentNumber') || item.patentNumber || '';
+  const recoveredNumber = isBlank(storedNumber) ? patentNumberFrom(item) : '';
+  if (recoveredNumber) {
+    fillMetadataFinding(target, {
+      id: 'recover-patent-number', risk: 'review', label: 'Fill patent number from the item', fields: { patentNumber: recoveredNumber }, overwrite: false,
+      severity: 'warning', title: 'Patent number can be recovered', detail: 'The patent has no number, but one appears in its own fields.', evidence: { field: 'patentNumber', recovered: recoveredNumber }
+    });
   }
 
+  // ONE finding per item rather than one per field. 53 of the 58 items measured are missing
+  // six fields each, which would be over three hundred rows -- the noise the DOI type gate
+  // exists to avoid. A number that is recoverable is reported as the fill above, not as a gap.
+  const missing = missingPatentFields(item).filter((field) => !(field === 'patentNumber' && recoveredNumber));
+  if (missing.length) {
+    reportMetadataFinding(target, {
+      id: 'patent-incomplete', label: 'Report incomplete patent record', reason: `patent is missing ${missing.join(', ')}`,
+      severity: 'info', title: 'Incomplete patent record', detail: `The patent record is missing ${missing.join(', ')}.`, evidence: { missing }
+    });
+  }
+}
+
+// A title scraped from a publisher page carries the site's name after a separator. Only
+// stripped where the item's own url corroborates the trailing segment as a site name, so a
+// title that merely contains a dash is left alone; see cleanPageTitle.
+function addPageTitleIssue(item, target) {
+  const storedTitle = getField(item, 'title') || item.title || '';
+  const cleanedTitle = cleanPageTitle(storedTitle, getField(item, 'url') || item.url || '');
+  if (!cleanedTitle || cleanedTitle === storedTitle) return;
+  fillMetadataFinding(target, {
+    id: 'page-title', risk: 'review', label: 'Strip the site name from the title', fields: { title: cleanedTitle }, overwrite: true,
+    severity: 'warning', title: 'Title carries a site name', detail: 'The title ends with the name of the site it was saved from.', evidence: { current: storedTitle, cleaned: cleanedTitle }
+  });
+}
+
+// Every item type has a title and a date. A venue is not like them, so it is asked separately.
+function addBlankTitleAndDateIssues(item, target) {
+  for (const [field, title] of [['title', 'Missing title'], ['date', 'Missing date']]) {
+    if (!isBlank(getField(item, field) || item[field])) continue;
+    reportMetadataFinding(target, {
+      id: field, label: `Report ${title.toLowerCase()}`, reason: `${field} is blank`,
+      severity: 'info', title, detail: `${field} is blank.`, evidence: { field }
+    });
+  }
+}
+
+// The venue, asked only of a type that has one and named as that type names it. This was in
+// the loop above, keyed on `publicationTitle` for every item type, which reported a missing
+// venue on a conferencePaper holding a proceedingsTitle and on the 27 types that have no
+// venue field at all -- a book, a patent, a thesis. Both are noise in a preview a human has
+// to read, and noise is what teaches a reader to skip the rows that matter.
+function addMissingVenueIssue(item, target) {
+  const venueField = venueFieldName(item);
+  if (!venueField || !isBlank(getField(item, 'publicationTitle') || item.publicationTitle)) return;
+  reportMetadataFinding(target, {
+    id: 'venue', label: 'Report missing venue', reason: `${venueField} is blank`,
+    severity: 'info', title: 'Missing venue', detail: `${venueField} is blank.`, evidence: { field: venueField }
+  });
+}
+
+function addArxivDoiUrlIssues(item, target) {
+  const arxivFromDoiUrl = arxivIdFromDoiUrl(getField(item, 'url') || item.url || '');
+  if (arxivFromDoiUrl?.id) {
+    const rewrittenUrl = `https://arxiv.org/abs/${arxivFromDoiUrl.id}`;
+    const currentUrl = getField(item, 'url') || item.url || '';
+    if (rewrittenUrl === currentUrl) return;
+    // Only the URL changes; the DOI field is left untouched.
+    fillMetadataFinding(target, {
+      id: 'arxiv-doi-url', risk: 'safe', label: 'Point arXiv URL at the arXiv page', fields: { url: rewrittenUrl }, overwrite: true,
+      severity: 'info', title: 'arXiv URL goes through doi.org', detail: 'The URL resolves an arXiv DOI through doi.org; the arXiv page is the direct link.', evidence: { current: currentUrl, rewritten: rewrittenUrl }
+    });
+  } else if (arxivFromDoiUrl?.unparseable) {
+    reportMetadataFinding(target, {
+      id: 'unparseable-arxiv-url', label: 'Report unparseable arXiv URL', reason: `unparseable arXiv id in doi.org URL: ${arxivFromDoiUrl.unparseable}`,
+      severity: 'warning', title: 'Unparseable arXiv URL', detail: 'The URL is a doi.org arXiv link but the identifier did not validate, so it was left alone.', evidence: { extracted: arxivFromDoiUrl.unparseable }
+    });
+  }
+}
+
+function addCorrectionNoticeIssue(item, target) {
+  if (!isCorrectionNotice(item)) return;
+  reportMetadataFinding(target, {
+    id: 'correction-notice', label: 'Report correction notice', reason: 'correction notice; excluded from duplicate merging',
+    severity: 'info', title: 'Correction notice', detail: 'The title marks this as a correction, erratum, retraction or addendum. It shares its title with the article it corrects, so it is held out of duplicate merging.', evidence: { title: getField(item, 'title') || item.title || '' }
+  });
+}
+
+// Detected and held out of merge candidacy is where this used to end, which leaves the record
+// dead: it inherits the article's title and carries no authors. Naming the parent is what makes
+// it recoverable, so the one finding carries the parent DOI whenever the suffix convention that
+// identified the record also says what it was minted on. Reported rather than rewritten --
+// changing this record's DOI to its parent's would make two records claim one article, and
+// which of the two to keep is not a decision to make for the user.
+// Its own finding rather than the correction-notice one, because it is not a correction: the
+// row names the convention it matched, so a user who disagrees can see what was read off the
+// title instead of being told their commentary article is an erratum.
+function addReferringRecordIssue(item, target) {
+  const referringKind = referringRecordKind(item);
+  if (!referringKind) return;
+  reportMetadataFinding(target, {
+    id: 'referring-record',
+    label: 'Report record about another work',
+    reason: `${referringKind}; excluded from duplicate merging`,
+    severity: 'info',
+    title: 'Record about another work',
+    detail: `The title marks this as ${referringKind}. Such a record repeats the title or the abstract of the work it is about, so it is held out of duplicate merging rather than being merged into it.`,
+    evidence: { title: getField(item, 'title') || item.title || '', referringKind }
+  });
+}
+
+function addSupplementaryRecordIssue(item, target, rawDoi, normalizedDoi) {
+  if (!isSupplementaryRecord(item)) return;
+  const parentDoi = supplementaryParentDoi(normalizedDoi);
+  reportMetadataFinding(target, {
+    id: 'supplementary-record',
+    label: 'Report supplementary record',
+    reason: parentDoi
+      ? `supplementary record of ${parentDoi}; excluded from duplicate merging`
+      : 'supplementary record; excluded from duplicate merging',
+    severity: 'info',
+    title: 'Supplementary record',
+    detail: parentDoi
+      ? `This is a supporting-information or media deposit of ${parentDoi}. It inherits that article's title, so it is held out of duplicate merging.`
+      : 'This is a supporting-information or media deposit. It inherits the article title, so it is held out of duplicate merging.',
+    evidence: parentDoi ? { DOI: rawDoi, parentDOI: parentDoi } : { DOI: rawDoi }
+  });
+}
+
+function addOpenAlexMismatchIssue(item, target, rawDoi) {
+  const extra = getExtra(item);
+  const openAlexDoi = item.openAlexDoi || item.openalexDoi || extractExtraLine(extra, 'OpenAlex DOI');
+  if (isBlank(rawDoi) || isBlank(openAlexDoi) || normalizeDoi(rawDoi) === normalizeDoi(openAlexDoi)) return;
+  reportMetadataFinding(target, {
+    id: 'openalex-mismatch', label: 'Report OpenAlex mismatch', reason: `OpenAlex DOI ${openAlexDoi} differs from item DOI ${rawDoi}`,
+    severity: 'warning', title: 'OpenAlex mismatch', detail: 'The stored OpenAlex DOI does not match the item DOI.', evidence: { DOI: rawDoi, openAlexDoi }
+  });
+}
+
+// PROVENANCE, not identity -- which is the whole correction here. This was called
+// "Preprint-to-published candidate" and gated on a `publicationTitle` the item holds, so it
+// could never fire on a `preprint` (that type has no such field, and getField returns '' for
+// a field absent from the type -- xpcom/data/item.js:286) and could only read a venue on 3 of
+// Zotero's 40 item types. Its name promised the preprint case and its gate delivered a
+// different one.
+//
+// What it can honestly report is the other case, and it is a real one: a record that IS
+// published -- it has a DOI and a venue -- while a field still points at a preprint server,
+// so the url a reader follows, or the DOI a citation resolves, may be the preprint rather
+// than the published version. A real `preprint` item is excluded here and handled where the
+// evidence exists: the OpenAlex updater's type conversion.
+function addPreprintProvenanceIssue(item, target, rawDoi) {
+  const itemTypeName = `${item.itemType || getField(item, 'itemType') || ''}`;
+  const venue = getField(item, 'publicationTitle') || item.publicationTitle || '';
+  const markerFound = preprintMarkerSource(item);
+  if (!markerFound || itemTypeName === 'preprint' || isBlank(rawDoi) || isBlank(venue)) return;
+  reportMetadataFinding(target, {
+    id: 'preprint-provenance',
+    label: 'Report preprint provenance on a published record',
+    reason: `${markerFound} points at a preprint server on a record with a DOI and a venue`,
+    severity: 'info',
+    title: 'Published record with preprint provenance',
+    detail: `This record has a DOI and a venue, and its ${markerFound} still points at a preprint server. Check that it describes the published version rather than the deposit.`,
+    evidence: { markerFound, venue, venueField: venueFieldName(item) ?? '', DOI: rawDoi }
+  });
+}
+
+function addDuplicateDoiIssues(doiGroups, issues, actions) {
   for (const [doi, refs] of doiGroups) {
     if (refs.length < 2) continue;
     const actionID = `metadata-duplicate-doi-${doi}`;
@@ -1754,18 +1841,27 @@ function comparableFromItem(item, { extractArxivId } = {}) {
   return {
     key: item.key,
     libraryID: item.libraryID ?? null,
-    title: getField(item, 'title') || item.title || '',
-    DOI: normalizeDoi(getField(item, 'DOI') || item.DOI || ''),
-    year: getField(item, 'year') || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || '',
-    arxivId: typeof extractArxivId === 'function' ? extractArxivId(item) || '' : item.arxivId || '',
-    abstractNote: getField(item, 'abstractNote') || item.abstractNote || item.abstract || '',
+    title: storedField(item, 'title'),
+    DOI: normalizeDoi(storedField(item, 'DOI')),
+    year: yearOf(item),
+    arxivId: comparableArxivId(item, extractArxivId),
+    abstractNote: storedField(item, 'abstractNote') || item.abstract || '',
     // Read by core/duplicates.js's title route and by nothing else. A shared creator is the
     // evidence that makes an equal title safe to group on, and an ISBN conflict is what keeps two
     // editions of one work two records. Duck-typed exactly as hasInventor above reads them, so a
     // live item and a scan snapshot both answer.
-    ISBN: normalizeIsbn(getField(item, 'ISBN') || item.ISBN || ''),
+    ISBN: normalizeIsbn(storedField(item, 'ISBN')),
     creators: itemCreators(item)
   };
+}
+
+// A field as the item stores it, from a live item's getField or a snapshot's own property.
+function storedField(item, field) {
+  return getField(item, field) || item[field] || '';
+}
+
+function comparableArxivId(item, extractArxivId) {
+  return typeof extractArxivId === 'function' ? extractArxivId(item) || '' : item.arxivId || '';
 }
 
 /**
@@ -2005,27 +2101,39 @@ function overFrequentInBuckets(buckets, { bound = MAX_DUPLICATE_SET_SIZE } = {})
  */
 function mergeOffersInsideAnother(groups = [], mergeable = []) {
   const keySets = groups.map((group) => new Set(group.map((item) => itemRefKey(itemRef(item)))));
-  // Indexed by member, so a group is only ever compared with the few that share a record with it.
-  const holders = new Map();
+  const holders = mergeableOffersByMember(keySets, mergeable);
+  const covered = new Set();
   for (let i = 0; i < groups.length; i += 1) {
+    if (mergeable[i] && isInsideLargerOffer(i, keySets, holders)) covered.add(i);
+  }
+  return covered;
+}
+
+// Indexed by member, so a group is only ever compared with the few that share a record with it.
+function mergeableOffersByMember(keySets, mergeable) {
+  const holders = new Map();
+  for (let i = 0; i < keySets.length; i += 1) {
     if (!mergeable[i]) continue;
     for (const key of keySets[i]) {
       if (!holders.has(key)) holders.set(key, []);
       holders.get(key).push(i);
     }
   }
-  const covered = new Set();
-  for (let i = 0; i < groups.length; i += 1) {
-    if (!mergeable[i]) continue;
-    const [first] = keySets[i];
-    for (const j of holders.get(first) || []) {
-      if (j === i || keySets[j].size <= keySets[i].size) continue;
-      let inside = true;
-      for (const key of keySets[i]) if (!keySets[j].has(key)) { inside = false; break; }
-      if (inside) { covered.add(i); break; }
-    }
+  return holders;
+}
+
+function isInsideLargerOffer(i, keySets, holders) {
+  const [first] = keySets[i];
+  for (const j of holders.get(first) || []) {
+    if (j === i || keySets[j].size <= keySets[i].size) continue;
+    if (containsEvery(keySets[j], keySets[i])) return true;
   }
-  return covered;
+  return false;
+}
+
+function containsEvery(outer, inner) {
+  for (const key of inner) if (!outer.has(key)) return false;
+  return true;
 }
 
 /**
@@ -2260,171 +2368,231 @@ function duplicatePdfChange(items) {
 async function addAttachmentIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'attachments');
-    const item = items[itemIndex];
-    if (isAttachmentLike(item) && isPdf(item) && (item.parentItemID === null || item.parentItemID === undefined)) {
-      const ref = itemRef(item);
-      const actionID = `attachments-standalone-${itemRefKey(ref)}`;
-      actions.push(makeAction(actionID, 'attachments', 'safe', 'Report standalone PDF', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'standalone PDF attachment' }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Standalone PDF', 'The PDF is not attached to a regular parent item.', { parentItemID: item.parentItemID, supplementary: isSupplementaryAttachment(item) }, [actionID]));
-    }
-
-    const attachments = item.attachments || [];
-    const pdfs = attachments.filter(isPdf);
-    if (isRegularItemSnapshot(item) && !pdfs.length) {
-      const ref = itemRef(item);
-      const actionID = `attachments-no-pdf-${itemRefKey(ref)}`;
-      actions.push(makeAction(actionID, 'attachments', 'safe', 'Report item without PDF', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'item has no PDF attachment' }
-      ]));
-      // An item holding only a dataset or a video is not the same as one holding nothing, and the
-      // content-type filter above never sees those files. This is where the extension signal earns
-      // its place: the report stands either way, but it says what is actually attached.
-      const supplementaryFiles = attachments.filter((attachment) => !isPdf(attachment) && isSupplementaryAttachment(attachment)).length;
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'No PDF attachment', 'The item has no PDF attachment.', { supplementaryFiles }, [actionID]));
-    }
-
-    const groups = new Map();
-    for (const attachment of pdfs) {
-      const ref = attachmentRef(attachment, item.libraryID ?? null);
-      if (attachment.fileExists === false) {
-        const actionID = `attachments-missing-file-${itemRefKey(ref)}`;
-        actions.push(makeAction(actionID, 'attachments', 'safe', 'Report missing file', [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: 'missing file for attachment' }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'warning', [ref], 'Missing file', 'The attachment file appears to be missing.', {}, [actionID]));
-      }
-      // One normalization for both rules. Before, each PDF's text was normalized up to four times
-      // here -- twice in the short-text test, once in the missing-text test, once more inside
-      // attachmentFingerprint -- over PDF texts that reached 5.3 million characters.
-      const indexedTextLength = attachmentTextSignalsOf(attachment).normalizedLength;
-      if (indexedTextLength > 0 && indexedTextLength < PDF_TEXT_FINGERPRINT_MIN_LENGTH) {
-        const actionID = `attachments-short-text-${itemRefKey(ref)}`;
-        actions.push(makeAction(actionID, 'attachments', 'safe', 'Report short full-text index', [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: 'short indexed full-text for PDF' }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Short full-text index', 'The PDF full-text index is missing or too short for safe content comparison.', {}, [actionID]));
-      }
-      if (indexedTextLength === 0) {
-        const actionID = `attachments-missing-text-${itemRefKey(ref)}`;
-        actions.push(makeAction(actionID, 'attachments', 'safe', 'Report missing full-text index', [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: 'missing indexed full-text for PDF' }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Missing full-text index', 'The PDF has no indexed full text for content comparison.', {}, [actionID]));
-      }
-      const fp = attachmentFingerprint(attachment);
-      if (!fp) continue;
-      if (!groups.has(fp)) groups.set(fp, []);
-      groups.get(fp).push(attachment);
-    }
-
-    for (const group of groups.values()) {
-      if (group.length < 2) continue;
-      const keep = preferredAttachmentKeep(group);
-      const refs = group.map((attachment) => attachmentRef(attachment, item.libraryID ?? null));
-      const actionID = `attachments-duplicate-pdf-${itemRefKey(itemRef(item))}-${attachmentRef(keep, item.libraryID ?? null).key}`;
-      actions.push(makeAction(actionID, 'attachments', 'review', 'Merge duplicate PDF attachments', refs, [
-        {
-          kind: 'mergeAttachmentMetadata',
-          keep: attachmentRef(keep, item.libraryID ?? null),
-          trash: group.filter((attachment) => attachment !== keep).map((attachment) => attachmentRef(attachment, item.libraryID ?? null))
-        }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'warning', refs, 'Duplicate PDF attachments', 'Multiple PDFs have the same normalized content fingerprint.', { kept: keep.key }, [actionID]));
-    }
-
-    // Counted on the PDFs that are NOT supplements: an article beside its supplement is the
-    // expected shape of a filed paper, not a finding, and reporting it is noise on a clean library.
-    // The supplementary count travels in the evidence so a suppressed report is still explicable.
-    const supplementaryPdfs = pdfs.filter(isSupplementaryAttachment).length;
-    if (pdfs.length - supplementaryPdfs > 1 && ![...groups.values()].some((group) => group.length > 1)) {
-      const ref = itemRef(item);
-      const actionID = `attachments-multiple-pdfs-${itemRefKey(ref)}`;
-      actions.push(makeAction(actionID, 'attachments', 'safe', 'Report multiple PDFs', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'multiple nonduplicate PDFs' }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'info', [ref], 'Multiple PDFs', 'The item has multiple PDFs that do not appear to be duplicates.', { count: pdfs.length, supplementary: supplementaryPdfs }, [actionID]));
-    }
+    addItemAttachmentIssues(items[itemIndex], issues, actions);
   }
+}
+
+function addItemAttachmentIssues(item, issues, actions) {
+  addStandalonePdfIssue(item, issues, actions);
+  const attachments = item.attachments || [];
+  const pdfs = attachments.filter(isPdf);
+  addNoPdfIssue(item, attachments, pdfs, issues, actions);
+  const groups = new Map();
+  for (const attachment of pdfs) addPdfFileIssues(item, attachment, groups, issues, actions);
+  for (const group of groups.values()) {
+    if (group.length >= 2) addDuplicatePdfIssue(item, group, issues, actions);
+  }
+  addMultiplePdfsIssue(item, pdfs, groups, issues, actions);
+}
+
+function addStandalonePdfIssue(item, issues, actions) {
+  if (!(isAttachmentLike(item) && isPdf(item) && isParentless(item))) return;
+  const ref = itemRef(item);
+  pushFinding({ ref, issues, actions }, {
+    actionID: `attachments-standalone-${itemRefKey(ref)}`, category: 'attachments', risk: 'safe', label: 'Report standalone PDF',
+    changes: [reportOnlyChange(ref, 'standalone PDF attachment')],
+    severity: 'info', title: 'Standalone PDF', detail: 'The PDF is not attached to a regular parent item.', evidence: { parentItemID: item.parentItemID, supplementary: isSupplementaryAttachment(item) }
+  });
+}
+
+function addNoPdfIssue(item, attachments, pdfs, issues, actions) {
+  if (!isRegularItemSnapshot(item) || pdfs.length) return;
+  const ref = itemRef(item);
+    // An item holding only a dataset or a video is not the same as one holding nothing, and the
+    // content-type filter above never sees those files. This is where the extension signal earns
+    // its place: the report stands either way, but it says what is actually attached.
+  const supplementaryFiles = attachments.filter((attachment) => !isPdf(attachment) && isSupplementaryAttachment(attachment)).length;
+  pushFinding({ ref, issues, actions }, {
+    actionID: `attachments-no-pdf-${itemRefKey(ref)}`, category: 'attachments', risk: 'safe', label: 'Report item without PDF',
+    changes: [reportOnlyChange(ref, 'item has no PDF attachment')],
+    severity: 'info', title: 'No PDF attachment', detail: 'The item has no PDF attachment.', evidence: { supplementaryFiles }
+  });
+}
+
+// One PDF's own findings, and its place among the item's content fingerprints.
+function addPdfFileIssues(item, attachment, groups, issues, actions) {
+  const ref = attachmentRef(attachment, item.libraryID ?? null);
+  const target = { ref, issues, actions };
+  if (attachment.fileExists === false) {
+    pushFinding(target, {
+      actionID: `attachments-missing-file-${itemRefKey(ref)}`, category: 'attachments', risk: 'safe', label: 'Report missing file',
+      changes: [reportOnlyChange(ref, 'missing file for attachment')],
+      severity: 'warning', title: 'Missing file', detail: 'The attachment file appears to be missing.', evidence: {}
+    });
+  }
+    // One normalization for both rules. Before, each PDF's text was normalized up to four times
+    // here -- twice in the short-text test, once in the missing-text test, once more inside
+    // attachmentFingerprint -- over PDF texts that reached 5.3 million characters.
+  addFullTextIssues(target, attachmentTextSignalsOf(attachment).normalizedLength);
+  const fp = attachmentFingerprint(attachment);
+  if (!fp) return;
+  if (!groups.has(fp)) groups.set(fp, []);
+  groups.get(fp).push(attachment);
+}
+
+function addFullTextIssues(target, indexedTextLength) {
+  const { ref } = target;
+  if (indexedTextLength > 0 && indexedTextLength < PDF_TEXT_FINGERPRINT_MIN_LENGTH) {
+    pushFinding(target, {
+      actionID: `attachments-short-text-${itemRefKey(ref)}`, category: 'attachments', risk: 'safe', label: 'Report short full-text index',
+      changes: [reportOnlyChange(ref, 'short indexed full-text for PDF')],
+      severity: 'info', title: 'Short full-text index', detail: 'The PDF full-text index is missing or too short for safe content comparison.', evidence: {}
+    });
+  }
+  if (indexedTextLength === 0) {
+    pushFinding(target, {
+      actionID: `attachments-missing-text-${itemRefKey(ref)}`, category: 'attachments', risk: 'safe', label: 'Report missing full-text index',
+      changes: [reportOnlyChange(ref, 'missing indexed full-text for PDF')],
+      severity: 'info', title: 'Missing full-text index', detail: 'The PDF has no indexed full text for content comparison.', evidence: {}
+    });
+  }
+}
+
+function addDuplicatePdfIssue(item, group, issues, actions) {
+  const keep = preferredAttachmentKeep(group);
+  const refs = group.map((attachment) => attachmentRef(attachment, item.libraryID ?? null));
+  const actionID = `attachments-duplicate-pdf-${itemRefKey(itemRef(item))}-${attachmentRef(keep, item.libraryID ?? null).key}`;
+  actions.push(makeAction(actionID, 'attachments', 'review', 'Merge duplicate PDF attachments', refs, [
+    {
+      kind: 'mergeAttachmentMetadata',
+      keep: attachmentRef(keep, item.libraryID ?? null),
+      trash: group.filter((attachment) => attachment !== keep).map((attachment) => attachmentRef(attachment, item.libraryID ?? null))
+    }
+  ]));
+  issues.push(makeIssue(`issue-${actionID}`, 'attachments', 'warning', refs, 'Duplicate PDF attachments', 'Multiple PDFs have the same normalized content fingerprint.', { kept: keep.key }, [actionID]));
+}
+
+  // Counted on the PDFs that are NOT supplements: an article beside its supplement is the
+  // expected shape of a filed paper, not a finding, and reporting it is noise on a clean library.
+  // The supplementary count travels in the evidence so a suppressed report is still explicable.
+function addMultiplePdfsIssue(item, pdfs, groups, issues, actions) {
+  const supplementaryPdfs = pdfs.filter(isSupplementaryAttachment).length;
+  if (pdfs.length - supplementaryPdfs <= 1 || [...groups.values()].some((group) => group.length > 1)) return;
+  const ref = itemRef(item);
+  pushFinding({ ref, issues, actions }, {
+    actionID: `attachments-multiple-pdfs-${itemRefKey(ref)}`, category: 'attachments', risk: 'safe', label: 'Report multiple PDFs',
+    changes: [reportOnlyChange(ref, 'multiple nonduplicate PDFs')],
+    severity: 'info', title: 'Multiple PDFs', detail: 'The item has multiple PDFs that do not appear to be duplicates.', evidence: { count: pdfs.length, supplementary: supplementaryPdfs }
+  });
 }
 
 async function addTagIssues(items, issues, actions, options = {}) {
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'tags');
-    const item = items[itemIndex];
-    const ref = itemRef(item);
-    const refKey = itemRefKey(ref);
-    const tags = getTagEntries(item);
-    const normalizedTags = tags.map(normalizeTag).filter(Boolean);
-    const byLower = new Map();
-    const byNear = new Map();
-    for (const tag of tags) {
-      const rawTag = normalizeTag(tag);
-      if (rawTag.trim() !== '') continue;
-      const actionID = `tags-empty-${refKey}`;
-      actions.push(makeAction(actionID, 'tags', 'safe', 'Remove empty tag', [ref], [
-        { kind: 'removeTags', itemRef: ref, tags: [rawTag] }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'tags', 'info', [ref], 'Empty tag', 'The item has an empty tag.', {}, [actionID]));
-    }
-    for (const tag of normalizedTags) {
-      const trimmed = tag.trim();
-      if (trimmed !== tag) {
-        const actionID = `tags-whitespace-${refKey}-${hashText(tag)}`;
-        actions.push(makeAction(actionID, 'tags', 'safe', 'Normalize tag whitespace', [ref], [
-          { kind: 'removeTags', itemRef: ref, tags: [tag] },
-          { kind: 'addTags', itemRef: ref, tags: [trimmed] }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'tags', 'info', [ref], 'Tag whitespace', 'A tag has surrounding whitespace.', { tag }, [actionID]));
-      }
-      const lower = trimmed.toLowerCase();
-      if (!byLower.has(lower)) byLower.set(lower, new Set());
-      byLower.get(lower).add(trimmed);
-      const near = nearTagKey(trimmed);
-      if (near) {
-        if (!byNear.has(near)) byNear.set(near, new Set());
-        byNear.get(near).add(trimmed);
-      }
-      if (/^https?:\/\//i.test(trimmed) || validDoi(normalizeDoi(trimmed))) {
-        const actionID = `tags-url-doi-${refKey}-${hashText(trimmed)}`;
-        actions.push(makeAction(actionID, 'tags', 'safe', 'Report URL or DOI tag', [ref], [
-          { kind: 'reportOnly', itemRef: ref, reason: `URL/DOI-like tag: ${trimmed}` }
-        ]));
-        issues.push(makeIssue(`issue-${actionID}`, 'tags', 'info', [ref], 'URL or DOI tag', 'A tag looks like a URL or DOI.', { tag: trimmed }, [actionID]));
-      }
-    }
-    for (const [lower, variants] of byLower) {
-      if (variants.size < 2) continue;
-      const [keep, ...remove] = [...variants].sort();
-      const actionID = `tags-case-${refKey}-${hashText(lower)}`;
-      actions.push(makeAction(actionID, 'tags', 'safe', 'Merge tag case variants', [ref], [
+    addItemTagIssues(items[itemIndex], issues, actions);
+  }
+}
+
+function addItemTagIssues(item, issues, actions) {
+  const ref = itemRef(item);
+  const target = { ref, refKey: itemRefKey(ref), issues, actions };
+  const tags = getTagEntries(item);
+  const normalizedTags = tags.map(normalizeTag).filter(Boolean);
+  addEmptyTagIssues(target, tags);
+  const { byLower, byNear } = addTagFormIssues(target, normalizedTags);
+  addTagCaseVariantIssues(target, byLower);
+  addNearDuplicateTagIssues(target, byNear, byLower);
+  addAutomaticTagIssues(target, tags);
+}
+
+function addToSetGroup(groups, key, value) {
+  if (!groups.has(key)) groups.set(key, new Set());
+  groups.get(key).add(value);
+}
+
+function addEmptyTagIssues(target, tags) {
+  const { ref, refKey } = target;
+  for (const tag of tags) {
+    const rawTag = normalizeTag(tag);
+    if (rawTag.trim() !== '') continue;
+    pushFinding(target, {
+      actionID: `tags-empty-${refKey}`, category: 'tags', risk: 'safe', label: 'Remove empty tag',
+      changes: [{ kind: 'removeTags', itemRef: ref, tags: [rawTag] }],
+      severity: 'info', title: 'Empty tag', detail: 'The item has an empty tag.', evidence: {}
+    });
+  }
+}
+
+// Each tag's own findings, in tag order, and the groups the variant rules read.
+function addTagFormIssues(target, normalizedTags) {
+  const byLower = new Map();
+  const byNear = new Map();
+  for (const tag of normalizedTags) {
+    const trimmed = tag.trim();
+    if (trimmed !== tag) addTagWhitespaceIssue(target, tag, trimmed);
+    addToSetGroup(byLower, trimmed.toLowerCase(), trimmed);
+    const near = nearTagKey(trimmed);
+    if (near) addToSetGroup(byNear, near, trimmed);
+    if (/^https?:\/\//i.test(trimmed) || validDoi(normalizeDoi(trimmed))) addUrlOrDoiTagIssue(target, trimmed);
+  }
+  return { byLower, byNear };
+}
+
+function addTagWhitespaceIssue(target, tag, trimmed) {
+  const { ref, refKey } = target;
+  pushFinding(target, {
+    actionID: `tags-whitespace-${refKey}-${hashText(tag)}`, category: 'tags', risk: 'safe', label: 'Normalize tag whitespace',
+    changes: [
+      { kind: 'removeTags', itemRef: ref, tags: [tag] },
+      { kind: 'addTags', itemRef: ref, tags: [trimmed] }
+    ],
+    severity: 'info', title: 'Tag whitespace', detail: 'A tag has surrounding whitespace.', evidence: { tag }
+  });
+}
+
+function addUrlOrDoiTagIssue(target, trimmed) {
+  const { ref, refKey } = target;
+  pushFinding(target, {
+    actionID: `tags-url-doi-${refKey}-${hashText(trimmed)}`, category: 'tags', risk: 'safe', label: 'Report URL or DOI tag',
+    changes: [reportOnlyChange(ref, `URL/DOI-like tag: ${trimmed}`)],
+    severity: 'info', title: 'URL or DOI tag', detail: 'A tag looks like a URL or DOI.', evidence: { tag: trimmed }
+  });
+}
+
+function addTagCaseVariantIssues(target, byLower) {
+  const { ref, refKey } = target;
+  for (const [lower, variants] of byLower) {
+    if (variants.size < 2) continue;
+    const [keep, ...remove] = [...variants].sort();
+    pushFinding(target, {
+      actionID: `tags-case-${refKey}-${hashText(lower)}`, category: 'tags', risk: 'safe', label: 'Merge tag case variants',
+      changes: [
         { kind: 'removeTags', itemRef: ref, tags: remove },
         { kind: 'addTags', itemRef: ref, tags: [keep] }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'tags', 'info', [ref], 'Tag case variants', 'Tags differ only by case or spacing.', { variants: [...variants] }, [actionID]));
-    }
-    for (const [near, variants] of byNear) {
-      if (variants.size < 2) continue;
-      const lowerVariants = new Set([...variants].map((variant) => variant.toLowerCase()));
-      if (lowerVariants.size < 2 && byLower.has([...lowerVariants][0])) continue;
-      const [keep, ...remove] = [...variants].sort((a, b) => a.length - b.length || a.localeCompare(b));
-      const actionID = `tags-near-${refKey}-${hashText(near)}`;
-      actions.push(makeAction(actionID, 'tags', 'review', 'Review near-duplicate tag variants', [ref], [
+      ],
+      severity: 'info', title: 'Tag case variants', detail: 'Tags differ only by case or spacing.', evidence: { variants: [...variants] }
+    });
+  }
+}
+
+function addNearDuplicateTagIssues(target, byNear, byLower) {
+  const { ref, refKey } = target;
+  for (const [near, variants] of byNear) {
+    if (variants.size < 2) continue;
+    const lowerVariants = new Set([...variants].map((variant) => variant.toLowerCase()));
+    if (lowerVariants.size < 2 && byLower.has([...lowerVariants][0])) continue;
+    const [keep, ...remove] = [...variants].sort((a, b) => a.length - b.length || a.localeCompare(b));
+    pushFinding(target, {
+      actionID: `tags-near-${refKey}-${hashText(near)}`, category: 'tags', risk: 'review', label: 'Review near-duplicate tag variants',
+      changes: [
         { kind: 'removeTags', itemRef: ref, tags: remove },
         { kind: 'addTags', itemRef: ref, tags: [keep] }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'tags', 'info', [ref], 'Near-duplicate tag variants', 'Tags normalize to the same words with different punctuation or spacing.', { variants: [...variants] }, [actionID]));
-    }
-    for (const tag of tags) {
-      if (tagType(tag) !== 1) continue;
-      const tagName = normalizeTag(tag);
-      const actionID = `tags-automatic-${refKey}-${hashText(tagName)}`;
-      actions.push(makeAction(actionID, 'tags', 'safe', 'Report automatic tag', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: `automatic tag: ${tagName}` }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'tags', 'info', [ref], 'Automatic tag', 'The item has an automatic tag that may be noisy.', { tag: tagName }, [actionID]));
-    }
+      ],
+      severity: 'info', title: 'Near-duplicate tag variants', detail: 'Tags normalize to the same words with different punctuation or spacing.', evidence: { variants: [...variants] }
+    });
+  }
+}
+
+function addAutomaticTagIssues(target, tags) {
+  const { ref, refKey } = target;
+  for (const tag of tags) {
+    if (tagType(tag) !== 1) continue;
+    const tagName = normalizeTag(tag);
+    pushFinding(target, {
+      actionID: `tags-automatic-${refKey}-${hashText(tagName)}`, category: 'tags', risk: 'safe', label: 'Report automatic tag',
+      changes: [reportOnlyChange(ref, `automatic tag: ${tagName}`)],
+      severity: 'info', title: 'Automatic tag', detail: 'The item has an automatic tag that may be noisy.', evidence: { tag: tagName }
+    });
   }
 }
 
@@ -2479,30 +2647,34 @@ async function addOrganizationIssues(items, issues, actions, options) {
   const reviewCollectionName = options.reviewCollectionName || DEFAULT_REVIEW_COLLECTION;
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'organization');
-    const item = items[itemIndex];
-    const ref = itemRef(item);
-    if (isRegularItemSnapshot(item) && getCollections(item).length === 0) {
-      const actionID = `organization-unfiled-${itemRefKey(ref)}`;
-      actions.push(makeAction(actionID, 'organization', 'safe', 'Add to review collection', [ref], [
-        { kind: 'addToReviewCollection', itemRef: ref, collectionName: reviewCollectionName }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'organization', 'info', [ref], 'Unfiled item', 'The item is not in any collection.', { collectionName: reviewCollectionName }, [actionID]));
-    }
-    const lowerTags = getTags(item).map((tag) => tag.toLowerCase().trim());
-    if (isRegularItemSnapshot(item) && getCollections(item).length === 0 && lowerTags.some((tag) => /^(import|imported|new import|inbox)$/.test(tag))) {
-      const actionID = `organization-import-inbox-${itemRefKey(ref)}`;
-      actions.push(makeAction(actionID, 'organization', 'safe', 'Tag import inbox candidate for review', [ref], [
-        { kind: 'addTags', itemRef: ref, tags: [reviewCollectionName] }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'organization', 'info', [ref], 'Import inbox candidate', 'The item is unfiled and has import/inbox tagging.', { reviewTag: reviewCollectionName }, [actionID]));
-    }
-    if (isAttachmentLike(item) && (item.parentItemID === null || item.parentItemID === undefined)) {
-      const actionID = `organization-standalone-${itemRefKey(ref)}`;
-      actions.push(makeAction(actionID, 'organization', 'info', 'Report standalone attachment', [ref], [
-        { kind: 'reportOnly', itemRef: ref, reason: 'standalone attachment' }
-      ]));
-      issues.push(makeIssue(`issue-${actionID}`, 'organization', 'info', [ref], 'Standalone attachment', 'The attachment is not attached to a parent item.', {}, [actionID]));
-    }
+    addItemOrganizationIssues(items[itemIndex], reviewCollectionName, issues, actions);
+  }
+}
+
+function addItemOrganizationIssues(item, reviewCollectionName, issues, actions) {
+  const ref = itemRef(item);
+  const target = { ref, issues, actions };
+  if (isRegularItemSnapshot(item) && getCollections(item).length === 0) {
+    pushFinding(target, {
+      actionID: `organization-unfiled-${itemRefKey(ref)}`, category: 'organization', risk: 'safe', label: 'Add to review collection',
+      changes: [{ kind: 'addToReviewCollection', itemRef: ref, collectionName: reviewCollectionName }],
+      severity: 'info', title: 'Unfiled item', detail: 'The item is not in any collection.', evidence: { collectionName: reviewCollectionName }
+    });
+  }
+  const lowerTags = getTags(item).map((tag) => tag.toLowerCase().trim());
+  if (isRegularItemSnapshot(item) && getCollections(item).length === 0 && lowerTags.some((tag) => /^(import|imported|new import|inbox)$/.test(tag))) {
+    pushFinding(target, {
+      actionID: `organization-import-inbox-${itemRefKey(ref)}`, category: 'organization', risk: 'safe', label: 'Tag import inbox candidate for review',
+      changes: [{ kind: 'addTags', itemRef: ref, tags: [reviewCollectionName] }],
+      severity: 'info', title: 'Import inbox candidate', detail: 'The item is unfiled and has import/inbox tagging.', evidence: { reviewTag: reviewCollectionName }
+    });
+  }
+  if (isAttachmentLike(item) && isParentless(item)) {
+    pushFinding(target, {
+      actionID: `organization-standalone-${itemRefKey(ref)}`, category: 'organization', risk: 'info', label: 'Report standalone attachment',
+      changes: [reportOnlyChange(ref, 'standalone attachment')],
+      severity: 'info', title: 'Standalone attachment', detail: 'The attachment is not attached to a parent item.', evidence: {}
+    });
   }
 }
 
