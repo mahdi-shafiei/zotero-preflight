@@ -95,6 +95,12 @@ test('CONTROL: a capitalised middle word is not treated as a particle', () => {
   assert.deepEqual(split('Mohammad Al-Rawi'), { firstName: 'Mohammad', lastName: 'Al-Rawi', creatorType: 'author' });
 });
 
+// Walking back over particles can reach the first word, leaving no given name. Such a string is
+// not a "Given Family" pair, so it is kept whole rather than split into an empty firstName.
+test('a name made only of particles stays a single-field name', () => {
+  assert.deepEqual(split('van der'), { lastName: 'van der', creatorType: 'author', fieldMode: 1 });
+});
+
 test('CONTROL: absent and blank names still yield nothing', () => {
   assert.deepEqual(hydrateZoteroCreatorsFromAuthorships([]), []);
   assert.deepEqual(hydrateZoteroCreatorsFromAuthorships([{ author: { display_name: '   ' } }]), []);

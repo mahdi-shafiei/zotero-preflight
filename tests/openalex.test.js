@@ -165,3 +165,46 @@ test('enrichMetadataFromResolvers uses OpenAlex fallback for DOI when crossref m
   assert.equal(out.title, 'From OpenAlex');
   assert.equal(out.year, '2024');
 });
+
+// The DOI path is exact, so the first result is the work: no title gate, and matchSource says the
+// DOI answered.
+test('fetchOpenAlexMetadataForItem returns the DOI match as Zotero fields', async () => {
+  const urls = [];
+  const md = await fetchOpenAlexMetadataForItem(
+    { DOI: 'https://doi.org/10.1000/ABC', title: 'Unrelated title' },
+    {
+      fetchImpl: async (url) => {
+        urls.push(url);
+        return {
+          ok: true,
+          json: async () => ({ results: [{ display_name: 'The Real Title', publication_year: 2021, ids: { doi: 'https://doi.org/10.1000/abc' } }] })
+        };
+      }
+    }
+  );
+
+  assert.equal(urls.length, 1);
+  assert.ok(urls[0].includes('filter=doi:'), urls[0]);
+  assert.equal(md.title, 'The Real Title');
+  assert.equal(md.date, '2021');
+  assert.equal(md.DOI, '10.1000/abc');
+  assert.equal(md.matchSource, 'doi');
+});
+
+test('fetchOpenAlexMetadataForItem keeps the asked DOI when the work carries none', async () => {
+  const md = await fetchOpenAlexMetadataForItem(
+    { DOI: 'doi:10.1000/XYZ' },
+    { fetchImpl: async () => ({ ok: true, json: async () => ({ results: [{ display_name: 'No DOI here' }] }) }) }
+  );
+
+  assert.equal(md.DOI, '10.1000/xyz');
+  assert.equal(md.matchSource, 'doi');
+});
+
+test('CONTROL: with neither a DOI nor a title there is nothing to ask', async () => {
+  let calls = 0;
+  const md = await fetchOpenAlexMetadataForItem({ title: '  ' }, { fetchImpl: async () => { calls += 1; return { ok: true, json: async () => ({ results: [] }) }; } });
+
+  assert.equal(md, null);
+  assert.equal(calls, 0);
+});
