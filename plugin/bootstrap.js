@@ -284,20 +284,7 @@ var PaperReconciler = {
       if (typeof this[name] !== 'function') missing.push(name);
     }
 
-    const core = this.PaperReconcilerCore;
-    if (!core || typeof core !== 'object') {
-      // Report the namespace once rather than every member of it.
-      missing.push('PaperReconcilerCore');
-    } else {
-      // Presence, not function-ness. The criterion is that a module destructured the name off
-      // this namespace at load time, and a missing CONSTANT is just as fatal as a missing
-      // function -- `new Set(MERGE_UPDATE_FIELDS)` on undefined throws exactly as calling an
-      // absent function does. Testing for a function could never be satisfied by the three
-      // constants the list carries, so the test disagreed with the criterion it enforced.
-      for (const name of this.requiredCoreMembers) {
-        if (core[name] === undefined) missing.push(`PaperReconcilerCore.${name}`);
-      }
-    }
+    missing.push(...missingCoreMembers(this.PaperReconcilerCore, this.requiredCoreMembers));
 
     for (const name of this.requiredUndoActions) {
       const value = this[name];
@@ -350,10 +337,7 @@ var PaperReconciler = {
   registerChromeResources() {
     if (this.chromeHandle) return true;
     try {
-      const componentClasses = typeof Components !== 'undefined' ? Components.classes : (typeof Cc !== 'undefined' ? Cc : null);
-      const componentInterfaces = typeof Components !== 'undefined' ? Components.interfaces : (typeof Ci !== 'undefined' ? Ci : null);
-      const aomStartup = componentClasses?.['@mozilla.org/addons/addon-manager-startup;1']
-        ?.getService?.(componentInterfaces?.amIAddonManagerStartup);
+      const aomStartup = addonManagerStartup();
       if (!aomStartup?.registerChrome || !Services.io?.newURI) return false;
       const manifestURI = Services.io.newURI(`${this.rootURI}manifest.json`);
       this.chromeHandle = aomStartup.registerChrome(manifestURI, [
@@ -514,19 +498,8 @@ var PaperReconciler = {
   previewRepairPlan(plan) {
     if (!plan?.actions?.length) return 'No repair actions found.';
     const views = this.promptPreviewActions(plan);
-    const lines = views.map((view, index) => {
-      const finding = view.findings?.[0];
-      const parts = [`${index + 1}. [${view.risk}] ${view.label}`, `   ${view.refSummary}`, `   ${view.changeSummary}`];
-      if (finding?.detail) parts.push(`   why: ${finding.detail}`);
-      return parts.join('\n');
-    });
-    if (plan.actions.length > views.length) {
-      lines.push(`${plan.actions.length - views.length} more actions not shown.`);
-    }
-    if (plan.summary?.truncated || plan.truncated) {
-      lines.push('Scan results were truncated. Narrow the scope or raise the scan limits in preferences.');
-    }
-    return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}\n\n${lines.join('\n\n')}`;
+    const lines = [...views.map(promptPreviewLine), ...promptPreviewNotes(plan, views)];
+    return `${promptPreviewHeader(plan)}\n\n${lines.join('\n\n')}`;
   },
 
   // The fallback when the dialog cannot open. A blank answer applies nothing: it used to apply every
@@ -545,14 +518,7 @@ var PaperReconciler = {
         {}
       );
       if (!accepted) return [];
-      const raw = `${input.value || ''}`.trim();
-      if (!raw) return [];
-      if (raw.toLowerCase() === 'all' || raw === '*') return shown;
-      const indexes = raw
-        .split(',')
-        .map((part) => Number(part.trim()))
-        .filter((value) => Number.isInteger(value) && value >= 1 && value <= shown.length);
-      return [...new Set(indexes)].map((index) => shown[index - 1]);
+      return actionsNamedInAnswer(input.value, shown);
     }
     const accepted = Services.prompt.confirm(
       null,
@@ -569,28 +535,8 @@ var PaperReconciler = {
     // otherwise a user who dismissed everything has no way back to it.
     const hasRestorable = Boolean(dismissed?.actions?.length);
     if (!plan?.actions?.length && !hasRestorable) return { selected: [], dismissed: [], restored: [] };
-    if (typeof this.openRepairPlanDialog === 'function') {
-      try {
-        const selected = await this.openRepairPlanDialog(plan, {
-          rootURI: this.rootURI,
-          chromeURI: this.chromeURI,
-          dismissed,
-          windowServices: {
-            Services: typeof Services !== 'undefined' ? Services : null,
-            Zotero
-          }
-        });
-        // A cancel arrives here as an answer with nothing selected and is returned as one. Only a
-        // null -- a dialog that never opened -- reaches the prompt below, which is a second preview
-        // and must never follow a preview the user has just cancelled.
-        if (selected?.cancelled) return { selected: [], dismissed: [], restored: [] };
-        if (selected && Array.isArray(selected.selected)) {
-          return { selected: selected.selected, dismissed: selected.dismissed || [], restored: selected.restored || [] };
-        }
-      } catch (error) {
-        Zotero.debug(`Paper Reconciler repair dialog failed; falling back to prompt: ${error}`);
-      }
-    }
+    const answer = await repairDialogAnswer(this, plan, dismissed);
+    if (answer) return answer;
     return { selected: this.confirmRepairPlanPreview(plan), dismissed: [], restored: [] };
   },
 
@@ -768,21 +714,8 @@ var PaperReconciler = {
     try {
       const itemTypes = Zotero.ItemTypes;
       const itemFields = Zotero.ItemFields;
-      if (!itemTypes?.getID || !itemFields?.getItemTypeFields || !itemFields?.getName) return null;
-      const fieldName = (fieldID) => (fieldID ? itemFields.getName(fieldID) : null);
-      const schema = {
-        itemTypeFields: (type) => {
-          const typeID = itemTypes.getID(type);
-          if (!typeID) return [];
-          return (itemFields.getItemTypeFields(typeID) || []).map(fieldName).filter(Boolean);
-        },
-        baseIDFromTypeAndField: (type, field) => fieldName(
-          itemFields.getBaseIDFromTypeAndField?.(itemTypes.getID(type), field)
-        ),
-        fieldIDFromTypeAndBase: (type, base) => fieldName(
-          itemFields.getFieldIDFromTypeAndBase?.(itemTypes.getID(type), base)
-        )
-      };
+      if (!hasItemSchemaApi(itemTypes, itemFields)) return null;
+      const schema = zoteroTypeSchema(itemTypes, itemFields);
       const probe = this.PaperReconcilerCore?.typeChangeFieldPlan?.('preprint', 'journalArticle', schema);
       return probe ? schema : null;
     } catch (error) {
@@ -817,14 +750,8 @@ var PaperReconciler = {
   },
 
   async onReconcileSelectedItems() {
-    const pane = Zotero.getActiveZoteroPane();
-    if (!pane) return;
-
-    const items = pane.getSelectedItems();
-    if (!items?.length) {
-      Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
-      return;
-    }
+    const items = selectedItemsOrAlert();
+    if (!items) return;
 
     // One arXiv request at a time. Promise.all fired one per selected item simultaneously, with
     // no limit, which bursts a service whose API terms ask for a single connection at a time --
@@ -877,7 +804,7 @@ var PaperReconciler = {
       enrichment,
       confirmedPublishedDois,
       itemTypeSchema: this.itemTypeSchema(),
-      scope: { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length }
+      scope: selectionScope(items)
     });
     const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
     Zotero.debug(`Paper Reconciler duplicate plan: ${plan.actions?.length || 0} actions over ${items.length} items`);
@@ -903,73 +830,15 @@ var PaperReconciler = {
   },
 
   async onUpdateSelectedItemsFromOpenAlex() {
-    const pane = Zotero.getActiveZoteroPane();
-    if (!pane) return;
+    const items = selectedItemsOrAlert();
+    if (!items) return;
 
-    const items = pane.getSelectedItems();
-    if (!items?.length) {
-      Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
-      return;
-    }
-
-    const runtime = {
-      ...this.readApplyYieldOptions(),
-      overwrite: true,
-      showReplacements: this.readHealthOptions().showReplacements,
-      // A free OpenAlex key raises the daily budget tenfold and the rate limit from 10 to 30
-      // requests a second; blank is still a working, slower request.
-      fetchOpenAlexMetadataForItem: (metadata) => this.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata, {
-        apiKey: this.getPref('openAlexApiKey', ''),
-        timeoutMs: this.readRequestTimeoutMs()
-      }),
-      // Only supplied when there is a USPTO key, so without one a patent takes the OpenAlex path
-      // exactly as it did before: no request to USPTO, and no finding implying one failed.
-      ...(this.getPref('usptoApiKey', '')
-        ? {
-          fetchPatentMetadataForItem: (item) => this.PaperReconcilerCore.fetchUsptoPatentMetadata(
-            this.PaperReconcilerCore.getField(item, 'patentNumber') || this.PaperReconcilerCore.patentNumberFrom(item),
-            { apiKey: this.getPref('usptoApiKey', ''), timeoutMs: this.readRequestTimeoutMs() }
-          )
-        }
-        : {}),
-      // What a preprint cannot hold and a journal article can, read from the host. Without it the
-      // preview has no honest wording for a type change, so none is offered -- which is the
-      // product rule, not a degradation.
-      itemTypeSchema: this.itemTypeSchema(),
-      resolveField: (item, field) => this.resolveZoteroField(item, field),
-      resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
-      runTx: (fn) => this.runZoteroTransaction(fn),
-      stageUndoAction: (action, actionArgs) => this.stageUndoAction(action, actionArgs),
-      discardUnsavedChanges: (items) => this.discardUnsavedChanges(items),
-      ...this.noticeDeliveryRuntime()
-    };
+    const runtime = openAlexUpdateRuntime(this);
 
     // The lookups' progress window: one bar per outcome, each out of every item looked up,
     // and the failed lookups listed with their message. Its Stop is the lookups' cancel.
-    const progress = typeof this.openRunProgressWindow === 'function'
-      ? this.openRunProgressWindow({
-        title: 'Checking OpenAlex metadata',
-        groups: OPENALEX_OUTCOMES.map(({ id, label }) => ({ id, label, total: items.length })),
-        total: items.length,
-        estimate: false,
-        describe: describeOpenAlexLookups,
-        rootURI: this.rootURI,
-        chromeURI: this.chromeURI,
-        windowServices: {
-          Services: typeof Services !== 'undefined' ? Services : null,
-          Zotero
-        }
-      })
-      : null;
-    runtime.reportProgress = ({ item, status, message } = {}) => {
-      if (!progress) return;
-      if (status === 'checking') {
-        progress.setMessage(message || '');
-        return;
-      }
-      const outcome = OPENALEX_OUTCOMES.find((candidate) => candidate.id === status);
-      progress.finished(outcome ? outcome.id : null, { status, title: openAlexItemTitle(item), reason: message || '' });
-    };
+    const progress = openAlexLookupProgress(this, items);
+    runtime.reportProgress = openAlexProgressReporter(progress);
     runtime.isCancelled = () => progress?.isStopRequested() === true;
 
     const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
@@ -1003,14 +872,9 @@ var PaperReconciler = {
   },
 
   async onScanSelectedItems() {
-    const pane = Zotero.getActiveZoteroPane();
-    if (!pane) return;
-    const items = pane.getSelectedItems();
-    if (!items?.length) {
-      Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
-      return;
-    }
-    return this.runHealthScanForItems(items, { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length });
+    const items = selectedItemsOrAlert();
+    if (!items) return;
+    return this.runHealthScanForItems(items, selectionScope(items));
   },
 
   readSelectedCollections() {
@@ -1491,15 +1355,7 @@ var PaperReconciler = {
       url: snapshot.url || '',
       extra: snapshot.extra || ''
     }) || '';
-    for (const attachmentID of this.childAttachmentIDs(item)) {
-      const attachment = Zotero.Items?.get?.(attachmentID);
-      if (!attachment?.key) continue;
-      itemByRef.set(
-        this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(attachment)),
-        options.storeLiveItems === false ? attachment.id : attachment
-      );
-      snapshot.attachments.push(await this.zoteroAttachmentToHealthSnapshot(attachment, options));
-    }
+    await addAttachmentSnapshots(this, snapshot, item, itemByRef, options);
     return snapshot;
   },
 
@@ -1687,6 +1543,209 @@ var PaperReconciler = {
     }
   }
 };
+
+// Helpers the plugin object's methods call; declared here, below it, and hoisted.
+// The shared namespace's missing members, or the namespace itself when there is none.
+function missingCoreMembers(core, requiredCoreMembers) {
+  // Report the namespace once rather than every member of it.
+  if (!core || typeof core !== 'object') return ['PaperReconcilerCore'];
+  // Presence, not function-ness. The criterion is that a module destructured the name off this
+  // namespace at load time, and a missing CONSTANT is just as fatal as a missing function --
+  // `new Set(MERGE_UPDATE_FIELDS)` on undefined throws exactly as calling an absent function does.
+  // Testing for a function could never be satisfied by the three constants the list carries, so
+  // the test disagreed with the criterion it enforced.
+  return requiredCoreMembers.filter((name) => core[name] === undefined).map((name) => `PaperReconcilerCore.${name}`);
+}
+
+// The add-on manager's startup service, through whichever component globals the host defines.
+function addonManagerStartup() {
+  const componentClasses = typeof Components !== 'undefined' ? Components.classes : (typeof Cc !== 'undefined' ? Cc : null);
+  const componentInterfaces = typeof Components !== 'undefined' ? Components.interfaces : (typeof Ci !== 'undefined' ? Ci : null);
+  return componentClasses?.['@mozilla.org/addons/addon-manager-startup;1']
+    ?.getService?.(componentInterfaces?.amIAddonManagerStartup);
+}
+
+function promptPreviewLine(view, index) {
+  const finding = view.findings?.[0];
+  const parts = [`${index + 1}. [${view.risk}] ${view.label}`, `   ${view.refSummary}`, `   ${view.changeSummary}`];
+  if (finding?.detail) parts.push(`   why: ${finding.detail}`);
+  return parts.join('\n');
+}
+
+// What the prompt could not show: the actions past its limit, and a scan that was cut short.
+function promptPreviewNotes(plan, views) {
+  const notes = [];
+  if (plan.actions.length > views.length) {
+    notes.push(`${plan.actions.length - views.length} more actions not shown.`);
+  }
+  if (plan.summary?.truncated || plan.truncated) {
+    notes.push('Scan results were truncated. Narrow the scope or raise the scan limits in preferences.');
+  }
+  return notes;
+}
+
+function promptPreviewHeader(plan) {
+  return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}`;
+}
+
+// The prompt's answer as action ids, resolved against exactly the list it showed: numbers name the
+// actions printed with them, "all" or "*" every one, and a blank answer none.
+function actionsNamedInAnswer(answer, shown) {
+  const raw = `${answer || ''}`.trim();
+  if (!raw) return [];
+  if (raw.toLowerCase() === 'all' || raw === '*') return shown;
+  const indexes = raw
+    .split(',')
+    .map((part) => Number(part.trim()))
+    .filter((value) => Number.isInteger(value) && value >= 1 && value <= shown.length);
+  return [...new Set(indexes)].map((index) => shown[index - 1]);
+}
+
+// The preview dialog's answer, or null when there is none to use -- no dialog, one that failed, or
+// one that never opened -- so the caller falls back to the prompt.
+async function repairDialogAnswer(host, plan, dismissed) {
+  if (typeof host.openRepairPlanDialog !== 'function') return null;
+  try {
+    const selected = await host.openRepairPlanDialog(plan, {
+      rootURI: host.rootURI,
+      chromeURI: host.chromeURI,
+      dismissed,
+      windowServices: hostWindowServices()
+    });
+    // A cancel arrives here as an answer with nothing selected and is returned as one. Only a
+    // null -- a dialog that never opened -- reaches the prompt, which is a second preview and must
+    // never follow a preview the user has just cancelled.
+    if (selected?.cancelled) return { selected: [], dismissed: [], restored: [] };
+    if (selected && Array.isArray(selected.selected)) {
+      return { selected: selected.selected, dismissed: selected.dismissed || [], restored: selected.restored || [] };
+    }
+  } catch (error) {
+    Zotero.debug(`Paper Reconciler repair dialog failed; falling back to prompt: ${error}`);
+  }
+  return null;
+}
+
+function hostWindowServices() {
+  return {
+    Services: typeof Services !== 'undefined' ? Services : null,
+    Zotero
+  };
+}
+
+function hasItemSchemaApi(itemTypes, itemFields) {
+  return Boolean(itemTypes?.getID && itemFields?.getItemTypeFields && itemFields?.getName);
+}
+
+// Zotero's item-type and field tables, answering in field names.
+function zoteroTypeSchema(itemTypes, itemFields) {
+  const fieldName = (fieldID) => (fieldID ? itemFields.getName(fieldID) : null);
+  return {
+    itemTypeFields: (type) => {
+      const typeID = itemTypes.getID(type);
+      if (!typeID) return [];
+      return (itemFields.getItemTypeFields(typeID) || []).map(fieldName).filter(Boolean);
+    },
+    baseIDFromTypeAndField: (type, field) => fieldName(
+      itemFields.getBaseIDFromTypeAndField?.(itemTypes.getID(type), field)
+    ),
+    fieldIDFromTypeAndBase: (type, base) => fieldName(
+      itemFields.getFieldIDFromTypeAndBase?.(itemTypes.getID(type), base)
+    )
+  };
+}
+
+// The items selected in the active pane, or null -- after saying so when the pane has none.
+function selectedItemsOrAlert() {
+  const pane = Zotero.getActiveZoteroPane();
+  if (!pane) return null;
+  const items = pane.getSelectedItems();
+  if (!items?.length) {
+    Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
+    return null;
+  }
+  return items;
+}
+
+function selectionScope(items) {
+  return { kind: 'selection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length };
+}
+
+// The update's runtime: its lookups, the host's schema and field resolution, and the hooks the
+// apply writes through.
+function openAlexUpdateRuntime(host) {
+  return {
+    ...host.readApplyYieldOptions(),
+    overwrite: true,
+    showReplacements: host.readHealthOptions().showReplacements,
+    // A free OpenAlex key raises the daily budget tenfold and the rate limit from 10 to 30
+    // requests a second; blank is still a working, slower request.
+    fetchOpenAlexMetadataForItem: (metadata) => host.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata, {
+      apiKey: host.getPref('openAlexApiKey', ''),
+      timeoutMs: host.readRequestTimeoutMs()
+    }),
+    // Only supplied when there is a USPTO key, so without one a patent takes the OpenAlex path
+    // exactly as it did before: no request to USPTO, and no finding implying one failed.
+    ...(host.getPref('usptoApiKey', '')
+      ? {
+        fetchPatentMetadataForItem: (item) => host.PaperReconcilerCore.fetchUsptoPatentMetadata(
+          host.PaperReconcilerCore.getField(item, 'patentNumber') || host.PaperReconcilerCore.patentNumberFrom(item),
+          { apiKey: host.getPref('usptoApiKey', ''), timeoutMs: host.readRequestTimeoutMs() }
+        )
+      }
+      : {}),
+    // What a preprint cannot hold and a journal article can, read from the host. Without it the
+    // preview has no honest wording for a type change, so none is offered -- which is the
+    // product rule, not a degradation.
+    itemTypeSchema: host.itemTypeSchema(),
+    resolveField: (item, field) => host.resolveZoteroField(item, field),
+    resolveItemTypeID: (typeName) => host.resolveZoteroItemTypeID(typeName),
+    runTx: (fn) => host.runZoteroTransaction(fn),
+    stageUndoAction: (action, actionArgs) => host.stageUndoAction(action, actionArgs),
+    discardUnsavedChanges: (items) => host.discardUnsavedChanges(items),
+    ...host.noticeDeliveryRuntime()
+  };
+}
+
+function openAlexLookupProgress(host, items) {
+  return typeof host.openRunProgressWindow === 'function'
+    ? host.openRunProgressWindow({
+      title: 'Checking OpenAlex metadata',
+      groups: OPENALEX_OUTCOMES.map(({ id, label }) => ({ id, label, total: items.length })),
+      total: items.length,
+      estimate: false,
+      describe: describeOpenAlexLookups,
+      rootURI: host.rootURI,
+      chromeURI: host.chromeURI,
+      windowServices: hostWindowServices()
+    })
+    : null;
+}
+
+// A lookup's outcome, onto the progress window when there is one.
+function openAlexProgressReporter(progress) {
+  return ({ item, status, message } = {}) => {
+    if (!progress) return;
+    if (status === 'checking') {
+      progress.setMessage(message || '');
+      return;
+    }
+    const outcome = OPENALEX_OUTCOMES.find((candidate) => candidate.id === status);
+    progress.finished(outcome ? outcome.id : null, { status, title: openAlexItemTitle(item), reason: message || '' });
+  };
+}
+
+// The item's attachments, each indexed for the apply and snapshotted onto the item's snapshot.
+async function addAttachmentSnapshots(host, snapshot, item, itemByRef, options) {
+  for (const attachmentID of host.childAttachmentIDs(item)) {
+    const attachment = Zotero.Items?.get?.(attachmentID);
+    if (!attachment?.key) continue;
+    itemByRef.set(
+      host.PaperReconcilerCore.itemRefKey(host.PaperReconcilerCore.itemRef(attachment)),
+      options.storeLiveItems === false ? attachment.id : attachment
+    );
+    snapshot.attachments.push(await host.zoteroAttachmentToHealthSnapshot(attachment, options));
+  }
+}
 
 function install() { }
 function uninstall() { }
