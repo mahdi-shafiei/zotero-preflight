@@ -1,5 +1,34 @@
 ((root) => {
-const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
+// A DOI inside free text -- a url, an `extra` line, an arXiv element -- where whatever follows it
+// is not part of it, so a character class bounds the match. The class is Crossref's common one
+// ("matches 74.4M" of 74.9M DOIs, crossref.org/blog/dois-and-matching-regular-expressions, 2015)
+// plus `<` and `>`: Wiley's SICI-form DOIs carry both, and that post gives 10.1002 a pattern of
+// its own, `[^\s]+`, because early Wiley DOIs fall outside the common class. Without them a SICI
+// DOI was cut at its first `<`. A field that holds a DOI is read without any class (health.js).
+const DOI_RX = /(10\.\d{4,9}\/[-._;()/:<>A-Z0-9]+)/i;
+
+/**
+ * Decode the escapes a DOI arrives in, as Zotero's own cleanDOI does before matching
+ * (zotero/utilities utilities.js:485-500, at the commit Zotero 10.0.9 pins): a url is
+ * URI-decoded whole, and any other text has a `%3C` ... `%3E` pair decoded to `<` ... `>`.
+ *
+ * @param {string} [text]
+ * @returns {string}
+ */
+function decodeDoiEscapes(text = '') {
+  let decoded = `${text ?? ''}`;
+  if (/^https?:/.test(decoded)) {
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch (error) {
+      // An invalid escape sequence: the host matches the text as it stands, and so does this.
+      if (!(error instanceof URIError)) throw error;
+    }
+  }
+  const opening = decoded.indexOf('%3C');
+  if (opening !== -1 && opening < decoded.indexOf('%3E')) decoded = decoded.replace(/%3C/g, '<').replace(/%3E/g, '>');
+  return decoded;
+}
 
 // Each server carries the host fragments that identify it and the DOI prefixes its registrar mints.
 //
@@ -72,7 +101,7 @@ function normalizePreprintDoi(doi) {
  * @param {string} [text]
  * @returns {string|null}
  */
-function extractDoi(text = '') { const m = text.match(DOI_RX); return normalizePreprintDoi(m?.[1] || null); }
+function extractDoi(text = '') { const m = decodeDoiEscapes(text).match(DOI_RX); return normalizePreprintDoi(m?.[1] || null); }
 
 /**
  * The server whose registrar minted this DOI, where one prefix belongs to one server.
@@ -170,7 +199,7 @@ function canAskCrossref(context, fetchCrossref) {
   return Boolean(PREPRINT_SOURCES[context.source]?.doiBacked && context.doi && fetchCrossref);
 }
 
-const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, extractDoi, isPreprintDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, decodeDoiEscapes, extractDoi, isPreprintDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

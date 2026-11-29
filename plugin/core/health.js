@@ -9,6 +9,7 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
 
 const {
   isBlank,
+  decodeDoiEscapes,
   extractDoi,
   sanitizeFieldText,
   normalizeComparisonText,
@@ -45,7 +46,12 @@ const ALLOWED_ACTION_KINDS = Object.freeze([
   'reportOnly'
 ]);
 const ALLOWED_ACTION_KIND_SET = new Set(ALLOWED_ACTION_KINDS);
-const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
+// The DOI in a value that IS one -- a DOI field, a DOI-shaped tag, a DOI a service returned. Past
+// `10.NNNN/` every non-space character belongs to the DOI, as Zotero's own cleanDOI reads it
+// (zotero/utilities utilities.js:501); the artifacts a url bolts on are removed by name in
+// stripDoiUrlArtifacts instead. A character class here cut every Wiley SICI DOI at its first `<`,
+// and the safe, pre-ticked Normalize DOI repair then wrote the shortened value over the real one.
+const DOI_RX = /10\.\d{4,9}\/\S*[^\s.,]/;
 // Rules ported from the maintainer's earlier DOI pipeline, where each is recorded as a
 // bug that shipped. Its mechanism does not transfer (it reads a Zotero SQLite copy offline
 // and emits an RDF to re-import, creating new items beside the originals); the rules do.
@@ -54,7 +60,9 @@ const DOI_RX = /(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i;
 // extension, a viewer segment or a query string. Left in place these produce DOIs that
 // resolve nowhere."
 const DOI_VIEWER_SEGMENT_RX = /\/(?:full|abstract|long|pdf|epdf|meta|supplemental)\/?$/i;
-const DOI_FILE_EXTENSION_RX = /\.(?:pdf|full|abstract|xml|html?|epub)$/i;
+// A chain of them, stripped whole: one pass took `.pdf` off `.full.pdf` and left `.full`, a DOI
+// that resolves nowhere, and a bioRxiv `.full.pdf+html` kept all three.
+const DOI_FILE_EXTENSION_RX = /(?:\.(?:pdf|full|abstract|xml|html?|epub)|\+html)+$/i;
 // Only the bioRxiv dated shape carries a strippable version, so a DOI that merely ends in
 // something like "v1" keeps it.
 const BIORXIV_VERSIONED_DOI_RX = /\d{4}\.\d{2}\.\d{2}\.\d+v\d+$/;
@@ -317,7 +325,26 @@ function stripDoiUrlArtifacts(doi = '') {
   next = next.replace(DOI_VIEWER_SEGMENT_RX, '');
   next = next.replace(DOI_FILE_EXTENSION_RX, '');
   if (BIORXIV_VERSIONED_DOI_RX.test(next)) next = next.replace(/v\d+$/, '');
-  return next.replace(/[.,;:)\]}]+$/, '');
+  return stripTrailingPunctuation(next);
+}
+
+const OPENING_BRACKET_OF = Object.freeze({ ')': '(', ']': '[', '}': '{' });
+
+// Punctuation a sentence or a wrapper leaves on a DOI. A closing bracket is dropped only when the
+// DOI never opened it: `10.30848/PJB2021-4(11)` ends in its own `)`, and stripping every trailing
+// `)` cut it to `(11`. Zotero's cleanDOI makes the same distinction by looking for the opener
+// before the DOI (zotero/utilities utilities.js:507-520); here the text before it is gone, so the
+// count is taken inside the DOI.
+function stripTrailingPunctuation(doi) {
+  let next = doi;
+  for (;;) {
+    const last = next.slice(-1);
+    const opening = OPENING_BRACKET_OF[last];
+    const isLoosePunctuation = last !== '' && '.,;:'.includes(last);
+    const isUnopenedBracket = Boolean(opening) && next.split(last).length > next.split(opening).length;
+    if (!isLoosePunctuation && !isUnopenedBracket) return next;
+    next = next.slice(0, -1);
+  }
 }
 
 /**
@@ -332,12 +359,12 @@ function stripDoiUrlArtifacts(doi = '') {
  * @returns {string}
  */
 function normalizeDoi(value = '') {
-  const raw = `${value || ''}`
+  const raw = decodeDoiEscapes(`${value || ''}`)
     .replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')
     .replace(/^doi:\s*/i, '')
     .trim();
   const match = raw.match(DOI_RX);
-  return stripDoiUrlArtifacts(match ? match[1] : raw).toLowerCase();
+  return stripDoiUrlArtifacts(match ? match[0] : raw).toLowerCase();
 }
 
 /**
