@@ -4,6 +4,40 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.4.0 - 2026-11-29
+
+### Fixed
+
+- **Normalize DOI no longer cuts a DOI short.** The rule read a DOI field through a character
+  class, so it cut a DOI at the first character outside it: Wiley's SICI DOIs and AMS DOIs at their
+  first `<`, ACS DOIs ending in `+` lost the `+`, and a DOI ending in its own `)` lost it.
+  `.full.pdf` was reduced only to `.full`, and `.full.pdf+html` kept all three. The repair is safe
+  and pre-ticked and overwrites the field, so applying a plan wrote the shortened value over the
+  real one. A DOI field is now read the way Zotero's own `cleanDOI` reads it, a closing bracket is
+  dropped only when the DOI never opened it, and a chain of url artifacts is stripped whole. A DOI
+  recovered from a url or `extra` keeps its `<` and `>`, and an encoded `%3C`/`%3E` is decoded.
+  A DOI an earlier version left ending in `.full` is now offered a Normalize DOI that writes the
+  right one. A DOI it cut at `<`, `+` or `)` still reads as a valid DOI and is not flagged; restore
+  it from a backup or the publisher.
+- **Merging duplicates that hold the same PDF keeps the copy the preview showed, and its
+  annotations.** The preview and the apply each chose which copy to keep, the apply by a file size
+  that read 0 on every live item, so when they differed both copies were trashed. The choice is now
+  made once, in the preview. Before trashing a copy the apply re-reads its fingerprint and refuses
+  when it has drifted or when no copy would survive. A trashed copy's annotations and relations move
+  to the kept copy first, as Zotero's own merge does, and the kept copy records it as replaced.
+  Reconcile Duplicates now moves PDFs and trashes none.
+- The "Missing file" report fires on a real library. Nothing set the field it reads, so it fired
+  only in tests; an attachment's file is now checked through Zotero, and only a definite "missing"
+  is reported.
+- The size tie-break between duplicate attachments can decide. Every attachment's size read 0;
+  the size is now read from the file, as Zotero does.
+
+### Changed
+
+- A library scan no longer holds every attachment's extracted text in memory. Each attachment keeps
+  the two values its rules use, a fingerprint and the length of its normalized text. On one library
+  of 390,000 records the scanning process had reached a 26.87 GiB heap, 25.25 GiB of it strings.
+
 ## 0.3.3 - 2026-11-24
 
 ### Added
