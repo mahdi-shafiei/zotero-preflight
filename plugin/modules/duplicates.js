@@ -94,6 +94,16 @@ root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
   }).map((group) => group.map((entry) => entry.raw));
 };
 
+// A group as the merge planner reads it. The arXiv reader (modules/arxiv.js) asks a live item's
+// getField, so a record without one -- a scan snapshot, which carries its id as `arxivId` -- is read
+// from that instead, as it is when no reader is loaded at all. The plan and its description both
+// read through here, so they agree.
+function mergeEntriesOf(group) {
+  const reader = root.extractArxivId;
+  const arxivIdOf = (item) => (typeof reader === 'function' && typeof item.getField === 'function' ? reader(item) : item.arxivId || '');
+  return group.map((item) => mergeGroupEntry(item, { extractArxivId: arxivIdOf }));
+}
+
 // mergeGroupEntry, not zoteroItemToComparable: the planner needs the fields a merge may carry, and
 // a comparable holds only the ones that decide similarity. Passing the comparable is what left the
 // venue, volume, issue, pages, date, url and extra of the trashed record on the floor.
@@ -109,16 +119,6 @@ root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
  * @param {object[][]} groups live items, grouped
  * @returns {object[]} one plan per group
  */
-// A group as the merge planner reads it. The arXiv reader (modules/arxiv.js) asks a live item's
-// getField, so a record without one -- a scan snapshot, which carries its id as `arxivId` -- is read
-// from that instead, as it is when no reader is loaded at all. The plan and its description both
-// read through here, so they agree.
-function mergeEntriesOf(group) {
-  const reader = root.extractArxivId;
-  const arxivIdOf = (item) => (typeof reader === 'function' && typeof item.getField === 'function' ? reader(item) : item.arxivId || '');
-  return group.map((item) => mergeGroupEntry(item, { extractArxivId: arxivIdOf }));
-}
-
 root.buildMergePlans = function buildMergePlans(groups) {
   return groups.map((group) => buildMergePlan(mergeEntriesOf(group)));
 };
