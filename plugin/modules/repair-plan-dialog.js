@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { itemRefKey, isRecordMap, isReportOnlyAction, recordName } = core;
+const { itemRefKey, isRecordMap, isReportOnlyAction, recordName, ruleNameOf } = core;
 
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
@@ -201,7 +201,7 @@ const SECTION_TITLES = Object.freeze({
   dismissed: 'Previously dismissed'
 });
 
-const ruleName = (view) => `${view.category} / ${view.label}`;
+const ruleName = (view) => ruleNameOf(view);
 const ruleTotalKey = (reportOnly, rule) => `${reportOnly ? 'report' : 'apply'}\u0000${rule}`;
 
 /**

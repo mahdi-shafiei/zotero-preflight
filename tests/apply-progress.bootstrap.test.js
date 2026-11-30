@@ -22,15 +22,18 @@ function item(key, onSave = () => {}) {
   };
 }
 
-function plan() {
-  const action = (id, label, key) => ({
+function action(id, label, key, category = 'metadata') {
+  return {
     id,
-    category: 'metadata',
+    category,
     risk: 'safe',
     label,
     itemRefs: [{ key, libraryID: 1 }],
     changes: [{ kind: 'setFields', itemRef: { key, libraryID: 1 }, fields: { DOI: `10.1/${key}` } }]
-  });
+  };
+}
+
+function plan() {
   return {
     id: 'scan-progress',
     scope: { kind: 'selection', libraryID: 1, itemCount: 3 },
@@ -45,13 +48,13 @@ function plan() {
   };
 }
 
-async function scanAndApply({ onSave } = {}) {
+async function scanAndApply({ onSave, scanned = plan } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.alert = () => {};
   const items = new Map(['A', 'B', 'C'].map((key) => [`1:${key}`, item(key, (savedKey) => onSave?.(savedKey, context))]));
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => plan();
+  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scanned();
   context.PaperReconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
   const summary = await context.PaperReconciler.runHealthScanForSnapshots({
     snapshots: [],
@@ -74,6 +77,22 @@ test('a health apply opens the progress window with a bar per rule and tells it 
   assert.deepEqual(plain(io.view.failures), [{ title: 'Untitled record', reason: 'item not found: 1:GONE' }]);
   assert.equal(io.view.finished, true);
   assert.match(io.view.message, /Library health repairs complete/);
+});
+
+// A bar is a RULE, and a rule is a category plus a label, as the preview and the scan's cap have it.
+// The window keyed its bars by label alone, so two rules that happened to share a label would have
+// been counted as one. No two categories share a label today; this holds the definition, not a case.
+test('two rules that share a label in different categories get a bar each', async () => {
+  const { io } = await scanAndApply({
+    scanned: () => ({
+      ...plan(),
+      summary: { issueCount: 0, actionCount: 2, byCategory: { metadata: 1, tags: 1 } },
+      actions: [action('one-A', 'Normalize', 'A'), action('two-B', 'Normalize', 'B', 'tags')]
+    })
+  });
+  const groups = plain(io.view.groups);
+  assert.deepEqual(groups.map(({ label, done, total }) => [label, done, total]), [['Normalize', 1, 1], ['Normalize', 1, 1]]);
+  assert.equal(new Set(groups.map((group) => group.id)).size, 2, JSON.stringify(groups));
 });
 
 test('Stop pressed in the window during a change ends the apply after it, with the rest not applied', async () => {

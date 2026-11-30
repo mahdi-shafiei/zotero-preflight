@@ -1346,10 +1346,25 @@ function makeCollector(options = {}) {
   };
 }
 
+/**
+ * The rule an action belongs to: its category and its label, as `category / label`.
+ *
+ * The one definition. The preview groups rows by it, the scan's per-rule cap counts by it, the
+ * apply's progress window draws a bar per rule and the benchmark reports per rule. Four copies of
+ * this used to exist, and the progress window's keyed by label alone, so two rules sharing a label
+ * in different categories would have shared a bar.
+ *
+ * @param {{category?: string, label?: string}} action a repair action, or a preview view of one
+ * @returns {string}
+ */
+function ruleNameOf(action) {
+  return `${action.category} / ${action.label}`;
+}
+
 // The collector's bucket for an action's rule, created on first use.
 function collectorRuleFor(rules, action) {
   const reportOnly = isReportOnlyAction(action);
-  const rule = `${action.category} / ${action.label}`;
+  const rule = ruleNameOf(action);
   const key = `${reportOnly ? 'report' : 'apply'}\u0000${rule}`;
   if (!rules.has(key)) {
     rules.set(key, { rule, category: action.category, label: action.label, reportOnly, total: 0, shown: 0, issues: 0 });
@@ -3011,6 +3026,7 @@ const healthApi = {
   isRecordMap,
   itemLabel,
   recordName,
+  ruleNameOf,
   mergeableFromItem,
   mergeGroupEntry,
   planRecordsFromItems,

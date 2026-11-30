@@ -269,6 +269,7 @@ var PaperReconciler = {
     'isReportOnlyAction',
     'reportOnlyAction',
     'recordName',
+    'ruleNameOf',
     'itemIdentity',
     'itemLabel',
     'itemRef',
@@ -1131,17 +1132,11 @@ var PaperReconciler = {
    * @returns {Promise<object>} applyRepairPlan's summary
    */
   async applyWithProgress({ plan, selectedActionIDs, runtime, title, done }) {
-    const ruleOf = (action) => `${action?.label || 'Repair'}`;
-    const actions = new Map((plan.actions || []).map((action) => [action.id, action]));
-    const totals = new Map();
-    for (const id of selectedActionIDs) {
-      const action = actions.get(id);
-      if (action) totals.set(ruleOf(action), (totals.get(ruleOf(action)) || 0) + 1);
-    }
+    const ruleOf = (action) => this.PaperReconcilerCore.ruleNameOf(action || {});
     const progress = typeof this.openRunProgressWindow === 'function'
       ? this.openRunProgressWindow({
         title,
-        groups: [...totals].map(([label, total]) => ({ id: label, label, total })),
+        groups: progressGroups(plan, selectedActionIDs, ruleOf),
         rootURI: this.rootURI,
         chromeURI: this.chromeURI,
         windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero }
@@ -1716,6 +1711,29 @@ function addonManagerStartup() {
   const componentInterfaces = typeof Components !== 'undefined' ? Components.interfaces : (typeof Ci !== 'undefined' ? Ci : null);
   return componentClasses?.['@mozilla.org/addons/addon-manager-startup;1']
     ?.getService?.(componentInterfaces?.amIAddonManagerStartup);
+}
+
+/**
+ * The apply progress window's bars: one per rule among the selected actions, in the order the
+ * selection first reaches each rule, each keyed as the preview keys its rules and labelled by the
+ * rule's label alone.
+ *
+ * @param {object} plan the repair plan
+ * @param {string[]} selectedActionIDs the actions about to be applied
+ * @param {function(object): string} ruleOf an action's rule, `ruleNameOf`
+ * @returns {{id: string, label: string, total: number}[]}
+ */
+function progressGroups(plan, selectedActionIDs, ruleOf) {
+  const actions = new Map((plan.actions || []).map((action) => [action.id, action]));
+  const groups = new Map();
+  for (const id of selectedActionIDs) {
+    const action = actions.get(id);
+    if (!action) continue;
+    const group = groups.get(ruleOf(action)) || { id: ruleOf(action), label: action.label || 'Repair', total: 0 };
+    group.total += 1;
+    groups.set(group.id, group);
+  }
+  return [...groups.values()];
 }
 
 function promptPreviewLine(view, index) {

@@ -19,6 +19,10 @@ const {
   disposableDelay: delay,
   disposableWaitForMainWindow: waitForMainWindow
 } = shared;
+const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
+  ? require('../core/health')
+  : root.PaperReconcilerCore;
+const { ruleNameOf } = core;
 
 /**
  * Refuse to run unless the profile is a disposable benchmark one: named
@@ -2616,9 +2620,9 @@ function planActions(plan) {
   return plan?.actions || [];
 }
 
-// Each action's rule, by action id, as `category / label`.
+// Each action's rule, by action id.
 function ruleNamesByAction(plan) {
-  return new Map(planActions(plan).map((action) => [action.id, `${action.category} / ${action.label}`]));
+  return new Map(planActions(plan).map((action) => [action.id, ruleNameOf(action)]));
 }
 
 // Adds one change's transaction timing to its rule's row, creating the row on first sight.
@@ -2743,9 +2747,9 @@ function instrumentApply(rootContext, runtime, { now, onProgress, selected, samp
   return { viewSortProbe, triggerProbe, observerProbe, timings, collected };
 }
 
-// The progress window's rule label for an action, as the command's own window names it.
+// The progress window's bar for an action, keyed as the command's own window keys it.
 function progressRuleOf(action) {
-  return `${action?.category} / ${action?.label}`;
+  return ruleNameOf(action || {});
 }
 
 // The apply is measured with the window the product opens, because it redraws every
