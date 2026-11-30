@@ -9,7 +9,7 @@ To install the plugin first, see the [setup guide](setup.md).
 
 ![A scan turns records into findings. A finding either proposes a change or only reports. Each rule lists its first rows. The preview shows changes to review, report-only findings, and previously dismissed findings. Only ticked changes are written, when you press Apply Selected.](images/how-a-scan-decides.svg)
 
-## The five commands
+## The six commands
 
 Right-click any record and open **Paper Reconciler**:
 
@@ -20,6 +20,7 @@ Right-click any record and open **Paper Reconciler**:
 | [Scan Current Library](#scan-current-library) | every record in the selected library |
 | [Reconcile Duplicates](#reconcile-duplicates) | duplicate groups among the records you selected |
 | [Update Metadata from OpenAlex](#update-metadata-from-openalex) | what OpenAlex holds for the records you selected |
+| [Check DOI Registration](#check-doi-registration) | whether doi.org knows the DOIs of the records you selected |
 
 The screenshots come from a throwaway library of ten well-known papers, so every preview here is
 short. A real library is far larger. Scanning one of 184,802 records found 599,304 actions, which
@@ -169,3 +170,17 @@ These screenshots were taken without an OpenAlex API key, and OpenAlex rate-limi
 (HTTP 429). The preview reports each failed lookup and writes nothing.
 
 ![The preview after rate-limited lookups: each one reported, nothing to apply](images/usage-openalex-preview.png)
+
+## Check DOI Registration
+
+Select records and choose **Check DOI Registration**. Each record's DOI is asked about at doi.org,
+one at a time and a DOI shared by several records once, and a progress window counts the records
+registered, registered nowhere, not checked, and without a DOI.
+
+A DOI can look right and still name nothing: a DOI cut short (`10.1038/nmeth`), an id a site prints
+in a DOI's place, or a DOI announced and never deposited. No pattern can tell these from a real DOI,
+so the check asks the registry. The preview then reports each record whose DOI doi.org has no
+record of, as "DOI is registered nowhere". A lookup that fails, because doi.org was busy or out of
+reach, is reported as "DOI registration could not be checked" and says nothing about the DOI.
+
+Every row is report-only: fix the record by hand, or dismiss the finding.

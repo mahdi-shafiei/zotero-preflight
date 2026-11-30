@@ -6,6 +6,9 @@ paper-reconciler-menu-root =
 paper-reconciler-menu-update-openalex =
     .label = Update Metadata from OpenAlex
 
+paper-reconciler-menu-check-doi-registration =
+    .label = Check DOI Registration
+
 paper-reconciler-menu-reconcile-duplicates =
     .label = Reconcile Duplicates
 

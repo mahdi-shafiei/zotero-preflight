@@ -60,6 +60,7 @@ Right-click records in the item list and open **Paper Reconciler**:
 | **Scan Current Library** | The same scan over the selected library, loaded in batches so Zotero stays responsive. |
 | **Reconcile Duplicates** | Looks the selected records up at arXiv, groups duplicates and previews the merges. A merge moves child attachments and notes to the record it keeps, merges safe metadata into it, moves the other records to the Trash, and collapses content-equivalent PDFs. |
 | **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match, which arrives unticked. It offers nothing from a DOI whose record has a different title, and reports it instead. With a USPTO API key set, US patents are looked up at USPTO instead. |
+| **Check DOI Registration** | Asks doi.org whether each selected record's DOI is registered, one at a time, and reports every DOI it has no record of: cut, mistyped or never deposited. A lookup that fails is reported as unchecked, never as unregistered. Nothing is written. |
 
 Zotero 10 lets you select several collections or libraries at once. A scan covers one, so with more
 than one selected it stops and says so rather than guessing which you meant.

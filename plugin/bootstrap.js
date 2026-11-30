@@ -58,6 +58,21 @@ function describeOpenAlexLookups(view) {
   return `${count(checked)} of ${count(view.total)} checked · ${count(by.updates)} with updates · ${count(by.unchanged)} unchanged · ${count(by.failed)} failed`;
 }
 
+// The outcomes of a DOI registration check, as modules/doi-registration.js reports them.
+const DOI_REGISTRATION_OUTCOMES = Object.freeze([
+  { id: 'unregistered', label: 'Registered nowhere' },
+  { id: 'registered', label: 'Registered' },
+  { id: 'failed', label: 'Could not check' },
+  { id: 'skipped', label: 'No DOI' }
+]);
+
+function describeDoiRegistrationChecks(view) {
+  const count = (n) => Number(n || 0).toLocaleString('en-US');
+  const by = Object.fromEntries(view.groups.map((group) => [group.id, group.done]));
+  const checked = DOI_REGISTRATION_OUTCOMES.reduce((sum, { id }) => sum + (by[id] || 0), 0);
+  return `${count(checked)} of ${count(view.total)} checked · ${count(by.unregistered)} registered nowhere · ${count(by.failed)} could not be checked`;
+}
+
 function openAlexItemTitle(item) {
   if (typeof item?.getDisplayTitle === 'function' && item.getDisplayTitle()) return item.getDisplayTitle();
   if (typeof item?.getField === 'function' && item.getField('title')) return item.getField('title');
@@ -110,6 +125,8 @@ var PaperReconciler = {
     'modules/health-runtime.js',
     'modules/dialog-utils.js',
     'modules/openalex-update.js',
+    // After core/health.js, whose plan builders it reads at load time.
+    'modules/doi-registration.js',
     'modules/run-progress.js',
     'modules/repair-plan-dialog.js',
     'modules/declined-store.js',
@@ -127,6 +144,7 @@ var PaperReconciler = {
   // problem, not ours to leak.
   menuCommands: [
     { l10nID: 'paper-reconciler-menu-update-openalex', label: 'Update Metadata from OpenAlex', handler: 'onUpdateSelectedItemsFromOpenAlex' },
+    { l10nID: 'paper-reconciler-menu-check-doi-registration', label: 'Check DOI Registration', handler: 'onCheckDoiRegistration' },
     { l10nID: 'paper-reconciler-menu-reconcile-duplicates', label: 'Reconcile Duplicates', handler: 'onReconcileSelectedItems' },
     { l10nID: 'paper-reconciler-menu-scan-selection', label: 'Scan Selected Items', handler: 'onScanSelectedItems' },
     { l10nID: 'paper-reconciler-menu-scan-collection', label: 'Scan Current Collection', handler: 'onScanCurrentCollection' },
@@ -169,6 +187,7 @@ var PaperReconciler = {
     'buildMergePlans',
     'collectDuplicateEnrichment',
     'createNoticeDelivery',
+    'createDoiRegistrationPlan',
     'createOpenAlexUpdateRepairPlan',
     'enrichArxivMetadata',
     'findDuplicateGroups',
@@ -223,6 +242,8 @@ var PaperReconciler = {
     'extractPreprintContext',
     'extractYear',
     'extraWithoutLines',
+    'ServiceUnavailableError',
+    'sleep',
     'fetchJsonWithRetry',
     'fetchOpenAlexMetadata',
     'fetchOpenAlexMetadataForItem',
@@ -850,8 +871,8 @@ var PaperReconciler = {
 
     // The lookups' progress window: one bar per outcome, each out of every item looked up,
     // and the failed lookups listed with their message. Its Stop is the lookups' cancel.
-    const progress = openAlexLookupProgress(this, items);
-    runtime.reportProgress = openAlexProgressReporter(progress);
+    const progress = lookupProgressWindow(this, items, { title: 'Checking OpenAlex metadata', outcomes: OPENALEX_OUTCOMES, describe: describeOpenAlexLookups });
+    runtime.reportProgress = lookupProgressReporter(progress, OPENALEX_OUTCOMES);
     runtime.isCancelled = () => progress?.isStopRequested() === true;
 
     const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
@@ -882,6 +903,34 @@ var PaperReconciler = {
     });
 
     Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
+  },
+
+  // Report-only: each record whose DOI doi.org has no record of, and each DOI it could not be asked
+  // about (modules/doi-registration.js). Nothing is offered to apply, so the preview is the end.
+  async onCheckDoiRegistration() {
+    const items = selectedItemsOrAlert();
+    if (!items) return;
+    const progress = lookupProgressWindow(this, items, { title: 'Checking DOI registration', outcomes: DOI_REGISTRATION_OUTCOMES, describe: describeDoiRegistrationChecks });
+    const runtime = {
+      timeoutMs: this.readRequestTimeoutMs(),
+      scope: selectionScope(items),
+      reportProgress: lookupProgressReporter(progress, DOI_REGISTRATION_OUTCOMES),
+      isCancelled: () => progress?.isStopRequested() === true
+    };
+    const checked = await this.createDoiRegistrationPlan(items, runtime);
+    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(checked);
+    if (runtime.isCancelled()) {
+      this.endRun(progress, 'DOI registration check cancelled.');
+      return;
+    }
+    if (!plan.actions?.length) {
+      this.endRun(progress, 'No unregistered DOIs found.');
+      return;
+    }
+    progress?.close();
+    const { dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
+    await this.rememberDismissed(plan, dismissed);
+    await this.restoreDismissed(dismissedPlan, restored);
   },
 
   async onScanSelectedItems() {
@@ -1809,14 +1858,16 @@ function openAlexUpdateRuntime(host) {
   };
 }
 
-function openAlexLookupProgress(host, items) {
+// A lookup command's progress window: one bar per outcome, each out of every item looked up, and
+// the failed lookups listed with their message. Its Stop is the lookups' cancel.
+function lookupProgressWindow(host, items, { title, outcomes, describe }) {
   return typeof host.openRunProgressWindow === 'function'
     ? host.openRunProgressWindow({
-      title: 'Checking OpenAlex metadata',
-      groups: OPENALEX_OUTCOMES.map(({ id, label }) => ({ id, label, total: items.length })),
+      title,
+      groups: outcomes.map(({ id, label }) => ({ id, label, total: items.length })),
       total: items.length,
       estimate: false,
-      describe: describeOpenAlexLookups,
+      describe,
       rootURI: host.rootURI,
       chromeURI: host.chromeURI,
       windowServices: hostWindowServices()
@@ -1825,14 +1876,14 @@ function openAlexLookupProgress(host, items) {
 }
 
 // A lookup's outcome, onto the progress window when there is one.
-function openAlexProgressReporter(progress) {
+function lookupProgressReporter(progress, outcomes) {
   return ({ item, status, message } = {}) => {
     if (!progress) return;
     if (status === 'checking') {
       progress.setMessage(message || '');
       return;
     }
-    const outcome = OPENALEX_OUTCOMES.find((candidate) => candidate.id === status);
+    const outcome = outcomes.find((candidate) => candidate.id === status);
     progress.finished(outcome ? outcome.id : null, { status, title: openAlexItemTitle(item), reason: message || '' });
   };
 }

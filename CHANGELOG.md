@@ -4,6 +4,15 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Added
+
+- **Check DOI Registration.** A new command asks doi.org's handle API whether each selected
+  record's DOI is registered, and reports every DOI it has no record of as "DOI is registered
+  nowhere": a DOI cut short, an id a site prints in a DOI's place, or one never deposited, none of
+  which a DOI pattern can tell from a real DOI. A failed lookup (a busy or unreachable doi.org) is
+  reported as "DOI registration could not be checked", never as unregistered. The verdict follows
+  Zotero DOI Manager's reading of the API's answers. Nothing is written.
+
 ### Fixed
 
 - **A DOI under Crossref's test prefix is reported.** Crossref keeps `10.5555` for testing, and

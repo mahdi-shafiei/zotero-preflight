@@ -54,6 +54,7 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
     Array.from(rootMenu.menus.map((menu) => menu.l10nID)),
     [
       'paper-reconciler-menu-update-openalex',
+      'paper-reconciler-menu-check-doi-registration',
       'paper-reconciler-menu-reconcile-duplicates',
       'paper-reconciler-menu-scan-selection',
       'paper-reconciler-menu-scan-collection',
