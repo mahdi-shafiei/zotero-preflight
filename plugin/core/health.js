@@ -30,7 +30,8 @@ const {
   duplicateClassWording,
   MAX_DUPLICATE_SET_SIZE,
   linkConflicts,
-  isTestPrefixDoi
+  isTestPrefixDoi,
+  isPreprintDoi
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -1597,25 +1598,27 @@ function addBlankDoiIssue(item, ref, refKey, issues, actions) {
 }
 
 async function addMetadataIssues(items, issues, actions, options = {}) {
-  const doiGroups = new Map();
+  const groups = { byDoi: new Map(), byUrl: new Map() };
   const regularItems = items.filter(isRegularItemSnapshot);
   for (let itemIndex = 0; itemIndex < regularItems.length; itemIndex += 1) {
     await maybeYield(itemIndex, options, 'metadata');
-    addItemMetadataIssues(regularItems[itemIndex], doiGroups, issues, actions);
+    addItemMetadataIssues(regularItems[itemIndex], groups, issues, actions);
   }
-  addDuplicateDoiIssues(doiGroups, issues, actions);
+  addDuplicateDoiIssues(groups.byDoi, issues, actions);
+  addSharedLinkIssues(groups.byUrl, issues, actions);
 }
 
 // Every metadata rule, for one item, in the order the plan lists their findings.
-function addItemMetadataIssues(item, doiGroups, issues, actions) {
+function addItemMetadataIssues(item, groups, issues, actions) {
   const ref = itemRef(item);
   const target = { ref, refKey: itemRefKey(ref), issues, actions };
   const rawDoi = getField(item, 'DOI') || item.DOI || '';
   const normalizedDoi = normalizeDoi(rawDoi);
   addDoiFormIssues(item, target, rawDoi, normalizedDoi);
   if (!isBlank(normalizedDoi) && validDoi(normalizedDoi)) {
-    if (!doiGroups.has(normalizedDoi)) doiGroups.set(normalizedDoi, []);
-    doiGroups.get(normalizedDoi).push(ref);
+    appendToGroup(groups.byDoi, normalizedDoi, ref);
+    const url = sharedLinkKey(storedField(item, 'url'));
+    if (url) appendToGroup(groups.byUrl, url, { ref, doi: normalizedDoi });
   }
   addIsbnIssues(item, target);
   addPatentIssues(item, target);
@@ -1956,6 +1959,69 @@ function addDuplicateDoiIssues(doiGroups, issues, actions) {
       { kind: 'reportOnly', itemRefs: refs, reason: `duplicate DOI ${doi}` }
     ]));
     issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', refs, 'Duplicate DOI', 'Multiple records share the same DOI.', { DOI: doi }, [actionID]));
+  }
+}
+
+function appendToGroup(groups, key, member) {
+  if (!groups.has(key)) groups.set(key, []);
+  groups.get(key).push(member);
+}
+
+// One url on records whose DOIs name different works: a list that reused one entry's link for the
+// next leaves two records pointing at one paper (9WEFAKE2 carried IEEE document 10433641, the link
+// of S3NFAKE2). Reported only, naming the records whose DOIs conflict, since nothing here can say
+// which record the link belongs to. DOIs are compared rather than titles: two papers can share most
+// of a title's words ("physics-informed neural networks"), and a title rule missed 9WEFAKE2.
+//
+// Not reported: a preprint DOI beside its published version, a supplement or a tail beside its
+// article, or one DOI extending the other (a version such as eLife's `.2`) -- 79 of the 92 such
+// pairs on a 185,201-record library (2026-11-29). Of the 13 left, 10 were real on registry lookup.
+// A url with no path names a site, not a work, and is not compared. No maintained tool was found
+// that checks for this (Zotero's duplicates.js never reads url; JabRef; Linter for Zotero).
+const SITE_ONLY_URL_RX = /^[a-z]+:\/\/[^/?#]+\/?$/i;
+
+function sharedLinkKey(url = '') {
+  const trimmed = `${url || ''}`.trim();
+  return trimmed && !SITE_ONLY_URL_RX.test(trimmed) ? trimmed : '';
+}
+
+// The DOI a version, supplement or tail belongs to, or the DOI itself.
+function workDoi(doi) {
+  return supplementaryParentDoi(doi) || doiTailParent(doi) || doi;
+}
+
+function doisNameOneWork(left, right) {
+  if (left === right || isPreprintDoi(left) || isPreprintDoi(right)) return true;
+  const [a, b] = [workDoi(left), workDoi(right)];
+  return a === b || a.startsWith(b) || b.startsWith(a);
+}
+
+// The members of a url group that some other member's DOI contradicts.
+function conflictingLinkMembers(members) {
+  const conflicting = new Set();
+  members.forEach((left, index) => {
+    for (const right of members.slice(index + 1)) {
+      if (doisNameOneWork(left.doi, right.doi)) continue;
+      conflicting.add(left);
+      conflicting.add(right);
+    }
+  });
+  return [...conflicting];
+}
+
+function addSharedLinkIssues(urlGroups, issues, actions) {
+  for (const [url, members] of urlGroups) {
+    const conflicting = members.length < 2 ? [] : conflictingLinkMembers(members);
+    if (!conflicting.length) continue;
+    const refs = conflicting.map((member) => member.ref);
+    const DOIs = [...new Set(conflicting.map((member) => member.doi))];
+    const actionID = `metadata-shared-link-${hashText(url)}`;
+    actions.push(makeAction(actionID, 'metadata', 'safe', 'Report records sharing one link', refs, [
+      { kind: 'reportOnly', itemRefs: refs, reason: `one link on records with different DOIs: ${DOIs.join(', ')}` }
+    ]));
+    issues.push(makeIssue(`issue-${actionID}`, 'metadata', 'warning', refs, 'Records share one link but carry different DOIs',
+      'These records carry the same link, but their DOIs name different works, so the link belongs to at most one of them. Check each record against its source.',
+      { url, DOIs }, [actionID]));
   }
 }
 

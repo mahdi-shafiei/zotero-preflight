@@ -13,6 +13,11 @@ All notable project changes are tracked here. The project is still pre-release a
 - **A title that starts with a year is reported.** A list that numbers its entries by year
   ("2017. Differential analysis of RNA-seq...") leaves the year in the title of each record imported
   from it. Such a title is now reported as "Title starts with a year", naming the title without it.
+- **Records that share one link but carry different DOIs are reported.** A list that reused one
+  entry's link for the next left two records pointing at one paper, which nothing compared, since a
+  url is not a duplicate key. Such records are now reported together as "Records share one link but
+  carry different DOIs". A preprint beside its published version, a supplement beside its article,
+  and a version of one DOI are not reported, and nothing is grouped or merged on a shared link.
 
 ## 0.4.1 - 2026-11-29
 
