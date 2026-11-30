@@ -233,6 +233,7 @@ var PaperReconciler = {
     'duplicateClassWording',
     'createRepairPlan',
     'declinedKeysFor',
+    'describeMergeOffer',
     'decodeDoiEscapes',
     'duplicatePdfChange',
     'filterDeclinedFromPlan',

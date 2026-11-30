@@ -4,8 +4,22 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Changed
+
+- **A merge offer says why.** Its Why named only the group's size ("Duplicate group with 2
+  records."). It now says what the records share -- the DOI, with its value, the arXiv id, the
+  title, the year, the abstract, an author -- and why the kept record is the one kept: it is the
+  published one, it carries the DOI, it holds more of the fields a merge keeps, or the records are
+  equally complete. Reconcile Duplicates says the same.
+- **Each record in the preview says what tells it apart.** Beneath its title: whether a merge keeps
+  it or sends it to the Trash, its item type, DOI, the site its link is on, and how many attachments
+  it has. A merge's records usually share a title, so before this they read identically.
+
 ### Fixed
 
+- **An attachment is named by its file, not its database key.** A merge that keeps one PDF of two
+  read "keep attachment 1:2QNFAKE2; trash 1:XYDFAKE2", because the scan keeps an attachment's title
+  where the preview did not look. It now reads its file name and size.
 - **Two different bioRxiv deposits are no longer offered as one record.** Records titled with a
   placeholder ("bioRxiv", "Preprint") and sharing a landing-page abstract were merged on that
   abstract, because the check that two deposits at one registrar are two works only ran when both

@@ -626,6 +626,66 @@ function buildMergePlan(group) {
   return { survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates: mergeUpdates(survivor, donors) };
 }
 
+// What a group's members share, in the order the score weighs it, each said with its value where
+// the value is what a person would check.
+const SHARED_SIGNALS = Object.freeze([
+  ['doi', (fp) => `the DOI ${fp.doi}`],
+  ['arxivId', (fp) => `the arXiv id ${fp.arxivId}`],
+  ['title', () => 'the title'],
+  ['year', () => 'the year'],
+  ['abstract', () => 'the abstract']
+]);
+
+// A title or abstract too short to tell papers apart is not evidence, as similarityScore has it.
+function signalCounts(key, fp) {
+  if (key === 'title') return isDiscriminatingTitle(fp.title);
+  if (key === 'abstract') return isDiscriminatingAbstract(fp.abstract);
+  return true;
+}
+
+function sharedSignals(kept, others) {
+  const keptPrint = fingerprintItem(kept);
+  const otherPrints = others.map(fingerprintItem);
+  const shared = SHARED_SIGNALS
+    .filter(([key]) => signalCounts(key, keptPrint) && otherPrints.some((fp) => sameKnownValue(keptPrint, fp, key)))
+    .map(([, say]) => say(keptPrint));
+  if (otherPrints.some((fp) => creatorsAgree(keptPrint.creators, fp.creators))) shared.push('an author');
+  return shared;
+}
+
+function spokenList(parts) {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+// Why the kept record outranks the next one, read off the same ranking that chose it.
+function keptBecause(kept, next) {
+  const a = survivorRank(kept);
+  const b = survivorRank(next);
+  if (a.trusted !== b.trusted) return 'The other record carries an identifier found on more records than one work can have.';
+  if (a.published !== b.published) return 'The kept record is the published one; the other is a preprint.';
+  if (a.identified !== b.identified) return 'The kept record carries a DOI and the other does not.';
+  if (a.filled !== b.filled) return `The kept record holds more of the fields a merge keeps (${a.filled} against ${b.filled}).`;
+  return 'The records are equally complete, so the first by key is kept.';
+}
+
+/**
+ * A merge offer in words: what its records share, and why the one kept is kept.
+ *
+ * Every merge offer read "Duplicate group with 2 records." over rows that showed only a title and a
+ * year, so nothing let a person judge it. This is read from the same fingerprint the score uses and
+ * the same ranking `buildMergePlan` sorts by, so it cannot say something the planner did not do.
+ *
+ * @param {object[]} group entries as `buildMergePlan` takes them
+ * @returns {string} two sentences, or '' for a group of fewer than two
+ */
+function describeMergeOffer(group = []) {
+  if (!Array.isArray(group) || group.length < 2) return '';
+  const [kept, ...others] = [...group].sort(bySurvivorPreference);
+  const shared = sharedSignals(kept, others);
+  const what = shared.length ? `They share ${spokenList(shared)}.` : 'They are grouped by the duplicate score.';
+  return `${what} ${keptBecause(kept, others[0])}`;
+}
+
 /**
  * Apply a merge plan to plain objects, for the planner's own tests rather than to a library.
  *
@@ -676,6 +736,7 @@ const duplicatesApi = {
   itemRef,
   itemRefKey,
   buildMergePlan,
+  describeMergeOffer,
   applyMergePlan,
   buildAdjacency
 };

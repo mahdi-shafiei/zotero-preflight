@@ -22,6 +22,7 @@ const {
   rawHashFingerprint,
   groupDuplicates,
   buildMergePlan,
+  describeMergeOffer,
   MERGE_UPDATE_FIELDS,
   itemRef,
   itemRefKey,
@@ -1409,12 +1410,57 @@ function assertRefHasKey(ref, where) {
  * @returns {{title: string, year: string, itemType: string}}
  */
 function itemLabel(item = {}) {
+  if (isAttachmentLike(item)) return { title: attachmentName(item), year: '', itemType: 'attachment' };
   const year = yearOf(item);
   return {
     title: sanitizeFieldText(cleanString(getField(item, 'title') || item.title || '')),
     year: cleanString(year),
     itemType: cleanString(item.itemType || getField(item, 'itemType') || '')
   };
+}
+
+// An attachment by its file, which is what tells two PDFs of one paper apart: they are usually both
+// titled "Full Text PDF". A scan snapshot keeps the title under `fields` (bootstrap.js), so reading
+// `item.title` named every attachment by its database key instead.
+function attachmentName(attachment = {}) {
+  const name = cleanString(attachment.filename || attachment.fields?.title || getField(attachment, 'title') || attachment.title || '');
+  const size = byteSize(attachment.size);
+  return name && size ? `${name}, ${size}` : name;
+}
+
+function byteSize(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * What tells one record apart from another that shares its title: its DOI, the site its link is
+ * on, and how many attachments it has.
+ *
+ * Kept apart from `itemLabel`, whose shape is a contract (tests/preview-content.test.js), and
+ * merged beside it into the plan's records, which is where the preview reads a record from.
+ *
+ * @param {object} item a Zotero item or a scan snapshot
+ * @returns {{DOI: string, host: string, attachmentCount: number|null}}
+ */
+function recordFacts(item = {}) {
+  if (isAttachmentLike(item)) return { DOI: '', host: '', attachmentCount: null };
+  return { DOI: cleanString(getField(item, 'DOI') || item.DOI || ''), host: urlHost(getField(item, 'url') || item.url), attachmentCount: attachmentCountOf(item) };
+}
+
+function urlHost(url) {
+  try {
+    return url ? new URL(`${url}`).host : '';
+  } catch (_error) {
+    return '';
+  }
+}
+
+function attachmentCountOf(item) {
+  if (Array.isArray(item.attachments)) return item.attachments.length;
+  return typeof item.getAttachments === 'function' ? (item.getAttachments() || []).length : null;
 }
 
 /**
@@ -1490,7 +1536,7 @@ function planRecordsFromItems(items = [], plan = {}) {
     if (!candidate?.key) return;
     const key = itemRefKey({ key: candidate.key, libraryID: candidate.libraryID ?? fallbackLibraryID });
     if (!wanted.has(key) || records.has(key)) return;
-    records.set(key, itemLabel(candidate));
+    records.set(key, { ...itemLabel(candidate), ...recordFacts(candidate) });
   };
   for (const item of items || []) {
     consider(item);
@@ -2586,12 +2632,13 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
       continue;
     }
 
-    const plan = buildMergePlan(groupItems.map((entry) => mergeGroupEntry(entry)));
+    const entries = groupItems.map((entry) => mergeGroupEntry(entry));
+    const plan = buildMergePlan(entries);
     const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
     const pdfChange = duplicatePdfChange(groupItems);
     if (pdfChange) changes.push(pdfChange);
     actions.push(makeAction(actionID, 'duplicates', 'review', 'Merge duplicate records', refs, changes));
-    issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', `Duplicate group with ${refs.length} records.`, { refs: refs.map(itemRefKey) }, [actionID]));
+    issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries)].filter(Boolean).join(' '), { refs: refs.map(itemRefKey) }, [actionID]));
   }
 }
 

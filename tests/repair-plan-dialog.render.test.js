@@ -303,6 +303,22 @@ test('the merge row names the record it will trash', () => {
   ), JSON.stringify(view.detailText()));
 });
 
+// Two records a merge would join usually share a title, so the title cannot say which is which.
+// Each record gets a line beneath it: kept or to the Trash, then what tells it apart.
+test('the detail pane says which record a merge keeps, and what tells the two apart', () => {
+  const withFacts = plan();
+  withFacts.records.set('1:AAAAAAAA', { title: 'Deep residual learning', year: '2016', itemType: 'conferencePaper', DOI: '10.1109/CVPR.2016.90', host: 'ieeexplore.ieee.org', attachmentCount: 1 });
+  withFacts.records.set('1:BBBBBBBB', { title: 'Deep residual learning for image recognition', year: '2015', itemType: 'conferencePaper', DOI: '', host: 'arxiv.org', attachmentCount: 0 });
+  const view = runDialog(withFacts);
+  fire(view.ruleRow('Merge duplicate records'), 'click');
+  fire(view.row('merge-1'), 'click');
+  const lines = view.detailText();
+  const kept = lines.indexOf('"Deep residual learning" (2016)');
+  assert.equal(lines[kept + 1], 'kept · conferencePaper · DOI 10.1109/CVPR.2016.90 · ieeexplore.ieee.org · 1 attachment', JSON.stringify(lines));
+  const trashed = lines.indexOf('"Deep residual learning for image recognition" (2015)');
+  assert.equal(lines[trashed + 1], 'to the Trash · conferencePaper · arxiv.org · no attachments', JSON.stringify(lines));
+});
+
 test('the detail pane names each record on its own line, and never lists their database keys', () => {
   const withEvidence = plan();
   withEvidence.issues.push({

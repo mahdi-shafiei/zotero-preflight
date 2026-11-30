@@ -168,11 +168,33 @@ function actionView(action = {}, { records = null, findings = [] } = {}) {
 
 // The records an action names, as refs and as the labels the preview shows for them.
 function refViews(action, records) {
+  const roles = mergeRoles(action);
   return {
     itemRefs: action.itemRefs || [],
     refLabels: (action.itemRefs || []).map((ref) => recordLabel(ref, records)),
+    refFacts: (action.itemRefs || []).map((ref) => recordFactsLine(records?.get?.(itemRefKey(ref)), roles.get(itemRefKey(ref)))),
     refSummary: (action.itemRefs || []).map((ref) => recordLabel(ref, records)).join('; ') || '(none)'
   };
+}
+
+// In a merge, which record is kept and which go to the Trash, by ref key.
+function mergeRoles(action) {
+  const roles = new Map();
+  for (const change of action.changes || []) {
+    if (change.kind !== 'mergeDuplicateItems') continue;
+    if (change.survivor) roles.set(itemRefKey(change.survivor), 'kept');
+    for (const ref of change.mergeFrom || []) roles.set(itemRefKey(ref), 'to the Trash');
+  }
+  return roles;
+}
+
+// One line under a record: its part in a merge, then what tells it apart from a record with the
+// same title -- often the only thing that does, since a merge's records usually share one.
+function recordFactsLine(record, role) {
+  if (!record) return role || '';
+  const count = record.attachmentCount;
+  const attachments = Number.isInteger(count) ? `${count === 0 ? 'no' : count} attachment${count === 1 ? '' : 's'}` : '';
+  return [role, record.itemType, record.DOI ? `DOI ${record.DOI}` : '', record.host, attachments].filter(Boolean).join(' · ');
 }
 
 const CATEGORY_LABELS = Object.freeze({

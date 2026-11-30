@@ -7,7 +7,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   : root.PaperReconcilerCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
-  typeChangeFieldPlan, discardedFieldValues } = core;
+  typeChangeFieldPlan, discardedFieldValues, describeMergeOffer } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -109,8 +109,18 @@ root.findDuplicateGroups = function findDuplicateGroups(items, options = {}) {
  * @param {object[][]} groups live items, grouped
  * @returns {object[]} one plan per group
  */
+// A group as the merge planner reads it. The arXiv reader (modules/arxiv.js) asks a live item's
+// getField, so a record without one -- a scan snapshot, which carries its id as `arxivId` -- is read
+// from that instead, as it is when no reader is loaded at all. The plan and its description both
+// read through here, so they agree.
+function mergeEntriesOf(group) {
+  const reader = root.extractArxivId;
+  const arxivIdOf = (item) => (typeof reader === 'function' && typeof item.getField === 'function' ? reader(item) : item.arxivId || '');
+  return group.map((item) => mergeGroupEntry(item, { extractArxivId: arxivIdOf }));
+}
+
 root.buildMergePlans = function buildMergePlans(groups) {
-  return groups.map((group) => buildMergePlan(group.map((item) => mergeGroupEntry(item, { extractArxivId: root.extractArxivId }))));
+  return groups.map((group) => buildMergePlan(mergeEntriesOf(group)));
 };
 
 // `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
@@ -325,7 +335,7 @@ function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
     severity: 'warning',
     itemRefs: refs,
     title: 'Duplicate records',
-    detail: `Duplicate group with ${refs.length} records.`,
+    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(mergeEntriesOf(group))].filter(Boolean).join(' '),
     evidence,
     actionIDs: [actionID]
   });
