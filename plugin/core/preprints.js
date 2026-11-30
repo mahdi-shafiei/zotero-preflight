@@ -133,6 +133,24 @@ function isPreprintDoi(value = '') {
   return preprintSourceFromDoi(value) !== null;
 }
 
+// Crossref's testing prefix: "a prefix that we use for testing" (G. Bilder, "DOI-like strings and
+// fake DOIs", Crossref blog, 2016-06-29), where 10.5555/12345678 is registered to a fake article in
+// a fake journal. ACM's Digital Library also prints `10.5555/<id>` for papers it cross-lists from
+// other publishers, and those ids answer 404 at doi.org. Registered or not, a 10.5555 value names
+// no real work.
+const TEST_DOI_PREFIX = '10.5555';
+
+/**
+ * Whether a DOI sits under Crossref's testing prefix.
+ *
+ * @param {string} value a DOI, or any text containing one
+ * @returns {boolean}
+ */
+function isTestPrefixDoi(value = '') {
+  const doi = extractDoi(`${value ?? ''}`);
+  return Boolean(doi) && doi.toLowerCase().startsWith(`${TEST_DOI_PREFIX}/`);
+}
+
 /**
  * Which preprint server a record came from, by url, then by DOI.
  *
@@ -199,7 +217,7 @@ function canAskCrossref(context, fetchCrossref) {
   return Boolean(PREPRINT_SOURCES[context.source]?.doiBacked && context.doi && fetchCrossref);
 }
 
-const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, decodeDoiEscapes, extractDoi, isPreprintDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, decodeDoiEscapes, extractDoi, isPreprintDoi, isTestPrefixDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

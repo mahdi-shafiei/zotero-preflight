@@ -4,6 +4,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- **A DOI under Crossref's test prefix is reported.** Crossref keeps `10.5555` for testing, and
+  ACM's Digital Library prints `10.5555/<id>` for papers it cross-lists from other publishers. Such
+  a value names no real work, yet it passed the DOI pattern and the scan said nothing. It is now
+  reported as "DOI uses a test prefix" and never normalized.
+
 ## 0.4.1 - 2026-11-29
 
 ### Fixed

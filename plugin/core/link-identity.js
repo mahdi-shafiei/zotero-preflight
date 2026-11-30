@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./preprints'), ...require('./openalex'), ...require('./arxiv') }
   : root.PaperReconcilerCore;
-const { extractDoi, isPreprintDoi, doiIdentityKey, extractArxivId } = core;
+const { extractDoi, isPreprintDoi, isTestPrefixDoi, doiIdentityKey, extractArxivId } = core;
 
 // Does a record's DOI name the same work as the record's OWN link?
 //
@@ -25,10 +25,10 @@ const { extractDoi, isPreprintDoi, doiIdentityKey, extractArxivId } = core;
 //     ScienceDirect hosts under the society's own prefix (JBC 10.1074, CSBJ 10.5936, J. Dairy Sci.
 //     10.3168, Blood 10.1182 among them). A PII carries no registrant, so it cannot contradict one.
 //   * ACM's `10.5555/...` ids. ACM's Digital Library prints them for papers it hosts from other
-//     publishers; they are not registered DOIs, and the record's own DOI is the proceedings'.
+//     publishers under Crossref's testing prefix (core/preprints.js isTestPrefixDoi); they name no
+//     work, and the record's own DOI is the proceedings'.
 //   * An OUP reference work's book-level DOI (`10.1093/<work>/<isbn>.001.0001`) as the link of an
 //     entry inside it: 9 Who's Who, Benezit and Grove entries linked their work that way.
-const UNREGISTERED_LINK_DOI_RX = /^10\.5555\//;
 const OUP_WORK_LEVEL_DOI_RX = /^10\.1093\/[^/]+\/[\d.]+\.001\.0001/;
 
 // The record's own links: its url, and the lines list importers write as `Paper(s): <url>` or
@@ -70,7 +70,7 @@ function doiConflict(doi, link) {
   const found = doiIdentityKey(extractDoi(link) || '');
   // A preprint server's DOI in the link is a version pair, which the provenance check reports; an
   // arXiv DOI is compared as an arXiv id.
-  if (!found || isPreprintDoi(found) || UNREGISTERED_LINK_DOI_RX.test(found) || OUP_WORK_LEVEL_DOI_RX.test(found)) return null;
+  if (!found || isPreprintDoi(found) || isTestPrefixDoi(found) || OUP_WORK_LEVEL_DOI_RX.test(found)) return null;
   return doisAgree(doi, found) ? null : { kind: 'doi', link, value: found };
 }
 

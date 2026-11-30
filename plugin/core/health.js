@@ -29,7 +29,8 @@ const {
   classifyDuplicateGroup,
   duplicateClassWording,
   MAX_DUPLICATE_SET_SIZE,
-  linkConflicts
+  linkConflicts,
+  isTestPrefixDoi
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -1685,6 +1686,8 @@ function addDoiFormIssues(item, target, rawDoi, normalizedDoi) {
   // addSupplementaryRecordIssue, naming its article.
   if (isBlank(rawDoi)) {
     if (expectsDoi(item)) addBlankDoiIssue(item, target.ref, target.refKey, target.issues, target.actions);
+  } else if (isTestPrefixDoi(normalizedDoi)) {
+    addTestPrefixDoiIssue(target, rawDoi);
   } else if (doiTailParent(normalizedDoi)) {
     addDoiTailIssue(target, rawDoi, doiTailParent(normalizedDoi));
   } else if (ACS_SUPPLEMENT_FILE_RX.test(normalizedDoi)) {
@@ -1700,6 +1703,19 @@ function addDoiFormIssues(item, target, rawDoi, normalizedDoi) {
       severity: 'warning', title: 'Malformed DOI', detail: 'The DOI does not match the DOI pattern.', evidence: { DOI: rawDoi }
     });
   }
+}
+
+// The DOI sits under Crossref's testing prefix (core/preprints.js isTestPrefixDoi), so it names no
+// real work whether or not it resolves. Reported only: the record's real DOI, if it has one, is
+// not something this scan can know. Checked before Normalize DOI, which would otherwise rewrite a
+// test-prefix value as though it were the record's identifier.
+function addTestPrefixDoiIssue(target, rawDoi) {
+  reportMetadataFinding(target, {
+    id: 'test-prefix-doi', label: 'Report DOI under a test prefix', reason: `DOI ${rawDoi} is under Crossref's test prefix 10.5555`,
+    severity: 'warning', title: 'DOI uses a test prefix',
+    detail: 'The DOI is under 10.5555, the prefix Crossref keeps for testing and ACM\'s Digital Library prints for papers it cross-lists. It names no real work, so this record\'s DOI is missing or wrong.',
+    evidence: { DOI: rawDoi }
+  });
 }
 
 // The DOI field holds a DOI followed by a publisher URL's tail. Reported, naming the DOI before the

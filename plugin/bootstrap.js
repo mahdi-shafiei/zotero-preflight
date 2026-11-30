@@ -243,6 +243,7 @@ var PaperReconciler = {
     'isTypeChangeSchema',
     'EVIDENCE_TIERS',
     'isPreprintDoi',
+    'isTestPrefixDoi',
     'isRecordMap',
     'isReportOnlyAction',
     'itemIdentity',
