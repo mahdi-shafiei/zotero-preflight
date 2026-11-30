@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.4.4 - 2026-11-30
+
 ### Changed
 
 - **The preview says "select", as Zotero does.** Its buttons are now **Select Safe**, **Deselect
