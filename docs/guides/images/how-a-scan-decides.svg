@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" aria-labelledby="t d">
   <title id="t">How a scan becomes a preview</title>
-  <desc id="d">Every rule turns records into findings. A finding either proposes a change or only reports something. Each rule lists at most a capped number of findings. The preview shows changes to review first, report-only findings in their own section, and previously dismissed findings last. Only the changes you tick are written, and only when you press Apply Selected.</desc>
+  <desc id="d">Every rule turns records into findings. A finding either proposes a change or only reports something. Each rule lists at most a capped number of findings. The preview shows changes to review first, report-only findings in their own section, and previously dismissed findings last. Only the changes you select are written, and only when you press Apply Selected.</desc>
   <style>
     .bg { fill: #ffffff; stroke: #d0d7de; }
     .box { fill: #f6f8fa; stroke: #8c959f; }
@@ -68,10 +68,10 @@
   <text class="s" x="104" y="196">nothing has been written yet</text>
   <rect class="write" x="40" y="208" width="216" height="56" rx="6"/>
   <text class="t" x="148" y="230" text-anchor="middle">Changes to review</text>
-  <text class="s" x="148" y="250" text-anchor="middle">tick the ones you want</text>
+  <text class="s" x="148" y="250" text-anchor="middle">select the ones you want</text>
   <rect class="report" x="272" y="208" width="216" height="56" rx="6"/>
   <text class="t" x="380" y="230" text-anchor="middle">Reported only</text>
-  <text class="s" x="380" y="250" text-anchor="middle">no tick: fix by hand or dismiss</text>
+  <text class="s" x="380" y="250" text-anchor="middle">no checkbox: fix by hand or dismiss</text>
   <rect class="report" x="504" y="208" width="216" height="56" rx="6"/>
   <text class="t" x="612" y="230" text-anchor="middle">Previously dismissed</text>
   <text class="s" x="612" y="250" text-anchor="middle">restore, never apply</text>
@@ -80,6 +80,6 @@
   <path class="line" d="M148,276 V300" marker-end="url(#arrow)"/>
   <rect class="write" x="40" y="304" width="216" height="40" rx="6"/>
   <text class="t" x="148" y="329" text-anchor="middle">Apply Selected</text>
-  <text class="s" x="272" y="321">writes the ticked changes, each in its own transaction;</text>
+  <text class="s" x="272" y="321">writes the selected changes, each in its own transaction;</text>
   <text class="s" x="272" y="337">a merge moves the duplicate to the Trash, never deletes it</text>
 </svg>

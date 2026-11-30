@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" width="760" height="430" role="img" aria-labelledby="t d">
   <title id="t">Why a group of duplicates may not be offered as a merge</title>
-  <desc id="d">Records that share a DOI, an arXiv id, a title and year, or a long abstract are checked in four steps. A value carried by more than ten records identifies none of them and is reported. Records whose shared signals do not reach the threshold are not grouped. A group the classifier refuses, such as a preprint beside its published version, is reported for review. A group already inside a larger merge offer is folded into that offer. Only what is left is offered as a merge, and each merge is ticked on its own.</desc>
+  <desc id="d">Records that share a DOI, an arXiv id, a title and year, or a long abstract are checked in four steps. A value carried by more than ten records identifies none of them and is reported. Records whose shared signals do not reach the threshold are not grouped. A group the classifier refuses, such as a preprint beside its published version, is reported for review. A group already inside a larger merge offer is folded into that offer. Only what is left is offered as a merge, and each merge is selected on its own.</desc>
   <style>
     .bg { fill: #ffffff; stroke: #d0d7de; }
     .q { fill: #fff8c5; stroke: #9a6700; }
@@ -89,7 +89,7 @@
   <text class="y" x="202" y="340">no</text>
   <rect class="write" x="24" y="348" width="340" height="66" rx="8"/>
   <text class="t" x="194" y="369" text-anchor="middle">Offered: merge duplicate records</text>
-  <text class="s" x="194" y="387" text-anchor="middle">a review row, ticked one by one;</text>
+  <text class="s" x="194" y="387" text-anchor="middle">a review row, selected one by one;</text>
   <text class="s" x="194" y="403" text-anchor="middle">the duplicate goes to the Trash</text>
   <text class="s" x="424" y="366">Reported rows write nothing. A shared value held</text>
   <text class="s" x="424" y="382">by more records than the bucket cap (500) is</text>

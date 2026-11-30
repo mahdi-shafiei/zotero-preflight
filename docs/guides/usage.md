@@ -1,13 +1,13 @@
 # Using Paper Reconciler
 
 Every command works the same way: it scans, opens a **preview**, and waits. **Nothing is written
-to your library until you tick changes in the preview and press Apply Selected.** Cancel, or close
-the preview, and nothing changes. Some findings only report a problem; those have no tick at all
+to your library until you select changes in the preview and press Apply Selected.** Cancel, or close
+the preview, and nothing changes. Some findings only report a problem; those have no checkbox at all
 and can never be applied.
 
 To install the plugin first, see the [setup guide](setup.md).
 
-![A scan turns records into findings. A finding either proposes a change or only reports. Each rule lists its first rows. The preview shows changes to review, report-only findings, and previously dismissed findings. Only ticked changes are written, when you press Apply Selected.](images/how-a-scan-decides.svg)
+![A scan turns records into findings. A finding either proposes a change or only reports. Each rule lists its first rows. The preview shows changes to review, report-only findings, and previously dismissed findings. Only selected changes are written, when you press Apply Selected.](images/how-a-scan-decides.svg)
 
 ## The six commands
 
@@ -31,32 +31,32 @@ is why the preview groups them and lists each rule a page at a time.
 ![The preview: filters by category, risk and text above a tree of rules on the left, and the selected row's detail on the right](images/usage-preview.png)
 
 - **Changes to review** come first. Each line is a rule, with how many of its rows you have
-  ticked. Open a rule to list its rows, then select a row to see what it would write.
-- **safe** and **review** describe each change. Safe changes that write something arrive ticked;
-  review changes, merges among them, never do. Only a rule whose every row is safe offers one tick
-  for the whole rule. A review rule is ticked row by row.
-- **Reported only, nothing to apply** holds findings to fix by hand. Its rows have no tick.
-- **Previously dismissed** appears when you have dismissed findings before. Tick **Restore** in
+  selected. Open a rule to list its rows, then select a row to see what it would write.
+- **safe** and **review** describe each change. Safe changes that write something arrive selected;
+  review changes, merges among them, never do. Only a rule whose every row is safe offers one checkbox
+  for the whole rule. A review rule is selected row by row.
+- **Reported only, nothing to apply** holds findings to fix by hand. Its rows have no checkbox.
+- **Previously dismissed** appears when you have dismissed findings before. Select **Restore** in
   the detail pane to have scans report one again; a restored finding is never applied from here.
 - The **detail pane** shows the record, what the change would write, why the scan proposes it,
-  and a tick to dismiss the finding.
+  and a checkbox to dismiss the finding.
 - The **filters** above the tree narrow it by category, by risk, and by text in a row's title,
   values or rule. **Report only** shows the findings with nothing to apply. A filter only hides
-  rows: a ticked row it hides stays ticked, is counted in the line above the buttons, and is
+  rows: a selected row it hides stays selected, is counted in the line above the buttons, and is
   written by **Apply Selected**. Choose **All categories** and **All risks** and clear the text to
   see every row again.
-- The line above the buttons always says how many changes are ticked, and that nothing is written
+- The line above the buttons always says how many changes are selected, and that nothing is written
   until you press **Apply Selected**.
 
 The buttons:
 
 | button | what it does |
 | --- | --- |
-| Tick Safe | ticks the safe changes that write something |
-| Untick All | clears every tick |
+| Select Safe | selects the safe changes that write something |
+| Deselect All | clears every selection |
 | Cancel | closes the preview. Nothing is written, dismissed or restored |
-| Dismiss Ticked | records the findings you ticked to dismiss, and applies nothing |
-| Apply Selected | writes the ticked changes. Any dismissals and restores you ticked are recorded with them |
+| Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
+| Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
 
 A rule the scan cut lists its first rows and says *"The scan found 14,286; the preview lists the
 first 5,000"*. The setting that sets that number is in the [setup guide](setup.md#scan-limits).
@@ -66,7 +66,7 @@ first 5,000"*. The setting that sets that number is in the [setup guide](setup.m
 https://github.com/user-attachments/assets/e6aa9766-6843-483a-a761-a0b7c7b35af3
 
 *A 33-second screen recording of a real Zotero 10 with a disposable library: select records, scan
-them, narrow the preview to duplicates, tick the merge, go back to all categories, and apply. GitHub
+them, narrow the preview to duplicates, select the merge, go back to all categories, and apply. GitHub
 plays it in place; elsewhere the link opens it. The same steps follow as still images.*
 
 1. Select the records to check, right-click one, and choose
@@ -77,11 +77,11 @@ plays it in place; elsewhere the link opens it. The same steps follow as still i
 2. The preview opens. Nothing has been written. Open a rule, select a row, and read the detail
    pane. Here the merge keeps one copy of a paper and moves the other to the Trash.
 
-3. Tick the changes you want. The two safe changes arrived ticked; the merge is ticked by hand.
+3. Select the changes you want. The two safe changes arrived selected; the merge is selected by hand.
 
-   ![The merge row ticked, with the detail pane showing which record is kept and which is trashed](images/usage-merge-ticked.png)
+   ![The merge row selected, with the detail pane showing which record is kept and which is trashed](images/usage-merge-ticked.png)
 
-4. Press **Apply Selected**. Only the ticked changes are written, each on its own, and a summary
+4. Press **Apply Selected**. Only the selected changes are written, each on its own, and a summary
    says how many were updated, skipped or failed. A merged duplicate goes to the Trash, not away.
 
    ![The summary after applying: three updated, none skipped, none failed](images/usage-applied.png)
@@ -89,10 +89,10 @@ plays it in place; elsewhere the link opens it. The same steps follow as still i
 ### Findings that only report
 
 Open **Reported only, nothing to apply** to see what the scan found and cannot fix for you, such as
-a record with no DOI. These rows have no tick, so ticking everything else still cannot apply them.
+a record with no DOI. These rows have no checkbox, so selecting everything else still cannot apply them.
 Fix the record by hand, or dismiss the finding so the next scan stops reporting it.
 
-![A report-only row selected: no tick on any of its rows, and the detail pane says nothing is to apply](images/usage-report-only.png)
+![A report-only row selected: no checkbox on any of its rows, and the detail pane says nothing is to apply](images/usage-report-only.png)
 
 ## Scan Current Collection
 
@@ -157,10 +157,10 @@ When the lookups finish, the preview opens with the field changes OpenAlex sugge
 it fills blank fields, and replaces a value only in three cases: a title OpenAlex has in full where
 the record holds a shortened one, a venue that still reads as a placeholder such as "arXiv", and an
 author list OpenAlex has longer. The setup guide shows the setting that proposes every
-replacement. Each is still a row you tick.
+replacement. Each is still a row you select.
 
-A change arrives ticked only when OpenAlex's record is plainly the record's own paper. A record
-found by searching its title arrives unticked, and so does one whose title is too short to confirm
+A change arrives selected only when OpenAlex's record is plainly the record's own paper. A record
+found by searching its title arrives unselected, and so does one whose title is too short to confirm
 its DOI, such as a tool name. A title too short to identify a paper is not matched at all unless an
 author agrees. When the record's DOI leads to a work with a different title, nothing is offered from
 it: the row reports "DOI record has a different title", because the DOI or the title belongs to

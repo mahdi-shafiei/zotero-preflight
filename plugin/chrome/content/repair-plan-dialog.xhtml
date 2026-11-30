@@ -205,7 +205,7 @@
         });
         header.appendChild(this.node('label', { class: 'pr-twisty' }, isOpen ? '▾' : '▸'));
         if (rule.bulkSelectable) {
-          const all = this.node('checkbox', { 'data-bulk-key': rule.key, title: `Tick all ${this.count(rule.shown)}` });
+          const all = this.node('checkbox', { 'data-bulk-key': rule.key, title: `Select all ${this.count(rule.shown)}` });
           all.checked = rule.actions.every((view) => this.ticked.has(view.id));
           all.addEventListener('command', () => this.tickRule(rule, all.checked));
           header.appendChild(all);
@@ -249,7 +249,7 @@
       ruleCount(section, rule) {
         if (section.id === 'apply') {
           const ticked = rule.actions.filter((view) => this.ticked.has(view.id)).length;
-          return `${this.count(ticked)} of ${this.count(rule.total)} ticked`;
+          return `${this.count(ticked)} of ${this.count(rule.total)} selected`;
         }
         return rule.total > rule.shown ? `${this.count(rule.shown)} of ${this.count(rule.total)}` : this.count(rule.total);
       },
@@ -303,7 +303,7 @@
           pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, 'Nothing to apply'));
           pane.appendChild(this.node('description', {}, `${view.changeSummary}. This row writes nothing; dismiss it if the next scan should stop reporting it.`));
         } else {
-          pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, rule.section === 'dismissed' ? 'Would write' : 'Will write, if ticked'));
+          pane.appendChild(this.node('description', { class: 'pr-detail-heading' }, rule.section === 'dismissed' ? 'Would write' : 'Will write, if selected'));
           pane.appendChild(this.node('description', {}, view.changeSummary));
         }
         for (const finding of view.findings || []) {
@@ -401,7 +401,7 @@
         if (this.dismissed.size) extras.push(`${this.count(this.dismissed.size)} to dismiss`);
         if (this.restored.size) extras.push(`${this.count(this.restored.size)} to restore`);
         const text = applicable.length
-          ? `${this.count(ticked)} of ${this.count(applicable.length)} changes ticked`
+          ? `${this.count(ticked)} of ${this.count(applicable.length)} changes selected`
             + (extras.length ? ` · ${extras.join(' · ')}` : '')
             + '. Nothing is written until you press Apply Selected.'
           : (extras.length ? `${extras.join(' · ')}. ` : '')
@@ -469,11 +469,11 @@
     </hbox>
     <label id="selection" class="pr-selection" value=""/>
     <hbox class="pr-footer" align="center">
-      <button label="Tick Safe" title="Tick the safe changes that write something" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
-      <button label="Untick All" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
+      <button label="Select Safe" title="Select the safe changes that write something" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
+      <button label="Deselect All" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
       <spacer flex="1"/>
       <button label="Cancel" oncommand="PaperReconcilerRepairPlanDialog.cancel();"/>
-      <button label="Dismiss Ticked" title="Dismiss the findings ticked for dismissal, and apply nothing" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
+      <button label="Dismiss Selected" title="Dismiss the findings selected for dismissal, and apply nothing" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
       <button id="apply" label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
     </hbox>
   </vbox>

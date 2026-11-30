@@ -4,6 +4,14 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Changed
+
+- **The preview says "select", as Zotero does.** Its buttons are now **Select Safe**, **Deselect
+  All** and **Dismiss Selected** (were Tick Safe, Untick All and Dismiss Ticked), a rule's
+  checkbox selects all of it, and the counts read "n of N selected". Zotero's own checkbox lists
+  use Select All and Deselect All, and the preview's Apply button already said "Selected". The
+  README and the usage guide use the same words.
+
 ### Fixed
 
 - **A type correction is no longer titled "Correct the item type of [object Object]".** Its label

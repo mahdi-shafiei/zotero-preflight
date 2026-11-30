@@ -333,7 +333,7 @@ test('the footer counts the ticks and says nothing is written until Apply', () =
   const view = runDialog(plan());
   assert.equal(
     view.document.getElementById('selection').getAttribute('value'),
-    '1 of 3 changes ticked. Nothing is written until you press Apply Selected.'
+    '1 of 3 changes selected. Nothing is written until you press Apply Selected.'
   );
   assert.equal(view.document.getElementById('apply').getAttribute('label'), 'Apply 1 Selected');
   view.dialog.selectNone();
@@ -452,7 +452,7 @@ test('a ticked row a filter hides stays ticked, is counted, and is applied', () 
   const view = runDialog(plan());
   choose(view, 'category-filter', 'duplicates');
   assert.equal(view.row('normalize-doi'), undefined, 'the pre-ticked row is hidden');
-  assert.match(view.document.getElementById('selection').getAttribute('value'), /^1 of 3 changes ticked/);
+  assert.match(view.document.getElementById('selection').getAttribute('value'), /^1 of 3 changes selected/);
   view.dialog.accept();
   assert.deepEqual([...view.io.selectedActionIDs], ['normalize-doi']);
 });

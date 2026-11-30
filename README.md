@@ -2,29 +2,29 @@
 
 A Zotero 10 plugin that finds what is wrong in a research library — stale or missing metadata,
 duplicate records, duplicate PDFs, messy tags and citation keys — and repairs it only after you have
-seen each change and ticked it.
+seen each change and selected it.
 
 https://github.com/user-attachments/assets/e6aa9766-6843-483a-a761-a0b7c7b35af3
 
 *A scan of ten records in a real Zotero 10: the preview opens with nothing written, is narrowed to
-duplicates, one merge is ticked, and Apply Selected writes the three ticked changes.*
+duplicates, one merge is selected, and Apply Selected writes the three selected changes.*
 
-## Nothing is written until you tick it
+## Nothing is written until you select it
 
-Every command ends in the same preview, and only what you tick there is written:
+Every command ends in the same preview, and only what you select there is written:
 
 ```text
-scan -> repair plan -> preview: you tick changes -> apply the ticked ones -> summary
+scan -> repair plan -> preview: you select changes -> apply the selected ones -> summary
 ```
 
 - Each row shows the record, what the change would write, and why the scan proposes it.
-- **safe** changes that write something arrive ticked. **review** changes, merges among them, are
-  ticked one by one.
-- **Report-only** findings, such as a record with no DOI to recover, have no tick and cannot be
+- **safe** changes that write something arrive selected. **review** changes, merges among them, are
+  selected one by one.
+- **Report-only** findings, such as a record with no DOI to recover, have no checkbox and cannot be
   applied. Fix them by hand, or dismiss them.
-- Filters by category, risk and text narrow the list. A filter only hides rows: a ticked row it
-  hides stays ticked, is counted, and is applied.
-- **Cancel** writes nothing. **Dismiss Ticked** stops the ticked findings being reported again;
+- Filters by category, risk and text narrow the list. A filter only hides rows: a selected row it
+  hides stays selected, is counted, and is applied.
+- **Cancel** writes nothing. **Dismiss Selected** stops the selected findings being reported again;
   dismissals are kept in a file in Zotero's data directory and are not synced.
 - Each applied change is its own entry in Zotero's **Edit → Undo**; a duplicate merge is one entry.
 - Merged duplicate records and duplicate PDFs go to the Trash. Nothing is erased.
@@ -59,7 +59,7 @@ Right-click records in the item list and open **Paper Reconciler**:
 | **Scan Current Collection** | The same scan over the selected collection. |
 | **Scan Current Library** | The same scan over the selected library, loaded in batches so Zotero stays responsive. |
 | **Reconcile Duplicates** | Looks the selected records up at arXiv, groups duplicates and previews the merges. A merge moves child attachments and notes to the record it keeps, merges safe metadata into it, moves the other records to the Trash, and collapses content-equivalent PDFs. |
-| **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match, which arrives unticked. It offers nothing from a DOI whose record has a different title, and reports it instead. With a USPTO API key set, US patents are looked up at USPTO instead. |
+| **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match, which arrives unselected. It offers nothing from a DOI whose record has a different title, and reports it instead. With a USPTO API key set, US patents are looked up at USPTO instead. |
 | **Check DOI Registration** | Asks doi.org whether each selected record's DOI is registered, one at a time, and reports every DOI it has no record of: cut, mistyped or never deposited. A lookup that fails is reported as unchecked, never as unregistered. Nothing is written. |
 
 Zotero 10 lets you select several collections or libraries at once. A scan covers one, so with more

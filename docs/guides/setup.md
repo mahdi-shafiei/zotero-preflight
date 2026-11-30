@@ -4,7 +4,7 @@ Paper Reconciler is a Zotero 10 plugin. This guide gets the plugin file, install
 where its settings are. To use it once it is installed, see the [usage guide](usage.md).
 
 Nothing in this guide touches your library. Installing the plugin adds a menu and a settings pane;
-the plugin writes to your library only when you tick changes in its preview and press
+the plugin writes to your library only when you select changes in its preview and press
 **Apply Selected**.
 
 ## 1. Get the plugin file

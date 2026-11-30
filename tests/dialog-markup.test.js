@@ -230,3 +230,45 @@ test('CONTROL: that check fires on a comment inside a start tag', () => {
   const regions = startTagRegions(broken);
   assert.ok(regions.some(([, , attrs]) => /<!--/.test(attrs)), 'the control markup should be flagged');
 });
+
+// The preview's controls say "select", as Zotero's own checkbox list does ("Select All" / "Deselect
+// All", zotero.dtd:5-6 at 10.0.9, used by longTagFixer.xhtml:49-50). They said "tick", a word
+// Zotero's strings never use, beside an Apply button that already said "Selected".
+const REPAIR_PLAN = 'plugin/chrome/content/repair-plan-dialog.xhtml';
+
+test('the repair-plan footer reads Select Safe, Deselect All, Cancel, Dismiss Selected, Apply Selected', () => {
+  const markup = read(REPAIR_PLAN);
+  const footer = markup.slice(markup.indexOf('class="pr-footer"'));
+  const labels = [...footer.matchAll(/<button\b[^>]*\slabel="([^"]*)"/g)].map((match) => match[1]);
+  assert.deepEqual(labels, ['Select Safe', 'Deselect All', 'Cancel', 'Dismiss Selected', 'Apply Selected']);
+});
+
+// Prose is a quoted string with a space in its text: attribute values, and the script's literals.
+// Strings are consumed left to right, so a closing quote is never read as the next one's opening;
+// a template's ${...} is code, not text; a class name such as `pr-tick-space` has no space, so it
+// is not prose. Comments go first: an apostrophe in one ("the tick's width") opens no string.
+function quotedProse(markup) {
+  const code = markup.replace(/<!--[\s\S]*?-->/g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+  return [...code.matchAll(/(["'`])((?:(?!\1)[^\\\n]|\\.)*)\1/g)]
+    .map((match) => match[2].replace(/\$\{[^}]*\}/g, ''))
+    .filter((text) => /[ \t]/.test(text.trim()));
+}
+
+test('no text the repair-plan dialog shows says tick', () => {
+  const prose = quotedProse(read(REPAIR_PLAN));
+  // Liveness: the dialog carries dozens of such strings; a scan that read none would pass on nothing.
+  assert.ok(prose.length > 20, `only ${prose.length} quoted strings were read`);
+  const ticks = prose.filter((text) => /\b(un)?tick(s|ed)?\b/i.test(text));
+  assert.deepEqual(ticks, []);
+});
+
+test('CONTROL: the prose scan finds a tick in a button and a template, and skips a class name', () => {
+  const sample = [
+    '<button label="Tick Safe"/> x = `${n} of ${m} ticked`; y = { class: \'pr-tick-space\' };',
+    "    // Holds the tick's width, so 'every' rule lines up",
+    "z = f('a', { class: 'b' }, s ? 'Would write' : 'Will write, if ticked');",
+    'w = `Apply ${this.count(ticked)} Selected`;'
+  ].join('\n');
+  const ticks = quotedProse(sample).filter((text) => /\b(un)?tick(s|ed)?\b/i.test(text));
+  assert.deepEqual(ticks, ['Tick Safe', ' of  ticked', 'Will write, if ticked']);
+});

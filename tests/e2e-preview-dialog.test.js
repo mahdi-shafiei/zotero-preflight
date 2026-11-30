@@ -34,7 +34,7 @@ const BROKEN = Object.freeze({
   innerWidth: 900,
   innerHeight: 620,
   styleSheets: 0,
-  buttons: ['Tick Safe', 'Untick All', 'Cancel', 'Dismiss Ticked', 'Apply Selected']
+  buttons: ['Select Safe', 'Deselect All', 'Cancel', 'Dismiss Selected', 'Apply Selected']
     .map((label, index) => ({ label, top: 2408, bottom: 2430, left: 10 + index * 120, right: 100 + index * 120, width: 90, height: 22 })),
   ticks: 60,
   tickGlyph: { top: 70, bottom: 70, left: 8, right: 8, width: 0, height: 0 },
@@ -109,7 +109,7 @@ test('CONTROL: an apply button whose label carries a count is still the apply bu
 // tick with its glyph, the list's heights.
 function fakeWindow({ glyph = { width: 16, height: 16 }, sheets = 4, buttonTop = 586 } = {}) {
   const box = (r) => ({ getBoundingClientRect: () => ({ top: r.top, left: r.left, bottom: r.top + r.height, right: r.left + r.width, width: r.width, height: r.height }) });
-  const buttons = ['Tick Safe', 'Untick All', 'Cancel', 'Dismiss Ticked', 'Apply Selected'].map((label, index) => ({
+  const buttons = ['Select Safe', 'Deselect All', 'Cancel', 'Dismiss Selected', 'Apply Selected'].map((label, index) => ({
     ...box({ top: buttonTop, left: 10 + index * 120, width: 90, height: 24 }),
     getAttribute: (name) => (name === 'label' ? label : null),
     commands: 0,
@@ -143,7 +143,7 @@ test('measuring reads the window, the footer buttons, a tick\'s glyph and the li
   const measured = measurePreviewWindow(fakeWindow());
   assert.equal(measured.windowType, 'paper-reconciler:repair-plan');
   assert.equal(measured.styleSheets, 4);
-  assert.deepEqual(measured.buttons.map((button) => button.label), ['Tick Safe', 'Untick All', 'Cancel', 'Dismiss Ticked', 'Apply Selected']);
+  assert.deepEqual(measured.buttons.map((button) => button.label), ['Select Safe', 'Deselect All', 'Cancel', 'Dismiss Selected', 'Apply Selected']);
   assert.equal(measured.tickGlyph.width, 16);
   assert.deepEqual([measured.list.scrollHeight, measured.list.clientHeight], [1612, 540]);
   assert.equal(measured.ticks, 60);
