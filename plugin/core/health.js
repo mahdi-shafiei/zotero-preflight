@@ -1402,6 +1402,22 @@ function itemLabel(item = {}) {
   };
 }
 
+/**
+ * A record as a person reads it: its title in quotes, then its year, or `fallback` with no title.
+ *
+ * The one formatter for "which record" in text a user reads -- the preview's rows, the merge text
+ * fallback, a finding's Why. It was written out twice before, and a third place named records by
+ * database key instead, and a key is not a record anyone can recognise.
+ *
+ * @param {{title?: string, year?: string}|null|undefined} label an itemLabel() result
+ * @param {string} [fallback] what to show when there is no title, usually the item ref key
+ * @returns {string}
+ */
+function recordName(label, fallback = '') {
+  if (!label?.title) return fallback;
+  return label.year ? `"${label.title}" (${label.year})` : `"${label.title}"`;
+}
+
 // The `year` field where the item has one, else the first four-digit year in its date.
 function yearOf(item) {
   return getField(item, 'year') || `${getField(item, 'date') || item.date || ''}`.match(/\d{4}/)?.[0] || '';
@@ -2994,6 +3010,7 @@ const healthApi = {
   venueFieldName,
   isRecordMap,
   itemLabel,
+  recordName,
   mergeableFromItem,
   mergeGroupEntry,
   planRecordsFromItems,

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
 const { validateRepairPlan } = require('../plugin/core/health');
 const { EVIDENCE_TIERS, duplicateClassWording } = require('../plugin/core/duplicate-classes');
+const { ITEM_TYPE_SCHEMA: SCHEMA } = require('./helpers/item-type-schema');
 
 // The duplicates plan emitted one merge action per group, for every group, whatever the item
 // types were. Measured against the maintainer's library that is wrong for a sixth of them: 405 of the 2,540
@@ -21,32 +22,6 @@ const { EVIDENCE_TIERS, duplicateClassWording } = require('../plugin/core/duplic
 // touched only after running every change (modules/health-runtime.js:212), so a merge sharing an
 // action with a setItemType would be handed an item whose new type is unsaved. The merge comes on
 // the next scan, once the group is same-type and Zotero itself would accept it.
-
-// A schema in the shape typeChangeFieldPlan reads. tests/item-type-change.test.js holds one
-// quoted field-for-field from Zotero's schema v44; this one is the smaller set these classes need,
-// with conferencePaper added because `conferencePaper + preprint` is the largest pair in the data.
-const FIELDS = {
-  preprint: [['title'], ['abstractNote'], ['genre', 'type'], ['repository', 'publisher'],
-    ['archiveID', 'number'], ['date'], ['DOI'], ['url'], ['extra']],
-  journalArticle: [['title'], ['abstractNote'], ['publicationTitle'], ['volume'], ['issue'],
-    ['pages'], ['date'], ['DOI'], ['url'], ['extra']],
-  conferencePaper: [['title'], ['abstractNote'], ['proceedingsTitle', 'publicationTitle'],
-    ['conferenceName'], ['pages'], ['date'], ['DOI'], ['url'], ['extra']]
-};
-const SCHEMA = {
-  itemTypeFields: (type) => (FIELDS[type] || []).map(([f]) => f),
-  baseIDFromTypeAndField: (type, fieldName) => {
-    const entry = (FIELDS[type] || []).find(([f]) => f === fieldName);
-    return entry && entry[1] ? entry[1] : null;
-  },
-  fieldIDFromTypeAndBase: (type, base) => {
-    const list = FIELDS[type] || [];
-    const literal = list.find(([f]) => f === base);
-    if (literal) return literal[0];
-    const mapped = list.find(([, b]) => b === base);
-    return mapped ? mapped[0] : null;
-  }
-};
 
 // Shaped like a LIVE Zotero item, because this is the command path: isComparableZoteroItem
 // requires `typeof item.getField === 'function'` (modules/duplicates.js:16), and Reconcile

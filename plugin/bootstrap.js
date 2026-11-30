@@ -268,6 +268,7 @@ var PaperReconciler = {
     'isRecordMap',
     'isReportOnlyAction',
     'reportOnlyAction',
+    'recordName',
     'itemIdentity',
     'itemLabel',
     'itemRef',

@@ -4,6 +4,18 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- **A type correction is no longer titled "Correct the item type of [object Object]".** Its label
+  printed an object, so every correction showed that text in the preview's rule list, its detail
+  pane and the progress window. The rule is now "Correct the item type"; each row already names its
+  record.
+- **The preview lists OpenAlex updates as one rule.** Each update's label carried its record's item
+  key, so every record was a rule of its own in the preview, with its own bar in the progress window.
+  They are now one rule, "Update metadata from OpenAlex", with a row per record.
+- **A type correction's Why names its records.** It named each record by database key
+  ("FJUFAKE2: journalArticle -> preprint"); it now gives the title and year, as the rows do.
+
 ## 0.4.3 - 2026-11-30
 
 ### Fixed

@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { itemRefKey, isRecordMap, isReportOnlyAction } = core;
+const { itemRefKey, isRecordMap, isReportOnlyAction, recordName } = core;
 
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
@@ -16,9 +16,7 @@ function dialogUtils() {
 // label for it -- which is better than an empty row, and is what every row showed before.
 function recordLabel(ref, records) {
   const key = itemRefKey(ref);
-  const label = records?.get?.(key);
-  if (!label?.title) return key;
-  return label.year ? `"${label.title}" (${label.year})` : `"${label.title}"`;
+  return recordName(records?.get?.(key), key);
 }
 
 const quoteList = (values) => (values || []).map((value) => `"${value}"`).join(', ');

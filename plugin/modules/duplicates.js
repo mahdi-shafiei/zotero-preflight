@@ -8,7 +8,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues } = core;
-const { createRepairPlan, planRecordsFromItems, itemLabel, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
+const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -130,12 +130,7 @@ root.buildMergePlans = function buildMergePlans(groups) {
  */
 root.previewMergePlans = function previewMergePlans(plans, labels = null) {
   if (!plans.length) return 'No duplicate groups found.';
-  const name = (ref) => {
-    const key = itemRefKey(ref);
-    const label = labels?.get?.(key);
-    if (!label?.title) return key;
-    return label.year ? `"${label.title}" (${label.year})` : `"${label.title}"`;
-  };
+  const name = (ref) => recordName(labels?.get?.(itemRefKey(ref)), itemRefKey(ref));
   const lines = plans.map((plan, idx) => {
     const mergeFrom = (plan.mergeFrom || []).map(name).join(', ') || '(none)';
     const updates = Object.entries(plan.updates || {})
@@ -213,7 +208,7 @@ function detailFor(report, classified, corrections = []) {
     return `${report.detail} ${field} "${value}" is carried by ${count} records; one of them is right.`;
   }
   if (corrections.length) {
-    return `${report.detail} ${corrections.map(({ change }) => `${change.ref.key}: ${change.fromType} -> ${change.toType}`).join('; ')}.`;
+    return `${report.detail} ${corrections.map(({ change, item }) => `${recordName(itemLabel(item), itemRefKey(change.ref))}: ${change.fromType} -> ${change.toType}`).join('; ')}.`;
   }
   return report.detail;
 }
@@ -357,7 +352,7 @@ function pushTypeCorrections(group, corrections, actionID, sink) {
       id: correctionID,
       category: 'duplicates',
       risk: 'review',
-      label: `Correct the item type of ${itemLabel(group[change.index]) || change.ref.key}`,
+      label: 'Correct the item type',
       itemRefs: [change.ref],
       changes: [built]
     });

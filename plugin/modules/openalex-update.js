@@ -408,7 +408,7 @@ async function planCandidateUpdate(item, index, { ref, refKey }, lookup, sink) {
     id: actionID,
     category: 'metadata',
     risk,
-    label: `Update metadata from OpenAlex for ${item.key}`,
+    label: 'Update metadata from OpenAlex',
     itemRefs: [ref],
     changes
   });
