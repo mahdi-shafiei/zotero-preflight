@@ -272,12 +272,15 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   // The years decide only a group that would otherwise merge: a preprint and its journal record
   // routinely share the journal's DOI years apart, and their own class says so (see
   // hasYearGapOnSharedDoi).
-  if (declaredTypes.size === 1) {
-    return hasYearGapOnSharedDoi(items)
-      ? result('conflictingEvidence', EVIDENCE_TIERS.NONE, false)
-      : result('sameType', EVIDENCE_TIERS.NONE, true);
-  }
+  if (declaredTypes.size === 1) return classifySameType(items, members, result);
   return classifyMixedTypes(members, confirmedPublishedDois, result);
+}
+
+// A group whose members declare one type: mergeable, unless a shared DOI's years or the members'
+// own DOIs say the records are not one record.
+function classifySameType(items, members, result) {
+  if (hasYearGapOnSharedDoi(items)) return result('conflictingEvidence', EVIDENCE_TIERS.NONE, false);
+  return classifyDepositBesidePublished(members, result) || result('sameType', EVIDENCE_TIERS.NONE, true);
 }
 
 // A member whose OWN link names a different work than its DOI (core/link-identity.js). A shared
@@ -334,14 +337,7 @@ function classifyMixedTypes(members, confirmedPublishedDois, result) {
   if (contradicted.length) {
     return result('wrongType', EVIDENCE_TIERS.REGISTRAR, false, contradicted
       .filter((m) => m.declaredType !== 'preprint')
-      .map((m) => ({
-        index: m.index,
-        ref: m.ref,
-        fromType: m.declaredType,
-        toType: 'preprint',
-        tier: EVIDENCE_TIERS.REGISTRAR,
-        why: m.why
-      })));
+      .map(typeChangeToPreprint));
   }
 
   const preprints = members.filter((m) => m.declaredType === 'preprint');
@@ -349,6 +345,36 @@ function classifyMixedTypes(members, confirmedPublishedDois, result) {
   if (preprints.length && published.length) return classifyPreprintBesidePublished(preprints, published, confirmedPublishedDois, result);
 
   return result('unclassified', EVIDENCE_TIERS.NONE, false);
+}
+
+// A member whose own preprint-registrar DOI contradicts its declared type, as the type repair
+// that follows from it.
+function typeChangeToPreprint(member) {
+  return {
+    index: member.index,
+    ref: member.ref,
+    fromType: member.declaredType,
+    toType: 'preprint',
+    tier: EVIDENCE_TIERS.REGISTRAR,
+    why: member.why
+  };
+}
+
+// A group of ONE declared type whose DOIs say otherwise: one member a preprint registrar's deposit,
+// another a published DOI. That is a preprint beside its published version typed alike, and the
+// same-type branch offered it as a plain merge. Measured 2026-11-30 on a collection holding every
+// record Zotero flags as a duplicate: 4 of 166 merge offers had this shape, and two of them would
+// have trashed the published record -- a Nature Communications and an IEEE DOI -- because both
+// records read as preprints to the survivor ranking. A deposit whose own type contradicts its DOI
+// (a conference paper carrying an arXiv DOI) is the wrong-type class, with its repair; otherwise the
+// pair is the preprint-beside-published class, reported as that class is everywhere else.
+function classifyDepositBesidePublished(members, result) {
+  const deposits = members.filter((m) => m.says === 'preprint' && m.tier === EVIDENCE_TIERS.REGISTRAR);
+  const published = members.filter((m) => m.says === 'published' && m.doi && !isPreprintDoi(m.doi));
+  if (!deposits.length || !published.length) return null;
+  const mistyped = deposits.filter((m) => m.contradicted);
+  if (mistyped.length) return result('wrongType', EVIDENCE_TIERS.REGISTRAR, false, mistyped.map(typeChangeToPreprint));
+  return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
 }
 
 function classifyPreprintBesidePublished(preprints, published, confirmedPublishedDois, result) {

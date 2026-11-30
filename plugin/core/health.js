@@ -2208,7 +2208,11 @@ function mergeableFromItem(item = {}) {
  * @returns {object}
  */
 function mergeGroupEntry(item, { extractArxivId } = {}) {
-  return { ...comparableFromItem(item, { extractArxivId }), ...mergeableFromItem(item) };
+  return {
+    ...comparableFromItem(item, { extractArxivId }),
+    ...mergeableFromItem(item),
+    carriesImpossibleIdentifier: (item.impossibleIdentifiers || []).length > 0
+  };
 }
 
 /**
@@ -2470,6 +2474,52 @@ function* scoreDuplicateBuckets(buckets, { maxBucketSize = DEFAULT_MAX_DUPLICATE
   return out;
 }
 
+/**
+ * The buckets with every impossible identifier taken off the records that carry it.
+ *
+ * An identifier carried by more records than a duplicate set can hold identifies none of them, and
+ * the scan already says so ("Records sharing an impossible identifier"). It was then still read as
+ * evidence everywhere after that: scored, ranked and carried. Measured 2026-11-30 on a collection
+ * holding every record Zotero flags as a duplicate, a DOI stamped onto 113 unrelated records made
+ * each stamped record the one a merge KEPT, its clean twin going to the Trash, because any DOI
+ * outranked none. So each such record is compared, classified and merged as a copy without the
+ * value, and marked, so `survivorRank` puts it last.
+ *
+ * @param {Map<string, object[]>} buckets from `bucketDuplicateCandidates`
+ * @param {object[]} overFrequent from `overFrequentInBuckets`
+ * @returns {Map<string, object[]>} the same buckets, the carriers replaced by masked copies
+ */
+function withoutImpossibleIdentifiers(buckets, overFrequent) {
+  const fieldsByRecord = new Map();
+  for (const { field, items } of overFrequent) {
+    for (const item of items) {
+      const key = itemRefKey(itemRef(item));
+      if (!fieldsByRecord.has(key)) fieldsByRecord.set(key, new Set());
+      fieldsByRecord.get(key).add(field);
+    }
+  }
+  if (!fieldsByRecord.size) return buckets;
+  const copies = new Map();
+  const maskedOf = (item) => {
+    const key = itemRefKey(itemRef(item));
+    if (!fieldsByRecord.has(key)) return item;
+    if (!copies.has(key)) copies.set(key, withFieldsBlanked(item, fieldsByRecord.get(key)));
+    return copies.get(key);
+  };
+  return new Map([...buckets].map(([bucketKey, members]) => [bucketKey, members.map(maskedOf)]));
+}
+
+// A shallow copy reading '' for each named field, by property and by getField alike, and naming
+// what it dropped. The original is untouched: the copy exists only for this scan's judgement.
+function withFieldsBlanked(item, fields) {
+  const blanked = { ...item, impossibleIdentifiers: [...fields] };
+  for (const name of fields) blanked[name] = '';
+  if (typeof item.getField === 'function') {
+    blanked.getField = (name, ...rest) => (fields.has(name) ? '' : item.getField(name, ...rest));
+  }
+  return blanked;
+}
+
 async function addDuplicateIssues(items, issues, actions, options = {}) {
   // Built once, yielding, and read by both passes below. Each pass used to build it for itself
   // without yielding, and that was the scan's one multi-second stall.
@@ -2491,7 +2541,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Impossible shared identifier', detail, { refs: refs.map(itemRefKey), field, value, count }, [actionID]));
   }
 
-  const duplicateGroups = await runStepsYielding(scoreDuplicateBuckets(buckets, {
+  const duplicateGroups = await runStepsYielding(scoreDuplicateBuckets(withoutImpossibleIdentifiers(buckets, overFrequent), {
     maxBucketSize: options.maxDuplicateBucketSize,
     threshold: options.duplicateThreshold,
     weights: options.duplicateWeights

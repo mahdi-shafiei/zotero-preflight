@@ -237,11 +237,15 @@ function twoDepositsAtOneRegistrar(a = {}, b = {}) {
  */
 function contradictsOnTitleAndIdentifier(a = {}, b = {}) {
   if (a.arxivId && a.arxivId === b.arxivId) return false;
-  if (!isDiscriminatingTitle(a.title) || !isDiscriminatingTitle(b.title)) return false;
-  if (a.title === b.title) return false;
+  const titlesDiscriminate = isDiscriminatingTitle(a.title) && isDiscriminatingTitle(b.title);
+  if (titlesDiscriminate && a.title === b.title) return false;
   // Two deposits at one registrar contradict as surely as two published identifiers do, and
-  // the published test cannot say so because it exempts every preprint DOI.
+  // the published test cannot say so because it exempts every preprint DOI. Asked before the title
+  // floor, because a placeholder title -- "bioRxiv", "Preprint" -- says nothing either way, and
+  // asked after it this veto never ran for one: measured 2026-11-30, two different bioRxiv
+  // deposits titled "bioRxiv" and sharing a landing-page abstract were offered as one record.
   if (twoDepositsAtOneRegistrar(a, b)) return true;
+  if (!titlesDiscriminate) return false;
   return conflictsOnPublishedIdentifier(a, b);
 }
 
@@ -564,6 +568,9 @@ function validateMergeGroup(group) {
 // `const [survivor] = group`, which is to say Zotero's selection order.
 function survivorRank(entry = {}) {
   return {
+    // A record carrying an identifier the scan found on more records than one work can have is
+    // never the one kept: its value is not this work's, and keeping it keeps the wrong DOI.
+    trusted: entry.carriesImpossibleIdentifier ? 0 : 1,
     // A published record beats a preprint of it: the published one is the citable record, and the
     // preprint's identifiers are carried onto it rather than lost.
     published: entry.isPreprint ? 0 : 1,
@@ -578,7 +585,8 @@ function survivorRank(entry = {}) {
 function bySurvivorPreference(a, b) {
   const left = survivorRank(a);
   const right = survivorRank(b);
-  return (right.published - left.published)
+  return (right.trusted - left.trusted)
+    || (right.published - left.published)
     || (right.identified - left.identified)
     || (right.filled - left.filled)
     // Not a quality criterion: it is what makes the answer stable. Two equally good records must

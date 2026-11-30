@@ -4,6 +4,22 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- **Two different bioRxiv deposits are no longer offered as one record.** Records titled with a
+  placeholder ("bioRxiv", "Preprint") and sharing a landing-page abstract were merged on that
+  abstract, because the check that two deposits at one registrar are two works only ran when both
+  titles could tell papers apart. It now runs whatever the titles are.
+- **A merge never keeps the record carrying an impossible identifier.** When a DOI or arXiv id is
+  carried by more records than one work can have, the scan already reports it; a merge still kept
+  the record carrying it and sent its clean twin to the Trash, because any DOI outranked none. Such
+  a record is now compared without that value, kept last, and never has it carried onto the record
+  kept.
+- **A preprint beside its published version is no longer a plain merge when both share one type.**
+  Two records both typed "preprint", one with an arXiv DOI and one with a journal's, were offered as
+  a merge that could trash the published one. They are now reported as a preprint beside a published
+  version; when the arXiv-DOI record is typed as a published paper, its type correction is offered.
+
 ## 0.4.4 - 2026-11-30
 
 ### Changed
