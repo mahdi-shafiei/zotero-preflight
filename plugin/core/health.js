@@ -1672,6 +1672,55 @@ function fillMetadataFinding(target, { id, risk, label, fields, overwrite, ...is
   });
 }
 
+/**
+ * One finding with nothing to apply, for a planner outside the scan: its issue and its action,
+ * keyed alike, naming the item (or nothing, when there is no item to name).
+ *
+ * @param {string} id the action id; the issue is `issue-<id>`
+ * @param {string} category
+ * @param {string} severity
+ * @param {object|null} item the item it is about, or null
+ * @param {string} title the finding's title, also the action's label
+ * @param {string} detail
+ * @param {string} reason what the report-only change records
+ * @returns {{ issue: object, action: object }}
+ */
+function reportOnlyAction(id, category, severity, item, title, detail, reason) {
+  const ref = item ? itemRef(item) : { key: id, libraryID: null };
+  return {
+    issue: {
+      id: `issue-${id}`,
+      category,
+      severity,
+      itemRefs: item ? [ref] : [],
+      title,
+      detail,
+      evidence: { reason },
+      actionIDs: [id]
+    },
+    action: {
+      id,
+      category,
+      risk: 'safe',
+      label: title,
+      itemRefs: item ? [ref] : [],
+      changes: [{ kind: 'reportOnly', itemRef: ref, reason }]
+    }
+  };
+}
+
+/**
+ * Add a reportOnlyAction finding to a planner's sink: issue first, then action.
+ *
+ * @param {{ issues: object[], actions: object[] }} sink
+ * @param {{ issue: object, action: object }} report
+ * @returns {void}
+ */
+function pushReport(sink, report) {
+  sink.issues.push(report.issue);
+  sink.actions.push(report.action);
+}
+
 function reportOnlyChange(ref, reason) {
   return { kind: 'reportOnly', itemRef: ref, reason };
 }
@@ -2950,6 +2999,8 @@ const healthApi = {
   planRecordsFromItems,
   createRepairPlan,
   validateRepairPlan,
+  reportOnlyAction,
+  pushReport,
   extraLinesWithCitationKey,
   extraWithoutLines,
   createHealthScan,

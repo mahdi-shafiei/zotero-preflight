@@ -22,7 +22,7 @@ const {
   normalizeComparisonText,
   METADATA_UPDATE_FIELDS
 } = core;
-const { createRepairPlan, planRecordsFromItems, validateRepairPlan, getField } = health;
+const { createRepairPlan, planRecordsFromItems, validateRepairPlan, getField, reportOnlyAction, pushReport } = health;
 const { sameValue, extractYear, itemRef, itemRefKey, saveInsideTransaction } = core;
 const { isTypeChangeSchema, typeChangeFieldPlan, discardedFieldValues } = core;
 
@@ -282,30 +282,6 @@ function hasCurrentCreators(item) {
   return currentCreators(item).length > 0;
 }
 
-function reportOnlyAction(id, category, severity, item, title, detail, reason) {
-  const ref = item ? itemRef(item) : { key: id, libraryID: null };
-  return {
-    issue: {
-      id: `issue-${id}`,
-      category,
-      severity,
-      itemRefs: item ? [ref] : [],
-      title,
-      detail,
-      evidence: { reason },
-      actionIDs: [id]
-    },
-    action: {
-      id,
-      category,
-      risk: 'safe',
-      label: title,
-      itemRefs: item ? [ref] : [],
-      changes: [{ kind: 'reportOnly', itemRef: ref, reason }]
-    }
-  };
-}
-
 /**
  * The repair plan for updating a selection's metadata from OpenAlex.
  *
@@ -374,12 +350,6 @@ function openAlexPlanScope(runtime, items) {
     libraryID: runtime.scope?.libraryID ?? items.find((item) => item?.libraryID !== undefined)?.libraryID ?? null,
     itemCount: items.length
   };
-}
-
-// A finding with nothing to apply, as reportOnlyAction builds it: issue first, then action.
-function pushReport(sink, report) {
-  sink.issues.push(report.issue);
-  sink.actions.push(report.action);
 }
 
 async function planOneOpenAlexUpdate(item, index, lookup, sink) {
