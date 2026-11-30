@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.4.2 - 2026-11-29
+
 ### Added
 
 - **Check DOI Registration.** A new command asks doi.org's handle API whether each selected
