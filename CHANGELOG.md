@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.4.1 - 2026-11-29
+
 ### Fixed
 
 - **A record holding another paper's DOI is no longer merged into that paper.** A shared DOI groups
