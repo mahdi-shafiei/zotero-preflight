@@ -10,6 +10,9 @@ All notable project changes are tracked here. The project is still pre-release a
   ACM's Digital Library prints `10.5555/<id>` for papers it cross-lists from other publishers. Such
   a value names no real work, yet it passed the DOI pattern and the scan said nothing. It is now
   reported as "DOI uses a test prefix" and never normalized.
+- **A title that starts with a year is reported.** A list that numbers its entries by year
+  ("2017. Differential analysis of RNA-seq...") leaves the year in the title of each record imported
+  from it. Such a title is now reported as "Title starts with a year", naming the title without it.
 
 ## 0.4.1 - 2026-11-29
 

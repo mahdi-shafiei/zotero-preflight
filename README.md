@@ -74,7 +74,8 @@ A health scan reports findings in six categories, and proposes a repair where on
   tail of a publisher URL (reported), missing DOIs for item types that carry one,
   `doi.org` links to an arXiv DOI (repaired to the arXiv page), preprints that have a published
   version, DOIs that disagree with the record's own link (reported only), and DOIs under
-  Crossref's test prefix `10.5555`, which name no real work (reported only).
+  Crossref's test prefix `10.5555`, which name no real work (reported only), and titles that start
+  with a year left by a list ("2017. ...", reported only).
 - **Duplicates:** records that share a DOI, an arXiv id, a title and year, or a long abstract,
   scored and grouped. Correction notices and supplementary deposits share a title with their
   article, so they are reported and never merged. A preprint beside its published version is

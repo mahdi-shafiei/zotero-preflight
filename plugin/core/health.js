@@ -1620,6 +1620,7 @@ function addItemMetadataIssues(item, doiGroups, issues, actions) {
   addIsbnIssues(item, target);
   addPatentIssues(item, target);
   addPageTitleIssue(item, target);
+  addYearPrefixedTitleIssue(item, target);
   addBlankTitleAndDateIssues(item, target);
   addMissingVenueIssue(item, target);
   addArxivDoiUrlIssues(item, target);
@@ -1794,6 +1795,25 @@ function addPageTitleIssue(item, target) {
   fillMetadataFinding(target, {
     id: 'page-title', risk: 'review', label: 'Strip the site name from the title', fields: { title: cleanedTitle }, overwrite: true,
     severity: 'warning', title: 'Title carries a site name', detail: 'The title ends with the name of the site it was saved from.', evidence: { current: storedTitle, cleaned: cleanedTitle }
+  });
+}
+
+// A list that numbers its entries by year ("2017. <title>") leaves the year in the title of every
+// record imported from it. Reported, naming the title without it: removing it is a new write. Only
+// a four-digit year from 1800 to 2099, a full stop and a space at the very start count, so
+// "2001: A Space Odyssey" and "2019 Novel Coronavirus" are titles, not this. No maintained tool was
+// found that checks for it (Linter for Zotero, JabRef, Better BibTeX, Zotero core; 2026-11-29).
+const YEAR_PREFIXED_TITLE_RX = /^\s*(?:18|19|20)\d\d\.\s+(\S.*)$/s;
+
+function addYearPrefixedTitleIssue(item, target) {
+  const storedTitle = getField(item, 'title') || item.title || '';
+  const match = `${storedTitle}`.match(YEAR_PREFIXED_TITLE_RX);
+  if (!match) return;
+  reportMetadataFinding(target, {
+    id: 'year-prefixed-title', label: 'Report title that starts with a year', reason: `title starts with a year: ${storedTitle}`,
+    severity: 'info', title: 'Title starts with a year',
+    detail: 'The title begins with a year and a full stop, which a list numbering its entries by year leaves behind. The paper\'s title is the text after it.',
+    evidence: { current: storedTitle, withoutYear: match[1].trim() }
   });
 }
 
