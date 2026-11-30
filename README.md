@@ -70,13 +70,12 @@ The [usage guide](docs/guides/usage.md) shows each command and the preview.
 
 A health scan reports findings in six categories, and proposes a repair where one is safe to offer:
 
-- **Metadata:** DOIs that need normalising or can be recovered from a URL, DOIs that carry the
-  tail of a publisher URL (reported), missing DOIs for item types that carry one,
-  `doi.org` links to an arXiv DOI (repaired to the arXiv page), preprints that have a published
-  version, DOIs that disagree with the record's own link (reported only), and DOIs under
-  Crossref's test prefix `10.5555`, which name no real work (reported only), and titles that start
-  with a year left by a list ("2017. ...", reported only), and records that share one link but carry
-  DOIs of different works (reported only).
+- **Metadata:** DOIs that need normalising or can be recovered from a URL, missing DOIs for item
+  types that carry one, `doi.org` links to an arXiv DOI (repaired to the arXiv page), and preprints
+  that have a published version. Reported only: DOIs that carry the tail of a publisher URL, DOIs
+  that disagree with the record's own link (a Nature article link included), DOIs under Crossref's
+  test prefix `10.5555`, which name no real work, records that share one link but carry DOIs of
+  different works, and titles that start with a year left by a list ("2017. ...").
 - **Duplicates:** records that share a DOI, an arXiv id, a title and year, or a long abstract,
   scored and grouped. Correction notices and supplementary deposits share a title with their
   article, so they are reported and never merged. A preprint beside its published version is

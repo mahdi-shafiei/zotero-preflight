@@ -66,11 +66,31 @@ function doisAgree(left, right) {
   return a.startsWith(b) || b.startsWith(a);
 }
 
+// A nature.com article link spells no DOI, but its path is the DOI's suffix. Springer Nature hosts
+// Palgrave's journals there under 10.1057, so the path is compared with the suffix, never mapped
+// onto 10.1038, and on letters and digits as doisAgree compares every link -- which also lets
+// Scientific Data's `sdata201625` agree with 10.1038/sdata.2016.25. Measured through the scan on a
+// 185,201-record library (2026-11-29): 12 records disagree. On registry lookup 9 are real (3 hold
+// another paper's DOI, 6 link another work), 2 are a related work's link (a dataset record linking
+// its data descriptor, a poster linking the later paper), and 1 is a pre-2010 path for the same
+// article. The search came back empty for a maintained tool that makes this comparison.
+const NATURE_ARTICLE_RX = /(?:^|[/.])nature\.com\/articles\/([^/?#&\s]+)/i;
+const NATURE_FILE_RX = /(?:\.e?pdf)?\.?$/i;
+
+function natureArticleConflict(doi, link) {
+  const match = link.match(NATURE_ARTICLE_RX);
+  if (!match) return null;
+  const path = match[1].replace(NATURE_FILE_RX, '');
+  const suffix = doi.slice(doi.indexOf('/') + 1);
+  return !path || doisAgree(suffix, path.toLowerCase()) ? null : { kind: 'Nature article', link, value: path };
+}
+
 function doiConflict(doi, link) {
   const found = doiIdentityKey(extractDoi(link) || '');
+  if (!found) return natureArticleConflict(doi, link);
   // A preprint server's DOI in the link is a version pair, which the provenance check reports; an
   // arXiv DOI is compared as an arXiv id.
-  if (!found || isPreprintDoi(found) || isTestPrefixDoi(found) || OUP_WORK_LEVEL_DOI_RX.test(found)) return null;
+  if (isPreprintDoi(found) || isTestPrefixDoi(found) || OUP_WORK_LEVEL_DOI_RX.test(found)) return null;
   return doisAgree(doi, found) ? null : { kind: 'doi', link, value: found };
 }
 

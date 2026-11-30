@@ -18,6 +18,11 @@ All notable project changes are tracked here. The project is still pre-release a
   url is not a duplicate key. Such records are now reported together as "Records share one link but
   carry different DOIs". A preprint beside its published version, a supplement beside its article,
   and a version of one DOI are not reported, and nothing is grouped or merged on a shared link.
+- **A Nature article link is compared with the record's DOI.** A `nature.com/articles/...` link
+  spells no DOI, so the check that compares a record's own link with its DOI passed it by, including
+  for records holding another paper's DOI beside the link of their own article. The link's path is
+  now compared with the DOI's suffix, and a disagreement is reported as "DOI and its own link
+  disagree"; a duplicate group holding such a record is refused, as for any other link conflict.
 
 ## 0.4.1 - 2026-11-29
 
