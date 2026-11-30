@@ -4,6 +4,16 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.4.3 - 2026-11-30
+
+### Fixed
+
+- **The benchmark's stall readings no longer miss a stall at the end of a window.** The benchmark
+  (run only with `PAPER_RECONCILER_BENCH=1`) measures how long Zotero stays unresponsive by how
+  late its timer ticks run. A stall that ended a measuring window, or a notice delivery whose last
+  work was the stall, was read before the late tick ran, so it was recorded as 0 ms. Both readings
+  now count a tick that is already overdue. Nothing outside the benchmark changes.
+
 ## 0.4.2 - 2026-11-29
 
 ### Added
