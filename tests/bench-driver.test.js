@@ -564,6 +564,22 @@ test('CONTROL: a stall inside the marked window is reported, so the window is no
   assert.ok(Math.max(0, ...sampler.since(mark)) > 200);
 });
 
+// Real timers, because the fake clock above fires an overdue tick INSIDE the busy stretch, before
+// the delivery returns, and a real thread cannot: the tick that would record a block is a timer,
+// and it runs only once the thread is free. A delivery whose block is its last synchronous work
+// resolves through microtasks alone, and the window is read on that resolution -- before any timer.
+// So a delivery that returned the moment its block ended read its own stall as 0 ms, and the tick
+// that saw it landed in the gap before the next delivery's mark, in no delivery's window at all.
+test("CONTROL: a delivery that blocks until it returns has that block in its own stall", async () => {
+  const sampler = createLagSampler({ ...realClock(), intervalMs: 5 });
+  sampler.start();
+  const runtime = { deliverNotices: async () => { blockFor(80); return {}; } };
+  const collected = instrumentNoticeDeliveries(runtime, { now: () => performance.now(), sampler });
+  await runtime.deliverNotices([{}], 'final');
+  sampler.stop();
+  assert.ok(collected.rows[0].stallMs > 50, `an 80 ms block read as ${collected.rows[0].stallMs.toFixed(1)} ms`);
+});
+
 function fakePlugin({ ids = [1, 2, 3], actions = 4, calls = [] } = {}) {
   const clock = fakeClock();
   const plan = {

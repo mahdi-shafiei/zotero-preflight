@@ -890,8 +890,9 @@ async function readHostStates(rootContext, seeded) {
 
 /**
  * @param {object} clock now, setTimeout, clearTimeout -- the main window's own
- * @returns {{start: function, stop: function(): number[]}} stop returns each tick's lateness, ms,
- *   including the pending tick's when it is already overdue
+ * @returns {{start: function, mark: function, since: function, stop: function(): number[]}}
+ *   since and stop return each tick's lateness, ms, including the pending tick's when it is
+ *   already overdue
  */
 function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
   let late = [];
@@ -903,6 +904,16 @@ function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
     due = at + intervalMs;
     timer = setTimeout(tick, intervalMs);
   };
+  // A tick that is already overdue is a reading, not a timer still to come. A stall is recorded
+  // by the first tick to run after it, and a tick is a timer: it runs only once the thread is
+  // free, after any window that ends on the stall has been read. Without this, such a stall is
+  // recorded by no one. Two windows end that way: one closed by a timer due before the tick (the
+  // stall holds both, and the earlier-due one runs first), and one read the moment a promise
+  // resolves (microtasks run before any timer).
+  const overdue = () => {
+    const overdueMs = timer === null ? 0 : now() - due;
+    return overdueMs > 0 ? [overdueMs] : [];
+  };
   return {
     start() {
       late = [];
@@ -911,19 +922,13 @@ function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
     },
     // A window of interest (one notice delivery) read off this sampler rather than a
     // second one: another sampler would both perturb the thread it measures and see nothing of
-    // the stalls between the windows.
+    // the stalls between the windows. Reading the overdue tick here records nothing: the tick
+    // still runs and is the run's one reading of that stall.
     mark: () => late.length,
-    since: (from) => late.slice(from),
+    since: (from) => [...late.slice(from), ...overdue()],
     stop() {
-      if (timer !== null) {
-        clearTimeout(timer);
-        // A tick that is already overdue is a reading, not a timer to cancel. Without it, a stall
-        // that starts after the last tick and before the timer that ends the window is recorded by
-        // no one: the stall holds both timers, the window's end was due first so it runs first, and
-        // the next window's sampler starts after the stall is over.
-        const overdueMs = now() - due;
-        if (overdueMs > 0) late.push(overdueMs);
-      }
+      late.push(...overdue());
+      if (timer !== null) clearTimeout(timer);
       timer = null;
       return late.slice();
     }
