@@ -1,13 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { normalizeComparisonText, sanitizeFieldText } = require('../plugin/core/common');
+// The title floor moved to core/common.js, which every module loads first, because the OpenAlex
+// title gate needs it too and Zotero loads core/openalex.js before core/duplicates.js.
 const {
+  normalizeComparisonText,
+  sanitizeFieldText,
   isDiscriminatingTitle,
-  isDiscriminatingAbstract,
   MIN_DISCRIMINATING_TITLE_WORDS,
+  CONTINUA_MIN_TITLE_LENGTH
+} = require('../plugin/core/common');
+const {
+  isDiscriminatingAbstract,
   MIN_DISCRIMINATING_ABSTRACT_LENGTH,
-  CONTINUA_MIN_TITLE_LENGTH,
   CONTINUA_MIN_ABSTRACT_LENGTH,
   groupDuplicates
 } = require('../plugin/core/duplicates');

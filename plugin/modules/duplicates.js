@@ -178,6 +178,8 @@ const CLASS_CONSEQUENCE = Object.freeze({
     + 'the group is of one type.',
   dataDefect: 'Nothing is proposed: no merge, and no type correction, because the identifier that '
     + 'would justify one identifies nothing here.',
+  conflictingEvidence: 'Nothing is proposed. Check the record whose link disagrees against its '
+    + 'source; the scan also reports that record on its own.',
   unclassified: 'Reported so the group is visible rather than silently skipped.'
 });
 

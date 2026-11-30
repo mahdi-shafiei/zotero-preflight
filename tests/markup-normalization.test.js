@@ -2,8 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { findDuplicateCandidateGroups, createHealthScan } = require('../plugin/core/health');
-const { isDiscriminatingTitle } = require('../plugin/core/duplicates');
-const { normalizeComparisonText } = require('../plugin/core/common');
+const { normalizeComparisonText, isDiscriminatingTitle } = require('../plugin/core/common');
 
 // 140 characters of real prose, comfortably over ABSTRACT_INDEX_MIN_LENGTH (80) once
 // normalized, so the abstract earns a bucket key and its weight decides the group.

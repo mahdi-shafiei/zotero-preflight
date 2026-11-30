@@ -3,8 +3,8 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
   // ./duplicate-classes for classifyDuplicateGroup, which gates the merge offer below, and for the
   // words a refused group is reported in. It loads before this file in bootstrap's script list and
   // never requires it back, so the namespace holds it in Zotero and this require resolves it under
-  // Node.
-  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes') }
+  // Node. ./link-identity likewise, for the DOI-versus-own-link finding.
+  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity') }
   : root.PaperReconcilerCore;
 
 const {
@@ -28,7 +28,8 @@ const {
   getAttachmentField,
   classifyDuplicateGroup,
   duplicateClassWording,
-  MAX_DUPLICATE_SET_SIZE
+  MAX_DUPLICATE_SET_SIZE,
+  linkConflicts
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -145,8 +146,17 @@ const REFERRING_RECORD_PATTERNS = Object.freeze([
 // record from a publisher not listed here is no longer caught by its DOI. The title route below is
 // publisher-agnostic and catches those, and the direction of the remaining error is a merge that
 // gets proposed for review rather than one silently withheld.
+//
+// ACS mints supporting information as `<doi>.s00N`, and 300 of 300 sampled 10.1021 DOIs are a
+// single segment, none containing `/suppl_file/`. That path is pubs.acs.org's URL for a supporting
+// file, `/doi/suppl/<doi>/suppl_file/<name>`, which an importer copied into the DOI field: the
+// 2026-11-29 audit's NLSFAKE2 held `10.1021/acs.jproteome.7b00595/suppl_file/pr7b00595_si_001`, and
+// Normalize DOI offered to write it, safe, from the URL form. It is not a DOI at all, so it is
+// recognised here, with its article as the parent, rather than repaired.
+const ACS_SUPPLEMENT_FILE_RX = /^10\.1021\/[^/]+\/suppl_file\/.+$/i;
 const SUPPLEMENTARY_DOI_PATTERNS = Object.freeze([
   /^10\.1021\/.+\.s\d{3}$/i,            // ACS supporting information
+  ACS_SUPPLEMENT_FILE_RX,               // ACS supporting-information FILE path (see below)
   /^10\.1109\/.+\/mm\d+$/i,             // IEEE multimedia deposit
   /^10\.7554\/elife\.\d+(?:\.\d+)?\.sa\d+$/i, // eLife decision letter / sub-article
   /^10\.1371\/.+\.s\d{3}$/i             // PLOS supporting information
@@ -167,11 +177,42 @@ function hasSupplementaryDoi(doi) {
 // records "inherit the article's title but carry no authors", so without this a library that
 // imported supporting information holds dead entries.
 const SUPPLEMENTARY_PARENT_PATTERNS = Object.freeze([
+  /^(10\.1021\/[^/]+)\/suppl_file\/.+$/i,
   /^(10\.1021\/.+)\.s\d{3}$/i,
   /^(10\.1371\/.+)\.s\d{3}$/i,
   /^(10\.1109\/.+)\/mm\d+$/i,
   /^(10\.7554\/elife\.\d+(?:\.\d+)?)\.sa\d+$/i
 ]);
+
+// What a publisher URL leaves after the DOI when the DOI is cut out of it. Each shape is anchored
+// to the registrant whose URLs produce it, for the reason the supplementary patterns are: a rule
+// on the shape alone cuts real DOIs. Measured on Crossref samples, a `10.1093/<segment>/<digits>`
+// rule mis-cuts 132 of 390 real OUP DOIs (OED and ODNB components such as 10.1093/oed/9829002802),
+// and an unanchored numeric-tail rule cuts 10.1209/0295-5075/91/18001 and
+// 10.1002/jbmr.4793/v2/decision1. Of the 390 OUP DOIs none has a third segment, so the OUP rule
+// requires two segments before the article id; in 700 sampled DOIs none contained `&`.
+//
+// Kept out of normalizeDoi deliberately. Normalize DOI is a safe, pre-ticked overwrite, and a
+// tail removed there would be a write nobody looked at; 1c93a44 exists because the DOI rules cut
+// real DOIs short. A tail is reported instead (addDoiTailIssue).
+const DOI_TAIL_PATTERNS = Object.freeze([
+  /^(10\.1093\/[^/]+\/[^/]+)\/\d+(?:\/.*)?$/i, // OUP: the article id after the DOI, as academic.oup.com URLs carry it
+  /^(10\.1371\/[^&]+)&[a-z][\w-]*=.*$/i       // PLOS: a query parameter joined on with "&"
+]);
+
+/**
+ * The DOI a value holds before a recognised URL tail, or null when it carries none.
+ *
+ * @param {string} doi a normalized DOI
+ * @returns {string|null}
+ */
+function doiTailParent(doi = '') {
+  for (const pattern of DOI_TAIL_PATTERNS) {
+    const match = `${doi}`.match(pattern);
+    if (match) return match[1];
+  }
+  return null;
+}
 
 /**
  * The DOI of the article a supplementary record belongs to.
@@ -1586,6 +1627,21 @@ function addItemMetadataIssues(item, doiGroups, issues, actions) {
   addSupplementaryRecordIssue(item, target, rawDoi, normalizedDoi);
   addOpenAlexMismatchIssue(item, target, rawDoi);
   addPreprintProvenanceIssue(item, target, rawDoi);
+  addLinkConflictIssue(item, target, rawDoi);
+}
+
+// The DOI and the record's own link name different works (core/link-identity.js). Reported only:
+// one of the two belongs to another paper, and nothing here can tell which.
+function addLinkConflictIssue(item, target, rawDoi) {
+  const conflicts = linkConflicts({ DOI: rawDoi, url: storedField(item, 'url'), extra: storedField(item, 'extra') });
+  if (!conflicts.length) return;
+  const named = conflicts.map((conflict) => `${conflict.kind} ${conflict.value}`).join(', ');
+  reportMetadataFinding(target, {
+    id: 'link-conflict', label: 'Report DOI that disagrees with its own link', reason: `DOI ${rawDoi} but its link names ${named}`,
+    severity: 'warning', title: 'DOI and its own link disagree',
+    detail: 'The item\'s DOI and the link it carries name different works, so one of them belongs to another paper. Check the item against its source before relying on either.',
+    evidence: { DOI: rawDoi, conflicts }
+  });
 }
 
 // One finding about one record: its action, then the issue explaining it, both naming the record
@@ -1623,8 +1679,16 @@ function addDoiFormIssues(item, target, rawDoi, normalizedDoi) {
   // A blank DOI is decided here and never reaches the checks below: an empty string does not
   // match the DOI pattern, so falling through reported every DOI-less webpage and program as
   // malformed. On a type that does not normally carry a DOI, a blank one is no finding at all.
+  // A recognised URL tail, or an ACS supporting-file path, is never written by the safe Normalize
+  // DOI below: that repair overwrites the field pre-ticked, and the value it would write is not a
+  // registered DOI. A tail is reported naming the DOI before it; a supporting file is reported by
+  // addSupplementaryRecordIssue, naming its article.
   if (isBlank(rawDoi)) {
     if (expectsDoi(item)) addBlankDoiIssue(item, target.ref, target.refKey, target.issues, target.actions);
+  } else if (doiTailParent(normalizedDoi)) {
+    addDoiTailIssue(target, rawDoi, doiTailParent(normalizedDoi));
+  } else if (ACS_SUPPLEMENT_FILE_RX.test(normalizedDoi)) {
+    return;
   } else if (normalizedDoi !== cleanString(rawDoi).toLowerCase() && validDoi(normalizedDoi)) {
     fillMetadataFinding(target, {
       id: 'normalize-doi', risk: 'safe', label: 'Normalize DOI', fields: { DOI: normalizedDoi }, overwrite: true,
@@ -1636,6 +1700,19 @@ function addDoiFormIssues(item, target, rawDoi, normalizedDoi) {
       severity: 'warning', title: 'Malformed DOI', detail: 'The DOI does not match the DOI pattern.', evidence: { DOI: rawDoi }
     });
   }
+}
+
+// The DOI field holds a DOI followed by a publisher URL's tail. Reported, naming the DOI before the
+// tail, and not repaired: removing the tail is a new write, and this release is a fix that only ever
+// writes less (RELEASING.md: a change to what a repair writes raises MINOR). The safe Normalize DOI
+// that used to write the tail no longer runs for it (addDoiFormIssues).
+function addDoiTailIssue(target, rawDoi, parentDoi) {
+  reportMetadataFinding(target, {
+    id: 'doi-tail', label: 'Report DOI that carries a URL tail', reason: `DOI ${rawDoi} carries a URL tail after ${parentDoi}`,
+    severity: 'warning', title: 'DOI carries a URL tail',
+    detail: `The DOI field holds a DOI followed by part of a publisher URL, which is not a registered DOI. The DOI before the tail is ${parentDoi}; correct the field by hand.`,
+    evidence: { current: rawDoi, doiBeforeTail: parentDoi }
+  });
 }
 
 // An ISBN the item holds should be a valid one, whatever the type: if the field has a value,
@@ -2272,7 +2349,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
       const report = { kind: 'reportOnly', itemRefs: refs, reason: `${wording.title.toLowerCase()}; not offered as a merge` };
       const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
       const detail = `Duplicate group with ${refs.length} records. ${wording.why}`;
-      actions.push(makeAction(actionID, 'duplicates', 'review', 'Duplicate records needing review', refs, [report]));
+      actions.push(makeAction(actionID, 'duplicates', 'review', refusedGroupLabel(classified.kind), refs, [report]));
       issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail, evidence, [actionID]));
       continue;
     }
@@ -2284,6 +2361,20 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     actions.push(makeAction(actionID, 'duplicates', 'review', 'Merge duplicate records', refs, changes));
     issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', `Duplicate group with ${refs.length} records.`, { refs: refs.map(itemRefKey) }, [actionID]));
   }
+}
+
+// The preview's rule for a refused group. A rule is a category plus a label, and each rule keeps up
+// to the per-rule cap of rows, so a class that shares the generic label shares its cap: on a
+// 185,189-record library "Duplicate records needing review" held 5,698 groups, 5,000 shown, and a
+// group refused because a record's own link names another work would have been one of the 698 the
+// cap held back. It is the one refused class whose members may carry another paper's DOI, so it
+// keeps a rule of its own.
+const REFUSED_GROUP_LABELS = Object.freeze({
+  conflictingEvidence: 'Duplicate records whose own links disagree'
+});
+
+function refusedGroupLabel(kind) {
+  return Object.hasOwn(REFUSED_GROUP_LABELS, kind) ? REFUSED_GROUP_LABELS[kind] : 'Duplicate records needing review';
 }
 
 /**
@@ -2786,6 +2877,7 @@ const healthApi = {
   duplicateBucketKeys,
   duplicatePdfChange,
   supplementaryParentDoi,
+  doiTailParent,
   getField,
   isPdf,
   attachmentRef

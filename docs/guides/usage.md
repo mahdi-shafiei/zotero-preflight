@@ -158,6 +158,13 @@ the record holds a shortened one, a venue that still reads as a placeholder such
 author list OpenAlex has longer. The setup guide shows the setting that proposes every
 replacement. Each is still a row you tick.
 
+A change arrives ticked only when OpenAlex's record is plainly the record's own paper. A record
+found by searching its title arrives unticked, and so does one whose title is too short to confirm
+its DOI, such as a tool name. A title too short to identify a paper is not matched at all unless an
+author agrees. When the record's DOI leads to a work with a different title, nothing is offered from
+it: the row reports "DOI record has a different title", because the DOI or the title belongs to
+another paper.
+
 These screenshots were taken without an OpenAlex API key, and OpenAlex rate-limited every lookup
 (HTTP 429). The preview reports each failed lookup and writes nothing.
 

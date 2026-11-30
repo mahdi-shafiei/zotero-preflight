@@ -4,6 +4,31 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- **A record holding another paper's DOI is no longer merged into that paper.** A shared DOI groups
+  two records on its own, and a record whose DOI belonged to a different paper was offered for
+  merging into the genuine record of that paper, in a row identical to a real duplicate's. A group is
+  now reported instead, under "Duplicate records whose own links disagree", when one of its records'
+  own links (its url, or a `Paper(s):` or `Paper URL:` line in Extra) names a different DOI or arXiv
+  id than its DOI, or when records sharing one published DOI are dated two or more years apart. A
+  scan also reports each record whose link disagrees with its DOI on its own, as "DOI and its own
+  link disagree", without saying which of the two is wrong.
+- **Update Metadata from OpenAlex no longer pre-ticks another paper's metadata.** A record found by
+  searching its title arrived ticked, and a record with no authors matched any work sharing its
+  title, so a tool name such as "SPADE" took the DOI, authors and abstract of an unrelated paper. A
+  title match now always arrives unticked, and a title too short to identify a paper needs an author
+  in common. When a record's DOI leads to a work with a different title, nothing is offered from that
+  work and the record is reported; a DOI the title is too short to confirm is offered unticked.
+- **Normalize DOI no longer writes the tail of a publisher URL into the DOI field.** A DOI field
+  holding a URL was normalized, safe and pre-ticked, to the DOI plus whatever followed it: an OUP
+  article number (`.../btx196/3611270/...`), a PLOS `&type=printable`, or an ACS supporting-file path
+  (`.../suppl_file/..._si_001`). None of these is a registered DOI. The OUP and PLOS tails are now
+  reported, naming the DOI before the tail, and an ACS supporting-file path is reported as a
+  supplementary record naming its article and kept out of merging; neither is written. These rules
+  are anchored to the publishers that produce the shapes, so DOIs of other publishers are read as
+  before.
+
 ## 0.4.0 - 2026-11-29
 
 ### Fixed

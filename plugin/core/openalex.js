@@ -2,7 +2,12 @@
 const common = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./common')
   : root.PaperReconcilerCore;
-const { fetchJsonWithRetry, sanitizeFieldText, normalizeComparisonText, withRequestHeaders } = common;
+// isDiscriminatingTitle is read from common rather than core/duplicates.js: Zotero loads this file
+// before duplicates (bootstrap.js's script list), so a destructure from there would be undefined
+// in Zotero while the Node tests stayed green. tests/title-gate-short-titles.test.js loads this
+// file the way Zotero does to keep that true.
+const { fetchJsonWithRetry, sanitizeFieldText, normalizeComparisonText, withRequestHeaders,
+  isDiscriminatingTitle } = common;
 
 /**
  * One DOI reduced to the key two DOIs are compared ON.
@@ -327,11 +332,12 @@ function normalizeAuthorName(value = '') {
   return parts.at(-1) || '';
 }
 
-function hasAuthorOverlap(queryCreators = [], authorships = []) {
+// At least one shared surname. With `requireNames` false a side with no names is no veto; with it
+// true, a side with no names is no evidence, and no evidence is no match.
+function hasAuthorOverlap(queryCreators = [], authorships = [], { requireNames = false } = {}) {
   const queryNames = (queryCreators || []).map(normalizeAuthorName).filter(Boolean);
-  if (!queryNames.length) return true;
   const workNames = hydrateCreatorsFromAuthorships(authorships).map(normalizeAuthorName).filter(Boolean);
-  if (!workNames.length) return true;
+  if (!queryNames.length || !workNames.length) return !requireNames;
   return queryNames.some((name) => workNames.includes(name));
 }
 
@@ -339,9 +345,20 @@ function hasAuthorOverlap(queryCreators = [], authorships = []) {
  * Is this OpenAlex work the same paper, on a title search rather than a DOI?
  *
  * Three gates, because a title search returns plausible neighbours: the normalized titles must
- * be equal, any two known years must agree, and at least one author must overlap. The author
- * check fails OPEN when either side has no creators, so a record with no authors is
- * matched on title and year rather than refused outright.
+ * be equal, any two known years must agree, and at least one author must overlap.
+ *
+ * The author check fails OPEN when either side has no creators, but only for a title specific
+ * enough to identify a work (isDiscriminatingTitle). 8ffc3ab chose "no information, so do not
+ * block" for every title; the 2026-11-29 audit of 1,870 records a DOI pipeline resolved by title
+ * showed what that does below the floor. A list record titled "SPADE" (the cytometry tool) took
+ * the DOI, authors and abstract of SPAdes (the 2012 assembler), and "Seurat", "rakaia",
+ * "abstract" and "Pro-1" were resolved the same way. Each of those titles is under the floor, and
+ * each reached the item with no author to contradict it. So below the floor the authors are the
+ * evidence, completing the rule "rejected unless the authors genuinely overlap" for exactly the
+ * titles that cannot carry identity on their own.
+ *
+ * The floor is measured on normalizeComparisonText, the normalization it was derived on, not on
+ * normalizeComparableTitle, which turns "&" into "and" and would lift two-word titles over it.
  *
  * @param {object} [itemMetadata] the item's own title, year and creators
  * @param {object} [work] the OpenAlex work
@@ -350,7 +367,8 @@ function hasAuthorOverlap(queryCreators = [], authorships = []) {
 function isHighConfidenceTitleMatch(itemMetadata = {}, work = {}) {
   if (!titlesMatch(itemMetadata, work)) return false;
   if (!knownYearsAgree(itemMetadata, work)) return false;
-  return hasAuthorOverlap(itemMetadata.creators || [], work.authorships || []);
+  const requireNames = !isDiscriminatingTitle(normalizeComparisonText(itemMetadata.title || ''));
+  return hasAuthorOverlap(itemMetadata.creators || [], work.authorships || [], { requireNames });
 }
 
 // Equal normalized titles, and never two blank ones.

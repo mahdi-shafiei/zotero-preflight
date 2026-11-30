@@ -59,7 +59,7 @@ Right-click records in the item list and open **Paper Reconciler**:
 | **Scan Current Collection** | The same scan over the selected collection. |
 | **Scan Current Library** | The same scan over the selected library, loaded in batches so Zotero stays responsive. |
 | **Reconcile Duplicates** | Looks the selected records up at arXiv, groups duplicates and previews the merges. A merge moves child attachments and notes to the record it keeps, merges safe metadata into it, moves the other records to the Trash, and collapses content-equivalent PDFs. |
-| **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match. With a USPTO API key set, US patents are looked up at USPTO instead. |
+| **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match, which arrives unticked. It offers nothing from a DOI whose record has a different title, and reports it instead. With a USPTO API key set, US patents are looked up at USPTO instead. |
 
 Zotero 10 lets you select several collections or libraries at once. A scan covers one, so with more
 than one selected it stops and says so rather than guessing which you meant.
@@ -70,13 +70,15 @@ The [usage guide](docs/guides/usage.md) shows each command and the preview.
 
 A health scan reports findings in six categories, and proposes a repair where one is safe to offer:
 
-- **Metadata:** DOIs that need normalising or can be recovered from a URL, missing DOIs for item
-  types that carry one, `doi.org` links to an arXiv DOI (repaired to the arXiv page), and
-  preprints that have a published version.
+- **Metadata:** DOIs that need normalising or can be recovered from a URL, DOIs that carry the
+  tail of a publisher URL (reported), missing DOIs for item types that carry one,
+  `doi.org` links to an arXiv DOI (repaired to the arXiv page), preprints that have a published
+  version, and DOIs that disagree with the record's own link (reported only).
 - **Duplicates:** records that share a DOI, an arXiv id, a title and year, or a long abstract,
   scored and grouped. Correction notices and supplementary deposits share a title with their
   article, so they are reported and never merged. A preprint beside its published version is
-  reported rather than merged.
+  reported rather than merged, and so is a group in which a record's own link names a different
+  work than its DOI.
 - **Attachments:** missing files, missing or short full-text indexes, and duplicate PDFs.
 - **Tags:** tags that differ only in case or spacing, and noisy tags.
 - **Citation keys:** missing keys, and records whose Citation Key field and `Citation Key:` line

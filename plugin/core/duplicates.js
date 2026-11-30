@@ -2,26 +2,22 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./preprints') }
   : root.PaperReconcilerCore;
+// The title floor and its script helpers live in core/common.js, the module every other loads
+// first, because core/openalex.js needs the floor too and Zotero loads it before this file.
 const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourceFromDoi,
-  normalizePreprintDoi } = core;
+  normalizePreprintDoi, MIN_DISCRIMINATING_TITLE_WORDS, CONTINUA_MIN_TITLE_LENGTH,
+  hasContinuaScript, wordCharacterCount, isDiscriminatingTitle } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
-// Ported from the maintainer's earlier DOI pipeline: "under 3 content words a title is not
-// discriminating at all". Two unrelated items can both be titled "Preface" in the same
-// year, which at a lowered threshold is enough to propose a merge. The pipeline's fuzzy
-// overlap bands are deliberately not ported: scoring here is exact equality between two
-// library items, so overlap matching would loosen it and manufacture false merges.
-const MIN_DISCRIMINATING_TITLE_WORDS = 3;
-// The same reasoning applied to the abstract weight, which carries as much weight as a DOI.
+// The title floor's reasoning (core/common.js, MIN_DISCRIMINATING_TITLE_WORDS) applied to the abstract weight, which carries as much weight as a DOI.
 // Found by a guard test once markup stopped masking it: two items sharing a 32-character
 // abstract and a title-year bucket scored 12 and merged. The 80 is this repository's existing
 // recorded belief about when an abstract is a reliable identity signal -- it gated the
 // `abstract:` bucket key in core/health.js and now gates the weight too, so one number carries
 // the belief instead of the bucket key enforcing it and the score ignoring it.
 const MIN_DISCRIMINATING_ABSTRACT_LENGTH = 80;
-// Floors for scripts written without spaces between words, derived from a corpus of 4,800
-// OpenAlex records; see isDiscriminatingTitle and isDiscriminatingAbstract for the derivations.
-const CONTINUA_MIN_TITLE_LENGTH = 6;
+// The floor for abstracts in scripts written without spaces, derived from a corpus of 4,800
+// OpenAlex records; see isDiscriminatingAbstract for the derivation.
 const CONTINUA_MIN_ABSTRACT_LENGTH = 12;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 // Carried onto the survivor whatever the two item types are, because every regular type has them.
@@ -42,60 +38,6 @@ const MERGE_UPDATE_SAME_TYPE_FIELD_SET = new Set(MERGE_UPDATE_SAME_TYPE_FIELDS);
 // agree on it: the scan groups the copies a human is shown, and the apply re-checks them with the
 // same fingerprint before trashing one (modules/health-runtime.js assertPdfMergeStillHolds).
 const PDF_TEXT_FINGERPRINT_MIN_LENGTH = 100;
-
-// Scripts written without spaces between words. A word count means nothing for these, so the
-// floors below measure them in characters instead. The list is the scriptio-continua scripts a
-// bibliographic record realistically carries; a script absent from it is judged by word count,
-// which is the conservative direction -- it withholds a weight rather than granting one.
-const CONTINUA_SCRIPT_RX = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Khmer}\p{Script=Lao}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
-const WORD_CHAR_RX = /[\p{L}\p{N}]/u;
-
-/**
- * Is this text written in a script that does not separate words with spaces?
- *
- * Decides which discrimination floor applies: a word count means nothing for such a script, so
- * the character floors are used instead. A script absent from the list is judged by word count,
- * which is the conservative direction -- it withholds a weight rather than granting one.
- *
- * @param {string} [text] normalized text
- * @returns {boolean}
- */
-function hasContinuaScript(text = '') {
-  return CONTINUA_SCRIPT_RX.test(text);
-}
-
-function wordCharacterCount(text = '') {
-  let count = 0;
-  for (const character of text) if (WORD_CHAR_RX.test(character)) count += 1;
-  return count;
-}
-
-/**
- * Is this normalized title specific enough to be worth weight?
- *
- * The floor exists to reject GENERIC titles -- two unrelated items can both be called "Preface"
- * in the same year -- and genericness is not information content, which is why the two branches
- * measure different things. For a space-separated script the three-content-word rule separates
- * the classes perfectly: of eighteen generic titles measured, none passes. For a script written
- * without spaces it cannot apply at all, so a character floor is used, derived from a corpus of
- * 1,042 Chinese and 670 Japanese records: generic CJK titles (前言, 目次, 書評, 编者按, はじめに,
- * 編集後記) measure 2 to 4 characters and specific ones 7 and up, so 6 separates them, retaining
- * 99.7% of Chinese and 99.3% of Japanese titles against 92.4% and 87.9% before.
- *
- * A distinct-character count was tried as one script-neutral rule and rejected on measurement:
- * "introduction" carries 8 distinct characters and the specific Chinese title 氢气交换的速率
- * carries 7, so no single threshold separates the classes across scripts.
- *
- * @param {string} normalizedTitle output of normalizeComparisonText
- * @returns {boolean}
- */
-function isDiscriminatingTitle(normalizedTitle = '') {
-  if (!normalizedTitle) return false;
-  if (hasContinuaScript(normalizedTitle)) {
-    return wordCharacterCount(normalizedTitle) >= CONTINUA_MIN_TITLE_LENGTH;
-  }
-  return normalizedTitle.split(' ').filter(Boolean).length >= MIN_DISCRIMINATING_TITLE_WORDS;
-}
 
 /**
  * Is this normalized abstract long enough to identify a record?
@@ -698,12 +640,8 @@ function applyMergePlan(items, plan) {
 const duplicatesApi = {
   WEIGHTS,
   DEFAULT_DUPLICATE_THRESHOLD,
-  MIN_DISCRIMINATING_TITLE_WORDS,
   MIN_DISCRIMINATING_ABSTRACT_LENGTH,
-  CONTINUA_MIN_TITLE_LENGTH,
   CONTINUA_MIN_ABSTRACT_LENGTH,
-  hasContinuaScript,
-  isDiscriminatingTitle,
   isDiscriminatingAbstract,
   MERGE_UPDATE_FIELDS,
   MERGE_UPDATE_ALWAYS_FIELDS,

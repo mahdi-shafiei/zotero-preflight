@@ -97,6 +97,10 @@ weight is what one matching signal adds.
 | Abstract score weight | 10 | a shared abstract long enough to tell papers apart |
 | Duplicate bucket cap | 500 | a group of records sharing one value is skipped, not compared, once it is larger than this |
 
+A group is offered as a merge only when nothing in it contradicts the identifier it shares. When a
+record's own link names a different work than its DOI, the group is reported instead, under "A
+record's own link names another work".
+
 ### OpenAlex
 
 Both keys are optional and are stored in your Zotero profile.

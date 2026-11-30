@@ -91,7 +91,10 @@ var PaperReconciler = {
     'core/openalex.js',
     'core/arxiv.js',
     'core/duplicates.js',
-    // After core/duplicates.js and core/preprints.js, which it reads at load time.
+    // After core/preprints.js, core/openalex.js and core/arxiv.js, which it reads at load time, and
+    // before core/duplicate-classes.js and core/health.js, which read it.
+    'core/link-identity.js',
+    // After core/duplicates.js, core/preprints.js and core/link-identity.js, which it reads at load time.
     'core/duplicate-classes.js',
     'core/metadata.js',
     'core/item-types.js',
@@ -194,7 +197,9 @@ var PaperReconciler = {
   // namespace, and it is kept because that call is the plugin's main entry point.
   requiredCoreMembers: [
     'ATTACHMENT_METADATA_FIELDS',
+    'CONTINUA_MIN_TITLE_LENGTH',
     'MAX_DUPLICATE_SET_SIZE',
+    'MIN_DISCRIMINATING_TITLE_WORDS',
     'MERGE_UPDATE_FIELDS',
     'METADATA_UPDATE_FIELDS',
     'PDF_TEXT_FINGERPRINT_MIN_LENGTH',
@@ -227,6 +232,7 @@ var PaperReconciler = {
     'getAttachmentField',
     'getField',
     'groupDuplicates',
+    'hasContinuaScript',
     'hashText',
     'isBlank',
     'discardedFieldValues',
@@ -243,6 +249,7 @@ var PaperReconciler = {
     'itemLabel',
     'itemRef',
     'itemRefKey',
+    'linkConflicts',
     'maybeYield',
     'mergeAttachmentMetadata',
     'mergeGroupEntry',
@@ -266,7 +273,8 @@ var PaperReconciler = {
     'recordVerdict',
     'typeChangeFieldPlan',
     'validateRepairPlan',
-    'withRequestHeaders'
+    'withRequestHeaders',
+    'wordCharacterCount'
   ],
   requiredUndoActions: ['UNDO_ACTION_MERGE_DUPLICATES'],
 

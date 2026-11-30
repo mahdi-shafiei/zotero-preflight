@@ -2,10 +2,12 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   // ./arxiv for extractArxivId, which sharedKeyOf derives the id with when a caller's items do
   // not carry the field. A short require here would fail ONLY under Node.
-  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex'), ...require('./arxiv') }
+  // ./link-identity for linkConflicts, which refuses a group whose member's own link contradicts
+  // its DOI; it loads before this file in bootstrap's script list.
+  ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex'), ...require('./arxiv'), ...require('./link-identity') }
   : root.PaperReconcilerCore;
 const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
-  normalizeComparisonText, isDiscriminatingAbstract, extractArxivId } = core;
+  normalizeComparisonText, isDiscriminatingAbstract, extractArxivId, linkConflicts } = core;
 
 // What a flagged duplicate group IS, so a caller can tell the three repairs apart.
 //
@@ -265,9 +267,52 @@ function classifyDuplicateGroup(items = [], { confirmedPublishedDois = null } = 
   // no venue (none of the 113 had one).
   const defect = dataDefectClass(items, result);
   if (defect) return defect;
+  if (hasConflictingLinkEvidence(items)) return result('conflictingEvidence', EVIDENCE_TIERS.NONE, false);
   const declaredTypes = new Set(members.map((m) => m.declaredType));
-  if (declaredTypes.size === 1) return result('sameType', EVIDENCE_TIERS.NONE, true);
+  // The years decide only a group that would otherwise merge: a preprint and its journal record
+  // routinely share the journal's DOI years apart, and their own class says so (see
+  // hasYearGapOnSharedDoi).
+  if (declaredTypes.size === 1) {
+    return hasYearGapOnSharedDoi(items)
+      ? result('conflictingEvidence', EVIDENCE_TIERS.NONE, false)
+      : result('sameType', EVIDENCE_TIERS.NONE, true);
+  }
   return classifyMixedTypes(members, confirmedPublishedDois, result);
+}
+
+// A member whose OWN link names a different work than its DOI (core/link-identity.js). A shared
+// DOI groups two records on sight, and an earlier decision recorded the pair-sized case -- two different
+// papers carrying one DOI -- as an upstream problem with nothing to do here. The 2026-11-29 audit
+// of 1,870 records a pipeline had resolved by title is that case at scale: 75 held another paper's
+// DOI, and the scan offered to merge such a record into the genuine record of the paper whose DOI
+// it carried, in a row identical to a real duplicate's. So such a group is now
+// reported, not offered.
+//
+// Decided for the group, here, rather than as a veto on one pair in the scorer. Groups are
+// connected components, so vetoing an edge can split a clique larger than MAX_DUPLICATE_SET_SIZE
+// into pieces small enough to reach the same-type branch as MERGEABLE -- the outcome dataDefect is
+// decided first to prevent. Nothing is split here, and dataDefect still comes first.
+function hasConflictingLinkEvidence(items) {
+  return items.some((item) => linkConflicts({ DOI: field(item, 'DOI'), url: field(item, 'url'), extra: field(item, 'extra') }).length > 0);
+}
+
+// Every member carries one published DOI, and their years lie two or more apart. A DOI names one
+// paper with one year, so two years that far apart on it mean one record holds another paper's
+// identifier -- the audit's "Seurat" list record (2019, its list's link cut to an uninformative
+// cell.com url) beside the 2010 paper whose DOI it held. One year apart is the online-first year
+// beside the issue year and is not counted; a preprint DOI is exempt, as yearsTooFarApart exempts it,
+// since a posting and its revisions share one. An earlier measurement found that a single contradiction fires on the
+// data's own noise for the abstract route; for this one it measured nothing: of 861 merge offers on a
+// 185,189-record library, the only one it refused was that planted pair. It is read only for a
+// group of one item type: read for every group, it relabelled 32 mixed-type preprint and journal
+// pairs on that library that were already refused under their own class.
+function hasYearGapOnSharedDoi(items) {
+  const dois = new Set(items.map((item) => doiIdentityKey(field(item, 'DOI'))));
+  const [doi] = [...dois];
+  if (dois.size !== 1 || !doi || isPreprintDoi(doi)) return false;
+  const years = items.map((item) => Number.parseInt((`${field(item, 'date')}`.match(/(?:19|20)\d\d/) || [])[0], 10))
+    .filter(Number.isFinite);
+  return years.length > 1 && Math.max(...years) - Math.min(...years) >= 2;
 }
 
 function dataDefectClass(items, result) {
@@ -360,6 +405,11 @@ const DUPLICATE_CLASS_WORDING = Object.freeze({
     why: 'These records were grouped because they share a single value, and there are more of '
       + 'them than any set of duplicates could hold -- so the shared value is wrong on some of '
       + 'them rather than the records being copies of one work.'
+  }),
+  conflictingEvidence: Object.freeze({
+    title: 'A record\'s own link names another work',
+    why: 'These records were grouped on an identifier one of them may not own: its own link names a '
+      + 'different work than its DOI does, so merging could fold two different papers into one.'
   }),
   unclassified: Object.freeze({
     title: 'Duplicate records of different types',
