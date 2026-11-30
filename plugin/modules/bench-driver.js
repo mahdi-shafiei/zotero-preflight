@@ -890,7 +890,8 @@ async function readHostStates(rootContext, seeded) {
 
 /**
  * @param {object} clock now, setTimeout, clearTimeout -- the main window's own
- * @returns {{start: function, stop: function(): number[]}} stop returns each tick's lateness, ms
+ * @returns {{start: function, stop: function(): number[]}} stop returns each tick's lateness, ms,
+ *   including the pending tick's when it is already overdue
  */
 function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
   let late = [];
@@ -914,7 +915,15 @@ function createLagSampler({ now, setTimeout, clearTimeout, intervalMs = 20 }) {
     mark: () => late.length,
     since: (from) => late.slice(from),
     stop() {
-      if (timer !== null) clearTimeout(timer);
+      if (timer !== null) {
+        clearTimeout(timer);
+        // A tick that is already overdue is a reading, not a timer to cancel. Without it, a stall
+        // that starts after the last tick and before the timer that ends the window is recorded by
+        // no one: the stall holds both timers, the window's end was due first so it runs first, and
+        // the next window's sampler starts after the stall is over.
+        const overdueMs = now() - due;
+        if (overdueMs > 0) late.push(overdueMs);
+      }
       timer = null;
       return late.slice();
     }

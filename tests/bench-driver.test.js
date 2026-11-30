@@ -184,6 +184,19 @@ function blockFor(ms) {
   while (performance.now() < until) { /* a stall on this thread */ }
 }
 
+// A tick records a stall only when it runs, and a window ends by stopping its sampler. A stall that
+// starts after the window's last tick and before its end timer holds the thread through both; the
+// end timer was due first, so it runs first, and `stop()` used to cancel the overdue tick unread.
+// The stall then belonged to no window. These three timers are ordered by their due times (3, 4, 5
+// ms), which is the order Node runs expired timers in, so this case does not depend on load.
+test('CONTROL: a stall between the last tick and stop() is still seen', async () => {
+  const sampler = createLagSampler({ ...realClock(), intervalMs: 5 });
+  sampler.start();
+  setTimeout(() => blockFor(80), 3);
+  const late = await new Promise((resolve) => setTimeout(() => resolve(sampler.stop()), 4));
+  assert.ok(Math.max(0, ...late) > 50, `an 80 ms stall read as [${late.map((ms) => ms.toFixed(1)).join(' ')}]`);
+});
+
 // 🚨 This used to return at the FIRST window with no stall in it, and one quiet window is not a
 // quiet thread. A real-library leg passed it after 1.0 s and one window -- every other leg took
 // 4-7 windows and 5.3-7.5 s -- and the sampler control, which ran 1.0 s later, then measured
@@ -211,9 +224,19 @@ test('the wait holds out for consecutive quiet windows, not the first quiet one'
 // competing for CPU: a stray 60 ms stall lands in a 60 ms window and makes it noisy, and the
 // indices move. A control that cries wolf is worse than none.
 //
-// So this asserts the PROPERTY instead, which contention can only delay and never invert: three
-// consecutive quiet windows cannot be satisfied before the first quiet one, and the counter must
-// reset at least once on a pattern with stalls in it.
+// So this asserts the PROPERTY instead: three consecutive quiet windows cannot be satisfied before
+// the first quiet one, and the counter must reset at least once on a pattern with stalls in it.
+//
+// 🚨 That still failed under load (2026-11-29, load ~9 on 24 threads): `[83 2 1 6]`, the 150 ms
+// stall in no window. The stall ran; the SAMPLER lost it. Contention started the first stall ~8 ms
+// late instead of at 5, which moved the end of window 2 to ~150 ms, onto the second stall. That
+// stall began after window 2's last tick and before its end timer, and `stop()` cancelled the
+// overdue tick that would have recorded it (the sampler test above). Reproduced by delaying the
+// first stall: 15 of 15 runs failed at 9-11 ms, none outside 7-12 ms, and none at all once `stop()`
+// read the overdue tick. So both scripted stalls now always show, each in its own window.
+//
+// The window counts are compared within each run, never across the two: a stray stall in the
+// one-window run alone would make it outlast the other run without the code doing anything wrong.
 test('CONTROL: asking for three quiet windows outlasts asking for one, and the counter resets', async () => {
   const scripted = () => [setTimeout(() => blockFor(80), 5), setTimeout(() => blockFor(80), 150)];
 
@@ -235,8 +258,10 @@ test('CONTROL: asking for three quiet windows outlasts asking for one, and the c
 
   assert.equal(afterOne.quiet, true);
   assert.equal(afterThree.quiet, true);
-  assert.ok(afterThree.windows > afterOne.windows,
-    `three in a row (${afterThree.windows} windows) must outlast one (${afterOne.windows})`);
+  const firstQuiet = (result) => result.windowSummaries.findIndex((summary) => summary.maxMs <= 50) + 1;
+  assert.equal(afterOne.windows, firstQuiet(afterOne), 'asking for one quiet window stops at the first');
+  assert.ok(afterThree.windows > firstQuiet(afterThree),
+    `three in a row (${afterThree.windows} windows) must outlast its first quiet window (${firstQuiet(afterThree)})`);
   // The three that ended it are quiet, whatever came before them.
   for (const summary of afterThree.windowSummaries.slice(-3)) assert.ok(summary.maxMs <= 50, `window max ${summary.maxMs}`);
   // And the counter did reset: a noisy window follows a quiet one somewhere in the sequence, which
