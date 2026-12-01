@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { buildPreviewFieldChanges, acceptsIncomingCreators } = require('../plugin/modules/openalex-update');
+const { buildPreviewFieldChanges } = require('../plugin/modules/openalex-update');
+const { acceptsIncomingCreators } = require('../plugin/core/registry');
 
 // The updater had one rule for every field -- fill it when the item's is blank, or
 // replace everything if the user turned on showReplacements -- and a two-level risk flag. That is

@@ -105,6 +105,8 @@ var PaperReconciler = {
     'core/preprints.js',
     'core/openalex.js',
     'core/arxiv.js',
+    // After core/openalex.js, which it reads at load time; before the modules that read it.
+    'core/registry.js',
     'core/duplicates.js',
     // After core/preprints.js, core/openalex.js and core/arxiv.js, which it reads at load time, and
     // before core/duplicate-classes.js and core/health.js, which read it.
