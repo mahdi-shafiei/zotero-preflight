@@ -287,3 +287,20 @@ test('a kept record holding another version\'s title takes nothing from the regi
   assert.deepEqual(kinds, ['mergeDuplicateItems']);
   assert.match(issue.detail, /has a different title, so nothing is corrected from it/, issue.detail);
 });
+
+// The merge keeps in a note what the kept record, as the merge leaves it, does not hold
+// (core/duplicates.js droppedValues). Measured 2026-12-01: three offers noted every author of the
+// trashed record because the comparison read the kept record's empty list, while the registrar's
+// correction writes those authors onto it before the merge.
+test('the note compares against the authors the registrar writes onto the kept record', async () => {
+  const { action, kinds } = await scanWith([kept({ creators: [] }), other()], resolver().resolve);
+  assert.ok(kinds.includes('setCreators'), 'the registrar fills the kept record\'s authors');
+  const merge = changeOf(action, 'mergeDuplicateItems');
+  assert.deepEqual(merge.plan.carry.droppedValues.filter((value) => value.kind === 'creator'), []);
+});
+
+test('CONTROL: without the registrar, the kept record\'s missing authors are kept in the note', async () => {
+  const { action } = await scanWith([kept({ creators: [] }), other()], resolver([], { unchecked: [DOI] }).resolve);
+  const merge = changeOf(action, 'mergeDuplicateItems');
+  assert.deepEqual(merge.plan.carry.droppedValues.filter((value) => value.kind === 'creator').map((value) => value.value), ['Jumper, John; Evans, Richard; Pritzel, Alexander']);
+});

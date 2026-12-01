@@ -1,0 +1,4684 @@
+{
+ "styles": [
+  "american-chemical-society",
+  "american-medical-association",
+  "american-political-science-association",
+  "american-sociological-association",
+  "apa",
+  "chicago-author-date",
+  "chicago-notes-bibliography",
+  "chicago-shortened-notes-bibliography",
+  "elsevier-harvard",
+  "harvard-cite-them-right",
+  "ieee",
+  "mhra-notes",
+  "modern-language-association",
+  "nature",
+  "nlm-citation-sequence",
+  "iso690-author-date-en",
+  "iso690-numeric-en"
+ ],
+ "types": {
+  "artwork": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "artworkMedium",
+     "baseField": "medium",
+     "direct": 10,
+     "styles": 11
+    },
+    {
+     "field": "artworkSize",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "eventPlace",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "artist",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    }
+   ]
+  },
+  "audioRecording": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "audioRecordingFormat",
+     "baseField": "medium",
+     "direct": 9,
+     "styles": 10
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "volume",
+     "direct": 12,
+     "styles": 13
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 3,
+     "styles": 7
+    },
+    {
+     "field": "label",
+     "baseField": "publisher",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "place",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "runningTime",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "performer",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "originalCreator",
+     "styles": 0
+    },
+    {
+     "role": "composer",
+     "styles": 6
+    },
+    {
+     "role": "wordsBy",
+     "styles": 0
+    },
+    {
+     "role": "translator",
+     "styles": 8
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    }
+   ]
+  },
+  "bill": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "billNumber",
+     "baseField": "number",
+     "direct": 8,
+     "styles": 9
+    },
+    {
+     "field": "code",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "codeVolume",
+     "baseField": "volume",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "section",
+     "direct": 0,
+     "styles": 1
+    },
+    {
+     "field": "codePages",
+     "baseField": "pages",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "legislativeBody",
+     "baseField": "authority",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "session",
+     "direct": 4,
+     "styles": 5
+    },
+    {
+     "field": "history",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 2,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 5
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "sponsor",
+     "primary": true,
+     "styles": 13
+    },
+    {
+     "role": "cosponsor",
+     "styles": 0
+    },
+    {
+     "role": "contributor",
+     "styles": 2
+    }
+   ]
+  },
+  "blogPost": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "blogTitle",
+     "baseField": "publicationTitle",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "websiteType",
+     "baseField": "type",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "date",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "url",
+     "direct": 4,
+     "styles": 15
+    },
+    {
+     "field": "accessDate",
+     "direct": 4,
+     "styles": 11
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "translator",
+     "styles": 9
+    },
+    {
+     "role": "commenter",
+     "styles": 0
+    },
+    {
+     "role": "contributor",
+     "styles": 1
+    }
+   ]
+  },
+  "book": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "series",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "volume",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 3,
+     "styles": 7
+    },
+    {
+     "field": "edition",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "place",
+     "direct": 10,
+     "styles": 15
+    },
+    {
+     "field": "originalDate",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "originalPublisher",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "originalPlace",
+     "direct": 0,
+     "styles": 5
+    },
+    {
+     "field": "format",
+     "baseField": "medium",
+     "direct": 7,
+     "styles": 8
+    },
+    {
+     "field": "numPages",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 11
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 6
+    },
+    {
+     "role": "editor",
+     "styles": 12
+    },
+    {
+     "role": "translator",
+     "styles": 8
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 6
+    }
+   ]
+  },
+  "bookSection": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "bookTitle",
+     "baseField": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "volume",
+     "direct": 11,
+     "styles": 12
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 3,
+     "styles": 4
+    },
+    {
+     "field": "edition",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "place",
+     "direct": 10,
+     "styles": 15
+    },
+    {
+     "field": "originalDate",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "originalPublisher",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "originalPlace",
+     "direct": 0,
+     "styles": 5
+    },
+    {
+     "field": "format",
+     "baseField": "medium",
+     "direct": 5,
+     "styles": 7
+    },
+    {
+     "field": "pages",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 11
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "editor",
+     "styles": 17
+    },
+    {
+     "role": "bookAuthor",
+     "styles": 9
+    },
+    {
+     "role": "translator",
+     "styles": 11
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 7
+    }
+   ]
+  },
+  "case": {
+   "fields": [
+    {
+     "field": "caseName",
+     "baseField": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "court",
+     "baseField": "authority",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "dateDecided",
+     "baseField": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "docketNumber",
+     "baseField": "number",
+     "direct": 4,
+     "styles": 8
+    },
+    {
+     "field": "reporter",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "reporterVolume",
+     "baseField": "volume",
+     "direct": 12,
+     "styles": 13
+    },
+    {
+     "field": "firstPage",
+     "baseField": "pages",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "history",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "DOI",
+     "direct": 12,
+     "styles": 13
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 11
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 5
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 13
+    },
+    {
+     "role": "counsel",
+     "styles": 0
+    },
+    {
+     "role": "contributor",
+     "styles": 2
+    }
+   ]
+  },
+  "computerProgram": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "versionNumber",
+     "direct": 8,
+     "styles": 8
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "system",
+     "direct": 8,
+     "styles": 9
+    },
+    {
+     "field": "company",
+     "baseField": "publisher",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "programmingLanguage",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 13
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "DOI",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "ISBN",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "programmer",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    }
+   ]
+  },
+  "conferencePaper": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "proceedingsTitle",
+     "baseField": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "conferenceName",
+     "direct": 2,
+     "styles": 5
+    },
+    {
+     "field": "publisher",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "place",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "eventPlace",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "volume",
+     "direct": 11,
+     "styles": 12
+    },
+    {
+     "field": "issue",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "pages",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 5,
+     "styles": 5
+    },
+    {
+     "field": "DOI",
+     "direct": 15,
+     "styles": 16
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 13
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 2
+    },
+    {
+     "role": "editor",
+     "styles": 17
+    },
+    {
+     "role": "translator",
+     "styles": 11
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 7
+    }
+   ]
+  },
+  "dataset": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "identifier",
+     "baseField": "number",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "type",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "versionNumber",
+     "direct": 8,
+     "styles": 8
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "repository",
+     "baseField": "publisher",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "repositoryLocation",
+     "baseField": "place",
+     "direct": 6,
+     "styles": 11
+    },
+    {
+     "field": "format",
+     "baseField": "medium",
+     "direct": 9,
+     "styles": 10
+    },
+    {
+     "field": "DOI",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 13
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    }
+   ]
+  },
+  "dictionaryEntry": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "dictionaryTitle",
+     "baseField": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "volume",
+     "direct": 12,
+     "styles": 13
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 3,
+     "styles": 4
+    },
+    {
+     "field": "edition",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "place",
+     "direct": 6,
+     "styles": 11
+    },
+    {
+     "field": "pages",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 11
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "editor",
+     "styles": 14
+    },
+    {
+     "role": "translator",
+     "styles": 10
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 7
+    }
+   ]
+  },
+  "document": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "type",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "editor",
+     "styles": 11
+    },
+    {
+     "role": "translator",
+     "styles": 7
+    },
+    {
+     "role": "reviewedAuthor",
+     "styles": 6
+    }
+   ]
+  },
+  "email": {
+   "fields": [
+    {
+     "field": "subject",
+     "baseField": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "translator",
+     "styles": 7
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "recipient",
+     "styles": 5
+    }
+   ]
+  },
+  "encyclopediaArticle": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "encyclopediaTitle",
+     "baseField": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "volume",
+     "direct": 12,
+     "styles": 13
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 3,
+     "styles": 4
+    },
+    {
+     "field": "edition",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "place",
+     "direct": 6,
+     "styles": 11
+    },
+    {
+     "field": "pages",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 11
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "editor",
+     "styles": 14
+    },
+    {
+     "role": "translator",
+     "styles": 10
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 7
+    }
+   ]
+  },
+  "film": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "distributor",
+     "baseField": "publisher",
+     "direct": 15,
+     "styles": 16
+    },
+    {
+     "field": "place",
+     "direct": 11,
+     "styles": 15
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "genre",
+     "baseField": "type",
+     "direct": 8,
+     "styles": 8
+    },
+    {
+     "field": "videoRecordingFormat",
+     "baseField": "medium",
+     "direct": 9,
+     "styles": 10
+    },
+    {
+     "field": "runningTime",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 6
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "director",
+     "primary": true,
+     "styles": 9
+    },
+    {
+     "role": "producer",
+     "styles": 4
+    },
+    {
+     "role": "scriptwriter",
+     "styles": 0
+    },
+    {
+     "role": "castMember",
+     "styles": 4
+    },
+    {
+     "role": "host",
+     "styles": 5
+    },
+    {
+     "role": "guest",
+     "styles": 5
+    },
+    {
+     "role": "narrator",
+     "styles": 6
+    },
+    {
+     "role": "translator",
+     "styles": 13
+    },
+    {
+     "role": "contributor",
+     "styles": 4
+    }
+   ]
+  },
+  "forumPost": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 15,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "forumTitle",
+     "baseField": "publicationTitle",
+     "direct": 14,
+     "styles": 16
+    },
+    {
+     "field": "postType",
+     "baseField": "type",
+     "direct": 5,
+     "styles": 7
+    },
+    {
+     "field": "date",
+     "direct": 13,
+     "styles": 15
+    },
+    {
+     "field": "DOI",
+     "direct": 11,
+     "styles": 13
+    },
+    {
+     "field": "url",
+     "direct": 4,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 4,
+     "styles": 10
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 3
+    }
+   ]
+  },
+  "hearing": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "committee",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "publisher",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "documentNumber",
+     "baseField": "number",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "pages",
+     "direct": 8,
+     "styles": 9
+    },
+    {
+     "field": "legislativeBody",
+     "baseField": "authority",
+     "direct": 5,
+     "styles": 5
+    },
+    {
+     "field": "session",
+     "direct": 4,
+     "styles": 5
+    },
+    {
+     "field": "history",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 7
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 8
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "contributor",
+     "primary": true,
+     "styles": 2
+    }
+   ]
+  },
+  "instantMessage": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "recipient",
+     "styles": 5
+    }
+   ]
+  },
+  "interview": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "interviewMedium",
+     "baseField": "medium",
+     "direct": 9,
+     "styles": 10
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "place",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "interviewee",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 2
+    },
+    {
+     "role": "interviewer",
+     "styles": 6
+    },
+    {
+     "role": "translator",
+     "styles": 7
+    }
+   ]
+  },
+  "journalArticle": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "publicationTitle",
+     "direct": 11,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 5
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "volume",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "issue",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "section",
+     "direct": 5,
+     "styles": 6
+    },
+    {
+     "field": "partNumber",
+     "direct": 6,
+     "styles": 7
+    },
+    {
+     "field": "partTitle",
+     "direct": 6,
+     "styles": 7
+    },
+    {
+     "field": "pages",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 0,
+     "styles": 8
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 8,
+     "styles": 8
+    },
+    {
+     "field": "seriesText",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "journalAbbreviation",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "DOI",
+     "direct": 16,
+     "styles": 17
+    },
+    {
+     "field": "url",
+     "direct": 0,
+     "styles": 13
+    },
+    {
+     "field": "accessDate",
+     "direct": 2,
+     "styles": 8
+    },
+    {
+     "field": "PMID",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "PMCID",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 1
+    },
+    {
+     "role": "editor",
+     "styles": 8
+    },
+    {
+     "role": "translator",
+     "styles": 9
+    },
+    {
+     "role": "reviewedAuthor",
+     "styles": 6
+    }
+   ]
+  },
+  "letter": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "letterType",
+     "baseField": "type",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "eventPlace",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "recipient",
+     "styles": 5
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "translator",
+     "styles": 7
+    }
+   ]
+  },
+  "magazineArticle": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "place",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "volume",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "issue",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "pages",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "DOI",
+     "direct": 15,
+     "styles": 16
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 14
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 1
+    },
+    {
+     "role": "translator",
+     "styles": 9
+    },
+    {
+     "role": "reviewedAuthor",
+     "styles": 6
+    }
+   ]
+  },
+  "manuscript": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "manuscriptType",
+     "baseField": "type",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "institution",
+     "baseField": "publisher",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "place",
+     "direct": 7,
+     "styles": 12
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "numPages",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "number",
+     "direct": 8,
+     "styles": 8
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "translator",
+     "styles": 7
+    }
+   ]
+  },
+  "map": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "mapType",
+     "baseField": "type",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "scale",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "edition",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "publisher",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "cartographer",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 4
+    }
+   ]
+  },
+  "newspaperArticle": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "place",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "volume",
+     "direct": 6,
+     "styles": 7
+    },
+    {
+     "field": "issue",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "edition",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "section",
+     "direct": 5,
+     "styles": 6
+    },
+    {
+     "field": "pages",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 1
+    },
+    {
+     "role": "translator",
+     "styles": 9
+    },
+    {
+     "role": "reviewedAuthor",
+     "styles": 6
+    }
+   ]
+  },
+  "patent": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 13,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 5
+    },
+    {
+     "field": "country",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "assignee",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "issuingAuthority",
+     "baseField": "authority",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "patentNumber",
+     "baseField": "number",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "filingDate",
+     "direct": 5,
+     "styles": 5
+    },
+    {
+     "field": "pages",
+     "direct": 6,
+     "styles": 8
+    },
+    {
+     "field": "applicationNumber",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "priorityNumbers",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "issueDate",
+     "baseField": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "priorityDate",
+     "baseField": "originalDate",
+     "direct": 3,
+     "styles": 4
+    },
+    {
+     "field": "references",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "legalStatus",
+     "baseField": "status",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "shortTitle",
+     "direct": 4,
+     "styles": 4
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "inventor",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "attorneyAgent",
+     "styles": 0
+    },
+    {
+     "role": "contributor",
+     "styles": 1
+    }
+   ]
+  },
+  "podcast": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "episodeNumber",
+     "baseField": "number",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "audioFileType",
+     "baseField": "medium",
+     "direct": 8,
+     "styles": 9
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "runningTime",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 6
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "podcaster",
+     "primary": true,
+     "styles": 6
+    },
+    {
+     "role": "guest",
+     "styles": 6
+    },
+    {
+     "role": "producer",
+     "styles": 4
+    },
+    {
+     "role": "executiveProducer",
+     "styles": 5
+    },
+    {
+     "role": "seriesCreator",
+     "styles": 6
+    },
+    {
+     "role": "director",
+     "styles": 9
+    },
+    {
+     "role": "scriptwriter",
+     "styles": 4
+    },
+    {
+     "role": "castMember",
+     "styles": 4
+    },
+    {
+     "role": "translator",
+     "styles": 13
+    },
+    {
+     "role": "contributor",
+     "styles": 4
+    }
+   ]
+  },
+  "preprint": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "genre",
+     "baseField": "type",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "repository",
+     "baseField": "publisher",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "archiveID",
+     "baseField": "number",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "place",
+     "direct": 6,
+     "styles": 11
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 13
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "editor",
+     "styles": 11
+    },
+    {
+     "role": "translator",
+     "styles": 7
+    },
+    {
+     "role": "reviewedAuthor",
+     "styles": 6
+    }
+   ]
+  },
+  "presentation": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "presentationType",
+     "baseField": "type",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "date",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "meetingName",
+     "direct": 10,
+     "styles": 13
+    },
+    {
+     "field": "place",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "series",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "sessionTitle",
+     "baseField": "publicationTitle",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "presenter",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "chair",
+     "styles": 5
+    },
+    {
+     "role": "organizer",
+     "styles": 5
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "translator",
+     "styles": 8
+    }
+   ]
+  },
+  "radioBroadcast": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "programTitle",
+     "baseField": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "episodeNumber",
+     "baseField": "number",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "audioRecordingFormat",
+     "baseField": "medium",
+     "direct": 7,
+     "styles": 9
+    },
+    {
+     "field": "network",
+     "baseField": "publisher",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "runningTime",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "creator",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "host",
+     "styles": 5
+    },
+    {
+     "role": "guest",
+     "styles": 4
+    },
+    {
+     "role": "producer",
+     "styles": 4
+    },
+    {
+     "role": "executiveProducer",
+     "styles": 5
+    },
+    {
+     "role": "seriesCreator",
+     "styles": 6
+    },
+    {
+     "role": "director",
+     "styles": 6
+    },
+    {
+     "role": "scriptwriter",
+     "styles": 3
+    },
+    {
+     "role": "castMember",
+     "styles": 4
+    },
+    {
+     "role": "translator",
+     "styles": 9
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    }
+   ]
+  },
+  "report": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "reportNumber",
+     "baseField": "number",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "reportType",
+     "baseField": "type",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "institution",
+     "baseField": "publisher",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "place",
+     "direct": 9,
+     "styles": 14
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "pages",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "DOI",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "ISBN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "url",
+     "direct": 2,
+     "styles": 14
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "editor",
+     "styles": 12
+    },
+    {
+     "role": "contributor",
+     "styles": 6
+    },
+    {
+     "role": "translator",
+     "styles": 8
+    },
+    {
+     "role": "seriesEditor",
+     "styles": 5
+    }
+   ]
+  },
+  "standard": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "organization",
+     "baseField": "authority",
+     "direct": 1,
+     "styles": 7
+    },
+    {
+     "field": "committee",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "type",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "number",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "versionNumber",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "edition",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "status",
+     "direct": 5,
+     "styles": 6
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "publisher",
+     "direct": 10,
+     "styles": 10
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "partNumber",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "partTitle",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "numPages",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "editor",
+     "styles": 11
+    },
+    {
+     "role": "contributor",
+     "styles": 6
+    }
+   ]
+  },
+  "statute": {
+   "fields": [
+    {
+     "field": "nameOfAct",
+     "baseField": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "code",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "codeNumber",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "publicLawNumber",
+     "baseField": "number",
+     "direct": 8,
+     "styles": 9
+    },
+    {
+     "field": "dateEnacted",
+     "baseField": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "pages",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "section",
+     "direct": 0,
+     "styles": 5
+    },
+    {
+     "field": "session",
+     "direct": 0,
+     "styles": 1
+    },
+    {
+     "field": "history",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 2,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 5
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 13
+    },
+    {
+     "role": "contributor",
+     "styles": 2
+    }
+   ]
+  },
+  "thesis": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "thesisType",
+     "baseField": "type",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "university",
+     "baseField": "publisher",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "place",
+     "direct": 8,
+     "styles": 12
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "series",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "seriesNumber",
+     "direct": 6,
+     "styles": 6
+    },
+    {
+     "field": "numPages",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "ISBN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "ISSN",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 1
+    }
+   ]
+  },
+  "tvBroadcast": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "programTitle",
+     "baseField": "publicationTitle",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "episodeNumber",
+     "baseField": "number",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "videoRecordingFormat",
+     "baseField": "medium",
+     "direct": 7,
+     "styles": 9
+    },
+    {
+     "field": "network",
+     "baseField": "publisher",
+     "direct": 11,
+     "styles": 11
+    },
+    {
+     "field": "place",
+     "direct": 5,
+     "styles": 10
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "runningTime",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "DOI",
+     "direct": 14,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 6
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "director",
+     "primary": true,
+     "styles": 9
+    },
+    {
+     "role": "producer",
+     "styles": 4
+    },
+    {
+     "role": "executiveProducer",
+     "styles": 5
+    },
+    {
+     "role": "seriesCreator",
+     "styles": 6
+    },
+    {
+     "role": "scriptwriter",
+     "styles": 4
+    },
+    {
+     "role": "castMember",
+     "styles": 4
+    },
+    {
+     "role": "host",
+     "styles": 5
+    },
+    {
+     "role": "guest",
+     "styles": 5
+    },
+    {
+     "role": "narrator",
+     "styles": 6
+    },
+    {
+     "role": "translator",
+     "styles": 12
+    },
+    {
+     "role": "contributor",
+     "styles": 4
+    }
+   ]
+  },
+  "videoRecording": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "videoRecordingFormat",
+     "baseField": "medium",
+     "direct": 9,
+     "styles": 10
+    },
+    {
+     "field": "seriesTitle",
+     "direct": 12,
+     "styles": 12
+    },
+    {
+     "field": "volume",
+     "direct": 11,
+     "styles": 12
+    },
+    {
+     "field": "numberOfVolumes",
+     "direct": 2,
+     "styles": 6
+    },
+    {
+     "field": "studio",
+     "baseField": "publisher",
+     "direct": 15,
+     "styles": 16
+    },
+    {
+     "field": "place",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "date",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "runningTime",
+     "direct": 3,
+     "styles": 3
+    },
+    {
+     "field": "ISBN",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 14
+    },
+    {
+     "field": "url",
+     "direct": 1,
+     "styles": 12
+    },
+    {
+     "field": "accessDate",
+     "direct": 3,
+     "styles": 10
+    },
+    {
+     "field": "archive",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "archiveLocation",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "libraryCatalog",
+     "direct": 1,
+     "styles": 1
+    },
+    {
+     "field": "callNumber",
+     "direct": 0,
+     "styles": 2
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "creator",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "director",
+     "styles": 5
+    },
+    {
+     "role": "producer",
+     "styles": 4
+    },
+    {
+     "role": "scriptwriter",
+     "styles": 0
+    },
+    {
+     "role": "executiveProducer",
+     "styles": 5
+    },
+    {
+     "role": "castMember",
+     "styles": 4
+    },
+    {
+     "role": "host",
+     "styles": 5
+    },
+    {
+     "role": "guest",
+     "styles": 4
+    },
+    {
+     "role": "narrator",
+     "styles": 6
+    },
+    {
+     "role": "translator",
+     "styles": 8
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    }
+   ]
+  },
+  "webpage": {
+   "fields": [
+    {
+     "field": "title",
+     "direct": 17,
+     "styles": 17
+    },
+    {
+     "field": "abstractNote",
+     "direct": 2,
+     "styles": 2
+    },
+    {
+     "field": "websiteTitle",
+     "baseField": "publicationTitle",
+     "direct": 16,
+     "styles": 16
+    },
+    {
+     "field": "websiteType",
+     "baseField": "type",
+     "direct": 7,
+     "styles": 7
+    },
+    {
+     "field": "date",
+     "direct": 15,
+     "styles": 15
+    },
+    {
+     "field": "publisher",
+     "direct": 9,
+     "styles": 9
+    },
+    {
+     "field": "place",
+     "direct": 3,
+     "styles": 8
+    },
+    {
+     "field": "DOI",
+     "direct": 13,
+     "styles": 13
+    },
+    {
+     "field": "url",
+     "direct": 4,
+     "styles": 15
+    },
+    {
+     "field": "accessDate",
+     "direct": 4,
+     "styles": 11
+    },
+    {
+     "field": "shortTitle",
+     "direct": 0,
+     "styles": 3
+    },
+    {
+     "field": "language",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "rights",
+     "direct": 0,
+     "styles": 0
+    },
+    {
+     "field": "extra",
+     "direct": 2,
+     "styles": 2
+    }
+   ],
+   "roles": [
+    {
+     "role": "author",
+     "primary": true,
+     "styles": 17
+    },
+    {
+     "role": "contributor",
+     "styles": 5
+    },
+    {
+     "role": "translator",
+     "styles": 9
+    }
+   ]
+  }
+ }
+}

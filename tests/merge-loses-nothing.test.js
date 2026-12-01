@@ -78,7 +78,7 @@ test('a second, different citation key is named as dropped, never lost silently'
 test('nothing is carried when the kept record already holds it all', async () => {
   const { change } = await mergeChange([{ ...KEPT, dateAdded: '2020-01-01 00:00:00' }, { ...TRASHED, tags: [], collections: [11], citationKey: '' }], { keptRecord: 'earliestAdded' });
   assert.equal(change.survivor.key, 'KEPTREC1');
-  assert.deepEqual(change.plan.carry, { tags: [], collections: [], dateAdded: '', droppedCitationKeys: [] });
+  assert.deepEqual(change.plan.carry, { tags: [], collections: [], dateAdded: '', droppedCitationKeys: [], droppedValues: [] });
 });
 
 test('carrying more does not make a declined merge a new question', async () => {
@@ -196,6 +196,38 @@ test('a runtime that cannot rewrite note links fails a merge that moves a note',
   await assert.rejects(applyMergePlans([plan], runtime), /requires replaceNoteItemKey/);
 });
 
+// What a merge would discard -- a value the trashed record holds differently -- goes into one note
+// on the kept record (core/duplicates.js droppedValues), saved inside the merge's transaction so
+// one undo takes it back with the rest.
+const DROPPED = Object.freeze([{ field: 'url', value: 'https://example.org/article.pdf', from: { key: 'TRSHREC1', libraryID: 1 } }]);
+
+test('the values a merge would drop are saved in a note on the kept record, inside its transaction', async () => {
+  const { survivor, runtime, plan } = applyFixture();
+  const built = [];
+  let open = false;
+  const note = { key: 'MERGNOTE', libraryID: 1, async save() { this.savedInTransaction = open; } };
+  runtime.runTx = async (fn) => { open = true; try { return await fn(); } finally { open = false; } };
+  runtime.buildMergeNote = (item, values, from) => { built.push({ survivor: item.key, values, from: from.map((d) => d.key) }); return note; };
+  const result = await applyMergePlans([{ ...plan, carry: { ...plan.carry, droppedValues: DROPPED } }], runtime);
+  assert.deepEqual(built, [{ survivor: survivor.key, values: DROPPED, from: ['TRSHREC1'] }]);
+  assert.equal(note.savedInTransaction, true);
+  assert.ok(result.savedItemKeys.includes('1:MERGNOTE'), 'the note is counted in the undo entry with the rest');
+});
+
+test('a runtime that cannot build the note refuses a merge that would drop values, before writing anything', async () => {
+  const { survivor, runtime, plan } = applyFixture();
+  await assert.rejects(applyMergePlans([{ ...plan, carry: { ...plan.carry, droppedValues: DROPPED } }], runtime), /requires buildMergeNote/);
+  assert.equal(survivor.saved, undefined);
+});
+
+test('CONTROL: no note is built when the merge drops nothing', async () => {
+  const { runtime, plan } = applyFixture();
+  let called = false;
+  runtime.buildMergeNote = () => { called = true; };
+  await applyMergePlans([{ ...plan, carry: { ...plan.carry, droppedValues: [] } }], runtime);
+  assert.equal(called, false);
+});
+
 // Reconcile Duplicates' text preview is what a host that cannot open the dialog shows before it
 // writes, so it says what the merge carries too, in the same words.
 test('the text preview says what the merge carries as well', async () => {
@@ -203,4 +235,20 @@ test('the text preview says what the merge carries as well', async () => {
   const { previewMergePlans } = require('../plugin/modules/duplicates');
   const text = previewMergePlans([change.plan]);
   assert.match(text, /Also: add tags: "to read", "auto-from-feed"; file it in 2 more collections; keep the earliest date added, 2021-07-16; links and citations to the trashed record lead to the kept one/, text);
+});
+
+// A merge fills a blank cited field of the kept record's type (core/cited-fields.js), so the
+// applier admits those fields too -- for that type only, and nothing beyond them.
+test('the applier admits a cited field of the kept record\'s type, and refuses it for another type', () => {
+  const { assertSafeUpdateFields } = require('../plugin/modules/duplicates-runtime');
+  assert.doesNotThrow(() => assertSafeUpdateFields({ university: 'MIT' }, 'thesis'));
+  assert.throws(() => assertSafeUpdateFields({ university: 'MIT' }, 'journalArticle'), /unsafe merge field: university/);
+  assert.throws(() => assertSafeUpdateFields({ language: 'en' }, 'thesis'), /unsafe merge field: language/);
+});
+
+test('a merge writes a cited field onto a kept record of that type', async () => {
+  const { survivor, runtime, plan } = applyFixture();
+  survivor.itemType = 'thesis';
+  await applyMergePlans([{ ...plan, updates: { university: 'MIT' } }], runtime);
+  assert.equal(survivor.fields.university, 'MIT');
 });

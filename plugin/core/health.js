@@ -28,6 +28,7 @@ const {
   registryDoiOf,
   describeVerification,
   MERGE_UPDATE_FIELDS,
+  citedFieldsBeyondMerge,
   itemRef,
   itemRefKey,
   getAttachmentField,
@@ -2266,8 +2267,24 @@ function recordLevelProjection(item) {
     // as zoplicate counts them (getUsedFields, Zotero item.js:321-326 at 10.0.9).
     dateModified: `${item.dateModified || ''}`,
     usedFieldCount: usedFieldCountOf(item),
+    // The date as Zotero stores it, which a merge compares (core/duplicates.js droppedValues).
+    dateSQL: storedDateOf(item),
     creatorsRead: typeof item.getCreators === 'function' || Array.isArray(item.creators)
   };
+}
+
+// Zotero's multipart date: the SQL date, "00" where a part is unknown, then the date as typed
+// (Zotero.Date's _multipartRE, zotero/utilities 1dd38e27, date.js:668).
+const MULTIPART_DATE_RX = /^[0-9]{4}-(0[0-9]|10|11|12)-(0[0-9]|[1-2][0-9]|30|31) /;
+
+// A scan snapshot carries the stored date bootstrap read; a live item answers getField('date',
+// true) with the multipart date, whose SQL part is its first ten characters
+// (Zotero.Date.multipartToSQL, date.js:690-700). '' where Zotero never parsed the date.
+function storedDateOf(item) {
+  if (typeof item.dateSQL === 'string') return item.dateSQL;
+  if (typeof item.getField !== 'function') return '';
+  const multipart = `${item.getField('date', true) || ''}`;
+  return MULTIPART_DATE_RX.test(multipart) ? multipart.slice(0, 10) : '';
 }
 
 // A live item answers getUsedFields; a scan snapshot carries the count bootstrap read from it.
@@ -2290,11 +2307,22 @@ function usedFieldCountOf(item) {
  * @returns {object}
  */
 function mergeGroupEntry(item, { extractArxivId } = {}) {
+  const mergeable = mergeableFromItem(item);
   return {
     ...comparableFromItem(item, { extractArxivId }),
-    ...mergeableFromItem(item),
+    ...mergeable,
+    citedFields: citedFieldsOfItem(item, mergeable.itemType),
     carriesImpossibleIdentifier: (item.impossibleIdentifiers || []).length > 0
   };
+}
+
+// The cited fields of the record's type beyond the merge's own (core/duplicates.js
+// citedFieldsBeyondMerge), verbatim like the merge's fields: a scan snapshot carries them as
+// bootstrap read them, a live item answers getField under the type's own name.
+function citedFieldsOfItem(item, itemType) {
+  const held = item.citedFields && typeof item.citedFields === 'object' ? item.citedFields : null;
+  const valueOf = (field) => `${(held ? held[field] : getField(item, field)) || ''}`;
+  return Object.fromEntries(citedFieldsBeyondMerge(itemType).map((field) => [field, valueOf(field)]));
 }
 
 /**

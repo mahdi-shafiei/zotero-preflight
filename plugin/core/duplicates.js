@@ -1,6 +1,6 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./preprints'), ...require('./registry') }
+  ? { ...require('./common'), ...require('./preprints'), ...require('./openalex'), ...require('./registry'), ...require('./cited-fields') }
   : root.PaperReconcilerCore;
 // The title floor and its script helpers live in core/common.js, the module every other loads
 // first, because core/openalex.js needs the floor too and Zotero loads it before this file.
@@ -8,7 +8,11 @@ const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourc
   normalizePreprintDoi, MIN_DISCRIMINATING_TITLE_WORDS, CONTINUA_MIN_TITLE_LENGTH,
   hasContinuaScript, wordCharacterCount, isDiscriminatingTitle } = core;
 // core/registry.js loads before this file (bootstrap.js's script list).
-const { verifyAgainstRegistry, registryCorrections, registryVerdict } = core;
+const { verifyAgainstRegistry, registryCorrections, registryVerdict, keepsEverySurname } = core;
+// core/cited-fields.js loads before this file: the fields a reference cites, per item type.
+const { citedFieldsOf } = core;
+// core/openalex.js loads before this file too; its title key is the repository's comparison of text.
+const { normalizeComparableTitle } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // The title floor's reasoning (core/common.js, MIN_DISCRIMINATING_TITLE_WORDS) applied to the abstract weight, which carries as much weight as a DOI.
@@ -658,10 +662,13 @@ function byKeptRecordOrder(order) {
   };
 }
 
+// A type's own fields (MERGE_UPDATE_SAME_TYPE_FIELDS) move only between records of one type.
+const isSameType = (a, b) => Boolean(a.itemType) && a.itemType === b.itemType;
+
 function mergeUpdates(survivor, donors) {
   const updates = {};
   for (const donor of donors) {
-    const sameType = Boolean(survivor.itemType) && survivor.itemType === donor.itemType;
+    const sameType = isSameType(survivor, donor);
     for (const field of MERGE_UPDATE_FIELDS) {
       if (!isBlank(survivor[field]) || !isBlank(updates[field]) || isBlank(donor[field])) continue;
       if (MERGE_UPDATE_SAME_TYPE_FIELD_SET.has(field) && !sameType) continue;
@@ -669,6 +676,201 @@ function mergeUpdates(survivor, donors) {
     }
   }
   return updates;
+}
+
+/**
+ * The fields a reference cites for an item type (core/cited-fields.js) that a merge does not
+ * already carry: beyond MERGE_UPDATE_FIELDS, and beyond the venue, which the merge reads and
+ * writes under its base name, publicationTitle. Named as the type names them.
+ *
+ * @param {string} itemType a Zotero item type name
+ * @returns {string[]} the fields, in the table's order
+ */
+function citedFieldsBeyondMerge(itemType) {
+  const { fields, baseFields } = citedFieldsOf(itemType);
+  return fields.filter((field) => !MERGE_UPDATE_FIELD_SET.has(field) && baseFields[field] !== 'publicationTitle');
+}
+
+const citedValue = (entry, field) => (entry.citedFields || {})[field];
+
+// A cited field blank on the kept record, filled from the first record of its type that holds it,
+// as mergeUpdates fills the merge's own fields.
+function citedFills(survivor, donors) {
+  const fills = {};
+  for (const donor of donors.filter((entry) => isSameType(survivor, entry))) {
+    for (const field of citedFieldsBeyondMerge(survivor.itemType)) {
+      const value = citedValue(donor, field);
+      if (isBlank(citedValue(survivor, field)) && isBlank(fills[field]) && !isBlank(value)) fills[field] = value;
+    }
+  }
+  return fills;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a merge would discard. Where two records hold a field differently, the kept record's value
+// survives and the other went to the Trash with its record. The decision (2026-12-01): the
+// merge keeps every such value, in a note on the kept record, as zoplicate keeps a cross-type
+// merge's lost fields (19f8b85, src/shared/duplicates/mergeItems.ts:54-72). Only a real difference
+// is kept: the same value written another way is not.
+
+// A structured abstract's first heading, which one record keeps and another drops.
+const ABSTRACT_LABEL_RX = /^\s*(abstract|summary|motivation|background|objectives?|purpose)\b\s*[:.]?\s*/i;
+// An apostrophe, which the title key turns into a space in one spelling and drops in another.
+const APOSTROPHE_RX = /[\u2018\u2019\u02bc']/g;
+
+// Text compared by meaning: the repository's title key, without a leading heading or apostrophes.
+function textKey(value) {
+  return normalizeComparableTitle(`${value}`.replace(ABSTRACT_LABEL_RX, '').replace(APOSTROPHE_RX, ''));
+}
+
+// A date as Zotero stores it: the SQL part of its multipart date, "00" where a part is unknown
+// (Zotero.Date.multipartToSQL, zotero/utilities 1dd38e27, date.js:690-700). [year, month, day].
+function dateParts(entry) {
+  const sql = `${entry.dateSQL || ''}`;
+  if (!/^\d{4}-\d\d-\d\d$/.test(sql) || sql.startsWith('0000')) return null;
+  return sql.split('-').map(Number);
+}
+
+// Whether date `a` says everything date `b` says: every part `b` knows, `a` knows the same.
+function dateHolds(a, b) {
+  return b.every((part, index) => part === 0 || part === a[index]);
+}
+
+const knownParts = (parts) => parts.filter((part) => part !== 0).length;
+
+// Whether the kept record's value already holds the trashed record's, field by field.
+function holdsValue(field, kept, donor) {
+  if (field === 'title' || field === 'publicationTitle' || field === 'abstractNote') {
+    return textKey(kept[field]).includes(textKey(donor[field]));
+  }
+  if (field === 'date') {
+    const [a, b] = [dateParts(kept), dateParts(donor)];
+    return a && b ? dateHolds(a, b) : `${kept.date}`.trim() === `${donor.date}`.trim();
+  }
+  if (field === 'pages') return `${kept.pages}`.replace(/[\u2010-\u2015\u2212]/g, '-') === `${donor.pages}`.replace(/[\u2010-\u2015\u2212]/g, '-');
+  return `${kept[field]}`.trim() === `${donor[field]}`.trim();
+}
+
+// Extra is a line per fact: the trashed record's lines the kept record lacks.
+function extraLinesLacking(kept, donor) {
+  const held = new Set(`${kept.extra || ''}`.split('\n').map((line) => line.trim()));
+  return `${donor.extra || ''}`.split('\n').map((line) => line.trim()).filter((line) => line && !held.has(line));
+}
+
+// The fields a donor's value is compared on: every field a merge may carry, its citation key aside
+// (a second key is named in droppedCitationKeys), and a type's own fields only between one type.
+function comparedFields(kept, donor) {
+  const sameType = isSameType(kept, donor);
+  return MERGE_UPDATE_FIELDS.filter((field) => field !== 'citationKey' && (sameType || !MERGE_UPDATE_SAME_TYPE_FIELD_SET.has(field)));
+}
+
+function droppedMergeFields(kept, donor) {
+  const values = [];
+  for (const field of comparedFields(kept, donor)) {
+    if (isBlank(kept[field]) || isBlank(donor[field])) continue;
+    if (field === 'extra') {
+      const lines = extraLinesLacking(kept, donor);
+      if (lines.length) values.push({ field, value: lines.join('\n'), from: itemRef(donor) });
+    } else if (!holdsValue(field, kept, donor)) {
+      values.push({ field, value: `${donor[field]}`.trim(), from: itemRef(donor) });
+    }
+  }
+  return values;
+}
+
+// A trashed record's cited field the kept record, as the merge leaves it, does not hold: blank
+// there (a record of another type fills nothing), or held differently. Compared by the text key,
+// whole, so "PhD Thesis" holds "phd thesis" and report number "12" does not hold "123".
+function droppedCitedFields(kept, donor) {
+  return citedFieldsBeyondMerge(donor.itemType)
+    .filter((field) => !isBlank(citedValue(donor, field)))
+    .filter((field) => isBlank(citedValue(kept, field)) || textKey(citedValue(kept, field)) !== textKey(citedValue(donor, field)))
+    .map((field) => ({ field, value: `${citedValue(donor, field)}`.trim(), from: itemRef(donor) }));
+}
+
+// A creator as Zotero shows one: "Last, First", or the single field of an organisation.
+function creatorName(creator) {
+  const last = `${creator.lastName || creator.name || ''}`.trim();
+  const first = `${creator.firstName || ''}`.trim();
+  return first ? `${last}, ${first}` : last;
+}
+
+// The trashed record's creators, in each cited role, whose surname the kept record's creators in
+// that role do not hold (core/registry.js keepsEverySurname: "A. Lee" is held by "Ann Lee"). Kept
+// in the note and never written: a creator list is where a garbled import lives.
+function droppedCreators(kept, donor) {
+  const values = [];
+  for (const role of citedFieldsOf(donor.itemType).roles) {
+    const held = (kept.creators || []).filter((creator) => creator.creatorType === role);
+    const lacking = (donor.creators || []).filter((creator) => creator.creatorType === role && !keepsEverySurname([creator], held));
+    if (lacking.length) values.push({ field: role, kind: 'creator', value: lacking.map(creatorName).join('; '), from: itemRef(donor) });
+  }
+  return values;
+}
+
+function droppedFrom(kept, donor) {
+  return [...droppedMergeFields(kept, donor), ...droppedCitedFields(kept, donor), ...droppedCreators(kept, donor)];
+}
+
+/**
+ * Each value a merge would discard: a field a trashed record holds that the kept record, as the
+ * merge leaves it, holds differently.
+ *
+ * @param {object} kept the kept record's merge entry, with the merge's own writes applied
+ * @param {object[]} donors the trashed records' merge entries
+ * @returns {{field: string, value: string, from: object}[]} in donor order, then field order
+ */
+function droppedValues(kept, donors = []) {
+  return donors.flatMap((donor) => droppedFrom(kept, donor));
+}
+
+// A trashed record's date that agrees with the kept one and says more ("2026" and "2026-05-14")
+// is the kept record's own date, completed, as a truncated title is: it fills, rather than being
+// kept in the note. Null when no trashed record's date does.
+function moreExactDate(survivor, donors) {
+  const kept = dateParts(survivor);
+  if (!kept || isBlank(survivor.date)) return null;
+  const donor = donors.find((entry) => {
+    const parts = dateParts(entry);
+    return parts && isSameType(survivor, entry) && dateHolds(parts, kept) && knownParts(parts) > knownParts(kept);
+  });
+  return donor ? { date: donor.date, dateSQL: donor.dateSQL } : null;
+}
+
+// The kept record as the merge leaves it: the registrar's corrections, its authors among them
+// (mergeCorrectionChanges writes them before the merge), then what the merge fills.
+function keptAsMerged(kept, updates, corrections, filledDate) {
+  const corrected = corrections ? { ...corrections.fills, ...corrections.replacements } : {};
+  const after = { ...kept, ...corrected, ...updates };
+  if (corrections?.creators) after.creators = corrections.creators;
+  if (filledDate && updates.date === filledDate.date) after.dateSQL = filledDate.dateSQL;
+  const filledCited = citedFieldsBeyondMerge(kept.itemType).filter((field) => !isBlank(updates[field]));
+  after.citedFields = { ...kept.citedFields, ...Object.fromEntries(filledCited.map((field) => [field, updates[field]])) };
+  return after;
+}
+
+// The heading of the note that keeps what a merge would discard; it also names the note in Zotero.
+const MERGE_NOTE_HEADING = 'Values from merged records';
+
+/**
+ * The note that keeps a merge's dropped values: one line per value, under its field's or creator
+ * role's name, with the record it came from. The host supplies the name and the escaping (Zotero's
+ * own Zotero.ItemFields and Zotero.CreatorTypes getLocalizedString, and
+ * Zotero.Utilities.htmlSpecialChars), so nothing here guesses at either.
+ *
+ * @param {object[]} values droppedValues' entries, each with `fromName`, the source record's title
+ * @param {{label: Function, escape: Function}} host the name of a value's field or role, given the
+ *   value, and HTML escaping
+ * @returns {string} the note's HTML, or '' when nothing was dropped
+ */
+function mergeNoteHtml(values = [], { label, escape }) {
+  if (!values.length) return '';
+  const line = (entry) => {
+    const { field, value, from, fromName } = entry;
+    const source = escape(`${fromName || ''}`.trim() ? `${fromName}, ${from.key}` : from.key);
+    return `<li><strong>${escape(label(entry) || field)}</strong>: ${escape(value).replace(/\n/g, '<br/>')} <em>(from ${source})</em></li>`;
+  };
+  return `<h2>${MERGE_NOTE_HEADING}</h2><ul>${values.map(line).join('')}</ul>`;
 }
 
 // Zotero writes a manual tag with type 0 and may omit the type altogether, so an absent type is a
@@ -732,7 +934,7 @@ function droppedCitationKeys(kept, donors, updates) {
 
 /**
  * What a merge carries onto the kept record besides its fields: tags, collections, the earliest
- * date added, and the citation keys it cannot keep.
+ * date added, the citation keys it cannot keep, and the values it keeps in a note.
  *
  * The record-level half of Zotero's merge (mergeItems.mjs). A merge used to do none of it, so the
  * trashed record's tags and collections went to the Trash with it: 120 and 4 of 269 offers,
@@ -741,18 +943,31 @@ function droppedCitationKeys(kept, donors, updates) {
  * @param {object} kept the survivor's entry
  * @param {object[]} donors the trashed records' entries
  * @param {object} updates the fields the merge writes
- * @returns {{tags: object[], collections: number[], dateAdded: string, droppedCitationKeys: string[]}}
+ * @param {object} merged the survivor's entry as the merge leaves it, corrections and fills applied
+ * @returns {{tags: object[], collections: number[], dateAdded: string, droppedCitationKeys: string[],
+ *   droppedValues: object[]}}
  */
-function mergeCarry(kept, donors, updates = {}) {
+function mergeCarry(kept, donors, updates = {}, merged = kept) {
   return {
     tags: tagsToCarry(kept.tags, donors.map((donor) => donor.tags || [])),
     collections: collectionsToCarry(kept, donors),
     dateAdded: earliestDateAdded(kept, donors),
-    droppedCitationKeys: droppedCitationKeys(kept, donors, updates)
+    droppedCitationKeys: droppedCitationKeys(kept, donors, updates),
+    droppedValues: droppedValues(merged, donors)
   };
 }
 
 const quoted = (values) => values.map((value) => `"${value}"`).join(', ');
+// A kept value in the preview, cut short where it is long: the note itself holds it whole.
+const spokenValue = ({ field, value }) => `${field} "${value.length > 80 ? `${value.slice(0, 79)}…` : value}"`;
+
+// The preview's part for the values a merge keeps in a note, if it keeps any.
+function keptInNotePart(values) {
+  if (!values.length) return [];
+  const sources = new Set(values.map(({ from }) => from.key)).size;
+  const from = sources > 1 ? `the ${sources} trashed records` : 'the trashed record';
+  return [`keep ${countOf(values.length, 'value')} from ${from} in a note: ${values.map(spokenValue).join('; ')}`];
+}
 const countOf = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /**
@@ -773,6 +988,7 @@ function describeMergeCarry(carry = {}) {
   // To the day, as the item pane shows it.
   if (carry.dateAdded) parts.push(`keep the earliest date added, ${carry.dateAdded.slice(0, 10)}`);
   for (const key of carry.droppedCitationKeys || []) parts.push(`drop citation key "${key}"`);
+  parts.push(...keptInNotePart(carry.droppedValues || []));
   parts.push('links and citations to the trashed record lead to the kept one');
   return parts;
 }
@@ -805,13 +1021,15 @@ function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECO
   validateMergeGroup(group);
   const { ranked, keptBecause } = rankForKeeping(group, registry, keptRecord);
   const [survivor, ...donors] = ranked;
-  const carried = mergeUpdates(survivor, donors);
+  const filledDate = moreExactDate(survivor, donors);
+  const carried = { ...mergeUpdates(survivor, donors), ...citedFills(survivor, donors), ...(filledDate ? { date: filledDate.date } : {}) };
   const verification = registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null;
   const corrections = verification?.status === 'verified' ? registryCorrections(survivor, verification.record) : null;
   const updates = withoutCorrectedFields(carried, corrections);
+  const merged = keptAsMerged(survivor, updates, corrections, filledDate);
   return {
     survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates,
-    carry: mergeCarry(survivor, donors, updates), verification, corrections, keptBecause
+    carry: mergeCarry(survivor, donors, updates, merged), verification, corrections, keptBecause
   };
 }
 
@@ -998,6 +1216,10 @@ const duplicatesApi = {
   keptRecordPreference,
   describeMergeOffer,
   describeMergeCarry,
+  mergeNoteHtml,
+  MERGE_NOTE_HEADING,
+  droppedValues,
+  citedFieldsBeyondMerge,
   mergeCorrectionChanges,
   applyMergePlan,
   buildAdjacency

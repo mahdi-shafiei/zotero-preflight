@@ -134,3 +134,32 @@ test('a moved note\'s links to the trashed record are rewritten by Zotero\'s own
 
   assert.deepEqual(calls, [['NOTE0001', 'LOSER', 'KEEPER']]);
 });
+
+// A merge that would drop values keeps them in a child note on the kept record (core/duplicates.js
+// droppedValues), built from Zotero's own note item, field names (Zotero.ItemFields
+// .getLocalizedString, xpcom/data/itemFields.js:143, 10.0.6) and escaping
+// (Zotero.Utilities.htmlSpecialChars). Unsaved: the merge saves it inside its transaction.
+test('the note that keeps a merge\'s dropped values is a Zotero child note of the kept record', async () => {
+  const context = await plugin();
+  const made = [];
+  context.Zotero.Item = function Item(type) { this.itemType = type; this.setNote = (html) => { this.html = html; }; made.push(this); };
+  context.Zotero.ItemFields = { ...context.Zotero.ItemFields, getLocalizedString: (field) => ({ url: 'URL' })[field] };
+  context.Zotero.CreatorTypes = { ...context.Zotero.CreatorTypes, getLocalizedString: (role) => ({ editor: 'Editor' })[role] };
+  context.Zotero.Utilities = { ...context.Zotero.Utilities, htmlSpecialChars: (text) => `${text}`.replace(/&/g, '&amp;').replace(/</g, '&lt;') };
+  const survivor = { id: 7, key: 'KEPTREC1', libraryID: 3 };
+  const duplicate = { id: 8, key: 'TRSHREC1', libraryID: 3, getField: (field) => (field === 'title' ? 'Folding <draft>' : '') };
+  const values = [
+    { field: 'url', value: 'https://example.org/a?b=1&c=2', from: { key: 'TRSHREC1', libraryID: 3 } },
+    { field: 'editor', kind: 'creator', value: 'Smith, Bo', from: { key: 'TRSHREC1', libraryID: 3 } }
+  ];
+
+  const note = context.PaperReconciler.repairApplyRuntime(() => null).buildMergeNote(survivor, values, [duplicate]);
+
+  assert.equal(made.length, 1);
+  assert.equal(note, made[0]);
+  assert.equal(note.itemType, 'note');
+  assert.equal(note.libraryID, 3);
+  assert.equal(note.parentID, 7);
+  assert.match(note.html, /<li><strong>URL<\/strong>: https:\/\/example\.org\/a\?b=1&amp;c=2 <em>\(from Folding &lt;draft>, TRSHREC1\)<\/em><\/li>/);
+  assert.match(note.html, /<li><strong>Editor<\/strong>: Smith, Bo <em>\(from Folding &lt;draft>, TRSHREC1\)<\/em><\/li>/, 'a creator role is named by Zotero.CreatorTypes');
+});

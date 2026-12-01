@@ -55,6 +55,23 @@ All notable project changes are tracked here. The project is still pre-release a
   move even if they are in the Trash, with their links to the trashed record rewritten. The preview
   says each of these before anything is written, and names any second citation key a merge cannot
   keep.
+- **A merge keeps what the trashed record cites.** Where the two records held a field differently,
+  the kept record's value survived and the other went to the Trash with its record. A merge now
+  keeps every such value in one note on the kept record, "Values from merged records", each under
+  its field's name with the record it came from, and one undo takes the note back with the rest of
+  the merge. The fields are those a reference to the record's type usually cites: printed by most
+  of 17 citation styles (Zotero's 15 bundled styles and ISO 690) or required by most citation
+  standards (NISO Z39.29, ISO 690, NLM, APA, Chicago, MLA, IEEE, Cite Them Right, DataCite and
+  FORCE11) for that type, such as a thesis's university and type, a book's edition, publisher and
+  place, a preprint's repository and identifier, and a conference paper's conference name, and an
+  editor or translator the kept record lacks. A blank on the kept record is filled from a record of
+  the same type instead, as is a date the kept record holds less precisely ("2026" becomes
+  "2026-05-14"). Only a real difference is kept: the same title, journal, abstract or date written
+  another way is not. The preview lists each value before anything is written. Over a collection
+  of 5,891 records Zotero flags as duplicates, 260 of 269 merge offers keep at least one value
+  (375 in all, most of them another link or lines of Extra), and 112 fill a blank. Fields no
+  reference cites, such as the library catalog, language and rights, still go to the Trash with
+  the record.
 - **The library scan now reads each record's authors.** It never had, so it disagreed with
   Reconcile Duplicates about the same records:
   - two records with one title and a shared author, and no identifier, were offered for merging by

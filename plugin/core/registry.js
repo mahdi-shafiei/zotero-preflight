@@ -420,6 +420,14 @@ function acceptsRegistryCreators(held = [], incoming = []) {
 // writing a different spelling over a correct one. Measured: a registrar record swapping one
 // author's given and family names ("Kristy, Chang Yi Wen") while adding a missing author agrees on
 // five of six surnames, and taking it would write the swap over "Chang".
+/**
+ * Whether every surname in one creator list survives in another, token by token after the
+ * repository's comparison fold; an initials-only surname holds nothing to lose.
+ *
+ * @param {object[]} held the creators whose surnames must survive
+ * @param {object[]} incoming the creators they must survive in
+ * @returns {boolean}
+ */
 function keepsEverySurname(held, incoming) {
   const kept = surnameTokens(incoming);
   return [...surnameTokens(held)].every((token) => kept.has(token));
@@ -641,6 +649,7 @@ const registryApi = {
   dataciteToRecord,
   isGarbledCreatorList,
   surnamesAgree,
+  keepsEverySurname,
   acceptsRegistryCreators,
   registryCorrections,
   verifyAgainstRegistry,

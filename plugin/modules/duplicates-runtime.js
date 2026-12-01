@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/duplicates') }
   : root.PaperReconcilerCore;
-const { MERGE_UPDATE_FIELDS, itemRefKey, saveInsideTransaction } = core;
+const { MERGE_UPDATE_FIELDS, citedFieldsBeyondMerge, itemRefKey, saveInsideTransaction } = core;
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
 // Fluent message id for the undo stack entry a duplicate merge leaves behind.
@@ -13,25 +13,33 @@ const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
 // moveRelations is required of every caller, not only of merges whose records hold relations: the
 // relation is how Word, LibreOffice and note citations of the trashed record find the kept one
 // (Zotero's integration.js:2844-2860), so every merge adds one.
-function assertRuntime(runtime) {
+// buildMergeNote is required of a caller whose plans would drop a value, and checked before the
+// transaction opens: without it the merge would discard what the preview promised to keep.
+function assertRuntime(runtime, plans = []) {
   if (typeof runtime?.runTx !== 'function') throw new Error('applyMergePlans requires runTx');
   if (typeof runtime?.getItemByRef !== 'function') throw new Error('applyMergePlans requires getItemByRef');
   if (typeof runtime?.moveRelations !== 'function') throw new Error('applyMergePlans requires moveRelations');
+  const keepsValues = plans.some((plan) => (plan?.carry?.droppedValues || []).length);
+  if (keepsValues && typeof runtime.buildMergeNote !== 'function') throw new Error('applyMergePlans requires buildMergeNote');
 }
 
 /**
- * Refuse a merge whose updates reach beyond the fields a merge is allowed to carry.
+ * Refuse a merge whose updates reach beyond the fields a merge is allowed to carry: its own
+ * (MERGE_UPDATE_FIELDS), and the cited fields of the kept record's type (core/duplicates.js
+ * citedFieldsBeyondMerge), which a merge fills where the kept record has none.
  *
  * The applier runs inside a transaction, so a field Zotero would refuse throws mid-merge. This
  * checks the plan against the allow-list before anything is written, which is where the preview
  * and the write can still be made to agree.
  *
  * @param {object} [updates] the plan's updates
+ * @param {string} [itemType] the kept record's item type, as Zotero holds it now
  * @throws {Error} naming the first field outside the allow-list
  */
-function assertSafeUpdateFields(updates = {}) {
+function assertSafeUpdateFields(updates = {}, itemType = '') {
+  const cited = new Set(citedFieldsBeyondMerge(itemType));
   for (const field of Object.keys(updates)) {
-    if (!MERGE_UPDATE_FIELD_SET.has(field)) throw new Error(`unsafe merge field: ${field}`);
+    if (!MERGE_UPDATE_FIELD_SET.has(field) && !cited.has(field)) throw new Error(`unsafe merge field: ${field}`);
   }
 }
 
@@ -129,7 +137,7 @@ async function reparentDuplicateChildren(duplicates, survivor, runtime, savedIte
  *   undo entry without counting an item both paths wrote twice.
  */
 async function applyMergePlans(plans, runtime) {
-  assertRuntime(runtime);
+  assertRuntime(runtime, plans);
   let savedItemCount = 0;
   let savedItemKeys = [];
   await runtime.runTx(async () => {
@@ -177,14 +185,24 @@ function applyCarry(survivor, carry = {}) {
 // One plan: update the survivor, give it the duplicates' relations and children, and trash the
 // duplicates, each save joining the caller's transaction. No attachment is trashed here (see
 // above). Relations move before the survivor is saved, so the ones it gains are written with it.
+// The values the preview said the merge keeps (core/duplicates.js droppedValues), in one child
+// note on the kept record. The host builds the note (Zotero's own note item, field names and
+// escaping); it is saved here, with the merge's other writes, so one undo takes it back with them.
+async function saveMergeNote(survivor, duplicates, carry, runtime, savedItems) {
+  const values = carry?.droppedValues || [];
+  if (!values.length) return;
+  const note = runtime.buildMergeNote(survivor, values, duplicates);
+  await saveInsideTransaction(note, savedItems, runtime.noticeSaveOptions || null);
+}
+
 async function applyOneMergePlan(plan, runtime, savedItems) {
   const survivorRef = plan.survivor;
   const mergeRefs = plan.mergeFrom || [];
-  assertSafeUpdateFields(plan.updates || {});
   assertDistinctRefs(survivorRef, mergeRefs);
 
   const survivor = runtime.getItemByRef(survivorRef);
   assertRegularTopLevelItem(survivor, survivorRef, 'survivor');
+  assertSafeUpdateFields(plan.updates || {}, survivor.itemType);
   const duplicates = mergeRefs.map((ref) => {
     const item = runtime.getItemByRef(ref);
     assertRegularTopLevelItem(item, ref, 'duplicate');
@@ -199,6 +217,7 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
   await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
   await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
+  await saveMergeNote(survivor, duplicates, plan.carry, runtime, savedItems);
 
   for (const dup of duplicates) {
     dup.deleted = true;

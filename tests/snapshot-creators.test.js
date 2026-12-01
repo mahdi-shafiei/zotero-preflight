@@ -176,3 +176,28 @@ test('the scan corrects a garbled author list on the kept record from the regist
   assert.equal(setCreators.itemRef.key, 'KEPTREC1');
   assert.deepEqual(setCreators.creators, REGISTERED.creators);
 });
+
+// A merge compares dates as Zotero stores them: the SQL part of the stored multipart date, read
+// unformatted (getField(field, true), xpcom/data/item.js:300-305) through Zotero's own
+// Zotero.Date.multipartToSQL (zotero/utilities 1dd38e27, date.js:690-700), "00" where unknown.
+test('the snapshot carries the date as Zotero stores it, and nothing when it cannot be read', async () => {
+  const context = await plugin();
+  context.Zotero.Date = { ...context.Zotero.Date, multipartToSQL: (multi) => (multi ? `${multi}`.slice(0, 10) : '') };
+  const stored = { date: '2026-05-00 May 2026' };
+  const item = Object.assign(liveItem('AAAAAAAF', { fields: { date: 'May 2026' } }), {
+    getField: (field, unformatted) => (unformatted ? stored[field] : ({ date: 'May 2026' })[field]) || ''
+  });
+  assert.equal((await snapshotOf(context, item)).dateSQL, '2026-05-00');
+  const unreadable = Object.assign(liveItem('AAAAAAAG'), { getField: () => { throw new Error("Item data not loaded and 'itemData' not requested"); } });
+  assert.equal((await snapshotOf(context, unreadable)).dateSQL, '');
+});
+
+// A merge keeps what a reference cites for the record's type (core/cited-fields.js), so the scan
+// snapshot carries those fields beyond the merge's own, read under the type's own names.
+test('the snapshot carries the cited fields of its type beyond the merge\'s own', async () => {
+  const context = await plugin();
+  const fields = { title: 'Folding in cells', university: 'MIT', thesisType: 'PhD thesis', place: 'Cambridge, MA' };
+  const built = await snapshotOf(context, liveItem('AAAAAAAH', { fields, itemType: 'thesis' }));
+  // Built in bootstrap's own realm, so compared by shape (a plain copy), not by prototype.
+  assert.deepEqual(JSON.parse(JSON.stringify(built.citedFields)), { thesisType: 'PhD thesis', university: 'MIT', place: 'Cambridge, MA', accessDate: '', archive: '', archiveLocation: '' });
+});

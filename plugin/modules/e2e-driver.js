@@ -1,6 +1,6 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('../core/duplicates'), ...require('../core/health') }
+  ? { ...require('../core/duplicates'), ...require('../core/health'), ...require('../core/cited-fields') }
   : root.PaperReconcilerCore;
 const { itemRef, itemRefKey, findDuplicateCandidateGroups } = core;
 
@@ -1253,6 +1253,11 @@ function makeApplyRuntime(rootContext, itemsByRef) {
       if (typeof rootContext.replaceNoteItemKey !== 'function') throw new Error('replaceNoteItemKey is unavailable');
       return rootContext.replaceNoteItemKey(note, fromKey, toKey);
     },
+    // Bootstrap's own, so a merge that would drop a value keeps it in the note a user's would.
+    buildMergeNote: (survivor, values, duplicates) => {
+      if (typeof rootContext.buildMergeNote !== 'function') throw new Error('buildMergeNote is unavailable');
+      return rootContext.buildMergeNote(survivor, values, duplicates);
+    },
     // Bootstrap's own notice batching, so every leg's apply is heard as a user's would be.
     ...(typeof rootContext.noticeDeliveryRuntime === 'function' ? rootContext.noticeDeliveryRuntime() : {})
   };
@@ -2145,12 +2150,23 @@ async function runPdfMergeLeg(rootContext, applyPlan) {
 // 10.0.9). Each is a host API -- addTag, addToCollection, setField('dateAdded'),
 // Zotero.Notes.replaceItemKey, the merge-tracking relation -- so only a real Zotero shows that the
 // write lands. The donor is older, so the default keeps the other; it is tagged, filed and has a note.
+// It also holds the kept record's year to the day, which fills the kept date, and another link,
+// which the merge keeps in a note on the kept record (core/duplicates.js droppedValues).
 const RECORD_MERGE_SEED = Object.freeze({
   title: 'Paper Reconciler Disposable E2E Record Merge',
   DOI: '10.5555/paper-reconciler-e2e-record-merge',
   donorTag: 'paper-reconciler-e2e-carried-tag',
   donorDateAdded: '2020-02-03 04:05:06',
-  collectionName: 'Paper Reconciler E2E Record Merge'
+  collectionName: 'Paper Reconciler E2E Record Merge',
+  keptDate: '2026',
+  donorDate: '2026-05-14',
+  keptUrl: 'https://example.org/paper-reconciler-e2e/kept',
+  donorUrl: 'https://example.org/paper-reconciler-e2e/donor.pdf',
+  // Cited fields of an article (core/cited-fields.js): the kept record has no archive, which the
+  // donor's fills, and another place in it, which the merge keeps in the note.
+  keptArchiveLocation: 'Paper Reconciler E2E shelf A',
+  donorArchive: 'Paper Reconciler E2E Archive',
+  donorArchiveLocation: 'Paper Reconciler E2E shelf B'
 });
 
 // The host APIs a record merge writes through, which the node fakes do not have.
@@ -2179,9 +2195,17 @@ async function seedRecord(Zotero, fields, { tag, dateAdded } = {}) {
 
 async function seedRecordMergePair(rootContext) {
   const Zotero = getZotero(rootContext);
-  const shared = { title: RECORD_MERGE_SEED.title, DOI: RECORD_MERGE_SEED.DOI, date: '2026' };
-  const kept = await seedRecord(Zotero, { ...shared, publicationTitle: 'Paper Reconciler E2E Journal', volume: '3', pages: '1-9' }, { tag: 'kept tag' });
-  const donor = await seedRecord(Zotero, shared, { tag: RECORD_MERGE_SEED.donorTag, dateAdded: RECORD_MERGE_SEED.donorDateAdded });
+  const shared = { title: RECORD_MERGE_SEED.title, DOI: RECORD_MERGE_SEED.DOI };
+  const keptFields = {
+    ...shared, date: RECORD_MERGE_SEED.keptDate, url: RECORD_MERGE_SEED.keptUrl, archiveLocation: RECORD_MERGE_SEED.keptArchiveLocation,
+    publicationTitle: 'Paper Reconciler E2E Journal', volume: '3', pages: '1-9'
+  };
+  const kept = await seedRecord(Zotero, keptFields, { tag: 'kept tag' });
+  const donorFields = {
+    ...shared, date: RECORD_MERGE_SEED.donorDate, url: RECORD_MERGE_SEED.donorUrl,
+    archive: RECORD_MERGE_SEED.donorArchive, archiveLocation: RECORD_MERGE_SEED.donorArchiveLocation
+  };
+  const donor = await seedRecord(Zotero, donorFields, { tag: RECORD_MERGE_SEED.donorTag, dateAdded: RECORD_MERGE_SEED.donorDateAdded });
   const collection = await rootContext.findOrCreateCollection(donor.libraryID, RECORD_MERGE_SEED.collectionName);
   donor.addToCollection(collection.id);
   await donor.saveTx();
@@ -2191,6 +2215,39 @@ async function seedRecordMergePair(rootContext) {
   note.setNote('<p>Paper Reconciler E2E note on the record a merge trashes.</p>');
   await note.saveTx();
   return { records: [kept, donor], kept, donor, note, collection };
+}
+
+// The kept record's child notes that keep a merge's dropped values, by their heading, as HTML.
+function mergeNotesOf(Zotero, survivor) {
+  return survivor.getNotes()
+    .map((id) => Zotero.Items.get(id)?.getNote() || '')
+    .filter((html) => html.includes(core.MERGE_NOTE_HEADING));
+}
+
+// Every field and creator role the cited-field table names, asked of Zotero itself
+// (ItemFields.isValidForType, itemFields.js:170; CreatorTypes.isValidForItemType,
+// cachedTypes.js:288, 10.0.6): a Zotero that renames or drops one shows here first.
+function citedFieldsValidity(Zotero) {
+  const invalid = [];
+  let checked = 0;
+  for (const [itemType, { fields, roles }] of Object.entries(core.CITED_FIELDS)) {
+    const typeID = Zotero.ItemTypes.getID(itemType);
+    const isField = (field) => Boolean(typeID && Zotero.ItemFields.getID(field) && Zotero.ItemFields.isValidForType(Zotero.ItemFields.getID(field), typeID));
+    const isRole = (role) => Boolean(typeID && Zotero.CreatorTypes.getID(role) && Zotero.CreatorTypes.isValidForItemType(Zotero.CreatorTypes.getID(role), typeID));
+    for (const field of fields) invalid.push(...(isField(field) ? [] : [`${itemType}.${field}`]));
+    for (const role of roles) invalid.push(...(isRole(role) ? [] : [`${itemType}.creator:${role}`]));
+    checked += fields.length + roles.length;
+  }
+  return { citedFieldsChecked: checked, citedFieldsInvalid: invalid };
+}
+
+/**
+ * How many fields and roles the cited-field table names, which the record-merge leg must check.
+ *
+ * @returns {number}
+ */
+function citedFieldTotal() {
+  return Object.values(core.CITED_FIELDS).reduce((sum, entry) => sum + entry.fields.length + entry.roles.length, 0);
 }
 
 // What Zotero holds after the merge, read off the live items rather than the plan.
@@ -2207,7 +2264,11 @@ function readMergedRecord(Zotero, seeded, change) {
     survivorInCollection: survivor.getCollections().includes(seeded.collection.id),
     survivorDateAdded: survivor.dateAdded,
     replacedRecorded: trashed.every((item) => replaced.includes(Zotero.URI.getItemURI(item))),
-    noteParent: seeded.records.find((item) => item.id === seeded.note.parentItemID)?.key || null
+    noteParent: seeded.records.find((item) => item.id === seeded.note.parentItemID)?.key || null,
+    survivorDate: survivor.getField('date'),
+    survivorArchive: survivor.getField('archive'),
+    mergeNotes: mergeNotesOf(Zotero, survivor),
+    ...citedFieldsValidity(Zotero)
   };
 }
 
@@ -2235,7 +2296,9 @@ async function readRecordMergeOutcome(rootContext, applyPlan) {
 
 /**
  * Did the merge carry the donor's tag, collection, date added, relation and note onto the kept
- * record, and trash the donor?
+ * record, fill its date and a blank cited field from the donor's, keep the donor's other link and
+ * other cited field in one note, and trash the donor? And does Zotero hold every field and role
+ * the cited-field table names, for its type?
  *
  * @param {object} outcome readRecordMergeOutcome's result
  * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
@@ -2252,7 +2315,12 @@ function assessRecordMerge(outcome = {}) {
     () => outcome.survivorInCollection === true,
     () => outcome.survivorDateAdded === RECORD_MERGE_SEED.donorDateAdded,
     () => outcome.replacedRecorded === true,
-    () => outcome.noteParent === outcome.survivor
+    () => outcome.noteParent === outcome.survivor,
+    () => outcome.survivorDate === RECORD_MERGE_SEED.donorDate,
+    () => (outcome.mergeNotes || []).length === 1 && outcome.mergeNotes[0].includes(RECORD_MERGE_SEED.donorUrl),
+    () => outcome.survivorArchive === RECORD_MERGE_SEED.donorArchive,
+    () => (outcome.mergeNotes || []).some((html) => html.includes(RECORD_MERGE_SEED.donorArchiveLocation)),
+    () => outcome.citedFieldsChecked === citedFieldTotal() && (outcome.citedFieldsInvalid || ['unread']).length === 0
   ]);
 }
 

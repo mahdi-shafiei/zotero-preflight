@@ -109,6 +109,8 @@ var PaperReconciler = {
     'core/arxiv.js',
     // After core/openalex.js, which it reads at load time; before the modules that read it.
     'core/registry.js',
+    // Before core/duplicates.js, which reads it at load time.
+    'core/cited-fields.js',
     'core/duplicates.js',
     // After core/preprints.js, core/openalex.js and core/arxiv.js, which it reads at load time, and
     // before core/duplicate-classes.js and core/health.js, which read it.
@@ -241,6 +243,10 @@ var PaperReconciler = {
     'declinedKeysFor',
     'describeMergeOffer',
     'describeMergeCarry',
+    'mergeNoteHtml',
+    'citedFieldsBeyondMerge',
+    'citedFieldsOf',
+    'keepsEverySurname',
     'registryVerdict',
     'mergeCorrectionChanges',
     'verifyAgainstRegistry',
@@ -1247,6 +1253,7 @@ var PaperReconciler = {
       moveAttachmentChildren: (from, to) => this.moveAttachmentChildren(from, to),
       moveRelations: (from, to) => this.moveRelations(from, to),
       replaceNoteItemKey: (note, fromKey, toKey) => this.replaceNoteItemKey(note, fromKey, toKey),
+      buildMergeNote: (survivor, values, duplicates) => this.buildMergeNote(survivor, values, duplicates),
       ...this.noticeDeliveryRuntime()
     };
   },
@@ -1313,6 +1320,37 @@ var PaperReconciler = {
    */
   replaceNoteItemKey(note, fromKey, toKey) {
     Zotero.Notes.replaceItemKey(note, fromKey, toKey);
+  },
+
+  // A kept value's name in the note: Zotero's own, for a creator role or for a field
+  // (cachedTypes.js:310 and itemFields.js:143, 10.0.6).
+  mergeNoteLabel({ field, kind }) {
+    return kind === 'creator' ? Zotero.CreatorTypes.getLocalizedString(field) : Zotero.ItemFields.getLocalizedString(field);
+  },
+
+  /**
+   * The child note that keeps what a merge would discard, on the kept record, unsaved.
+   *
+   * Zotero's own note item, field names (Zotero.ItemFields.getLocalizedString,
+   * xpcom/data/itemFields.js:143, 10.0.6) and escaping (Zotero.Utilities.htmlSpecialChars), in the
+   * shape core/duplicates.js mergeNoteHtml lays out. The merge saves it inside its transaction, so
+   * it carries the change's notice options and one undo takes it back with the rest.
+   *
+   * @param {object} survivor the kept record
+   * @param {object[]} values the plan's dropped values (core/duplicates.js droppedValues)
+   * @param {object[]} duplicates the records going to the Trash, which the values came from
+   * @returns {object} the unsaved Zotero note
+   */
+  buildMergeNote(survivor, values, duplicates) {
+    const titles = new Map(duplicates.map((item) => [item.key, item.getField('title')]));
+    const note = new Zotero.Item('note');
+    note.libraryID = survivor.libraryID;
+    note.parentID = survivor.id;
+    note.setNote(this.PaperReconcilerCore.mergeNoteHtml(
+      values.map((value) => ({ ...value, fromName: titles.get(value.from.key) || '' })),
+      { label: (value) => this.mergeNoteLabel(value), escape: (text) => Zotero.Utilities.htmlSpecialChars(text) }
+    ));
+    return note;
   },
 
   /**
@@ -1519,6 +1557,11 @@ var PaperReconciler = {
       // Read by the kept-record preferences Latest Modified and Most Detailed (core/duplicates.js).
       dateModified: item.dateModified || '',
       usedFieldCount: this.safeUsedFieldCount(item),
+      // The date as Zotero stores it, which a merge compares (core/duplicates.js droppedValues).
+      dateSQL: this.safeDateSQL(item),
+      // What a reference cites for this type beyond the merge's own fields, which a merge keeps
+      // (core/duplicates.js citedFieldsBeyondMerge).
+      citedFields: this.safeCitedFields(item),
       attachments: []
     };
     // Derived, like `publicationTitle` and `venueField` above, and for the same reason: the
@@ -1787,6 +1830,26 @@ var PaperReconciler = {
       Zotero.debug(`Paper Reconciler could not count the fields of ${item?.key}: ${error}`);
       return 0;
     }
+  },
+
+  // The SQL part of the stored multipart date, read unformatted (getField(field, true),
+  // xpcom/data/item.js:300-305) through Zotero's own Zotero.Date.multipartToSQL (zotero/utilities
+  // 1dd38e27, date.js:690-700): "2026-05-00" for May 2026. '' when it cannot be read, which a
+  // merge then compares as typed.
+  safeDateSQL(item) {
+    try {
+      return Zotero.Date.multipartToSQL(item.getField('date', true));
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not read the stored date of ${item?.key}: ${error}`);
+      return '';
+    }
+  },
+
+  // Each cited field of the item's type beyond the merge's own, under the type's own name, as
+  // safeGetField reads a field: '' for one that cannot be read.
+  safeCitedFields(item) {
+    const fields = this.PaperReconcilerCore.citedFieldsBeyondMerge(this.safeGetItemTypeName(item));
+    return Object.fromEntries(fields.map((field) => [field, this.safeGetField(item, field)]));
   },
 
   safeGetCreators(item) {
