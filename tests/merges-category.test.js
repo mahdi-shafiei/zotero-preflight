@@ -172,6 +172,15 @@ test('a published record holding only an arXiv id takes no correction from the p
   assert.deepEqual(correctionKinds(plan), []);
 });
 
+// And the preview says why nothing was corrected, rather than that the record matched: "nothing to
+// correct" read as agreement with a registration of the other version.
+test('the preview says the registration was another version\'s, not that nothing needed correcting', () => {
+  const { describeVerification } = require('../plugin/core/registry');
+  const kept = pubEntry({ itemType: 'conferencePaper', DOI: '', arxivId: '2306.17396', date: '', publicationTitle: '', volume: '', creators: ONE_AUTHOR });
+  const plan = buildMergePlan([kept, preEntry()], { registry: registryOf(), versionOfRecordFirst: true });
+  assert.equal(describeVerification(plan.verification, plan.corrections), 'The registered record at DataCite for its identifier is another version\'s, so nothing is corrected from it.');
+});
+
 test('CONTROL: the same record holding its own published DOI is corrected from its registrar', () => {
   const kept = pubEntry({ creators: ONE_AUTHOR });
   const plan = buildMergePlan([kept, preEntry()], { registry: registryOf(), versionOfRecordFirst: true });
@@ -276,14 +285,16 @@ test('a preprint group sharing a record with another offer is not offered, and s
   assert.deepEqual([...overlapping].sort(), [1, 2, 3]);
 });
 
+const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
+// A snapshot as Reconcile Duplicates reads a live item: through getField and getCreators.
+const liveItem = (snapshot) => ({
+  ...snapshot, isRegularItem: () => true, isTopLevelItem: () => true, getTags: () => [], getCollections: () => [],
+  getField: (name) => snapshot[name] || '',
+  getCreators: () => (snapshot.creators || AUTHORS).map(({ firstName, lastName }) => ({ firstName, lastName, fieldMode: 0, creatorTypeID: 8 }))
+});
+
 test('Reconcile Duplicates offers a linked preprint pair as a Merges offer, not a type correction', async () => {
-  const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
-  const live = (snapshot) => ({
-    ...snapshot, isRegularItem: () => true, isTopLevelItem: () => true, getTags: () => [], getCollections: () => [],
-    getField: (name) => snapshot[name] || '',
-    getCreators: () => AUTHORS.map(({ firstName, lastName }) => ({ firstName, lastName, fieldMode: 0, creatorTypeID: 8 }))
-  });
-  const plan = await createDuplicateRepairPlan([live(pubSnapshot), live(preSnapshot)], {
+  const plan = await createDuplicateRepairPlan([liveItem(pubSnapshot), liveItem(preSnapshot)], {
     scope: { kind: 'selection', libraryID: 1 }, resolveRegistryRecords: resolve, confirmedPublishedDois: new Set([PUB_DOI])
   });
   const merges = plan.actions.filter((action) => action.category === 'merges');
@@ -297,4 +308,47 @@ test('the preview names the category Merges', () => {
   const action = { id: 'm-1', category: 'merges', risk: 'review', label: MERGES_LABEL, itemRefs: [{ key: 'A', libraryID: 1 }], changes: [{ kind: 'mergeDuplicateItems', survivor: { key: 'A', libraryID: 1 }, mergeFrom: [], updates: {} }] };
   const model = createRepairPlanDialogModel({ actions: [action], issues: [], summary: {} });
   assert.equal(model.sections.find((section) => section.id === 'apply').rules[0].categoryLabel, 'Merges');
+});
+
+// ------------------------------------------------------------------ a pair inside another offer
+
+// A preprint pair that shares a record with another merge offer is reported, and the report says
+// why: two offers over one record cannot both apply. The journal record J1 is in a duplicate offer
+// with its copy J2 (one DOI) and beside its preprint P (one title and abstract).
+const OVERLAP_ABSTRACT = 'We study the Koopman operator with a physics-informed invertible neural network and show that it learns the dynamics of nonlinear systems from data.';
+const overlapRecord = (key, fields) => ({
+  key, id: key, libraryID: 1, deleted: false, url: '', extra: '', date: '2024', year: '2024',
+  creators: [{ creatorType: 'author', firstName: 'Yuhuang', lastName: 'Meng' }], tags: [], collections: [], attachments: [], ...fields
+});
+const OVERLAPPING = () => [
+  overlapRecord('J1', { itemType: 'journalArticle', title: TITLE, DOI: PUB_DOI, publicationTitle: 'Journal of Computational Physics', abstractNote: OVERLAP_ABSTRACT }),
+  overlapRecord('J2', { itemType: 'journalArticle', title: 'Koopman operator learning (accepted manuscript)', DOI: PUB_DOI, publicationTitle: 'Journal of Computational Physics' }),
+  overlapRecord('P1', { itemType: 'preprint', title: TITLE, DOI: '10.48550/arXiv.2306.17396', date: '2023', year: '2023', abstractNote: OVERLAP_ABSTRACT })
+];
+const { OVERLAPPING_OFFER_REASON } = require('../plugin/core/duplicate-classes');
+const { findDuplicateCandidateGroups } = require('../plugin/core/health');
+
+test('CONTROL: the overlap fixture forms a duplicate pair and a preprint pair sharing a record', () => {
+  const shapes = findDuplicateCandidateGroups(OVERLAPPING()).map((group) => group.map((item) => item.key).sort().join(',')).sort();
+  assert.deepEqual(shapes, ['J1,J2', 'J1,P1']);
+});
+
+test('the scan reports a preprint pair inside another offer, and says why', async () => {
+  const plan = await createHealthScan({ items: OVERLAPPING(), scope: { kind: 'collection', libraryID: 1 } });
+  assert.deepEqual(plan.actions.filter((a) => a.category === 'merges'), [], 'no Merges offer over a record another offer holds');
+  const issue = plan.issues.find((i) => i.evidence?.duplicateClass === 'preprintAndPublished');
+  assert.ok(issue, JSON.stringify(plan.issues.map((i) => i.title)));
+  assert.ok(issue.detail.includes(OVERLAPPING_OFFER_REASON), issue.detail);
+});
+
+// Reconcile Duplicates groups by connected component (groupDuplicates), so its groups never share a
+// record: the records the scan holds in two overlapping groups are one group here, offered whole.
+test('Reconcile Duplicates offers the same records as one Merges offer, keeping the published record', async () => {
+  const plan = await createDuplicateRepairPlan(OVERLAPPING().map(liveItem), { scope: { kind: 'selection', libraryID: 1 } });
+  const merges = plan.actions.filter((a) => a.category === 'merges');
+  assert.equal(merges.length, 1, JSON.stringify(plan.actions.map((a) => a.label)));
+  const merge = merges[0].changes.find((c) => c.kind === 'mergeDuplicateItems');
+  assert.equal(merge.survivor.key.startsWith('J'), true, merge.survivor.key);
+  assert.deepEqual([merge.survivor, ...merge.mergeFrom].map((ref) => ref.key).sort(), ['J1', 'J2', 'P1']);
+  assert.equal(plan.issues.some((i) => i.detail.includes(OVERLAPPING_OFFER_REASON)), false);
 });

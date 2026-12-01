@@ -658,6 +658,7 @@ function spoken(parts) {
 
 const VERIFICATION_SENTENCES = Object.freeze({
   differentTitle: (v) => `The registered record at ${v.source} for its DOI has a different title, so nothing is corrected from it.`,
+  otherVersion: (v) => `The registered record at ${v.source} for its identifier is another version's, so nothing is corrected from it.`,
   unchecked: () => 'Its DOI could not be checked against its registrar, so nothing was corrected.',
   unregistered: () => 'Its DOI was not found at Crossref or DataCite: no registrar holds it, so nothing was corrected.'
 });

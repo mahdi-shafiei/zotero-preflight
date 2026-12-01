@@ -24,7 +24,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
   A record is corrected only from its own version's registration: a published record holding only
   an arXiv id is not corrected from the preprint's record, whose date is the posting year, and a
-  record typed preprint is not corrected from a journal's.
+  record typed preprint is not corrected from a journal's. The offer then says that the
+  registration is another version's, rather than that there was nothing to correct.
 
   The preview names the registrar each correction comes from, and the offer says what was checked.
   A record holding another version's title takes nothing from the registrar. A registrar that cannot
@@ -59,8 +60,9 @@ All notable project changes are tracked here. The project is still pre-release a
   - the merge drops no citation key, and it does not also merge two copies of a PDF.
 
   Any condition that fails leaves the offer for review, and the offer says which. Safe and review
-  merges stay together under Merge duplicate records. Nothing is written until you apply. Over a collection of 5,891 records Zotero flags as duplicates, 126 of
-  269 merge offers are safe, and each was read before this shipped.
+  merges stay together under Merge duplicate records. Nothing is written until you apply. Over a
+  collection of 5,891 records Zotero flags as duplicates, 126 of 269 merge offers are safe, and
+  each was read before this shipped.
 
 - **A preprint beside its published version is offered as a merge, in a new category, Merges.**
   Such a pair used to be reported, and Reconcile Duplicates offered to convert the preprint to the
@@ -78,9 +80,11 @@ All notable project changes are tracked here. The project is still pre-release a
   The offer is safe only when both DOIs are registered and a registrar (Crossref or DataCite)
   states that the preprint is a version of the published record, each record's type agrees with its
   DOI and its title or authors show it is that DOI's paper, the published records are of one item
-  type, the published record matches its registrar's record, and nothing identifying disagrees. Otherwise it is for review, and says which
-  condition failed. A pair that shares a record with another merge
-  offer is still reported, and says so, because two offers over one record cannot both apply.
+  type, the published record matches its registrar's record, and nothing identifying disagrees.
+  Otherwise it is for review, and says which condition failed. In a scan, a pair that shares a
+  record with another merge offer is still reported, and says so, because two offers over one
+  record cannot both apply. A preprint pair you dismissed while it was reported as *Duplicate
+  records needing review* is offered again, as a Merges offer: it is a different finding now.
 
 ### Changed
 

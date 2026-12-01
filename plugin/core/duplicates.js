@@ -1221,9 +1221,8 @@ function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECO
   const [survivor, ...donors] = ranked;
   const filledDate = moreExactDate(survivor, donors);
   const carried = { ...mergeUpdates(survivor, donors), ...citedFills(survivor, donors), ...(filledDate ? { date: filledDate.date } : {}) };
-  const verification = registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null;
-  const corrections = verification?.status === 'verified' && isOwnVersionsRecord(survivor, verification.record)
-    ? registryCorrections(survivor, verification.record) : null;
+  const verification = ownVersionVerification(survivor, registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null);
+  const corrections = verification?.status === 'verified' ? registryCorrections(survivor, verification.record) : null;
   const updates = withoutCorrectedFields(carried, corrections);
   const merged = keptAsMerged(survivor, updates, corrections, filledDate);
   return {
@@ -1240,6 +1239,13 @@ function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECO
 function isOwnVersionsRecord(entry, record) {
   if (!record?.kind) return true;
   return (entry.itemType === 'preprint') === (record.kind === 'preprint');
+}
+
+// A verified registration of the other version corrects nothing, and the preview says so rather
+// than that the record matched it.
+function ownVersionVerification(entry, verification) {
+  if (verification?.status !== 'verified' || isOwnVersionsRecord(entry, verification.record)) return verification;
+  return { ...verification, status: 'otherVersion' };
 }
 
 // A field the registrar corrects is the registrar's value, not a trashed record's.

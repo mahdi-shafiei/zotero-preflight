@@ -8,8 +8,8 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
-  mergeCorrectionChanges, describeVerification, MERGE_OFFER_KINDS, OVERLAPPING_OFFER_REASON } = core;
-const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers, crossTypeOfferIndices } = health;
+  mergeCorrectionChanges, describeVerification, MERGE_OFFER_KINDS } = core;
+const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -181,9 +181,6 @@ root.mergePreviewLabels = function mergePreviewLabels(items = []) {
 // correction, so a sentence about either belongs here and not in the shared table.
 const CLASS_CONSEQUENCE = Object.freeze({
   distinctArtifact: 'Dismiss this to stop it being offered again.',
-  // Every other preprint-beside-published group is offered as a merge, so a reported one is in
-  // another offer.
-  preprintAndPublished: OVERLAPPING_OFFER_REASON,
   wrongType: 'Correcting the type is offered separately; the merge follows on the next scan, once '
     + 'the group is of one type.',
   dataDefect: 'Nothing is proposed: no merge, and no type correction, because the identifier that '
@@ -282,14 +279,15 @@ async function createDuplicateRepairPlan(items = [], options = {}) {
   const { scope = {}, itemTypeSchema = null, confirmedPublishedDois = null, keptRecord } = options;
   const groups = findGroupsFor(items, options);
   const classifications = groups.map((group) => classifyDuplicateGroup(group, { confirmedPublishedDois }));
-  // A preprint beside its published version is a Merges offer where it shares no record with
-  // another offer (core/health.js crossTypeOfferIndices), as in the library scan.
-  const crossType = crossTypeOfferIndices(groups, classifications, new Set());
-  const offered = groups.filter((_group, index) => classifications[index].mergeable || crossType.offered.has(index)).map(mergeEntriesOf);
+  // Every preprint beside its published version is a Merges offer here. The library scan reports
+  // one whose records another offer also holds (core/health.js crossTypeOfferIndices); this
+  // command's groups are connected components (groupDuplicates), so no two of them share a record.
+  const kinds = classifications.map(offerKindOf);
+  const offered = groups.filter((_group, index) => kinds[index]).map(mergeEntriesOf);
   const registry = await registryForOffers(offered, options);
   const sink = { issues: [], actions: [] };
   for (let index = 0; index < groups.length; index += 1) {
-    const kind = offerKindOf(classifications[index], crossType.offered.has(index));
+    const kind = kinds[index];
     planDuplicateGroup(groups[index], index, { classified: classifications[index], itemTypeSchema, registry, keptRecord, kind }, sink);
   }
   const { issues, actions } = sink;
@@ -312,9 +310,9 @@ function duplicatePlanScope(scope, items) {
 }
 
 // Which merge offer a group is, if any: a duplicate of one type, a Merges offer, or none.
-function offerKindOf(classified, isCrossTypeOffer) {
+function offerKindOf(classified) {
   if (classified.mergeable) return MERGE_OFFER_KINDS.duplicates;
-  return isCrossTypeOffer ? MERGE_OFFER_KINDS.merges : null;
+  return classified.kind === 'preprintAndPublished' ? MERGE_OFFER_KINDS.merges : null;
 }
 
 // One group's actions and finding: a merge offer when it is one, otherwise any justified type
