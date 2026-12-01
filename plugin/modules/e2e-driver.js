@@ -1,8 +1,8 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? require('../core/duplicates')
+  ? { ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { itemRef, itemRefKey } = core;
+const { itemRef, itemRefKey, findDuplicateCandidateGroups } = core;
 
 const shared = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./disposable-run')
@@ -172,7 +172,31 @@ async function readTitleCreatorOutcome(rootContext, items, createDuplicatePlan) 
     firstInitial: `${firstCreator?.firstName ?? ''}`.charAt(0),
     fieldMode: firstCreator?.fieldMode ?? null,
     plannedActions: plan.actions.length,
-    mergeProposed: merges.length > 0
+    mergeProposed: merges.length > 0,
+    ...await readTitleCreatorScan(rootContext, items)
+  };
+}
+
+/**
+ * The same pair as the library scan reads it: through the plugin's own snapshot.
+ *
+ * The scan groups snapshots, not live items, and a snapshot names each creator's type, which only
+ * the host's Zotero.CreatorTypes can answer -- a unit test fakes it. So this is the round trip from
+ * a saved item to what the scan's title route reads.
+ *
+ * @param {object} rootContext the plugin object, whose zoteroItemToHealthSnapshot builds a snapshot
+ * @param {object[]} items the seeded pair
+ * @returns {Promise<object>} scanRan, snapshotCreatorType, scanGrouped
+ */
+async function readTitleCreatorScan(rootContext, items) {
+  if (typeof rootContext?.zoteroItemToHealthSnapshot !== 'function') return { scanRan: false, snapshotCreatorType: '', scanGrouped: false };
+  const snapshots = [];
+  for (const item of items) snapshots.push(await rootContext.zoteroItemToHealthSnapshot(item, new Map(), {}));
+  const groups = findDuplicateCandidateGroups(snapshots);
+  return {
+    scanRan: true,
+    snapshotCreatorType: `${snapshots[0]?.creators?.[0]?.creatorType ?? ''}`,
+    scanGrouped: groups.length === 1 && groups[0].length === items.length
   };
 }
 
@@ -2535,8 +2559,17 @@ function venueLegOk(venueOutcome) {
   ]);
 }
 
+/**
+ * Did the title-and-creator leg pass?
+ *
+ * The live half must group the pair on the title route with the creator shape Zotero stores, and
+ * the scan half, where it ran, must name the creator type and group the pair too.
+ *
+ * @param {object} titleCreatorOutcome what readTitleCreatorOutcome returned
+ * @returns {boolean}
+ */
 function titleCreatorLegOk(titleCreatorOutcome) {
-  return allHold([
+  return titleCreatorScanOk(titleCreatorOutcome) && allHold([
     () => titleCreatorOutcome.mergeProposed,
     () => titleCreatorOutcome.lastName === TITLE_CREATOR_AUTHOR.lastName,
     () => titleCreatorOutcome.firstInitial === TITLE_CREATOR_AUTHOR.firstName.charAt(0),
@@ -2546,6 +2579,16 @@ function titleCreatorLegOk(titleCreatorOutcome) {
     () => titleCreatorOutcome.creatorKeys.includes('lastName'),
     () => titleCreatorOutcome.creatorKeys.includes('firstName'),
     () => titleCreatorOutcome.creatorKeys.includes('fieldMode')
+  ]);
+}
+
+// The scan half, which reads the pair through the plugin's snapshot rather than the live item. It
+// cannot run without bootstrap's snapshot builder, as in the node fakes, and skips there like the
+// venue leg; scripts/run-zotero-e2e.sh refuses a host result in which it did not run.
+function titleCreatorScanOk(titleCreatorOutcome) {
+  return !titleCreatorOutcome.scanRan || allHold([
+    () => titleCreatorOutcome.snapshotCreatorType === TITLE_CREATOR_AUTHOR.creatorType,
+    () => titleCreatorOutcome.scanGrouped
   ]);
 }
 
@@ -2797,6 +2840,7 @@ const api = {
   openPreviewThenCancel,
   seedDisposableTitleCreatorPair,
   readTitleCreatorOutcome,
+  titleCreatorLegOk,
   seedDisposableSharedValueGroup,
   readSharedValueOutcome,
   seedDisposableContradictingGroup,

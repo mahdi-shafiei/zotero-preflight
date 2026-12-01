@@ -234,6 +234,7 @@ var PaperReconciler = {
     'buildMetadataUpdatePlan',
     'comparableFromItem',
     'createHealthScan',
+    'findDuplicateCandidateGroups',
     'classifyDuplicateGroup',
     'duplicateClassWording',
     'createRepairPlan',
@@ -1502,6 +1503,11 @@ var PaperReconciler = {
       citationKey: this.safeGetField(item, 'citationKey'),
       tags: this.safeGetTags(item),
       collections: this.safeGetCollections(item),
+      // What the scan decides on authors reads this: the title route's shared author, the
+      // registrar's author correction before a merge, and a patent's inventor. Left undefined when
+      // the creators could not be read, so none of them takes "unread" for "none" (creatorsRead,
+      // core/health.js).
+      creators: this.safeGetCreators(item),
       // A merge keeps the earliest date added of its records, as Zotero's does (mergeItems.mjs).
       dateAdded: item.dateAdded || '',
       attachments: []
@@ -1751,6 +1757,31 @@ var PaperReconciler = {
     } catch (_error) {
       return [];
     }
+  },
+
+  // Each creator as Zotero 10 stores it -- getCreators returns firstName, lastName, fieldMode and
+  // creatorTypeID (xpcom/data/item.js:1361) -- with the type's name in place of its id, because
+  // core reads `creatorType` and cannot look an id up. The stored shape rather than getCreatorsJSON
+  // is kept on purpose: core's title route reads lastName and fieldMode, which is what a live item
+  // hands Reconcile Duplicates, so the scan and that command read one shape.
+  //
+  // Every failure is caught, as the getters above catch theirs: one record whose creators cannot
+  // be read must not abort a scan of the library. It is logged and reported as unread.
+  safeGetCreators(item) {
+    if (typeof item.getCreators !== 'function') return Array.isArray(item.creators) ? item.creators : undefined;
+    let creators;
+    try {
+      creators = item.getCreators() || [];
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not read the creators of ${item?.key}: ${error}`);
+      return undefined;
+    }
+    return creators.map((creator) => ({
+      creatorType: Zotero.CreatorTypes?.getName?.(creator.creatorTypeID) || '',
+      firstName: creator.firstName || '',
+      lastName: creator.lastName || '',
+      fieldMode: Number(creator.fieldMode) || 0
+    }));
   },
 
   safeGetCollections(item) {

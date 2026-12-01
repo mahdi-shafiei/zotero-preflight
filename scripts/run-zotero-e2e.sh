@@ -130,6 +130,13 @@ if (!recordMerge || recordMerge.ran !== true) {
   console.error(`The record-merge leg did not run: ${recordMerge?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The title-and-creator leg's scan half skips in the node fakes, which have no snapshot builder, and
+// is the only check that the scan's snapshot names a real creator type and groups on the title route.
+const titleCreator = result.titleCreator?.outcome;
+if (!titleCreator || titleCreator.scanRan !== true) {
+  console.error("The title-and-creator leg never read its pair through the scan's snapshot.");
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then

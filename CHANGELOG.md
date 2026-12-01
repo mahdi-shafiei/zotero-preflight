@@ -31,6 +31,13 @@ All notable project changes are tracked here. The project is still pre-release a
   move even if they are in the Trash, with their links to the trashed record rewritten. The preview
   says each of these before anything is written, and names any second citation key a merge cannot
   keep.
+- **The library scan now reads each record's authors.** It never had, so it disagreed with
+  Reconcile Duplicates about the same records:
+  - two records with one title and a shared author, and no identifier, were offered for merging by
+    Reconcile Duplicates only (109 more offers in a collection of 5,891 records Zotero flags as
+    duplicates, every one marked for review);
+  - a kept record's garbled author list was not corrected before a merge;
+  - every patent was reported as missing its inventor.
 - **A few merges you declined are offered again.** Where a merge now carries a citation key, or a
   record holding one is now the one kept, the offer has changed, so it is asked again.
 

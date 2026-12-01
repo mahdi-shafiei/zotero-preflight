@@ -591,6 +591,7 @@ test('runDisposableE2E fails the leg when an undo label does not resolve', async
   );
 
   assert.equal(result.ok, false, 'an unresolved label must fail the leg, not be recorded silently');
+  assert.match(failingLegs(result), /^legs that failed: none\n/, 'and no other leg failed, so the undo gate is what said no');
   assert.equal(result.duplicates.summary.applied, 1, 'the merge itself still succeeded');
   assert.equal(result.undo.duplicates.action, duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES);
   assert.equal(result.undo.duplicates.label, null);
@@ -608,6 +609,7 @@ test('runDisposableE2E fails the leg when an undo label resolves to an empty str
   );
 
   assert.equal(result.ok, false);
+  assert.match(failingLegs(result), /^legs that failed: none\n/, 'and no other leg failed, so the undo gate is what said no');
 });
 
 test('runDisposableE2E gates the metadata undo entry as well as the merge one', async () => {
@@ -625,6 +627,7 @@ test('runDisposableE2E gates the metadata undo entry as well as the merge one', 
   const result = await runDisposableE2E(context, { env: E2E_ENV, writeTextFile: async () => {} });
 
   assert.equal(result.ok, false, 'the metadata entry must be gated, not merely reported');
+  assert.match(failingLegs(result), /^legs that failed: none\n/, 'and no other leg failed, so the undo gate is what said no');
   assert.equal(result.undo.duplicates.action, duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES);
 });
 
@@ -791,6 +794,51 @@ test('CONTROL: the same pair with no creator in common does not group at all', a
 
   assert.equal(outcome.mergeProposed, false);
   assert.equal(outcome.plannedActions, 0);
+});
+
+// The scan reads snapshots, not live items, so the leg reads the pair through the plugin's own
+// snapshot as well: the pair must group there too, and the snapshot must NAME the creator type,
+// which only the host's Zotero.CreatorTypes can show. Here the snapshot is a stand-in for
+// bootstrap's; tests/snapshot-creators.test.js tests bootstrap's own.
+const namedSnapshot = (item) => ({
+  key: item.key, libraryID: 1, itemType: 'journalArticle', title: item.getField('title'), date: item.getField('date'),
+  DOI: '', url: item.getField('url'), abstractNote: '', extra: '', arxivId: '', attachments: [],
+  creators: item.getCreators().map((creator) => ({ creatorType: 'author', firstName: creator.firstName, lastName: creator.lastName, fieldMode: creator.fieldMode }))
+});
+
+test('the title-and-creator leg reads the pair through the scan\'s snapshot too', async () => {
+  const outcome = await readTitleCreatorOutcome({ zoteroItemToHealthSnapshot: async (item) => namedSnapshot(item) }, [
+    liveLike('A', { volume: '3' }, ADA),
+    liveLike('B', { url: 'https://example.org/x' }, ADA)
+  ], duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.scanRan, true);
+  assert.equal(outcome.snapshotCreatorType, 'author');
+  assert.equal(outcome.scanGrouped, true, 'the scan must group the pair the command groups');
+});
+
+test('CONTROL: a snapshot without creators does not group in the scan', async () => {
+  const withoutCreators = async (item) => ({ ...namedSnapshot(item), creators: undefined });
+  const outcome = await readTitleCreatorOutcome({ zoteroItemToHealthSnapshot: withoutCreators }, [
+    liveLike('A', { volume: '3' }, ADA),
+    liveLike('B', { url: 'https://example.org/x' }, ADA)
+  ], duplicates.createDuplicateRepairPlan);
+
+  assert.equal(outcome.scanGrouped, false);
+  assert.equal(outcome.snapshotCreatorType, '');
+});
+
+test('the leg fails when the scan read the pair and did not group it, and skips the scan half only where it cannot run', async () => {
+  const { titleCreatorLegOk } = require('../plugin/modules/e2e-driver');
+  const host = await readTitleCreatorOutcome({}, [
+    liveLike('A', { volume: '3' }, ADA),
+    liveLike('B', { url: 'https://example.org/x' }, ADA)
+  ], duplicates.createDuplicateRepairPlan);
+  assert.equal(host.scanRan, false, 'no snapshot builder here, so the scan half cannot run');
+  assert.equal(titleCreatorLegOk(host), true);
+  assert.equal(titleCreatorLegOk({ ...host, scanRan: true, snapshotCreatorType: 'author', scanGrouped: false }), false);
+  assert.equal(titleCreatorLegOk({ ...host, scanRan: true, snapshotCreatorType: '', scanGrouped: true }), false);
+  assert.equal(titleCreatorLegOk({ ...host, scanRan: true, snapshotCreatorType: 'author', scanGrouped: true }), true);
 });
 
 // And that the pair carries no identifier, so the DOI route cannot be what grouped them -- the
