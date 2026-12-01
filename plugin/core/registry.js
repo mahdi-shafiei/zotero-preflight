@@ -314,12 +314,19 @@ function isGarbledCreatorList(creators = []) {
 // German transliteration, so "Fuegger" and "Függer" meet once diacritics are folded.
 const TRANSLITERATION_RX = /([aou])e/g;
 
+// A creator's surname: a single-field name whole, otherwise the last name. Blank where the creator
+// is only an initial ("J.", or "A., P." with the initial in the last name), which names nobody.
+// The given name plays no part: "Smith, J." is Smith whether J. is the right initial or, in a
+// garbled list, the next person's.
+function surnameOf(creator) {
+  const surname = singleFieldName(creator) ?? `${creator.lastName || ''}`.trim();
+  return INITIALS_RX.test(surname) ? '' : surname;
+}
+
 function surnameTokens(creators = []) {
   const tokens = new Set();
   for (const creator of creators) {
-    if (isInitialsOnly(creator)) continue;
-    const surname = singleFieldName(creator) ?? `${creator.lastName || ''}`;
-    for (const token of normalizeComparisonText(surname).replace(TRANSLITERATION_RX, '$1').split(' ')) {
+    for (const token of normalizeComparisonText(surnameOf(creator)).replace(TRANSLITERATION_RX, '$1').split(' ')) {
       if (token.length > 1) tokens.add(token);
     }
   }
@@ -357,8 +364,9 @@ function surnamesAgree(held = [], incoming = []) {
  * Whether the registrar's author list may replace the record's.
  *
  * Where the record has none; where it holds a garbled list whose surnames the registrar's agree
- * with; or where the registrar's is longer (acceptsIncomingCreators) and agrees. A clean list of
- * the same people is never rewritten.
+ * with; or where the registrar's is longer (acceptsIncomingCreators), agrees, and keeps every
+ * surname the record holds. A clean list of the same people is never rewritten, and a clean list
+ * is only ever extended.
  *
  * @param {object[]} held the record's creators
  * @param {object[]} incoming the registrar's creators
@@ -368,7 +376,17 @@ function acceptsRegistryCreators(held = [], incoming = []) {
   if (!incoming.length) return false;
   if (!held.length) return true;
   if (isGarbledCreatorList(held)) return surnamesAgree(held, incoming);
-  return acceptsIncomingCreators(held, incoming) && surnamesAgree(held, incoming);
+  return acceptsIncomingCreators(held, incoming) && surnamesAgree(held, incoming) && keepsEverySurname(held, incoming);
+}
+
+// A clean list is extended, never re-spelt: every surname it holds must survive in the list that
+// replaces it. surnamesAgree's tolerance says two lists name the same people; it does not license
+// writing a different spelling over a correct one. Measured: a registrar record swapping one
+// author's given and family names ("Kristy, Chang Yi Wen") while adding a missing author agrees on
+// five of six surnames, and taking it would write the swap over "Chang".
+function keepsEverySurname(held, incoming) {
+  const kept = surnameTokens(incoming);
+  return [...surnameTokens(held)].every((token) => kept.has(token));
 }
 
 const BASE_CORRECTABLE_FIELDS = Object.freeze(['title', 'date']);

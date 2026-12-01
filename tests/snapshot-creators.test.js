@@ -111,6 +111,22 @@ test('a patent whose creators name an inventor is not reported missing one', asy
   assert.ok(health.missingPatentFields(withAttorney).includes('inventor'), 'only an inventor counts');
 });
 
+test('a patent whose creators could not be read is not reported missing an inventor', async () => {
+  const context = await plugin();
+  const item = liveItem('PATENTCC', { itemType: 'patent', creators: [person('Ada', 'Lovelace', 9)] });
+  item.getCreators = () => { throw new Error("Item data not loaded and 'creators' not requested"); };
+  const unread = await snapshotOf(context, item);
+  assert.ok(!health.missingPatentFields(unread).includes('inventor'), 'unread is not none');
+  assert.ok(health.missingPatentFields(unread).includes('patentNumber'), 'the fields that were read are still reported');
+});
+
+// A live item's getCreators() names no type, only its id (item.js:1361), and core cannot name it:
+// that is the host's Zotero.CreatorTypes. So on a live item the inventor is unknown, not missing.
+test('a live patent, whose creators carry only a type id, is not reported missing an inventor', () => {
+  const live = liveItem('PATENTDD', { itemType: 'patent', creators: [person('Ada', 'Lovelace', 9)] });
+  assert.ok(!health.missingPatentFields(live).includes('inventor'));
+});
+
 const DOI = '10.1038/s41586-021-03819-2';
 const TITLE = 'Highly accurate protein structure prediction with AlphaFold';
 const REGISTERED = Object.freeze({

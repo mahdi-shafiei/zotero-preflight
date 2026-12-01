@@ -607,9 +607,14 @@ function patentNumberFromUrl(url) {
 // abstract is already reported for every item type.
 const PATENT_IDENTIFYING_FIELDS = Object.freeze(['patentNumber', 'assignee', 'issuingAuthority', 'filingDate']);
 
+// Whether the creators say who invented it: true, false, or null for unknown. Read from a scan
+// snapshot, whose creators carry the type's NAME (bootstrap's safeGetCreators). A snapshot whose
+// creators could not be read has none, and a live item's getCreators() carries only
+// creatorTypeID (Zotero 10.0.9, item.js:1361), which core cannot name. Both are unknown, and an
+// unknown inventor is not a missing one.
 function hasInventor(item = {}) {
-  const creators = typeof item.getCreators === 'function' ? item.getCreators() : (item.creators || []);
-  return (creators || []).some((creator) => creator?.creatorType === 'inventor');
+  if (!Array.isArray(item.creators)) return null;
+  return item.creators.some((creator) => creator?.creatorType === 'inventor');
 }
 
 /**
@@ -624,7 +629,7 @@ function missingPatentFields(item = {}) {
   if (cleanString(item.itemType || getField(item, 'itemType')) !== 'patent') return [];
   const missing = [];
   if (isBlank(getField(item, 'patentNumber') || item.patentNumber)) missing.push('patentNumber');
-  if (!hasInventor(item)) missing.push('inventor');
+  if (hasInventor(item) === false) missing.push('inventor');
   missing.push(...missingIdentifyingFields(item));
   return missing;
 }
@@ -2184,8 +2189,8 @@ function comparableFromItem(item, { extractArxivId } = {}) {
     abstractNote: storedField(item, 'abstractNote') || item.abstract || '',
     // Read by core/duplicates.js's title route and by nothing else. A shared creator is the
     // evidence that makes an equal title safe to group on, and an ISBN conflict is what keeps two
-    // editions of one work two records. Duck-typed exactly as hasInventor above reads them, so a
-    // live item and a scan snapshot both answer.
+    // editions of one work two records. Read through itemCreators, so a live item and a scan
+    // snapshot both answer: the title route needs only the names, never the creator type.
     ISBN: normalizeIsbn(storedField(item, 'ISBN')),
     creators: itemCreators(item)
   };

@@ -90,7 +90,9 @@ const patent = (fields = {}) => ({
   isRegularItem: () => true,
   isTopLevelItem: () => true,
   getField: (field) => `${fields[field] ?? ''}`,
-  getCreators: () => fields.creators || [],
+  // The scan reads snapshots, whose creators carry the type's name (bootstrap's safeGetCreators).
+  // A live item's getCreators() carries only creatorTypeID (Zotero 10.0.9, item.js:1361).
+  creators: fields.creators || [],
   getTags: () => [],
   getCollections: () => []
 });
@@ -114,7 +116,7 @@ test('a field the item has is not reported', () => {
   assert.deepEqual(missingPatentFields(held), []);
 });
 
-// An inventor is a CREATOR, not a field, so it is read from getCreators -- and only an inventor
+// An inventor is a CREATOR, not a field, so it is read from the creators -- and only an inventor
 // counts: a patent whose only creator is an attorney still has no inventor recorded.
 test('an inventor is read from the creators, and only an inventor counts', () => {
   const withAttorney = patent({ creators: [{ creatorType: 'attorneyAgent', lastName: 'Turing' }] });

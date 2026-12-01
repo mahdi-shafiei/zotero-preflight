@@ -229,6 +229,15 @@ test('a placeholder title is replaced from the registrar when the authors confir
   assert.match(issue.detail, /corrects the title/, issue.detail);
 });
 
+// The ordinary citation form: initials for every given name. The surnames are the evidence, and an
+// initial in place of a given name does not take them out of the comparison.
+test('a placeholder title is replaced when authors held in citation form confirm the paper', async () => {
+  const cited = CLEAN_AUTHORS.map((author) => ({ ...author, firstName: `${author.firstName[0]}.` }));
+  const { action } = await scanWith([kept({ title: 'AlphaFold (paper)', creators: cited }), other({ title: 'AlphaFold (paper)', creators: cited })], resolver().resolve);
+  const replaced = action.changes.find((change) => change.kind === 'setFields' && change.overwrite);
+  assert.deepEqual(replaced?.fields, { title: TITLE }, JSON.stringify(action.changes.map((change) => change.kind)));
+});
+
 test('a placeholder title is left when the authors do not confirm the paper', async () => {
   const stranger = { ...REGISTERED, creators: [{ creatorType: 'author', firstName: 'Ada', lastName: 'Lovelace' }, { creatorType: 'author', firstName: 'Alan', lastName: 'Turing' }] };
   const { kinds } = await scanWith([kept({ title: 'AlphaFold (paper)' }), other({ title: 'AlphaFold (paper)' })], resolver([stranger]).resolve);

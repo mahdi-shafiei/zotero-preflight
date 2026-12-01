@@ -15,6 +15,11 @@ All notable project changes are tracked here. The project is still pre-release a
   - a truncated title is completed;
   - blank journal, volume, issue, pages and date are filled.
 
+  Author lists are compared by surname, so a list written with initials ("Smith, J.") counts as
+  the same people. A correct list is only ever extended with the authors it lacks, never
+  re-spelt, so a name the registrar has misspelt or swapped is not written over one the record
+  holds correctly.
+
   The preview names the registrar each correction comes from, and the offer says what was checked.
   A record holding another version's title takes nothing from the registrar. A registrar that cannot
   be reached corrects nothing, and the offer says so.
@@ -37,7 +42,8 @@ All notable project changes are tracked here. The project is still pre-release a
     Reconcile Duplicates only (109 more offers in a collection of 5,891 records Zotero flags as
     duplicates, every one marked for review);
   - a kept record's garbled author list was not corrected before a merge;
-  - every patent was reported as missing its inventor.
+  - every patent was reported as missing its inventor. A patent whose authors could not be read
+    is now not reported as missing one either.
 - **A few merges you declined are offered again.** Where a merge now carries a citation key, or a
   record holding one is now the one kept, the offer has changed, so it is asked again.
 
