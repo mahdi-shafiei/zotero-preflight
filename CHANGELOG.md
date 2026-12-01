@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.4.5 - 2026-11-30
+
 ### Changed
 
 - **A merge offer says why.** Its Why named only the group's size ("Duplicate group with 2
