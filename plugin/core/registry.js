@@ -575,6 +575,14 @@ function authorsConfirmed(held, incoming) {
   return !incoming.length || surnamesAgree(held, incoming);
 }
 
+/**
+ * Whether two dates' years are within one of each other: an online date and an issue date straddle
+ * a year end. A date with no year disagrees with nothing.
+ *
+ * @param {string} heldDate the record's date
+ * @param {string} incomingDate the registrar's date
+ * @returns {boolean}
+ */
 function yearsAgree(heldDate, incomingDate) {
   const held = Number(extractYear(textOf(heldDate)));
   const incoming = Number(extractYear(textOf(incomingDate)));
@@ -650,6 +658,7 @@ const registryApi = {
   isGarbledCreatorList,
   surnamesAgree,
   keepsEverySurname,
+  yearsAgree,
   acceptsRegistryCreators,
   registryCorrections,
   verifyAgainstRegistry,

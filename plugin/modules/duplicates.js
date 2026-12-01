@@ -8,7 +8,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
-  mergeCorrectionChanges, describeVerification } = core;
+  mergeCorrectionChanges, describeVerification, mergeOfferRisk, MERGE_OFFER_LABELS } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -319,7 +319,7 @@ function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry
 
   // A same-type group is the case this command always handled, and it is untouched.
   if (classified.mergeable) {
-    pushMergeOffer(group, plan, { refs, actionID, evidence }, sink);
+    pushMergeOffer(group, plan, { refs, actionID, evidence, registry }, sink);
     return;
   }
 
@@ -331,16 +331,19 @@ function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry
   pushClassReport(classified, plan, corrections, { refs, actionID, actionIDs, evidence }, sink);
 }
 
-// Correction first, then the merge (decided 2026-11-30), as the library scan offers it.
-function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
+// Correction first, then the merge (decided 2026-11-30), as the library scan offers it, and safe or
+// left for review by the same conditions (core/duplicates.js mergeOfferRisk).
+function pushMergeOffer(group, plan, { refs, actionID, evidence, registry }, sink) {
   const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
   const pdfChange = duplicatePdfChange(group);
   if (pdfChange) changes.push(pdfChange);
+  const entries = mergeEntriesOf(group);
+  const { risk, reason } = mergeOfferRisk(entries, plan, registry, { pdfChange });
   sink.actions.push({
     id: actionID,
     category: 'duplicates',
-    risk: 'review',
-    label: 'Merge duplicate records',
+    risk,
+    label: MERGE_OFFER_LABELS[risk],
     itemRefs: refs,
     changes
   });
@@ -350,7 +353,7 @@ function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
     severity: 'warning',
     itemRefs: refs,
     title: 'Duplicate records',
-    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(mergeEntriesOf(group), plan), describeVerification(plan.verification, plan.corrections)].filter(Boolean).join(' '),
+    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason].filter(Boolean).join(' '),
     evidence,
     actionIDs: [actionID]
   });

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context');
 const health = require('../plugin/core/health');
+const { isMergeOffer } = require('./helpers/merge-offers');
 
 // The scan reads snapshots, and a snapshot carried no creators, so three things the scan decides on
 // authors were blind there while Reconcile Duplicates, which reads live items, saw them: the title
@@ -169,7 +170,7 @@ test('the scan corrects a garbled author list on the kept record from the regist
   const resolveRegistryRecords = async () => ({ records: new Map([[DOI, REGISTERED]]), unchecked: new Set() });
   const options = { resolveRegistryRecords, keptRecord: 'earliestAdded' };
   const plan = await health.createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
-  const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
+  const action = plan.actions.find(isMergeOffer);
   assert.ok(action, 'the pair is offered as a merge');
   const setCreators = action.changes.find((change) => change.kind === 'setCreators');
   assert.ok(setCreators, 'the kept record\'s authors are corrected before the merge');

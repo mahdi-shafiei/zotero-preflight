@@ -43,8 +43,27 @@ All notable project changes are tracked here. The project is still pre-release a
   preview says which rule chose the record. A merge you declined whose kept record changes is
   offered again.
 
+- **A merge the DOI's registrar confirms is offered as safe.** Every merge used to be left for
+  review. A merge is now marked safe, ticked when the preview opens and listed under its own name,
+  "Merge records confirmed as one paper", when the registrar's record shows the records are one
+  paper and nothing identifying disagrees:
+  - no record carries an identifier shared by more records than one work can have;
+  - every record holds the same DOI (or arXiv id), and the registrar answered for it;
+  - every record is that paper by its own title or authors, not only through another record;
+  - no record's authors disagree with the registrar's, and at least one record's agree;
+  - every record's year is within one of the registrar's;
+  - at least one record matches the registrar's record field by field;
+  - the merge drops no citation key, and it does not also merge two copies of a PDF.
+
+  Any condition that fails leaves the offer for review, and the offer says which. Nothing is
+  written until you apply. Over a collection of 5,891 records Zotero flags as duplicates, 126 of
+  269 merge offers are safe, and each was read before this shipped.
+
 ### Fixed
 
+- **A value a registrar's correction replaces is kept.** Before a merge, the registrar's record
+  may replace a value of the kept record, such as a placeholder title. The old value was kept
+  nowhere; it is now kept in the merge's note, as the record's own value before the correction.
 - **A merge no longer loses what the trashed record held.** It kept the survivor's fields and moved
   the attachments and notes, and dropped everything else: the trashed record's tags, its
   collections, its relations, its citation key and the earliest date added. A merge now carries all

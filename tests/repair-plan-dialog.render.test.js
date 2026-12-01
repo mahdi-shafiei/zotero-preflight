@@ -233,6 +233,23 @@ test('only a rule whose every row is safe offers one tick for all of it', () => 
   assert.equal(bulk('Merge duplicate records'), undefined, 'a merge trashes a record, so never in bulk');
 });
 
+// A merge offer the DOI's registrar confirms is safe (core/duplicates.js mergeOfferRisk), under its
+// own label, so its rule is ticked when the preview opens and can be ticked whole. A merge left for
+// review keeps the rule above: row by row.
+test('safe merges form their own rule, ticked when the preview opens; merges for review stay row by row', () => {
+  const { MERGE_OFFER_LABELS } = require('../plugin/core/duplicates');
+  const merge = (id, risk, keys) => ({
+    id, category: 'duplicates', risk, label: MERGE_OFFER_LABELS[risk], itemRefs: keys.map(ref),
+    changes: [{ kind: 'mergeDuplicateItems', survivor: ref(keys[0]), mergeFrom: [ref(keys[1])], updates: {} }]
+  });
+  const mixed = { ...plan(), actions: [merge('safe-1', 'safe', ['AAAAAAAA', 'BBBBBBBB']), merge('review-1', 'review', ['DDDDDDDD', 'EEEEEEEE'])] };
+  const view = runDialog(mixed);
+  const bulk = (label) => flatten(view.ruleRow(label)).find((node) => node.getAttribute('data-bulk-key'));
+  assert.ok(bulk(MERGE_OFFER_LABELS.safe), 'a rule of safe merges can be ticked whole');
+  assert.equal(bulk(MERGE_OFFER_LABELS.review), undefined, 'a rule of merges for review is ticked row by row');
+  assert.deepEqual([...view.io.selectedActionIDs], ['safe-1']);
+});
+
 test('a rule lists its rows a page at a time', () => {
   const view = runDialog(largePlan(), { selected: [] });
   assert.equal(view.ticks().length, 200);

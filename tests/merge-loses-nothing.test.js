@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { createHealthScan } = require('../plugin/core/health');
 const { applyMergePlans } = require('../plugin/modules/duplicates-runtime');
 const { createRepairPlanDialogModel } = require('../plugin/modules/repair-plan-dialog');
+const { isMergeOffer, isMergeView } = require('./helpers/merge-offers');
 
 // A record merge kept the survivor's fields and moved the duplicate's attachments and notes, and
 // dropped everything else the duplicate held. Measured 2026-11-30 over the 269 merge offers on a
@@ -42,7 +43,7 @@ const TRASHED = snapshot('TRSHREC1', {
 const scan = (items, options = {}) => createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
 async function mergeChange(items, options = {}) {
   const plan = await scan(items, options);
-  const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
+  const action = plan.actions.find(isMergeOffer);
   assert.ok(action, 'the pair is offered as a merge');
   return { plan, action, change: action.changes.find((candidate) => candidate.kind === 'mergeDuplicateItems') };
 }
@@ -95,7 +96,7 @@ test('carrying more does not make a declined merge a new question', async () => 
 test('the preview says what the merge carries onto the kept record', async () => {
   const { plan } = await mergeChange([KEPT, TRASHED]);
   const view = createRepairPlanDialogModel(plan).groups.flatMap((group) => group.actions)
-    .find((candidate) => candidate.label === 'Merge duplicate records');
+    .find(isMergeView);
   assert.match(view.changeSummary, /add tags: "to read", "auto-from-feed"/, view.changeSummary);
   assert.match(view.changeSummary, /file it in 2 more collections/, view.changeSummary);
   assert.match(view.changeSummary, /keep the earliest date added, 2021-07-16/, view.changeSummary);
@@ -105,7 +106,7 @@ test('the preview says what the merge carries onto the kept record', async () =>
 test('the preview names a citation key the merge drops', async () => {
   const { plan } = await mergeChange([{ ...KEPT, citationKey: 'alphafold2021' }, TRASHED]);
   const view = createRepairPlanDialogModel(plan).groups.flatMap((group) => group.actions)
-    .find((candidate) => candidate.label === 'Merge duplicate records');
+    .find(isMergeView);
   assert.match(view.changeSummary, /drop citation key "jumper2021highly"/, view.changeSummary);
 });
 

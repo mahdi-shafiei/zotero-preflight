@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createHealthScan } = require('../plugin/core/health');
+const { isMergeOffer } = require('./helpers/merge-offers');
 
 // Measured 2026-11-30 on a 5,891-record collection holding every record Zotero's own Duplicate
 // Items view flagged. Of the scan's 166 merge offers, ten were wrong, in three ways. Each case below
@@ -45,7 +46,7 @@ function record(key, fields) {
 }
 
 const scan = (items) => createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 } });
-const merges = (plan) => plan.actions.filter((action) => action.label === 'Merge duplicate records');
+const merges = (plan) => plan.actions.filter(isMergeOffer);
 const groupOf = (plan, key) => plan.actions.find((action) => action.category === 'duplicates'
   && action.itemRefs.some((ref) => ref.key === key) && action.label !== 'Records sharing an impossible identifier');
 

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { createHealthScan, planRecordsFromItems } = require('../plugin/core/health');
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
 const { createRepairPlanDialogModel } = require('../plugin/modules/repair-plan-dialog');
+const { isMergeOffer, isMergeView } = require('./helpers/merge-offers');
 
 // A merge offer must be something a person can judge, and it was not. Measured 2026-11-30 on a
 // collection holding every record Zotero flags as a duplicate: of 166 merge offers, every one read
@@ -37,7 +38,7 @@ const PAGE_RECORD = snapshot('PAGERECD', {
 
 const scan = (items) => createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 } });
 const mergeIssue = (plan) => {
-  const merge = plan.actions.find((action) => action.label === 'Merge duplicate records');
+  const merge = plan.actions.find(isMergeOffer);
   return plan.issues.find((issue) => issue.actionIDs.includes(merge.id));
 };
 
@@ -65,7 +66,7 @@ test('when one record is the published one, that is the reason it is kept', asyn
 test('Reconcile Duplicates says the same about its merge offers', async () => {
   const live = (record) => ({ ...record, getField: (name) => record[name] || '', getCreators: () => [], isRegularItem: () => true, isTopLevelItem: () => true });
   const plan = await createDuplicateRepairPlan([live(PDF_IMPORT), live(PAGE_RECORD)], { scope: { kind: 'selection', libraryID: 1 } });
-  const merge = plan.actions.find((action) => action.label === 'Merge duplicate records');
+  const merge = plan.actions.find(isMergeOffer);
   const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(merge.id));
   assert.match(issue.detail, /share the DOI .*the title.*\. Neither is confirmed by a registrar over the other, so the more recently added is kept\./, issue.detail);
 });
@@ -75,7 +76,7 @@ test('Reconcile Duplicates says the same about its merge offers', async () => {
 test('each record in a merge offer says whether it is kept, and what tells it apart', async () => {
   const plan = await scan([PDF_IMPORT, PAGE_RECORD]);
   const view = createRepairPlanDialogModel(plan).groups.flatMap((group) => group.actions)
-    .find((candidate) => candidate.label === 'Merge duplicate records');
+    .find(isMergeView);
   const facts = Object.fromEntries(view.itemRefs.map((ref, index) => [ref.key, view.refFacts[index]]));
   assert.equal(facts.PAGERECD, `kept · preprint · DOI ${BIORXIV_DOI} · www.biorxiv.org · 1 attachment`);
   assert.equal(facts.PDFIMPRT, `to the Trash · preprint · DOI ${BIORXIV_DOI} · www.biorxiv.org · no attachments`);

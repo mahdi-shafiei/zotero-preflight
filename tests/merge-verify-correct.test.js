@@ -11,35 +11,8 @@ const { createRepairPlanDialogModel } = require('../plugin/modules/repair-plan-d
 // held an earlier version's title under a DOI that spans versions, which is not an error. The
 // cases below are replicas of those, with public metadata.
 
-const DOI = '10.1038/s41586-021-03819-2';
-const TITLE = 'Highly accurate protein structure prediction with AlphaFold';
-const CLEAN_AUTHORS = [
-  { creatorType: 'author', firstName: 'John', lastName: 'Jumper' },
-  { creatorType: 'author', firstName: 'Richard', lastName: 'Evans' },
-  { creatorType: 'author', firstName: 'Alexander', lastName: 'Pritzel' }
-];
-// The garbled shape a PDF import leaves: the first surname alone, then each surname with the NEXT
-// person's initial, then a trailing initial.
-const GARBLED_AUTHORS = [
-  { creatorType: 'author', name: 'Jumper' },
-  { creatorType: 'author', firstName: 'R.', lastName: 'Evans' },
-  { creatorType: 'author', firstName: 'A.', lastName: 'Pritzel' },
-  { creatorType: 'author', name: 'J.' }
-];
-
-const REGISTERED = Object.freeze({
-  source: 'Crossref', type: 'journal-article', DOI, title: TITLE, creators: CLEAN_AUTHORS,
-  date: '2021-07-15', publicationTitle: 'Nature', volume: '596', issue: '7873', pages: '583-589'
-});
-
-function snapshot(key, fields) {
-  return {
-    key, id: key.charCodeAt(0) * 100 + key.charCodeAt(1), libraryID: 1, itemType: 'journalArticle', deleted: false,
-    title: TITLE, url: '', DOI, date: '2021', publicationTitle: '', venueField: 'publicationTitle', abstractNote: '',
-    extra: '', citationKey: '', tags: [], collections: [], attachments: [], arxivId: '', creators: CLEAN_AUTHORS,
-    dateAdded: '2024-05-01 10:00:00', ...fields
-  };
-}
+const { DOI, TITLE, CLEAN_AUTHORS, GARBLED_AUTHORS, REGISTERED, snapshot, resolver } = require('./helpers/registry-records');
+const { isMergeOffer, isMergeView } = require('./helpers/merge-offers');
 
 // The kept record is the fuller one and already holds the journal fields, so a case changes only
 // what it names; each case varies what it holds. These cases are about what the registrar corrects
@@ -52,19 +25,10 @@ const kept = (fields = {}) => snapshot('KEPTREC1', {
 const other = (fields = {}) => snapshot('OTHERREC', { dateAdded: '2024-06-01 10:00:00', ...fields });
 const KEEP_THE_FIRST_ADDED = 'earliestAdded';
 
-function resolver(records = [REGISTERED], { unchecked = [] } = {}) {
-  const asked = [];
-  const resolve = async (dois) => {
-    asked.push([...dois]);
-    return { records: new Map(records.map((record) => [record.DOI, record])), unchecked: new Set(unchecked) };
-  };
-  return { asked, resolve };
-}
-
 async function scanWith(items, resolveRegistryRecords) {
   const options = { resolveRegistryRecords, keptRecord: KEEP_THE_FIRST_ADDED };
   const plan = await createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
-  const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
+  const action = plan.actions.find(isMergeOffer);
   assert.ok(action, 'the pair is offered as a merge');
   const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(action.id));
   return { plan, action, issue, kinds: action.changes.map((change) => change.kind) };
@@ -167,7 +131,7 @@ test('the offer says what was checked and what it corrects', async () => {
 test('the preview names the registrar a correction comes from', async () => {
   const { plan } = await scanWith([kept({ creators: GARBLED_AUTHORS }), other()], resolver().resolve);
   const view = createRepairPlanDialogModel(plan).groups.flatMap((group) => group.actions)
-    .find((candidate) => candidate.label === 'Merge duplicate records');
+    .find(isMergeView);
   assert.match(view.changeSummary, /^replace creators with 3 names \(from the registered record at Crossref\); keep /, view.changeSummary);
 });
 
@@ -201,7 +165,7 @@ test('Reconcile Duplicates corrects a garbled list held in Zotero\'s own creator
     liveItem('KEPTREC1', { creators: ZOTERO_GARBLED, fields: { url: `https://www.nature.com/articles/${DOI}`, abstractNote: 'An abstract the kept record holds.' } }),
     { ...liveItem('OTHERREC', { creators: ZOTERO_CLEAN, fields: { publicationTitle: '', volume: '', issue: '', pages: '' } }), dateAdded: '2024-06-01 10:00:00' }
   ], { scope: { kind: 'selection', libraryID: 1 }, resolveRegistryRecords: resolve, keptRecord: KEEP_THE_FIRST_ADDED });
-  const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
+  const action = plan.actions.find(isMergeOffer);
   assert.deepEqual(action.changes.map((change) => change.kind), ['setCreators', 'mergeDuplicateItems']);
   assert.equal(changeOf(action, 'setCreators').itemRef.key, 'KEPTREC1');
   const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(action.id));

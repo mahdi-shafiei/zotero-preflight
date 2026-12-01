@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { createHealthScan } = require('../plugin/core/health');
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
 const { KEPT_RECORD_PREFERENCES, DEFAULT_KEPT_RECORD, keptRecordPreference } = require('../plugin/core/duplicates');
+const { isMergeOffer } = require('./helpers/merge-offers');
 
 // Which record of a duplicate group is kept is a preference (decided 2026-11-30), as zoplicate offers
 // it: zoplicate 19f8b85, `bulk.master.item` (addon/prefs.js:3), compared in `compareItemsByPref`
@@ -47,7 +48,7 @@ const resolver = (records = [REGISTERED]) => async () => ({
 
 async function keptBy(items, options = {}) {
   const plan = await createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
-  const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
+  const action = plan.actions.find(isMergeOffer);
   assert.ok(action, 'the group is offered as a merge');
   const merge = action.changes.find((change) => change.kind === 'mergeDuplicateItems');
   const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(action.id));

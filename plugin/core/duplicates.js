@@ -8,7 +8,7 @@ const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourc
   normalizePreprintDoi, MIN_DISCRIMINATING_TITLE_WORDS, CONTINUA_MIN_TITLE_LENGTH,
   hasContinuaScript, wordCharacterCount, isDiscriminatingTitle } = core;
 // core/registry.js loads before this file (bootstrap.js's script list).
-const { verifyAgainstRegistry, registryCorrections, registryVerdict, keepsEverySurname } = core;
+const { verifyAgainstRegistry, registryCorrections, registryVerdict, keepsEverySurname, surnamesAgree, yearsAgree, registryDoiOf } = core;
 // core/cited-fields.js loads before this file: the fields a reference cites, per item type.
 const { citedFieldsOf } = core;
 // core/openalex.js loads before this file too; its title key is the repository's comparison of text.
@@ -849,6 +849,13 @@ function keptAsMerged(kept, updates, corrections, filledDate) {
   return after;
 }
 
+// Where a kept value came from: a trashed record, by its title and key, or the kept record itself,
+// before the registrar's correction replaced it.
+function noteSource({ from, fromName, replaced }) {
+  if (replaced) return `${from.key}, before the registrar's correction`;
+  return `from ${`${fromName || ''}`.trim() ? `${fromName}, ${from.key}` : from.key}`;
+}
+
 // The heading of the note that keeps what a merge would discard; it also names the note in Zotero.
 const MERGE_NOTE_HEADING = 'Values from merged records';
 
@@ -866,9 +873,8 @@ const MERGE_NOTE_HEADING = 'Values from merged records';
 function mergeNoteHtml(values = [], { label, escape }) {
   if (!values.length) return '';
   const line = (entry) => {
-    const { field, value, from, fromName } = entry;
-    const source = escape(`${fromName || ''}`.trim() ? `${fromName}, ${from.key}` : from.key);
-    return `<li><strong>${escape(label(entry) || field)}</strong>: ${escape(value).replace(/\n/g, '<br/>')} <em>(from ${source})</em></li>`;
+    const { field, value } = entry;
+    return `<li><strong>${escape(label(entry) || field)}</strong>: ${escape(value).replace(/\n/g, '<br/>')} <em>(${escape(noteSource(entry))})</em></li>`;
   };
   return `<h2>${MERGE_NOTE_HEADING}</h2><ul>${values.map(line).join('')}</ul>`;
 }
@@ -944,17 +950,41 @@ function droppedCitationKeys(kept, donors, updates) {
  * @param {object[]} donors the trashed records' entries
  * @param {object} updates the fields the merge writes
  * @param {object} merged the survivor's entry as the merge leaves it, corrections and fills applied
+ * @param {object|null} corrections the registrar's corrections of the survivor, whose replaced
+ *   values are kept in the note before the trashed records' values
  * @returns {{tags: object[], collections: number[], dateAdded: string, droppedCitationKeys: string[],
  *   droppedValues: object[]}}
  */
-function mergeCarry(kept, donors, updates = {}, merged = kept) {
+function mergeCarry(kept, donors, updates = {}, merged = kept, corrections = null) {
   return {
     tags: tagsToCarry(kept.tags, donors.map((donor) => donor.tags || [])),
     collections: collectionsToCarry(kept, donors),
     dateAdded: earliestDateAdded(kept, donors),
     droppedCitationKeys: droppedCitationKeys(kept, donors, updates),
-    droppedValues: droppedValues(merged, donors)
+    droppedValues: [...replacedByCorrection(kept, corrections), ...droppedValues(merged, donors)]
   };
+}
+
+// A value of the kept record that the registrar's correction replaces: kept in the note, unless the
+// replacement holds it (a truncated title completed). Measured 2026-12-01: two records' own titles,
+// "crisprSFM (paper)" and "Vermeer (paper)", were replaced and kept nowhere.
+function replacedByCorrection(kept, corrections) {
+  if (!corrections) return [];
+  const fields = Object.entries(corrections.replacements || {})
+    .filter(([field, value]) => !isBlank(kept[field]) && !holdsValue(field, { [field]: value }, kept))
+    .map(([field]) => ({ field, value: `${kept[field]}`.trim(), from: itemRef(kept), replaced: true }));
+  const creators = corrections.creators && corrections.replacesCreators ? replacedCreators(kept, corrections.creators) : [];
+  return [...fields, ...creators];
+}
+
+// The kept record's creators whose surname the registrar's list does not hold, by role.
+function replacedCreators(kept, incoming) {
+  const lacking = (kept.creators || []).filter((creator) => !keepsEverySurname([creator], incoming));
+  const roleOf = (creator) => creator.creatorType || 'author';
+  return [...new Set(lacking.map(roleOf))].map((role) => ({
+    field: role, kind: 'creator', value: lacking.filter((creator) => roleOf(creator) === role).map(creatorName).join('; '),
+    from: itemRef(kept), replaced: true
+  }));
 }
 
 const quoted = (values) => values.map((value) => `"${value}"`).join(', ');
@@ -963,6 +993,11 @@ const spokenValue = ({ field, value }) => `${field} "${value.length > 80 ? `${va
 
 // The preview's part for the values a merge keeps in a note, if it keeps any.
 function keptInNotePart(values) {
+  const replaced = values.filter((value) => value.replaced);
+  return [...trashedInNotePart(values.filter((value) => !value.replaced)), ...(replaced.length ? [`keep what the registrar's correction replaces in a note: ${replaced.map(spokenValue).join('; ')}`] : [])];
+}
+
+function trashedInNotePart(values) {
   if (!values.length) return [];
   const sources = new Set(values.map(({ from }) => from.key)).size;
   const from = sources > 1 ? `the ${sources} trashed records` : 'the trashed record';
@@ -991,6 +1026,68 @@ function describeMergeCarry(carry = {}) {
   parts.push(...keptInNotePart(carry.droppedValues || []));
   parts.push('links and citations to the trashed record lead to the kept one');
   return parts;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which merge offers are safe: ticked when the preview opens, still written only on Apply. The
+// decision (2026-12-01): a merge the DOI's registrar shows to be of one paper, which keeps
+// every value it would drop in a note, is safe. Measured over the 269 merge offers of a 5,891-record
+// collection: 126 pass every condition below.
+
+/** The two labels of a merge offer; each forms its own rule in the preview. */
+const MERGE_OFFER_LABELS = Object.freeze({ safe: 'Merge records confirmed as one paper', review: 'Merge duplicate records' });
+
+/**
+ * Whether an action is a merge offer, under either label.
+ *
+ * @param {object} action a repair action
+ * @returns {boolean}
+ */
+function isMergeOffer(action) {
+  return (action?.changes || []).some((change) => change.kind === 'mergeDuplicateItems');
+}
+
+const heldCreators = (entry) => entry.creators || [];
+const agreesWithRegistrar = (entry, record) => heldCreators(entry).length > 0 && surnamesAgree(heldCreators(entry), record.creators || []);
+
+// In order; the first that fails is the reason the offer is left for review. A record must be the
+// paper by its own title or authors: verifyAgainstRegistry also accepts a placeholder through
+// ANOTHER record's DOI (core/registry.js confirmedForPlaceholder), which leaves that record's
+// identity resting on its DOI alone.
+const SAFE_MERGE_CONDITIONS = Object.freeze([
+  [(c) => !c.entries.some((entry) => entry.carriesImpossibleIdentifier), 'a record carries an identifier shared by more records than one work can have'],
+  [(c) => !c.pdfChange, 'the offer also merges two copies of a PDF, which are compared by their text only'],
+  [(c) => c.dois.every(Boolean), 'not every record holds the DOI'],
+  [(c) => new Set(c.dois).size === 1, 'the records hold different DOIs'],
+  [(c) => !c.registry.unchecked?.has(c.dois[0]), 'the registrar could not be reached'],
+  [(c) => Boolean(c.record), 'the registrar holds no record of the DOI'],
+  [(c) => c.entries.every((entry) => verifyAgainstRegistry(entry, {}, c.registry, []).status === 'verified'), 'a record is not shown to be this paper by its own title or authors'],
+  [(c) => c.entries.every((entry) => entry.creatorsRead !== false), 'a record\'s authors could not be read'],
+  [(c) => !c.entries.some((entry) => heldCreators(entry).length && !agreesWithRegistrar(entry, c.record)), 'a record\'s authors disagree with the registrar\'s'],
+  [(c) => c.entries.some((entry) => agreesWithRegistrar(entry, c.record)), 'no record\'s authors agree with the registrar\'s'],
+  [(c) => c.entries.every((entry) => yearsAgree(entry.date, c.record.date)), 'a record\'s year differs from the registrar\'s by more than one'],
+  [(c) => c.entries.some((entry) => registryVerdict(entry, c.entries.filter((other) => other !== entry), c.registry).confirmed), 'no record matches the registrar\'s record field by field'],
+  [(c) => !(c.plan.carry?.droppedCitationKeys || []).length, 'the merge would drop a citation key']
+]);
+
+/**
+ * Whether a merge offer is safe or left for review, and the sentence that says why.
+ *
+ * @param {object[]} entries the group's merge entries
+ * @param {object} plan buildMergePlan's plan for them
+ * @param {{records: Map, unchecked: Set}|null} registry the registrars' records for the offers' DOIs
+ * @param {{pdfChange?: object|null}} [extra] a PDF merge the same offer carries
+ * @returns {{risk: 'safe'|'review', reason: string}} the reason is '' where no registrar was asked
+ */
+function mergeOfferRisk(entries, plan, registry, { pdfChange = null } = {}) {
+  // No registrar was asked (no resolver): the offer is what it was before, and says nothing new.
+  if (!registry) return { risk: 'review', reason: '' };
+  const dois = entries.map((entry) => registryDoiOf(entry));
+  const record = registry?.records?.get?.(dois[0]) || null;
+  const context = { entries, plan, registry, pdfChange, dois, record };
+  const failed = SAFE_MERGE_CONDITIONS.find(([holds]) => !holds(context));
+  if (failed) return { risk: 'review', reason: `Review: ${failed[1]}.` };
+  return { risk: 'safe', reason: `Safe: ${record.source || 'the registrar'} confirms every record is this paper, by its DOI, title, authors and year.` };
 }
 
 /**
@@ -1029,7 +1126,7 @@ function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECO
   const merged = keptAsMerged(survivor, updates, corrections, filledDate);
   return {
     survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates,
-    carry: mergeCarry(survivor, donors, updates, merged), verification, corrections, keptBecause
+    carry: mergeCarry(survivor, donors, updates, merged, corrections), verification, corrections, keptBecause
   };
 }
 
@@ -1220,6 +1317,9 @@ const duplicatesApi = {
   MERGE_NOTE_HEADING,
   droppedValues,
   citedFieldsBeyondMerge,
+  mergeOfferRisk,
+  isMergeOffer,
+  MERGE_OFFER_LABELS,
   mergeCorrectionChanges,
   applyMergePlan,
   buildAdjacency
