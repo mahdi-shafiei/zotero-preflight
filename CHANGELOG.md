@@ -4,6 +4,21 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Added
+
+- **A merge corrects the kept record from its DOI's registrar first.** Before a merge offer is
+  shown, the scan and Reconcile Duplicates look up the kept record's DOI (or arXiv id) at Crossref
+  and DataCite, in batches, a second apart, with no contact details sent. Where that record is
+  confirmed to be the paper:
+  - a garbled author list (a PDF import's shifted initials) is replaced with the registered one;
+  - a placeholder title is replaced with the paper's title;
+  - a truncated title is completed;
+  - blank journal, volume, issue, pages and date are filled.
+
+  The preview names the registrar each correction comes from, and the offer says what was checked.
+  A record holding another version's title takes nothing from the registrar. A registrar that cannot
+  be reached corrects nothing, and the offer says so.
+
 ### Fixed
 
 - **A merge no longer loses what the trashed record held.** It kept the survivor's fields and moved

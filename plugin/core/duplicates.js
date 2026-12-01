@@ -1,12 +1,14 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./preprints') }
+  ? { ...require('./common'), ...require('./preprints'), ...require('./registry') }
   : root.PaperReconcilerCore;
 // The title floor and its script helpers live in core/common.js, the module every other loads
 // first, because core/openalex.js needs the floor too and Zotero loads it before this file.
 const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourceFromDoi,
   normalizePreprintDoi, MIN_DISCRIMINATING_TITLE_WORDS, CONTINUA_MIN_TITLE_LENGTH,
   hasContinuaScript, wordCharacterCount, isDiscriminatingTitle } = core;
+// core/registry.js loads before this file (bootstrap.js's script list).
+const { verifyAgainstRegistry, registryCorrections } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // The title floor's reasoning (core/common.js, MIN_DISCRIMINATING_TITLE_WORDS) applied to the abstract weight, which carries as much weight as a DOI.
@@ -723,18 +725,59 @@ function describeMergeCarry(carry = {}) {
  * by way of `groupDuplicates` seeding each component at its lowest input index, and that decided
  * both which record went to the trash and which donor's value won a field.
  *
+ * With a registry -- the registrars' records for the group's DOIs -- the kept record is checked
+ * against its own, and what that record shows to be wrong is corrected before the merge (decided
+ * 2026-11-30: correction first, then the merge). A field a correction writes is not also filled
+ * from a trashed record.
+ *
  * @param {object[]} group entries carrying the comparable and mergeable projections of each item
- * @returns {{survivor: object, mergeFrom: object[], updates: object, carry: object}} `carry` as
- *   `mergeCarry` returns it
+ * @param {object} [options] registry: lookupRegistryRecords' result, when the registrars were asked
+ * @returns {{survivor: object, mergeFrom: object[], updates: object, carry: object,
+ *   verification: object|null, corrections: object|null}} `carry` as `mergeCarry` returns it,
+ *   `verification` as verifyAgainstRegistry does and `corrections` as registryCorrections does
  */
-function buildMergePlan(group) {
+function buildMergePlan(group, { registry = null } = {}) {
   if (!Array.isArray(group) || group.length === 0) {
     throw new Error('buildMergePlan requires at least one item');
   }
   validateMergeGroup(group);
   const [survivor, ...donors] = [...group].sort(bySurvivorPreference);
-  const updates = mergeUpdates(survivor, donors);
-  return { survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates, carry: mergeCarry(survivor, donors, updates) };
+  const carried = mergeUpdates(survivor, donors);
+  const verification = registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null;
+  const corrections = verification?.status === 'verified' ? registryCorrections(survivor, verification.record) : null;
+  const updates = withoutCorrectedFields(carried, corrections);
+  return {
+    survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates,
+    carry: mergeCarry(survivor, donors, updates), verification, corrections
+  };
+}
+
+// A field the registrar corrects is the registrar's value, not a trashed record's.
+function withoutCorrectedFields(updates, corrections) {
+  if (!corrections) return updates;
+  const corrected = new Set([...Object.keys(corrections.fills), ...Object.keys(corrections.replacements)]);
+  return Object.fromEntries(Object.entries(updates).filter(([field]) => !corrected.has(field)));
+}
+
+/**
+ * The corrections a merge plan makes, as the changes that write them, in front of the merge.
+ *
+ * Existing change kinds, so the preview and the applier already know them: a `setFields` that
+ * replaces held values, one that fills blanks, and a `setCreators`. Each names the registrar it
+ * comes from, which the preview says.
+ *
+ * @param {object} plan buildMergePlan's result
+ * @returns {object[]} changes on the kept record, in order; none without corrections
+ */
+function mergeCorrectionChanges(plan = {}) {
+  const corrections = plan.corrections;
+  if (!corrections) return [];
+  const { source } = corrections;
+  const changes = [];
+  if (Object.keys(corrections.replacements).length) changes.push({ kind: 'setFields', itemRef: plan.survivor, fields: corrections.replacements, overwrite: true, source });
+  if (Object.keys(corrections.fills).length) changes.push({ kind: 'setFields', itemRef: plan.survivor, fields: corrections.fills, overwrite: false, source });
+  if (corrections.creators) changes.push({ kind: 'setCreators', itemRef: plan.survivor, creators: corrections.creators, overwrite: Boolean(corrections.replacesCreators), source });
+  return changes;
 }
 
 // What a group's members share, in the order the score weighs it, each said with its value where
@@ -849,6 +892,7 @@ const duplicatesApi = {
   buildMergePlan,
   describeMergeOffer,
   describeMergeCarry,
+  mergeCorrectionChanges,
   applyMergePlan,
   buildAdjacency
 };

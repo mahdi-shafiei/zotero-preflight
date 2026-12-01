@@ -4,7 +4,8 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
   // words a refused group is reported in. It loads before this file in bootstrap's script list and
   // never requires it back, so the namespace holds it in Zotero and this require resolves it under
   // Node. ./link-identity likewise, for the DOI-versus-own-link finding.
-  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity') }
+  // ./registry for the check against a DOI's registrar that corrects a record before a merge.
+  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity'), ...require('./registry') }
   : root.PaperReconcilerCore;
 
 const {
@@ -23,6 +24,9 @@ const {
   groupDuplicates,
   buildMergePlan,
   describeMergeOffer,
+  mergeCorrectionChanges,
+  registryDoiOf,
+  describeVerification,
   MERGE_UPDATE_FIELDS,
   itemRef,
   itemRefKey,
@@ -2238,13 +2242,22 @@ function mergeableFromItem(item = {}) {
     // place that writes. Nothing compares them, so there is nothing to normalize for.
     projected[field] = `${getField(item, field) || item[field] || ''}`;
   }
-  // What the record-level half of a merge carries (core/duplicates.js mergeCarry): Zotero keeps
-  // the trashed records' tags and collections and the earliest date added, and so does a merge.
-  // `dateAdded` is a property on a live item and on a snapshot, not a field getField reads.
-  projected.tags = getTagEntries(item);
-  projected.collections = getCollections(item);
-  projected.dateAdded = `${item.dateAdded || ''}`;
-  return projected;
+  return { ...projected, ...recordLevelProjection(item) };
+}
+
+// What the record-level half of a merge carries (core/duplicates.js mergeCarry) -- Zotero keeps the
+// trashed records' tags and collections and the earliest date added, and so does a merge -- and
+// whether the creators were read at all. `dateAdded` is a property on a live item and on a
+// snapshot, not a field getField reads. itemCreators answers [] for a snapshot that never read its
+// creators, and a list nobody read must not be "filled" from a registrar as if it were empty: on
+// the real scan that put a setCreators on all 138 verified offers.
+function recordLevelProjection(item) {
+  return {
+    tags: getTagEntries(item),
+    collections: getCollections(item),
+    dateAdded: `${item.dateAdded || ''}`,
+    creatorsRead: typeof item.getCreators === 'function' || Array.isArray(item.creators)
+  };
 }
 
 // The group entries buildMergePlan needs: what makes two records comparable, and what a merge may
@@ -2607,6 +2620,8 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     classifications.push(classifyDuplicateGroup(duplicateGroups[i]));
   }
   const alreadyOffered = mergeOffersInsideAnother(duplicateGroups, classifications.map((c) => c.mergeable));
+  const offerEntries = await mergeOfferEntries(duplicateGroups, classifications, alreadyOffered, options);
+  const registry = await registryForOffers([...offerEntries.values()], options);
 
   for (let i = 0; i < duplicateGroups.length; i += 1) {
     await maybeYield(i, options, 'duplicates');
@@ -2639,14 +2654,60 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
       continue;
     }
 
-    const entries = groupItems.map((entry) => mergeGroupEntry(entry));
-    const plan = buildMergePlan(entries);
-    const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
-    const pdfChange = duplicatePdfChange(groupItems);
-    if (pdfChange) changes.push(pdfChange);
-    actions.push(makeAction(actionID, 'duplicates', 'review', 'Merge duplicate records', refs, changes));
-    issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries)].filter(Boolean).join(' '), { refs: refs.map(itemRefKey) }, [actionID]));
+    pushMergeOffer({ groupItems, entries: offerEntries.get(i), refs, actionID, registry }, issues, actions);
   }
+}
+
+// One merge offer: the corrections the registrar's record makes, then the merge, then any PDF
+// merge (decided 2026-11-30: correction first, then the merge).
+function pushMergeOffer({ groupItems, entries, refs, actionID, registry }, issues, actions) {
+  const plan = buildMergePlan(entries, { registry });
+  const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
+  const pdfChange = duplicatePdfChange(groupItems);
+  if (pdfChange) changes.push(pdfChange);
+  const detail = [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries), describeVerification(plan.verification, plan.corrections)];
+  actions.push(makeAction(actionID, 'duplicates', 'review', 'Merge duplicate records', refs, changes));
+  issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail.filter(Boolean).join(' '), { refs: refs.map(itemRefKey) }, [actionID]));
+}
+
+// The merge entries of each group the scan will offer as a merge, by group index: built once, for
+// the registry lookup and for the plan. It reads every offered record, so it yields by records read,
+// as every other per-record pass does (tests/scan-yields.test.js bounds the stretch between yields).
+async function mergeOfferEntries(groups, classifications, alreadyOffered, options = {}) {
+  const entries = new Map();
+  let read = 0;
+  for (let index = 0; index < groups.length; index += 1) {
+    if (!classifications[index].mergeable || alreadyOffered.has(index)) continue;
+    const groupEntries = [];
+    for (const item of groups[index]) {
+      await maybeYield(read, options, 'duplicate-classes');
+      read += 1;
+      groupEntries.push(mergeGroupEntry(item));
+    }
+    entries.set(index, groupEntries);
+  }
+  return entries;
+}
+
+/**
+ * The registrars' records for the merge offers' DOIs, asked once for the whole run.
+ *
+ * Only the groups offered as merges are asked about: a refused group writes nothing, so there is
+ * nothing to correct on it. Core does not fetch; the caller passes the resolver (bootstrap's
+ * lookupRegistryRecords), and without one nothing is checked. The scan and Reconcile Duplicates
+ * both ask through here.
+ *
+ * @param {object[][]} groupEntries the merge entries of each offered group
+ * @param {object} options resolveRegistryRecords(dois), and onYield for the progress window
+ * @returns {Promise<{records: Map, unchecked: Set}|null>} null when there is no resolver
+ */
+async function registryForOffers(groupEntries, options = {}) {
+  if (typeof options.resolveRegistryRecords !== 'function') return null;
+  const dois = new Set(groupEntries.flat().map((entry) => registryDoiOf(entry)).filter(Boolean));
+  if (!dois.size) return { records: new Map(), unchecked: new Set() };
+  // Said to the progress window before the wait, which is the network's, not the scan's.
+  if (options.onYield) await options.onYield(0, 'duplicate-registry');
+  return options.resolveRegistryRecords([...dois]);
 }
 
 // The preview's rule for a refused group. A rule is a category plus a label, and each rule keeps up
@@ -3132,6 +3193,7 @@ const healthApi = {
   recordName,
   ruleNameOf,
   mergeableFromItem,
+  registryForOffers,
   mergeGroupEntry,
   planRecordsFromItems,
   createRepairPlan,

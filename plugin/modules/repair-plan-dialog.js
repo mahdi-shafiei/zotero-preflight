@@ -75,6 +75,12 @@ function describeCreatorsChange(change) {
     : `set ${plural(count, 'creator')}`;
 }
 
+// A merge's correction names the registrar its value comes from, so a person can see that a
+// replaced title or author list is the registered record's and not a guess.
+function fromSource(text, change) {
+  return change.source ? `${text} (from the registered record at ${change.source})` : text;
+}
+
 // What the merge carries besides its fields is core's describeMergeCarry, shared with Reconcile
 // Duplicates' text preview.
 function describeItemMerge(change, label) {
@@ -90,9 +96,9 @@ function describeItemMerge(change, label) {
 
 // One describer per change kind, each given the change and a ref-to-label function.
 const CHANGE_DESCRIBERS = new Map([
-  ['setFields', (change) => fieldWrites(change.fields, change.overwrite) || change.kind],
+  ['setFields', (change) => fromSource(fieldWrites(change.fields, change.overwrite) || change.kind, change)],
   ['setItemType', describeTypeChange],
-  ['setCreators', describeCreatorsChange],
+  ['setCreators', (change) => fromSource(describeCreatorsChange(change), change)],
   ['mergeDuplicateItems', describeItemMerge],
   ['mergeAttachmentMetadata', (change, label) => `keep attachment ${label(change.keep)}; trash ${(change.trash || []).map(label).join(', ') || '(none)'}`],
   ['addTags', (change) => `add tags: ${quoteList(change.tags)}`],

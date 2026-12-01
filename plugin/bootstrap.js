@@ -27,6 +27,8 @@ const SCAN_PHASE_GROUP = Object.freeze({
   'duplicate-buckets': 'duplicates',
   'duplicate-scoring': 'duplicates',
   'duplicate-classes': 'duplicates',
+  // The merge offers checked against their registrars, part of the duplicate check's one bar.
+  'duplicate-registry': 'duplicates',
   duplicates: 'duplicates',
   attachments: 'attachments',
   tags: 'tags',
@@ -119,6 +121,7 @@ var PaperReconciler = {
     'core/declined.js',
     'core/patents.js',
     'modules/arxiv.js',
+    'modules/registry-lookup.js',
     'modules/duplicates.js',
     'modules/duplicates-runtime.js',
     // Before health-runtime.js, which reads createNoticeBatcher off this object at load time.
@@ -237,6 +240,18 @@ var PaperReconciler = {
     'declinedKeysFor',
     'describeMergeOffer',
     'describeMergeCarry',
+    'mergeCorrectionChanges',
+    'verifyAgainstRegistry',
+    'registryCorrections',
+    'replacesExistingValue',
+    'acceptsIncomingCreators',
+    'identityEvidence',
+    'sleep',
+    'describeVerification',
+    'registryForOffers',
+    'registryDoiOf',
+    'crossrefWorkToRecord',
+    'dataciteToRecord',
     'decodeDoiEscapes',
     'duplicatePdfChange',
     'filterDeclinedFromPlan',
@@ -841,6 +856,7 @@ var PaperReconciler = {
     // kept rather than dropped.
     const scanned = await this.createDuplicateRepairPlan(items, {
       ...this.readHealthOptions(),
+      resolveRegistryRecords: (dois) => this.resolveRegistryRecords(dois),
       enrichment,
       confirmedPublishedDois,
       itemTypeSchema: this.itemTypeSchema(),
@@ -1102,7 +1118,7 @@ var PaperReconciler = {
     const scanned = await this.PaperReconcilerCore.createHealthScan({
       items: snapshots,
       scope,
-      options
+      options: { resolveRegistryRecords: (dois) => this.resolveRegistryRecords(dois), ...options }
     });
     const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
     // Said out loud, as the OpenAlex and duplicate commands already do: an empty scan used to end
@@ -1260,6 +1276,20 @@ var PaperReconciler = {
   async moveAttachmentChildren(from, to) {
     await Zotero.Items.moveChildItems(from, to, { includeTrashed: true, skipEditCheck: true });
     await this.moveRelations(from, to);
+  },
+
+  /**
+   * The registrars' records for a scan's merge offers (modules/registry-lookup.js).
+   *
+   * Handed to the scan as a resolver, because core does not fetch. Paced and batched within each
+   * service's own stated limits, with this plugin's request timeout; a registrar that cannot be
+   * reached leaves its DOIs unchecked, which the offer says.
+   *
+   * @param {string[]} dois the merge offers' DOIs
+   * @returns {Promise<{records: Map, unchecked: Set}>}
+   */
+  resolveRegistryRecords(dois) {
+    return this.lookupRegistryRecords(dois, { timeoutMs: this.readRequestTimeoutMs() });
   },
 
   /**

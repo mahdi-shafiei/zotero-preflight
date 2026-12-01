@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./openalex') }
   : root.PaperReconcilerCore;
-const { normalizeComparisonText, normalizeComparableTitle } = core;
+const { normalizeComparisonText, normalizeComparableTitle, sanitizeFieldText, isDiscriminatingTitle } = core;
 
 // What a registry -- OpenAlex, or a DOI's registrar -- may say about a record the library holds:
 // whether the work it returned is the record's own paper, and which of its values may replace the
@@ -179,11 +179,362 @@ function sharedShare(left, right) {
   return shared / Math.min(leftSet.size, rightSet.size);
 }
 
+// ---------------------------------------------------------------------------------------------
+// A DOI's registrar, read into one shape. A merge corrects a record from its registrar's record, so
+// Crossref's and DataCite's JSON are both reduced to the fields a correction can write. Both keep a
+// person's given and family names apart, which is what lets a record whose authors a PDF import
+// garbled be corrected rather than guessed at.
+
+// arXiv registers every deposit at DataCite under this prefix (info.arxiv.org/help/doi).
+const ARXIV_DOI_PREFIX = '10.48550/arxiv.';
+
+// A DOI written as a link or with its scheme, as a record sometimes holds it.
+const DOI_PREFIX_RX = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i;
+
+/**
+ * The DOI a record's registrar holds it under: its own DOI, or arXiv's for a bare arXiv id.
+ *
+ * @param {object} [entry] a record with DOI and arxivId
+ * @returns {string} the DOI in lower case, or '' when the record has neither
+ */
+function registryDoiOf({ DOI = '', arxivId = '' } = {}) {
+  const doi = `${DOI || ''}`.trim().replace(DOI_PREFIX_RX, '').toLowerCase();
+  if (doi) return doi;
+  return arxivId ? `${ARXIV_DOI_PREFIX}${`${arxivId}`.toLowerCase()}` : '';
+}
+
+const firstOf = (value) => (Array.isArray(value) ? value[0] : value) || '';
+// A registry value as text: absent, null and numbers read the same as the library's fields.
+const textOf = (value) => (value === undefined || value === null ? '' : `${value}`);
+
+function personOrName(given, family, name) {
+  if (family) return { creatorType: 'author', firstName: `${given || ''}`.trim(), lastName: `${family}`.trim() };
+  return { creatorType: 'author', name: `${name || ''}`.trim() };
+}
+
+// Crossref's date-parts is [[year, month, day]] with any tail missing, as YYYY, YYYY-MM or
+// YYYY-MM-DD.
+function crossrefDate(issued) {
+  const [year, month, day] = issued?.['date-parts']?.[0] || [];
+  if (!year) return '';
+  return [year, month, day].filter(Boolean).map((part, index) => (index ? `${part}`.padStart(2, '0') : `${part}`)).join('-');
+}
+
+/**
+ * One Crossref work (api.crossref.org/works, `message.items[]`) as a registry record.
+ *
+ * @param {object} work
+ * @returns {object} source, DOI, title, creators, date, publicationTitle, volume, issue, pages
+ */
+function crossrefWorkToRecord(work = {}) {
+  return {
+    source: 'Crossref',
+    type: `${work.type || ''}`,
+    DOI: `${work.DOI || ''}`.toLowerCase(),
+    title: sanitizeFieldText(firstOf(work.title)),
+    creators: (work.author || []).map((author) => personOrName(author.given, author.family, author.name)),
+    date: crossrefDate(work.issued),
+    publicationTitle: sanitizeFieldText(firstOf(work['container-title'])),
+    volume: `${work.volume || ''}`,
+    issue: `${work.issue || ''}`,
+    pages: `${work.page || ''}`
+  };
+}
+
+function dataciteCreator(creator = {}) {
+  const personal = creator.nameType !== 'Organizational';
+  return personal ? personOrName(creator.givenName, creator.familyName, creator.name) : personOrName('', '', creator.name);
+}
+
+function datacitePages(container = {}) {
+  return [container.firstPage, container.lastPage].filter(Boolean).join('-');
+}
+
+/**
+ * One DataCite deposit (api.datacite.org/dois, `data[]`) as a registry record.
+ *
+ * @param {object} item
+ * @returns {object} the same shape as crossrefWorkToRecord's
+ */
+function dataciteToRecord(item = {}) {
+  const attributes = item.attributes || {};
+  const container = attributes.container || {};
+  return {
+    source: 'DataCite',
+    type: textOf(attributes.types?.resourceTypeGeneral),
+    DOI: textOf(attributes.doi || item.id).toLowerCase(),
+    title: sanitizeFieldText(firstOf(attributes.titles).title),
+    creators: (attributes.creators || []).map(dataciteCreator),
+    date: textOf(attributes.publicationYear),
+    publicationTitle: sanitizeFieldText(container.title),
+    volume: textOf(container.volume),
+    issue: textOf(container.issue),
+    pages: datacitePages(container)
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a registrar's record may correct on the record a merge keeps. A correction is written, so
+// each rule says why the registrar's value is the better one, and anything the rules do not cover
+// is left as the library holds it.
+
+// "R.", "S.-a.", "P.-Y.", "A. P.": a given name reduced to initials.
+const INITIALS_RX = /^\p{Lu}\.?(?:[\s.-]*\p{Lu}\.?)*$/u;
+
+// A single-field creator's text. A snapshot carries it as `name`; a live Zotero item's
+// getCreators() returns its own records, which mark it fieldMode 1 and keep it in lastName.
+function singleFieldName(creator = {}) {
+  if (creator.name !== undefined) return `${creator.name || ''}`.trim();
+  return creator.fieldMode === 1 ? `${creator.lastName || ''}`.trim() : null;
+}
+
+function isInitialsOnly(creator) {
+  const single = singleFieldName(creator);
+  return INITIALS_RX.test(single === null ? `${creator.firstName || ''}`.trim() : single);
+}
+
+/**
+ * Whether an author list has the shape a PDF import garbles it into.
+ *
+ * Measured 2026-11-30 on a collection holding every record Zotero flags as a duplicate: the first
+ * author arrives as a bare single-field surname, and every later given name is the NEXT person's
+ * initial ("Merzbacher, T." for Charlotte Merzbacher), often with a trailing initial on its own.
+ * The surnames survive; the given names do not. 106 of the records checked held this shape.
+ *
+ * @param {object[]} creators a snapshot's or a live item's creators
+ * @returns {boolean}
+ */
+function isGarbledCreatorList(creators = []) {
+  if (creators.length < 2) return false;
+  const first = singleFieldName(creators[0]);
+  if (!first || /\s/.test(first)) return false;
+  return creators.slice(1).some(isInitialsOnly);
+}
+
+// German transliteration, so "Fuegger" and "Függer" meet once diacritics are folded.
+const TRANSLITERATION_RX = /([aou])e/g;
+
+function surnameTokens(creators = []) {
+  const tokens = new Set();
+  for (const creator of creators) {
+    if (isInitialsOnly(creator)) continue;
+    const surname = singleFieldName(creator) ?? `${creator.lastName || ''}`;
+    for (const token of normalizeComparisonText(surname).replace(TRANSLITERATION_RX, '$1').split(' ')) {
+      if (token.length > 1) tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
+// At least this share of the shorter list's surnames must appear in the other. Chosen, not fitted:
+// it tolerates one late difference in a list of five, a compound surname split two ways, and a
+// particle one side keeps apart -- the cases measured against the registrars on 2026-11-30 -- and
+// nothing looser.
+const SURNAME_AGREEMENT = 0.8;
+
+/**
+ * Whether two author lists name the same people, by surname.
+ *
+ * Tolerant on purpose: compared on exact ordered names, 33 correct records read as wrong, for
+ * particles ("Impe" / "van Impe"), compound surnames ("Hernández" / "Venegas"), transliteration
+ * ("Froehlich" / "Fröhlich"), trailing initials and long lists.
+ *
+ * @param {object[]} held the record's creators
+ * @param {object[]} incoming the registrar's creators
+ * @returns {boolean}
+ */
+function surnamesAgree(held = [], incoming = []) {
+  const heldTokens = surnameTokens(held);
+  const incomingTokens = surnameTokens(incoming);
+  const [shorter, longer] = heldTokens.size <= incomingTokens.size ? [heldTokens, incomingTokens] : [incomingTokens, heldTokens];
+  if (!shorter.size) return false;
+  let shared = 0;
+  for (const token of shorter) if (longer.has(token)) shared += 1;
+  return shared / shorter.size >= SURNAME_AGREEMENT;
+}
+
+/**
+ * Whether the registrar's author list may replace the record's.
+ *
+ * Where the record has none; where it holds a garbled list whose surnames the registrar's agree
+ * with; or where the registrar's is longer (acceptsIncomingCreators) and agrees. A clean list of
+ * the same people is never rewritten.
+ *
+ * @param {object[]} held the record's creators
+ * @param {object[]} incoming the registrar's creators
+ * @returns {boolean}
+ */
+function acceptsRegistryCreators(held = [], incoming = []) {
+  if (!incoming.length) return false;
+  if (!held.length) return true;
+  if (isGarbledCreatorList(held)) return surnamesAgree(held, incoming);
+  return acceptsIncomingCreators(held, incoming) && surnamesAgree(held, incoming);
+}
+
+const BASE_CORRECTABLE_FIELDS = Object.freeze(['title', 'date']);
+const JOURNAL_FIELDS = Object.freeze(['publicationTitle', 'volume', 'issue', 'pages']);
+// A registrar's journal fields belong on a journal article, and on nothing else: a preprint has no
+// publicationTitle, and a conference paper's venue is a different field.
+const JOURNAL_RECORD_TYPES = new Set(['journal-article', 'JournalArticle']);
+
+function correctableFields(entry, record) {
+  const journal = entry.itemType === 'journalArticle' && JOURNAL_RECORD_TYPES.has(record.type);
+  return journal ? [...BASE_CORRECTABLE_FIELDS, ...JOURNAL_FIELDS] : BASE_CORRECTABLE_FIELDS;
+}
+
+// A title the registrar holds equally, case and punctuation aside, is not replaced: that would
+// trade the library's casing for the registrar's, which is sometimes upper case throughout.
+function sameTitle(held, incoming) {
+  return normalizeComparableTitle(held) === normalizeComparableTitle(incoming);
+}
+
+// A title too short to name a paper -- "ESMC (paper)", "Vermeer (paper)" -- is a label, not a
+// title, by the repository's own floor (isDiscriminatingTitle).
+function isPlaceholderTitle(title) {
+  return !isDiscriminatingTitle(normalizeComparisonText(title || ''));
+}
+
+function fieldCorrection(field, held, incoming) {
+  if (!incoming) return null;
+  if (!held) return 'fill';
+  if (held === incoming || (field === 'title' && sameTitle(held, incoming))) return null;
+  // A placeholder is replaced by the paper's title: verifyAgainstRegistry only accepts a record
+  // for a placeholder once the authors have confirmed it.
+  if (field === 'title' && isPlaceholderTitle(held)) return 'replace';
+  return replacesExistingValue(field, held, incoming) ? 'replace' : null;
+}
+
+/**
+ * What a registrar's record corrects on the record a merge keeps.
+ *
+ * A blank field is filled. A held value is replaced only where replacesExistingValue allows it --
+ * a title only by one that contains it and is not shorter, so a later version's title never
+ * replaces an earlier one's; a venue only when it is a placeholder. Authors by
+ * acceptsRegistryCreators.
+ *
+ * @param {object} entry the kept record's merge entry
+ * @param {object} record the registrar's record, already shown to be this paper
+ * @returns {{fills: object, replacements: object, creators: object[]|null, source: string}}
+ */
+function registryCorrections(entry = {}, record = {}) {
+  const creators = entry.creatorsRead === false ? { creators: null } : creatorCorrection(entry.creators || [], record.creators || []);
+  return { ...fieldCorrections(entry, record), ...creators, source: textOf(record.source) };
+}
+
+function fieldCorrections(entry, record) {
+  const fills = {};
+  const replacements = {};
+  for (const field of correctableFields(entry, record)) {
+    const verdict = fieldCorrection(field, textOf(entry[field]).trim(), textOf(record[field]).trim());
+    if (verdict === 'fill') fills[field] = record[field];
+    if (verdict === 'replace') replacements[field] = record[field];
+  }
+  return { fills, replacements };
+}
+
+function creatorCorrection(held, incoming) {
+  if (!acceptsRegistryCreators(held, incoming)) return { creators: null };
+  return { creators: incoming, replacesCreators: held.length > 0 };
+}
+
+/**
+ * Whether the registrar's record for the kept record's DOI is the paper of that DOI.
+ *
+ * The DOI is the kept record's own, or the one the merge carries onto it, or arXiv's for a bare
+ * arXiv id. 'verified' where the kept record confirms it -- its title corroborates the registrar's,
+ * or its title is a placeholder and its authors agree -- or, for a kept PLACEHOLDER only, where
+ * another record holding the same DOI confirms it: measured 2026-11-30, every kept placeholder
+ * record had no authors, while the other record held the same DOI, the title and the authors. A
+ * kept record with a real title that does not corroborate is another version's (the registrar
+ * holds the latest), and taking that version's authors under this one's title made three records
+ * of no version at all. So that is 'differentTitle', and nothing is corrected. An unreachable
+ * registrar is 'unchecked', never 'unregistered'.
+ *
+ * @param {object} entry the kept record's merge entry
+ * @param {object} updates the fields the merge carries onto it
+ * @param {{records: Map, unchecked: Set}} registry what lookupRegistryRecords returned
+ * @param {object[]} [others] the other records' merge entries
+ * @returns {{status: string, DOI?: string, source?: string, record?: object}}
+ */
+function verifyAgainstRegistry(entry = {}, updates = {}, registry = {}, others = []) {
+  const DOI = registryDoiOf({ DOI: entry.DOI || updates.DOI, arxivId: entry.arxivId });
+  if (!DOI) return { status: 'noIdentifier' };
+  const found = registryAnswer(DOI, registry);
+  if (!found.record) return found;
+  const verified = isSamePaper(entry, found.record) || confirmedForPlaceholder(entry, others, DOI, found.record);
+  return { status: verified ? 'verified' : 'differentTitle', DOI, source: found.record.source, record: found.record };
+}
+
+// A placeholder belongs to no version, so another record holding the same DOI may confirm it.
+function confirmedForPlaceholder(entry, others, DOI, record) {
+  if (!isPlaceholderTitle(entry.title)) return false;
+  return others.some((other) => registryDoiOf(other) === DOI && isSamePaper(other, record));
+}
+
+// The titles corroborate; or the record's title is only a placeholder, which can neither confirm
+// nor refute a DOI, and the authors the scan read agree with the registrar's.
+function isSamePaper(entry, record) {
+  if (doiTitleEvidence(textOf(entry.title), textOf(record.title)) === 'consistent') return true;
+  if (!isPlaceholderTitle(entry.title) || entry.creatorsRead === false) return false;
+  return surnamesAgree(entry.creators || [], record.creators || []);
+}
+
+// What the registrars said about one DOI: a record, nothing, or nothing because none answered.
+function registryAnswer(DOI, { records = new Map(), unchecked = new Set() } = {}) {
+  if (unchecked.has(DOI)) return { status: 'unchecked', DOI };
+  const record = records.get(DOI);
+  return record ? { record } : { status: 'unregistered', DOI };
+}
+
+// The corrected fields in a person's words, in the order the preview lists them.
+const SPOKEN_FIELDS = Object.freeze({ title: 'title', date: 'date', publicationTitle: 'journal', volume: 'volume', issue: 'issue', pages: 'pages' });
+
+function correctedParts(corrections) {
+  const fields = Object.keys({ ...corrections.replacements, ...corrections.fills });
+  const parts = Object.keys(SPOKEN_FIELDS).filter((field) => fields.includes(field)).map((field) => SPOKEN_FIELDS[field]);
+  return corrections.creators ? [...parts, 'authors'] : parts;
+}
+
+function spoken(parts) {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+const VERIFICATION_SENTENCES = Object.freeze({
+  differentTitle: (v) => `The registered record at ${v.source} for its DOI has a different title, so nothing is corrected from it.`,
+  unchecked: () => 'Its DOI could not be checked against its registrar, so nothing was corrected.',
+  unregistered: () => 'Its DOI was not found at Crossref or DataCite: no registrar holds it, so nothing was corrected.'
+});
+
+/**
+ * What the check against the registrar found, in one sentence for the offer's detail.
+ *
+ * @param {object|null} verification verifyAgainstRegistry's result, or null when nothing was asked
+ * @param {object|null} corrections registryCorrections' result
+ * @returns {string} '' when there was nothing to check
+ */
+function describeVerification(verification, corrections) {
+  if (!verification || verification.status === 'noIdentifier') return '';
+  const say = VERIFICATION_SENTENCES[verification.status];
+  if (say) return say(verification);
+  const parts = corrections ? correctedParts(corrections) : [];
+  const found = parts.length ? `corrects the ${spoken(parts)}` : 'nothing to correct';
+  return `Checked against the registered record at ${verification.source}: ${found}.`;
+}
+
 const registryApi = {
   replacesExistingValue,
   acceptsIncomingCreators,
   identityEvidence,
-  doiTitleEvidence
+  doiTitleEvidence,
+  registryDoiOf,
+  crossrefWorkToRecord,
+  dataciteToRecord,
+  isGarbledCreatorList,
+  surnamesAgree,
+  acceptsRegistryCreators,
+  registryCorrections,
+  verifyAgainstRegistry,
+  describeVerification
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = registryApi;

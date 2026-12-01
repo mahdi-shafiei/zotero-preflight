@@ -1,14 +1,15 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('../core/common'), ...require('../core/duplicates'), ...require('../core/duplicate-classes'), ...require('../core/item-types') }
+  ? { ...require('../core/common'), ...require('../core/registry'), ...require('../core/duplicates'), ...require('../core/duplicate-classes'), ...require('../core/item-types') }
   : root.PaperReconcilerCore;
 const health = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
-  typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry } = core;
-const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
+  typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
+  mergeCorrectionChanges, describeVerification } = core;
+const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -119,8 +120,8 @@ function mergeEntriesOf(group) {
  * @param {object[][]} groups live items, grouped
  * @returns {object[]} one plan per group
  */
-root.buildMergePlans = function buildMergePlans(groups) {
-  return groups.map((group) => buildMergePlan(mergeEntriesOf(group)));
+root.buildMergePlans = function buildMergePlans(groups, { registry = null } = {}) {
+  return groups.map((group) => buildMergePlan(mergeEntriesOf(group), { registry }));
 };
 
 // `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
@@ -246,6 +247,18 @@ function typeCorrectionChange(item, change, schema) {
   };
 }
 
+// The selection's duplicate groups, with the thresholds and weights under either of their names.
+function findGroupsFor(items, { duplicateThreshold, duplicateWeights, threshold, weights, enrichment = null }) {
+  return root.findDuplicateGroups(items, {
+    duplicateThreshold: duplicateThreshold ?? threshold,
+    duplicateWeights: duplicateWeights ?? weights,
+    // Forwarded, not optional. The registry answer fills a blank DOI or arXiv id that detection
+    // scores, so a caller that resolved one and could not pass it on would find fewer duplicates
+    // than the older command did with the same selection.
+    enrichment
+  });
+}
+
 /**
  * The repair plan for a selection's duplicates: what each group IS, and what may be done to it.
  *
@@ -254,23 +267,23 @@ function typeCorrectionChange(item, change, schema) {
  * same action as a type change, because `applyAction` saves a change's items only after every
  * change has run and the merge would see an unsaved type.
  *
+ * A merge offer is checked against its DOI's registrar first, where a resolver is given, and what
+ * that record shows to be wrong is corrected in front of the merge, as the library scan does.
+ *
  * @param {object[]} [items] the selected live items
  * @param {object} [options] scope, thresholds, weights, itemTypeSchema, confirmedPublishedDois,
- *   enrichment
+ *   enrichment, resolveRegistryRecords
  * @returns {Promise<object>} a repair plan
  */
-async function createDuplicateRepairPlan(items = [], { scope = {}, duplicateThreshold, duplicateWeights, threshold, weights, itemTypeSchema = null, confirmedPublishedDois = null, enrichment = null } = {}) {
-  const groups = root.findDuplicateGroups(items, {
-    duplicateThreshold: duplicateThreshold ?? threshold,
-    duplicateWeights: duplicateWeights ?? weights,
-    // Forwarded, not optional. The registry answer fills a blank DOI or arXiv id that detection
-    // scores, so a caller that resolved one and could not pass it on would find fewer duplicates
-    // than the older command did with the same selection.
-    enrichment
-  });
+async function createDuplicateRepairPlan(items = [], options = {}) {
+  const { scope = {}, itemTypeSchema = null, confirmedPublishedDois = null } = options;
+  const groups = findGroupsFor(items, options);
+  const classifications = groups.map((group) => classifyDuplicateGroup(group, { confirmedPublishedDois }));
+  const offered = groups.filter((_group, index) => classifications[index].mergeable).map(mergeEntriesOf);
+  const registry = await registryForOffers(offered, options);
   const sink = { issues: [], actions: [] };
   for (let index = 0; index < groups.length; index += 1) {
-    planDuplicateGroup(groups[index], index, { confirmedPublishedDois, itemTypeSchema }, sink);
+    planDuplicateGroup(groups[index], index, { classified: classifications[index], itemTypeSchema, registry }, sink);
   }
   const { issues, actions } = sink;
   return createRepairPlan({
@@ -293,9 +306,8 @@ function duplicatePlanScope(scope, items) {
 
 // One group's actions and finding: a merge offer when it is mergeable, otherwise any justified
 // type corrections and a report.
-function planDuplicateGroup(group, index, { confirmedPublishedDois, itemTypeSchema }, sink) {
-  const classified = classifyDuplicateGroup(group, { confirmedPublishedDois });
-  const plan = root.buildMergePlans([group])[0];
+function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry }, sink) {
+  const plan = root.buildMergePlans([group], { registry: classified.mergeable ? registry : null })[0];
   const refs = [plan.survivor, ...(plan.mergeFrom || [])];
   const actionID = `duplicates-${index + 1}`;
   const evidence = {
@@ -318,8 +330,9 @@ function planDuplicateGroup(group, index, { confirmedPublishedDois, itemTypeSche
   pushClassReport(classified, plan, corrections, { refs, actionID, actionIDs, evidence }, sink);
 }
 
+// Correction first, then the merge (decided 2026-11-30), as the library scan offers it.
 function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
-  const changes = [{ kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
+  const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
   const pdfChange = duplicatePdfChange(group);
   if (pdfChange) changes.push(pdfChange);
   sink.actions.push({
@@ -336,7 +349,7 @@ function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
     severity: 'warning',
     itemRefs: refs,
     title: 'Duplicate records',
-    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(mergeEntriesOf(group))].filter(Boolean).join(' '),
+    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(mergeEntriesOf(group)), describeVerification(plan.verification, plan.corrections)].filter(Boolean).join(' '),
     evidence,
     actionIDs: [actionID]
   });
