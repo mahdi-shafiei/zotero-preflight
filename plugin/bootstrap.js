@@ -252,7 +252,7 @@ var PaperReconciler = {
     'registryDoiOf',
     'mergeOfferRisk',
     'isMergeOffer',
-    'MERGE_OFFER_LABELS',
+    'MERGE_OFFER_LABEL',
     'registryVerdict',
     'mergeCorrectionChanges',
     'verifyAgainstRegistry',

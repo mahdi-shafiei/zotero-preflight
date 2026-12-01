@@ -2,11 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createHealthScan } = require('../plugin/core/health');
-const { buildMergePlan, mergeOfferRisk, isMergeOffer, MERGE_OFFER_LABELS, describeMergeCarry, mergeNoteHtml } = require('../plugin/core/duplicates');
+const { buildMergePlan, mergeOfferRisk, isMergeOffer, MERGE_OFFER_LABEL, describeMergeCarry, mergeNoteHtml } = require('../plugin/core/duplicates');
 const { createRepairPlanDialogModel } = require('../plugin/modules/repair-plan-dialog');
 const { DOI, TITLE, CLEAN_AUTHORS, GARBLED_AUTHORS, REGISTERED, snapshot, resolver } = require('./helpers/registry-records');
 
-// A merge offer is safe -- ticked when the preview opens -- only where the DOI's registrar shows the
+// A merge offer is safe -- ticked when the preview opens, and by Select Safe -- only where the DOI's
+// registrar shows the
 // records are one paper and nothing identifying disagrees. Measured 2026-12-01 over the 269 merge
 // offers of a 5,891-record collection: 126 pass. Any one failing condition leaves the offer for
 // review, and the offer says which.
@@ -24,10 +25,12 @@ async function offerOf(items, resolve = resolver().resolve, keptRecord) {
 
 // ------------------------------------------------------------------ safe
 
-test('two records the registrar confirms as one paper make a safe offer, under its own label', async () => {
+// One label for every merge offer: the recorded decision that the safe tier needs no UI change
+// (2026-11-30). Safe and review differ in risk only.
+test('two records the registrar confirms as one paper make a safe offer, under the merge offer\'s one label', async () => {
   const { action, issue } = await offerOf([kept(), other()]);
   assert.equal(action.risk, 'safe');
-  assert.equal(action.label, MERGE_OFFER_LABELS.safe);
+  assert.equal(action.label, MERGE_OFFER_LABEL);
   assert.match(issue.detail, /Safe: Crossref confirms every record is this paper/, issue.detail);
 });
 
@@ -49,7 +52,7 @@ for (const [what, items, resolve, reason] of [
   test(`the offer is left for review when ${what}`, async () => {
     const { action, issue } = await offerOf(items(), resolve ? resolve() : undefined);
     assert.equal(action.risk, 'review');
-    assert.equal(action.label, MERGE_OFFER_LABELS.review);
+    assert.equal(action.label, MERGE_OFFER_LABEL);
     assert.match(issue.detail, reason, issue.detail);
   });
 }
@@ -84,11 +87,9 @@ test('the preview ticks a safe merge when it opens, and a merge for review is le
   assert.equal(viewOf(review.plan).selectedByDefault, false);
 });
 
-test('both labels are merge offers, and nothing else is', () => {
-  const change = { kind: 'mergeDuplicateItems' };
-  assert.ok(isMergeOffer({ label: MERGE_OFFER_LABELS.safe, changes: [change] }));
-  assert.ok(isMergeOffer({ label: MERGE_OFFER_LABELS.review, changes: [change] }));
-  assert.ok(!isMergeOffer({ label: MERGE_OFFER_LABELS.review, changes: [{ kind: 'reportOnly' }] }));
+test('a merge offer is told by its change, and nothing else is one', () => {
+  assert.ok(isMergeOffer({ label: MERGE_OFFER_LABEL, changes: [{ kind: 'mergeDuplicateItems' }] }));
+  assert.ok(!isMergeOffer({ label: MERGE_OFFER_LABEL, changes: [{ kind: 'reportOnly' }] }));
 });
 
 test('Reconcile Duplicates marks the same confirmed pair safe', async () => {
@@ -105,7 +106,7 @@ test('Reconcile Duplicates marks the same confirmed pair safe', async () => {
   });
   const action = plan.actions.find(isMergeOffer);
   assert.equal(action.risk, 'safe');
-  assert.equal(action.label, MERGE_OFFER_LABELS.safe);
+  assert.equal(action.label, MERGE_OFFER_LABEL);
 });
 
 // ------------------------------------------------------------------ what a correction replaces

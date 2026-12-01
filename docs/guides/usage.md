@@ -32,8 +32,10 @@ is why the preview groups them and lists each rule a page at a time.
 
 - **Changes to review** come first. Each line is a rule, with how many of its rows you have
   selected. Open a rule to list its rows, then select a row to see what it would write.
-- **safe** and **review** describe each change. Safe changes that write something arrive selected;
-  review changes, merges among them, never do. Only a rule whose every row is safe offers one checkbox
+- **safe** and **review** describe each change. Safe changes that write something arrive selected,
+  and **Select Safe** selects them again; review changes never do. A merge is safe only when the
+  DOI's registrar shows the records are one paper and nothing identifying disagrees; the detail pane
+  says why it is safe, or what leaves it for review. Only a rule whose every row is safe offers one checkbox
   for the whole rule. A review rule is selected row by row.
 - **Reported only, nothing to apply** holds findings to fix by hand. Its rows have no checkbox.
 - **Previously dismissed** appears when you have dismissed findings before. Select **Restore** in

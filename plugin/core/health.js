@@ -30,7 +30,7 @@ const {
   MERGE_UPDATE_FIELDS,
   citedFieldsBeyondMerge,
   mergeOfferRisk,
-  MERGE_OFFER_LABELS,
+  MERGE_OFFER_LABEL,
   itemRef,
   itemRefKey,
   getAttachmentField,
@@ -2713,7 +2713,7 @@ function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRec
   if (pdfChange) changes.push(pdfChange);
   const { risk, reason } = mergeOfferRisk(entries, plan, registry, { pdfChange });
   const detail = [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason];
-  actions.push(makeAction(actionID, 'duplicates', risk, MERGE_OFFER_LABELS[risk], refs, changes));
+  actions.push(makeAction(actionID, 'duplicates', risk, MERGE_OFFER_LABEL, refs, changes));
   issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail.filter(Boolean).join(' '), { refs: refs.map(itemRefKey) }, [actionID]));
 }
 

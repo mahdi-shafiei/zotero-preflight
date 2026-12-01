@@ -18,8 +18,10 @@ scan -> repair plan -> preview: you select changes -> apply the selected ones ->
 ```
 
 - Each row shows the record, what the change would write, and why the scan proposes it.
-- **safe** changes that write something arrive selected. **review** changes, merges among them, are
-  selected one by one.
+- **safe** changes that write something arrive selected, and **Select Safe** selects them again.
+  **review** changes are selected one by one. A merge is safe only when the DOI's registrar shows
+  the records are one paper and nothing identifying disagrees; every other merge is for review, and
+  says why.
 - **Report-only** findings, such as a record with no DOI to recover, have no checkbox and cannot be
   applied. Fix them by hand, or dismiss them.
 - Filters by category, risk and text narrow the list. A filter only hides rows: a selected row it
@@ -58,7 +60,7 @@ Right-click records in the item list and open **Paper Reconciler**:
 | **Scan Selected Items** | A health scan of the selected records. |
 | **Scan Current Collection** | The same scan over the selected collection. |
 | **Scan Current Library** | The same scan over the selected library, loaded in batches so Zotero stays responsive. |
-| **Reconcile Duplicates** | Looks the selected records up at arXiv, groups duplicates and previews the merges. A merge moves child attachments and notes to the record it keeps, merges safe metadata into it, moves the other records to the Trash, and collapses content-equivalent PDFs. |
+| **Reconcile Duplicates** | Looks the selected records up at arXiv, groups duplicates and previews the merges. Before a merge, the kept record is checked against its DOI's registrar and corrected where the registrar shows it is wrong. A merge moves child attachments and notes to the record it keeps, fills its blank fields from the others, keeps in a note, "Values from merged records", the values the others hold differently, moves the other records to the Trash, and collapses content-equivalent PDFs. |
 | **Update Metadata from OpenAlex** | Looks each selected record up at OpenAlex and previews field changes. It fills blank fields, replaces a value only in a few narrow cases, and finds a missing DOI through a high-confidence title match, which arrives unselected. It offers nothing from a DOI whose record has a different title, and reports it instead. With a USPTO API key set, US patents are looked up at USPTO instead. |
 | **Check DOI Registration** | Asks doi.org whether each selected record's DOI is registered, one at a time, and reports every DOI it has no record of: cut, mistyped or never deposited. A lookup that fails is reported as unchecked, never as unregistered. Nothing is written. |
 

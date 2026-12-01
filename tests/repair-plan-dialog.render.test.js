@@ -233,21 +233,23 @@ test('only a rule whose every row is safe offers one tick for all of it', () => 
   assert.equal(bulk('Merge duplicate records'), undefined, 'a merge trashes a record, so never in bulk');
 });
 
-// A merge offer the DOI's registrar confirms is safe (core/duplicates.js mergeOfferRisk), under its
-// own label, so its rule is ticked when the preview opens and can be ticked whole. A merge left for
-// review keeps the rule above: row by row.
-test('safe merges form their own rule, ticked when the preview opens; merges for review stay row by row', () => {
-  const { MERGE_OFFER_LABELS } = require('../plugin/core/duplicates');
+// A merge offer the DOI's registrar confirms is safe (core/duplicates.js mergeOfferRisk), under the
+// merge offer's one label (decided 2026-11-30: the safe tier needs no UI change). It is ticked when
+// the preview opens and by Select Safe; a rule holding merges for review too is ticked row by row.
+test('a safe merge is ticked when the preview opens and by Select Safe, in one rule with merges for review', () => {
+  const { MERGE_OFFER_LABEL } = require('../plugin/core/duplicates');
   const merge = (id, risk, keys) => ({
-    id, category: 'duplicates', risk, label: MERGE_OFFER_LABELS[risk], itemRefs: keys.map(ref),
+    id, category: 'duplicates', risk, label: MERGE_OFFER_LABEL, itemRefs: keys.map(ref),
     changes: [{ kind: 'mergeDuplicateItems', survivor: ref(keys[0]), mergeFrom: [ref(keys[1])], updates: {} }]
   });
   const mixed = { ...plan(), actions: [merge('safe-1', 'safe', ['AAAAAAAA', 'BBBBBBBB']), merge('review-1', 'review', ['DDDDDDDD', 'EEEEEEEE'])] };
   const view = runDialog(mixed);
-  const bulk = (label) => flatten(view.ruleRow(label)).find((node) => node.getAttribute('data-bulk-key'));
-  assert.ok(bulk(MERGE_OFFER_LABELS.safe), 'a rule of safe merges can be ticked whole');
-  assert.equal(bulk(MERGE_OFFER_LABELS.review), undefined, 'a rule of merges for review is ticked row by row');
   assert.deepEqual([...view.io.selectedActionIDs], ['safe-1']);
+  const bulk = flatten(view.ruleRow(MERGE_OFFER_LABEL)).find((node) => node.getAttribute('data-bulk-key'));
+  assert.equal(bulk, undefined, 'a rule holding a merge for review is ticked row by row');
+  view.dialog.selectDefault();
+  view.dialog.accept();
+  assert.deepEqual([...view.io.selectedActionIDs], ['safe-1'], 'Select Safe takes the safe merge and leaves the other');
 });
 
 test('a rule lists its rows a page at a time', () => {

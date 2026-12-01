@@ -8,7 +8,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
-  mergeCorrectionChanges, describeVerification, mergeOfferRisk, MERGE_OFFER_LABELS } = core;
+  mergeCorrectionChanges, describeVerification, mergeOfferRisk, MERGE_OFFER_LABEL } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -343,7 +343,7 @@ function pushMergeOffer(group, plan, { refs, actionID, evidence, registry }, sin
     id: actionID,
     category: 'duplicates',
     risk,
-    label: MERGE_OFFER_LABELS[risk],
+    label: MERGE_OFFER_LABEL,
     itemRefs: refs,
     changes
   });

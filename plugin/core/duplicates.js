@@ -1029,13 +1029,16 @@ function describeMergeCarry(carry = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Which merge offers are safe: ticked when the preview opens, still written only on Apply. The
-// decision (2026-12-01): a merge the DOI's registrar shows to be of one paper, which keeps
-// every value it would drop in a note, is safe. Measured over the 269 merge offers of a 5,891-record
-// collection: 126 pass every condition below.
+// Which merge offers are safe: ticked when the preview opens and by Select Safe, still written only
+// on Apply. The decision (2026-12-01): a merge the DOI's registrar shows to be of one paper,
+// which keeps every value it would drop in a note, is safe. Measured over the 269 merge offers of a
+// 5,891-record collection: 126 pass every condition below.
 
-/** The two labels of a merge offer; each forms its own rule in the preview. */
-const MERGE_OFFER_LABELS = Object.freeze({ safe: 'Merge records confirmed as one paper', review: 'Merge duplicate records' });
+/**
+ * The label of every merge offer, safe or for review: the safe tier needs no UI change (decided
+ * 2026-11-30), so the two differ in risk only and share one rule in the preview.
+ */
+const MERGE_OFFER_LABEL = 'Merge duplicate records';
 
 /**
  * Whether an action is a merge offer, under either label.
@@ -1319,7 +1322,7 @@ const duplicatesApi = {
   citedFieldsBeyondMerge,
   mergeOfferRisk,
   isMergeOffer,
-  MERGE_OFFER_LABELS,
+  MERGE_OFFER_LABEL,
   mergeCorrectionChanges,
   applyMergePlan,
   buildAdjacency
