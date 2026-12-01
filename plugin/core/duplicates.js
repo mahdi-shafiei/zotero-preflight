@@ -29,7 +29,10 @@ const MERGE_UPDATE_ALWAYS_FIELDS = Object.freeze(['title', 'DOI', 'abstractNote'
 // the field exists for the donor's type, and equal types then prove it exists for the survivor's --
 // so the plugin needs none of Zotero's field tables, and the preview cannot offer a write that
 // setField would refuse inside the merge transaction. `publicationTitle` on a book is the case.
-const MERGE_UPDATE_SAME_TYPE_FIELDS = Object.freeze(['url', 'date', 'extra', 'publicationTitle', 'volume', 'issue', 'pages']);
+// `citationKey` is Zotero 10's native field. It sits here, not with the three above, because the
+// same-type rule is what proves the survivor's type has it: a merge used to drop the trashed
+// record's key whenever the kept one had none (2 of 269 offers, measured 2026-11-30).
+const MERGE_UPDATE_SAME_TYPE_FIELDS = Object.freeze(['url', 'date', 'extra', 'publicationTitle', 'volume', 'issue', 'pages', 'citationKey']);
 const MERGE_UPDATE_FIELDS = Object.freeze([...MERGE_UPDATE_ALWAYS_FIELDS, ...MERGE_UPDATE_SAME_TYPE_FIELDS]);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 const MERGE_UPDATE_SAME_TYPE_FIELD_SET = new Set(MERGE_UPDATE_SAME_TYPE_FIELDS);
@@ -607,6 +610,112 @@ function mergeUpdates(survivor, donors) {
   return updates;
 }
 
+// Zotero writes a manual tag with type 0 and may omit the type altogether, so an absent type is a
+// manual one.
+const tagTypeOf = (entry) => (typeof entry === 'string' ? 0 : Number(entry?.type) || 0);
+const tagNameOf = (entry) => (typeof entry === 'string' ? entry : `${entry?.tag || ''}`);
+
+/**
+ * The tags a merge adds to the kept record, by Zotero's own rule (mergeItems.mjs:48-64, 10.0.9).
+ *
+ * A tag the kept record lacks is added with the trashed record's type. One it holds as a manual
+ * tag is left alone. One it holds as an automatic tag is added again with the trashed record's
+ * type, which upgrades it when that type is manual; an equal type would change nothing, so it is
+ * not listed. Later donors see what earlier ones added, as Zotero's loop does.
+ *
+ * @param {object[]} keptTags the kept record's tag entries
+ * @param {object[][]} donorTags each trashed record's tag entries
+ * @returns {{tag: string, type: number}[]} in the order they are added
+ */
+function tagsToCarry(keptTags = [], donorTags = []) {
+  const held = new Map(keptTags.map((entry) => [tagNameOf(entry), tagTypeOf(entry)]));
+  const carried = new Map();
+  for (const entry of donorTags.flat()) {
+    const tag = tagNameOf(entry);
+    const type = tagTypeOf(entry);
+    if (!tag || held.get(tag) === 0 || held.get(tag) === type) continue;
+    held.set(tag, type);
+    carried.set(tag, { tag, type });
+  }
+  return [...carried.values()];
+}
+
+// The trashed records' collections the kept one is not in yet, as Zotero adds them (:46).
+function collectionsToCarry(kept, donors) {
+  const held = new Set(kept.collections || []);
+  const carried = [];
+  for (const id of donors.flatMap((donor) => donor.collections || [])) {
+    if (held.has(id)) continue;
+    held.add(id);
+    carried.push(id);
+  }
+  return carried;
+}
+
+// Zotero keeps the earliest date added of all the records (:24-27, :73). Both are SQL datetimes
+// in UTC, which order as strings, as Zotero compares them. '' when the kept record's is earliest.
+function earliestDateAdded(kept, donors) {
+  const earlier = donors.map((donor) => donor.dateAdded || '')
+    .filter((value) => value && (!kept.dateAdded || value < kept.dateAdded))
+    .sort();
+  return earlier[0] || '';
+}
+
+// Zotero holds one citation key per item, so a merge keeps one. The others are named, so the
+// preview says which are dropped rather than losing them silently.
+function droppedCitationKeys(kept, donors, updates) {
+  const keptKey = kept.citationKey || updates.citationKey || '';
+  const keys = donors.map((donor) => donor.citationKey || '').filter((key) => key && key !== keptKey);
+  return [...new Set(keys)];
+}
+
+/**
+ * What a merge carries onto the kept record besides its fields: tags, collections, the earliest
+ * date added, and the citation keys it cannot keep.
+ *
+ * The record-level half of Zotero's merge (mergeItems.mjs). A merge used to do none of it, so the
+ * trashed record's tags and collections went to the Trash with it: 120 and 4 of 269 offers,
+ * measured 2026-11-30. Computed from the group entries, so the preview shows exactly this.
+ *
+ * @param {object} kept the survivor's entry
+ * @param {object[]} donors the trashed records' entries
+ * @param {object} updates the fields the merge writes
+ * @returns {{tags: object[], collections: number[], dateAdded: string, droppedCitationKeys: string[]}}
+ */
+function mergeCarry(kept, donors, updates = {}) {
+  return {
+    tags: tagsToCarry(kept.tags, donors.map((donor) => donor.tags || [])),
+    collections: collectionsToCarry(kept, donors),
+    dateAdded: earliestDateAdded(kept, donors),
+    droppedCitationKeys: droppedCitationKeys(kept, donors, updates)
+  };
+}
+
+const quoted = (values) => values.map((value) => `"${value}"`).join(', ');
+const countOf = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/**
+ * What a merge carries onto the kept record besides its fields, in the preview's words.
+ *
+ * One definition for both previews -- the repair-plan dialog and Reconcile Duplicates' text
+ * preview, which a host that cannot open the dialog shows before it writes. Each part is said only
+ * when there is something to say, except the last: every merge adds Zotero's merge-tracking
+ * relation and points the library's links at the kept record, so that is said of every merge.
+ *
+ * @param {object} [carry] a plan's carry, as mergeCarry returns it
+ * @returns {string[]} the parts, in order
+ */
+function describeMergeCarry(carry = {}) {
+  const parts = [];
+  if ((carry.tags || []).length) parts.push(`add tags: ${quoted(carry.tags.map((entry) => entry.tag))}`);
+  if ((carry.collections || []).length) parts.push(`file it in ${countOf(carry.collections.length, 'more collection')}`);
+  // To the day, as the item pane shows it.
+  if (carry.dateAdded) parts.push(`keep the earliest date added, ${carry.dateAdded.slice(0, 10)}`);
+  for (const key of carry.droppedCitationKeys || []) parts.push(`drop citation key "${key}"`);
+  parts.push('links and citations to the trashed record lead to the kept one');
+  return parts;
+}
+
 /**
  * Which record of a duplicate group to keep, and what to carry onto it.
  *
@@ -615,7 +724,8 @@ function mergeUpdates(survivor, donors) {
  * both which record went to the trash and which donor's value won a field.
  *
  * @param {object[]} group entries carrying the comparable and mergeable projections of each item
- * @returns {{survivor: object, mergeFrom: object[], updates: object}}
+ * @returns {{survivor: object, mergeFrom: object[], updates: object, carry: object}} `carry` as
+ *   `mergeCarry` returns it
  */
 function buildMergePlan(group) {
   if (!Array.isArray(group) || group.length === 0) {
@@ -623,7 +733,8 @@ function buildMergePlan(group) {
   }
   validateMergeGroup(group);
   const [survivor, ...donors] = [...group].sort(bySurvivorPreference);
-  return { survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates: mergeUpdates(survivor, donors) };
+  const updates = mergeUpdates(survivor, donors);
+  return { survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates, carry: mergeCarry(survivor, donors, updates) };
 }
 
 // What a group's members share, in the order the score weighs it, each said with its value where
@@ -737,6 +848,7 @@ const duplicatesApi = {
   itemRefKey,
   buildMergePlan,
   describeMergeOffer,
+  describeMergeCarry,
   applyMergePlan,
   buildAdjacency
 };

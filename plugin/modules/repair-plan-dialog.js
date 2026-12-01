@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/duplicates'), ...require('../core/health') }
   : root.PaperReconcilerCore;
-const { itemRefKey, isRecordMap, isReportOnlyAction, recordName, ruleNameOf } = core;
+const { itemRefKey, isRecordMap, isReportOnlyAction, recordName, ruleNameOf, describeMergeCarry } = core;
 
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
@@ -75,6 +75,8 @@ function describeCreatorsChange(change) {
     : `set ${plural(count, 'creator')}`;
 }
 
+// What the merge carries besides its fields is core's describeMergeCarry, shared with Reconcile
+// Duplicates' text preview.
 function describeItemMerge(change, label) {
   const parts = [
     `keep ${label(change.survivor)}`,
@@ -82,6 +84,7 @@ function describeItemMerge(change, label) {
   ];
   const updates = fieldWrites(change.updates);
   if (updates) parts.push(updates);
+  parts.push(...describeMergeCarry(change.plan?.carry));
   return parts.join('; ');
 }
 

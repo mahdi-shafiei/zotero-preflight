@@ -112,3 +112,25 @@ test('relations move to the kept copy, and the kept copy records the one it repl
   assert.deepEqual([...host.pointing.getRelationsByPredicate('dc:relation')], [host.uri(host.to)]);
   assert.ok(host.calls.some(([kind, key]) => kind === 'save' && key === 'ELSEWHERE'), 'the item pointing at it is saved');
 });
+
+// A record merge needs the same relation move, and the same note rewrite Zotero's merge does
+// (mergeItems.mjs:35): both are host APIs, so the apply runtime offers them.
+test('a record merge moves relations through the same port as a PDF merge', async () => {
+  const context = await plugin();
+  const host = relationHost(context);
+  await context.PaperReconciler.repairApplyRuntime(() => null).moveRelations(host.from, host.to);
+
+  assert.deepEqual([...host.to.getRelationsByPredicate('dc:relation')], ['http://zotero.org/users/1/items/OTHER']);
+  assert.ok(host.to.getRelationsByPredicate('dc:replaces').includes(host.uri(host.from)), 'the kept record records the one it replaced');
+  assert.deepEqual([...host.pointing.getRelationsByPredicate('dc:relation')], [host.uri(host.to)]);
+  assert.ok(!host.calls.some(([kind]) => kind === 'moveChildItems'), 'a record\'s children are moved by the merge, not here');
+});
+
+test('a moved note\'s links to the trashed record are rewritten by Zotero\'s own replaceItemKey', async () => {
+  const context = await plugin();
+  const calls = [];
+  context.Zotero.Notes = { replaceItemKey: (note, fromKey, toKey) => calls.push([note.key, fromKey, toKey]) };
+  context.PaperReconciler.repairApplyRuntime(() => null).replaceNoteItemKey({ key: 'NOTE0001' }, 'LOSER', 'KEEPER');
+
+  assert.deepEqual(calls, [['NOTE0001', 'LOSER', 'KEEPER']]);
+});

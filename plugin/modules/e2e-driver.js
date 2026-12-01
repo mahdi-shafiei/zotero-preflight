@@ -1211,6 +1211,16 @@ function makeApplyRuntime(rootContext, itemsByRef) {
       if (typeof rootContext.moveAttachmentChildren !== 'function') throw new Error('moveAttachmentChildren is unavailable');
       return rootContext.moveAttachmentChildren(from, to);
     },
+    // Bootstrap's own, as above: a record merge gives the trashed record's relations to the kept
+    // one and rewrites the links in the notes it moves, exactly as a user's apply does.
+    moveRelations: (from, to) => {
+      if (typeof rootContext.moveRelations !== 'function') throw new Error('moveRelations is unavailable');
+      return rootContext.moveRelations(from, to);
+    },
+    replaceNoteItemKey: (note, fromKey, toKey) => {
+      if (typeof rootContext.replaceNoteItemKey !== 'function') throw new Error('replaceNoteItemKey is unavailable');
+      return rootContext.replaceNoteItemKey(note, fromKey, toKey);
+    },
     // Bootstrap's own notice batching, so every leg's apply is heard as a user's would be.
     ...(typeof rootContext.noticeDeliveryRuntime === 'function' ? rootContext.noticeDeliveryRuntime() : {})
   };
@@ -1333,18 +1343,24 @@ function canSeedPdfMerge(rootContext) {
     && typeof rootContext.repairApplyRuntime === 'function';
 }
 
-// The seeded records, scanned as Scan Selection scans them, and the action carrying the PDF merge.
-async function scanPdfPair(rootContext, seeded) {
+// Seeded records, scanned as Scan Selection scans them, and the first action carrying a change of
+// the kind a leg is for. The PDF-merge and record-merge legs both take the user's route through it.
+async function scanSeededRecords(rootContext, records, changeKind) {
   const options = rootContext.readHealthOptions();
-  const { snapshots, itemByRef } = await rootContext.hydrateHealthItems(seeded.records, options);
+  const { snapshots, itemByRef } = await rootContext.hydrateHealthItems(records, options);
   const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
     items: snapshots,
-    scope: { kind: 'selection', libraryID: seeded.records[0].libraryID, itemCount: seeded.records.length },
+    scope: { kind: 'selection', libraryID: records[0].libraryID, itemCount: records.length },
     options
   });
   const { plan } = await rootContext.partitionDeclined(scanned);
-  const hasPdfChange = (candidate) => (candidate.changes || []).some((change) => change.kind === 'mergeAttachmentMetadata');
-  return { plan, itemByRef, action: (plan.actions || []).find(hasPdfChange) || null };
+  const carries = (candidate) => (candidate.changes || []).some((change) => change.kind === changeKind);
+  return { plan, itemByRef, action: (plan.actions || []).find(carries) || null };
+}
+
+// The seeded records, scanned as Scan Selection scans them, and the action carrying the PDF merge.
+function scanPdfPair(rootContext, seeded) {
+  return scanSeededRecords(rootContext, seeded.records, 'mergeAttachmentMetadata');
 }
 
 // What the database holds for the seeded items now, by key: which are trashed, which record each
@@ -2009,12 +2025,13 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const metadata = await runMetadataLeg(rootContext);
   const duplicates = await runDuplicatesLeg(rootContext, metadata.applyPlan);
   const pdfMerge = await runPdfMergeLeg(rootContext, metadata.applyPlan);
+  const recordMerge = await runRecordMergeLeg(rootContext, metadata.applyPlan);
   const attachmentSize = await runAttachmentSizeLeg(rootContext);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -2084,6 +2101,128 @@ async function runDuplicatesLeg(rootContext, applyPlan) {
 async function runPdfMergeLeg(rootContext, applyPlan) {
   const pdfMergeOutcome = await readPdfMergeOutcome(rootContext, applyPlan);
   return { pdfMergeOutcome, pdfMergeOk: assessPdfMerge(pdfMergeOutcome) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The record-merge leg. A merge carries the trashed record's tags, collections, earliest date
+// added, relations and notes onto the kept one, as Zotero's own merge does (mergeItems.mjs,
+// 10.0.9). Each is a host API -- addTag, addToCollection, setField('dateAdded'),
+// Zotero.Notes.replaceItemKey, the merge-tracking relation -- so only a real Zotero shows that the
+// write lands. The kept record is the fuller one; the donor is older, tagged, filed and has a note.
+const RECORD_MERGE_SEED = Object.freeze({
+  title: 'Paper Reconciler Disposable E2E Record Merge',
+  DOI: '10.5555/paper-reconciler-e2e-record-merge',
+  donorTag: 'paper-reconciler-e2e-carried-tag',
+  donorDateAdded: '2020-02-03 04:05:06',
+  collectionName: 'Paper Reconciler E2E Record Merge'
+});
+
+// The host APIs a record merge writes through, which the node fakes do not have.
+function hostHasRecordMergeApis(Zotero) {
+  return typeof Zotero?.Notes?.replaceItemKey === 'function'
+    && typeof Zotero?.URI?.getItemURI === 'function'
+    && Boolean(Zotero?.Relations?.replacedItemPredicate);
+}
+
+function canSeedRecordMerge(rootContext) {
+  return hostHasRecordMergeApis(getZotero(rootContext))
+    && typeof rootContext.findOrCreateCollection === 'function'
+    && typeof rootContext.hydrateHealthItems === 'function'
+    && typeof rootContext.repairApplyRuntime === 'function';
+}
+
+async function seedRecord(Zotero, fields, { tag, dateAdded } = {}) {
+  const item = new Zotero.Item('journalArticle');
+  item.libraryID = Zotero.Libraries.userLibraryID;
+  for (const [field, value] of Object.entries(fields)) item.setField(field, value);
+  if (dateAdded) item.setField('dateAdded', dateAdded);
+  if (tag) item.addTag(tag, 0);
+  await item.saveTx();
+  return item;
+}
+
+async function seedRecordMergePair(rootContext) {
+  const Zotero = getZotero(rootContext);
+  const shared = { title: RECORD_MERGE_SEED.title, DOI: RECORD_MERGE_SEED.DOI, date: '2026' };
+  const kept = await seedRecord(Zotero, { ...shared, publicationTitle: 'Paper Reconciler E2E Journal', volume: '3', pages: '1-9' }, { tag: 'kept tag' });
+  const donor = await seedRecord(Zotero, shared, { tag: RECORD_MERGE_SEED.donorTag, dateAdded: RECORD_MERGE_SEED.donorDateAdded });
+  const collection = await rootContext.findOrCreateCollection(donor.libraryID, RECORD_MERGE_SEED.collectionName);
+  donor.addToCollection(collection.id);
+  await donor.saveTx();
+  const note = new Zotero.Item('note');
+  note.libraryID = donor.libraryID;
+  note.parentID = donor.id;
+  note.setNote('<p>Paper Reconciler E2E note on the record a merge trashes.</p>');
+  await note.saveTx();
+  return { records: [kept, donor], kept, donor, note, collection };
+}
+
+// What Zotero holds after the merge, read off the live items rather than the plan.
+function readMergedRecord(Zotero, seeded, change) {
+  const byKey = (key) => seeded.records.find((item) => item.key === key);
+  const survivor = byKey(change.survivor.key);
+  const replaced = survivor.getRelationsByPredicate(Zotero.Relations.replacedItemPredicate);
+  const trashed = (change.mergeFrom || []).map((ref) => byKey(ref.key));
+  return {
+    survivor: survivor.key,
+    trashed: trashed.map((item) => item.key),
+    deleted: seeded.records.filter((item) => item.deleted).map((item) => item.key),
+    survivorTags: survivor.getTags().map((entry) => entry.tag),
+    survivorInCollection: survivor.getCollections().includes(seeded.collection.id),
+    survivorDateAdded: survivor.dateAdded,
+    replacedRecorded: trashed.every((item) => replaced.includes(Zotero.URI.getItemURI(item))),
+    noteParent: seeded.records.find((item) => item.id === seeded.note.parentItemID)?.key || null
+  };
+}
+
+async function readRecordMergeOutcome(rootContext, applyPlan) {
+  if (!canSeedRecordMerge(rootContext)) {
+    return { ran: false, reason: 'no notes, relations, hydration or apply runtime' };
+  }
+  const seeded = await seedRecordMergePair(rootContext);
+  const { plan, itemByRef, action } = await scanSeededRecords(rootContext, seeded.records, 'mergeDuplicateItems');
+  if (!action) return { ran: true, planned: false, actions: (plan.actions || []).map((entry) => entry.label) };
+  const summary = await applyPlan({
+    plan,
+    selectedActionIDs: [action.id],
+    runtime: rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(itemByRef, ref))
+  });
+  const change = action.changes.find((entry) => entry.kind === 'mergeDuplicateItems');
+  return {
+    ran: true,
+    planned: true,
+    summary: { applied: summary.applied, failed: summary.failed },
+    kept: seeded.kept.key,
+    ...readMergedRecord(getZotero(rootContext), seeded, change)
+  };
+}
+
+/**
+ * Did the merge carry the donor's tag, collection, date added, relation and note onto the kept
+ * record, and trash the donor?
+ *
+ * @param {object} outcome readRecordMergeOutcome's result
+ * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
+ *   run-zotero-e2e.sh refuses in a real host
+ */
+function assessRecordMerge(outcome = {}) {
+  if (outcome.ran !== true) return true;
+  return allHold([
+    () => outcome.planned === true,
+    () => outcome.summary?.failed === 0 && outcome.summary?.applied === 1,
+    () => Boolean(outcome.kept) && outcome.survivor === outcome.kept,
+    () => (outcome.trashed || []).length > 0 && outcome.trashed.every((key) => (outcome.deleted || []).includes(key)),
+    () => (outcome.survivorTags || []).includes(RECORD_MERGE_SEED.donorTag),
+    () => outcome.survivorInCollection === true,
+    () => outcome.survivorDateAdded === RECORD_MERGE_SEED.donorDateAdded,
+    () => outcome.replacedRecorded === true,
+    () => outcome.noteParent === outcome.survivor
+  ]);
+}
+
+async function runRecordMergeLeg(rootContext, applyPlan) {
+  const recordMergeOutcome = await readRecordMergeOutcome(rootContext, applyPlan);
+  return { recordMergeOutcome, recordMergeOk: assessRecordMerge(recordMergeOutcome) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2333,7 +2472,7 @@ function e2eResult(parts) {
 
 function e2eOk(parts) {
   return allHold([
-    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
     'scanProgressOk'
   ].map((name) => () => parts[name]));
@@ -2343,6 +2482,7 @@ function e2eOk(parts) {
 function legSections(parts) {
   return {
     pdfMerge: { outcome: parts.pdfMergeOutcome, pdfMergeOk: parts.pdfMergeOk },
+    recordMerge: { outcome: parts.recordMergeOutcome, recordMergeOk: parts.recordMergeOk },
     attachmentSize: { outcome: parts.attachmentSizeOutcome, attachmentSizeOk: parts.attachmentSizeOk },
     venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
     titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
@@ -2685,6 +2825,8 @@ const api = {
   seedDisposablePdfDuplicatePair,
   readPdfMergeOutcome,
   assessPdfMerge,
+  assessRecordMerge,
+  RECORD_MERGE_SEED,
   PDF_MERGE_RECORDS,
   SCAN_RECORDS,
   PROGRESS_RECORDS,

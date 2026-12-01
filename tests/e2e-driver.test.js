@@ -120,6 +120,8 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
     runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
+    moveRelations: async () => {},
+    replaceNoteItemKey: () => {},
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
@@ -251,6 +253,8 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
       collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
       runBoundedTasks: serialBoundedRunner,
       applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
+      moveRelations: async () => {},
+      replaceNoteItemKey: () => {},
       UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES
     }, {
       env: {
@@ -321,6 +325,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
   const store = new Map();
   const staged = [];
   const writes = [];
+  const movedRelations = [];
   let inTransaction = false;
 
   class FakeZoteroItem {
@@ -383,6 +388,9 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
     runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
+    // Bootstrap's relation move, recorded so the test sees the driver route the merge through it.
+    moveRelations: async (from, to) => movedRelations.push([from.key, to.key]),
+    replaceNoteItemKey: () => {},
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
     // Both action ids are required now that the leg gates both entries, not just the merge.
     UNDO_ACTION_REPAIR_METADATA: healthRuntime.UNDO_ACTION_REPAIR_METADATA,
@@ -408,6 +416,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
   assert.equal(result.duplicates.plannedActions, 1);
   assert.equal(result.duplicates.summary.applied, 1);
   assert.equal(result.duplicates.summary.failed, 0);
+  assert.equal(movedRelations.length, 1, 'the merge gives the trashed record\'s relations to the kept one');
 
   // The entry the Edit menu would read is the merge label, not a metadata repair, and its count
   // covers both merged records.
@@ -462,6 +471,8 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
     runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
+    moveRelations: async () => {},
+    replaceNoteItemKey: () => {},
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
@@ -548,6 +559,8 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
     runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
+    moveRelations: async () => {},
+    replaceNoteItemKey: () => {},
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     UNDO_ACTION_REPAIR_METADATA: healthRuntime.UNDO_ACTION_REPAIR_METADATA,
     stageUndoAction: (action, actionArgs) => {
@@ -686,6 +699,8 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
     runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntime.applyMergePlans,
+    moveRelations: async () => {},
+    replaceNoteItemKey: () => {},
     // What bootstrap supplies in the product: the venue read with the mapping, and the name of
     // the field the type holds it in.
     zoteroItemToHealthSnapshot: async (item) => ({

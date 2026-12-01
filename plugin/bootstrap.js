@@ -234,6 +234,7 @@ var PaperReconciler = {
     'createRepairPlan',
     'declinedKeysFor',
     'describeMergeOffer',
+    'describeMergeCarry',
     'decodeDoiEscapes',
     'duplicatePdfChange',
     'filterDeclinedFromPlan',
@@ -1219,6 +1220,8 @@ var PaperReconciler = {
       applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, runtime),
       attachmentFingerprint: (item) => this.attachmentFingerprintNow(item),
       moveAttachmentChildren: (from, to) => this.moveAttachmentChildren(from, to),
+      moveRelations: (from, to) => this.moveRelations(from, to),
+      replaceNoteItemKey: (note, fromKey, toKey) => this.replaceNoteItemKey(note, fromKey, toKey),
       ...this.noticeDeliveryRuntime()
     };
   },
@@ -1245,10 +1248,8 @@ var PaperReconciler = {
    * This is what Zotero's own merge does with a matched copy (chrome/content/zotero/mergeItems.mjs
    * doMerge, 10.0.9 :94-122), and the plugin did none of it: a trashed copy took its annotations
    * into the trash with it. Annotations move through Zotero's own Zotero.Items.moveChildItems
-   * (xpcom/data/items.js:1018), with the same options doMerge passes. Relations follow
-   * moveRelations (mergeItems.mjs:433-480), which that module does not export, so it is ported
-   * here. One deliberate difference: moveRelations saves both attachments itself, and here the
-   * applier saves them with the rest of the change, so they carry its notice options.
+   * (xpcom/data/items.js:1018), with the same options doMerge passes. Relations move through
+   * moveRelations below.
    *
    * @param {object} from the copy to be trashed
    * @param {object} to the copy that is kept
@@ -1256,6 +1257,40 @@ var PaperReconciler = {
    */
   async moveAttachmentChildren(from, to) {
     await Zotero.Items.moveChildItems(from, to, { includeTrashed: true, skipEditCheck: true });
+    await this.moveRelations(from, to);
+  },
+
+  /**
+   * Point a moved note's links to the trashed record at the kept one.
+   *
+   * Zotero's own Zotero.Notes.replaceItemKey (xpcom/data/notes.js:318, 10.0.9), which its merge
+   * calls on every note it moves (mergeItems.mjs:35). It edits the note in memory; the merge
+   * saves it with the rest of the change, so it carries the change's notice options.
+   *
+   * @param {object} note a child note being moved
+   * @param {string} fromKey the trashed record's key
+   * @param {string} toKey the kept record's key
+   * @returns {void}
+   */
+  replaceNoteItemKey(note, fromKey, toKey) {
+    Zotero.Notes.replaceItemKey(note, fromKey, toKey);
+  },
+
+  /**
+   * Give a merged item's relations to the one that is kept, and record which it replaced.
+   *
+   * Zotero's moveRelations (mergeItems.mjs:433-480, 10.0.9), which that module does not export, so
+   * it is ported here; a PDF merge and a record merge both use it. The merge-tracking relation it
+   * adds is how Word, LibreOffice and note citations of the trashed item find the kept one
+   * (integration.js:2844-2860, editorInstance.js:1525-1531). One deliberate difference: Zotero's
+   * saves both items itself, and here the applier saves them with the rest of the change, so they
+   * carry its notice options.
+   *
+   * @param {object} from the item to be trashed
+   * @param {object} to the item that is kept
+   * @returns {Promise<void>}
+   */
+  async moveRelations(from, to) {
     const replaced = Zotero.Relations.replacedItemPredicate;
     const fromURI = Zotero.URI.getItemURI(from);
     const toURI = Zotero.URI.getItemURI(to);
@@ -1435,6 +1470,8 @@ var PaperReconciler = {
       citationKey: this.safeGetField(item, 'citationKey'),
       tags: this.safeGetTags(item),
       collections: this.safeGetCollections(item),
+      // A merge keeps the earliest date added of its records, as Zotero's does (mergeItems.mjs).
+      dateAdded: item.dateAdded || '',
       attachments: []
     };
     // Derived, like `publicationTitle` and `venueField` above, and for the same reason: the

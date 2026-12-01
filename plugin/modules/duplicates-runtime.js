@@ -10,9 +10,13 @@ const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 // through Zotero.ftl, so the two must stay in step.
 const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
 
+// moveRelations is required of every caller, not only of merges whose records hold relations: the
+// relation is how Word, LibreOffice and note citations of the trashed record find the kept one
+// (Zotero's integration.js:2844-2860), so every merge adds one.
 function assertRuntime(runtime) {
   if (typeof runtime?.runTx !== 'function') throw new Error('applyMergePlans requires runTx');
   if (typeof runtime?.getItemByRef !== 'function') throw new Error('applyMergePlans requires getItemByRef');
+  if (typeof runtime?.moveRelations !== 'function') throw new Error('applyMergePlans requires moveRelations');
 }
 
 /**
@@ -53,10 +57,14 @@ function assertDistinctRefs(survivorRef, mergeRefs = []) {
 // de-duplicate these against items it wrote itself, and the two paths do not necessarily hold the
 // same instance of an item.
 
+// Trashed children too, as Zotero's merge reads them (getNotes(true), getAttachments(true),
+// mergeItems.mjs:31 and :125): left behind, a trashed note would be restored onto a trashed record.
+function childIDsOf(item, getter) {
+  return typeof item[getter] === 'function' ? item[getter](true) || [] : [];
+}
+
 function collectChildItemIDs(item) {
-  const attachmentIDs = typeof item.getAttachments === 'function' ? item.getAttachments() : [];
-  const noteIDs = typeof item.getNotes === 'function' ? item.getNotes() : [];
-  return [...new Set([...(attachmentIDs || []), ...(noteIDs || [])])];
+  return [...new Set([...childIDsOf(item, 'getAttachments'), ...childIDsOf(item, 'getNotes')])];
 }
 
 // A merge moves the duplicates' children to the survivor and trashes the duplicate records. It does
@@ -82,6 +90,16 @@ async function getChildItems(item, runtime) {
   return children;
 }
 
+// A note can link to its parent by key, and Zotero rewrites those links when it moves the note
+// (mergeItems.mjs:35, Zotero.Notes.replaceItemKey); a moved note otherwise points at the Trash.
+function rewriteNoteLinks(child, duplicate, survivor, runtime) {
+  if (typeof child.isNote !== 'function' || !child.isNote()) return;
+  if (typeof runtime.replaceNoteItemKey !== 'function') {
+    throw new Error('applyMergePlans requires replaceNoteItemKey to move a note');
+  }
+  runtime.replaceNoteItemKey(child, duplicate.key, survivor.key);
+}
+
 async function reparentDuplicateChildren(duplicates, survivor, runtime, savedItems) {
   if (survivor.id === undefined || survivor.id === null) {
     for (const duplicate of duplicates) {
@@ -93,6 +111,7 @@ async function reparentDuplicateChildren(duplicates, survivor, runtime, savedIte
   }
   for (const duplicate of duplicates) {
     for (const child of await getChildItems(duplicate, runtime)) {
+      rewriteNoteLinks(child, duplicate, survivor, runtime);
       child.parentItemID = survivor.id;
       await saveInsideTransaction(child, savedItems, runtime.noticeSaveOptions || null);
     }
@@ -129,8 +148,35 @@ async function applyMergePlans(plans, runtime) {
   return { savedItemCount, savedItemKeys };
 }
 
-// One plan: update the survivor, move the duplicates' children to it, and trash the duplicates,
-// each save joining the caller's transaction. No attachment is trashed here (see above).
+// A tag the user has made manual on the kept record since the preview stays manual: Zotero's rule
+// (mergeItems.mjs:48-64), applied to the planned tags against the record as it is now.
+function addCarriedTags(survivor, tags = []) {
+  const live = new Map((survivor.getTags?.() || []).map((entry) => [entry.tag, Number(entry.type) || 0]));
+  for (const { tag, type } of tags) {
+    if (live.get(tag) === 0) continue;
+    survivor.addTag(tag, type);
+  }
+}
+
+/**
+ * Write what the plan carries onto the kept record: tags, collections and the earliest date added.
+ *
+ * Exactly what the preview showed (core/duplicates.js mergeCarry), never recomputed here, so the
+ * write cannot reach beyond the consent.
+ *
+ * @param {object} survivor the kept Zotero item
+ * @param {object} [carry] the plan's carry
+ * @returns {void}
+ */
+function applyCarry(survivor, carry = {}) {
+  addCarriedTags(survivor, carry.tags);
+  for (const collectionID of carry.collections || []) survivor.addToCollection(collectionID);
+  if (carry.dateAdded) survivor.setField('dateAdded', carry.dateAdded);
+}
+
+// One plan: update the survivor, give it the duplicates' relations and children, and trash the
+// duplicates, each save joining the caller's transaction. No attachment is trashed here (see
+// above). Relations move before the survivor is saved, so the ones it gains are written with it.
 async function applyOneMergePlan(plan, runtime, savedItems) {
   const survivorRef = plan.survivor;
   const mergeRefs = plan.mergeFrom || [];
@@ -148,6 +194,8 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
   for (const [field, value] of Object.entries(plan.updates || {})) {
     survivor.setField(field, value);
   }
+  applyCarry(survivor, plan.carry);
+  for (const dup of duplicates) await runtime.moveRelations(dup, survivor);
   await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
   await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);

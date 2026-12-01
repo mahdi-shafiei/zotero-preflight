@@ -100,6 +100,7 @@ function runtimeFor(library, extra = {}) {
   return {
     getItemByRef: (itemRef) => library.item(itemRef.key) || null,
     getItemByID: (id) => library.itemByID(id),
+    moveRelations: async () => {},
     runTx: (fn) => library.runTx(fn),
     discardUnsavedChanges: (items) => library.discardUnsavedChanges(items),
     ...extra

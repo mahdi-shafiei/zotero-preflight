@@ -123,6 +123,13 @@ if (!extraMigration || extraMigration.ran !== true) {
   console.error(`The Extra-field migration wait did not run: ${extraMigration?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The record-merge leg fails open in the node tests too, and is the only check that a merge carries
+// the trashed record's tags, collections, date added, relations and notes in a real Zotero.
+const recordMerge = result.recordMerge?.outcome;
+if (!recordMerge || recordMerge.ran !== true) {
+  console.error(`The record-merge leg did not run: ${recordMerge?.reason || 'no result'}.`);
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then

@@ -7,7 +7,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
   : root.PaperReconcilerCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
-  typeChangeFieldPlan, discardedFieldValues, describeMergeOffer } = core;
+  typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -146,7 +146,8 @@ root.previewMergePlans = function previewMergePlans(plans, labels = null) {
     const updates = Object.entries(plan.updates || {})
       .map(([field, value]) => `${field} = "${value}"`)
       .join(', ') || '(none)';
-    return `${idx + 1}. Keep ${name(plan.survivor)}\n   Move to trash: ${mergeFrom}\n   Writes: ${updates}`;
+    const also = describeMergeCarry(plan.carry).join('; ');
+    return `${idx + 1}. Keep ${name(plan.survivor)}\n   Move to trash: ${mergeFrom}\n   Writes: ${updates}\n   Also: ${also}`;
   });
   return `Paper Reconciler merge preview\n\n${lines.join('\n\n')}`;
 };

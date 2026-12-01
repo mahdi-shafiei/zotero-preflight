@@ -385,6 +385,29 @@ test('the e2e script fails a result in which the Extra-migration wait did not ru
   assert.match(run.stderr, /Extra-field migration wait did not run: the host has no Zotero\.Schema/);
 });
 
+// The record-merge leg needs a real host's tags, collections, notes and relations, which the node
+// fakes do not have, so the script insists on it in the host: it is the only check that a merge
+// carries what Zotero's own merge carries.
+const RAN_RECORD_MERGE = Object.freeze({ outcome: { ran: true, planned: true } });
+
+test('the e2e script fails a result in which the record-merge leg did not run, and says why', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS,
+    scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: RAN_PDF_MERGE,
+    attachmentSize: RAN_ATTACHMENT_SIZE,
+    extraMigration: RAN_EXTRA_MIGRATION,
+    recordMerge: { outcome: { ran: false, reason: 'no notes, relations, hydration or apply runtime' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /record-merge leg did not run: no notes, relations, hydration or apply runtime/);
+});
+
 test('CONTROL: the e2e script passes a result in which every host-only leg ran and passed', () => {
   const run = runE2EWith({
     ok: true,
@@ -396,7 +419,8 @@ test('CONTROL: the e2e script passes a result in which every host-only leg ran a
     scanProgress: RAN_SCAN_PROGRESS,
     pdfMerge: RAN_PDF_MERGE,
     attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION
+    extraMigration: RAN_EXTRA_MIGRATION,
+    recordMerge: RAN_RECORD_MERGE
   });
   assert.equal(run.status, 0, run.stderr);
 });

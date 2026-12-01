@@ -2220,7 +2220,8 @@ function itemCreators(item = {}) {
  * journalArticle whose url points at arXiv is one in practice.
  *
  * @param {object} item a Zotero item or a scan snapshot of one
- * @returns {object} itemType, isPreprint, and every field in MERGE_UPDATE_FIELDS
+ * @returns {object} itemType, isPreprint, every field in MERGE_UPDATE_FIELDS, and the tags,
+ *   collections and date added a merge carries
  */
 function mergeableFromItem(item = {}) {
   const projected = {
@@ -2237,6 +2238,12 @@ function mergeableFromItem(item = {}) {
     // place that writes. Nothing compares them, so there is nothing to normalize for.
     projected[field] = `${getField(item, field) || item[field] || ''}`;
   }
+  // What the record-level half of a merge carries (core/duplicates.js mergeCarry): Zotero keeps
+  // the trashed records' tags and collections and the earliest date added, and so does a merge.
+  // `dateAdded` is a property on a live item and on a snapshot, not a field getField reads.
+  projected.tags = getTagEntries(item);
+  projected.collections = getCollections(item);
+  projected.dateAdded = `${item.dateAdded || ''}`;
   return projected;
 }
 

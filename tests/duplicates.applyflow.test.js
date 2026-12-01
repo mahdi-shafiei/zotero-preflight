@@ -62,6 +62,7 @@ test('applyMergePlans uses in-transaction save and moves duplicates to trash', a
     { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 
@@ -109,6 +110,7 @@ test('applyMergePlans reparents duplicate attachments and notes before trashing 
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
     getItemByID: (id) => childrenByID.get(id),
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 
@@ -160,6 +162,7 @@ test('applyMergePlans moves a duplicate record\'s identical PDF to the survivor 
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
     getItemByID: (id) => childrenByID.get(id),
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 
@@ -198,6 +201,7 @@ test('applyMergePlans rejects attachment or note items before writing', async ()
       { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }
     ], {
       getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+      moveRelations: async () => {},
       runTx: async (fn) => fn()
     }),
     /regular top-level/
@@ -239,6 +243,7 @@ test('applyMergePlans stages exactly one undo action for the whole merge inside 
     { survivor: { key: 'C', libraryID: 1 }, mergeFrom: [{ key: 'D', libraryID: 1 }], updates: { DOI: '10.1/y' } }
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    moveRelations: async () => {},
     runTx: async (fn) => {
       calls.push(['tx:start']);
       await fn();
@@ -290,6 +295,7 @@ test('applyMergePlans counts reparented children and the trashed duplicate recor
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
     getItemByID: (id) => childrenByID.get(id),
+    moveRelations: async () => {},
     runTx: async (fn) => fn(),
     stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
   });
@@ -323,6 +329,7 @@ test('applyMergePlans stages nothing when a plan is rejected before writing', as
       { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }
     ], {
       getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+      moveRelations: async () => {},
       runTx: async (fn) => fn(),
       stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
     }),
@@ -339,6 +346,7 @@ test('applyMergePlans merges normally when the runtime exposes no stageUndoActio
     { survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 
@@ -361,6 +369,7 @@ test('applyMergePlans reports the identities of every item it wrote, not just ho
     { survivor: { key: 'C', libraryID: 1 }, mergeFrom: [{ key: 'D', libraryID: 1 }], updates: { DOI: '10.1/y' } }
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 
@@ -404,6 +413,7 @@ test('applyMergePlans identities cover reparented children and the trashed dupli
   ], {
     getItemByRef: (ref) => items[`${ref.libraryID}:${ref.key}`],
     getItemByID: (id) => childrenByID.get(id),
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 

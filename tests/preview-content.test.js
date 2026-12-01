@@ -123,7 +123,8 @@ test('a merge says which record survives and which are trashed', () => {
     ['1:B', { title: 'Deep residual learning for image recognition', year: '2015' }]
   ]);
   const summary = summaryFor([{ kind: 'mergeDuplicateItems', survivor: ref('A'), mergeFrom: [ref('B')], updates: {} }], { records });
-  assert.equal(summary, 'keep "Deep residual learning" (2016); trash "Deep residual learning for image recognition" (2015)');
+  // Every merge redirects links and citations to the kept record (Zotero's merge-tracking relation).
+  assert.equal(summary, 'keep "Deep residual learning" (2016); trash "Deep residual learning for image recognition" (2015); links and citations to the trashed record lead to the kept one');
 });
 
 test('a merge that also writes a field names that write too', () => {

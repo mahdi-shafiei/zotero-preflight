@@ -72,6 +72,7 @@ function plan(keys) {
 function runtimeFor(host, items, extra = {}) {
   return {
     getItemByRef: (ref) => items.get(ref.key) || null,
+    moveRelations: async () => {},
     runTx: (fn) => host.runTx(fn),
     discardUnsavedChanges: async () => {},
     createNotifierQueue: () => host.createNotifierQueue(),
@@ -257,7 +258,7 @@ async function applyOnce(randomPlanValue, { batched }) {
   const items = new Map(['A', 'B', 'C', 'D', 'E'].map((key) => [key, host.item(key)]));
   const runtime = batched
     ? clockedRuntime(host, items).runtime
-    : { getItemByRef: (ref) => items.get(ref.key) || null, runTx: (fn) => host.runTx(fn), discardUnsavedChanges: async () => {} };
+    : { getItemByRef: (ref) => items.get(ref.key) || null, moveRelations: async () => {}, runTx: (fn) => host.runTx(fn), discardUnsavedChanges: async () => {} };
   // The undo entry each change stages, in order: batching must leave one per change, unchanged.
   const undo = [];
   runtime.stageUndoAction = (action, args) => undo.push(`${action}:${args?.count}`);
@@ -301,6 +302,7 @@ test('no notice is delivered while one of the apply\'s transactions is open', as
   let time = 0;
   const runtime = runtimeFor(host, items, {
     now: () => time,
+    moveRelations: async () => {},
     runTx: async (fn) => {
       open = true;
       time += 10;

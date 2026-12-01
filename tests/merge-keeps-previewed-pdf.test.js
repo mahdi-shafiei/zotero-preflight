@@ -106,6 +106,7 @@ async function apply(lib, selected, capabilities = hostCapabilities(lib)) {
     runtime: {
       getItemByRef: (r) => lib.items[r.key] || null,
       getItemByID: (id) => lib.byID.get(id),
+      moveRelations: async () => {},
       runTx: async (fn) => fn(),
       discardUnsavedChanges: async () => {},
       applyMergePlans: (plans, runtime) => applyMergePlans(plans, runtime),
@@ -140,6 +141,7 @@ test('a merge alone trashes no attachment: both copies move to the survivor', as
   await applyMergePlans([{ survivor: ref('A'), mergeFrom: [ref('B')], updates: {} }], {
     getItemByRef: (r) => lib.items[r.key] || null,
     getItemByID: (id) => lib.byID.get(id),
+    moveRelations: async () => {},
     runTx: async (fn) => fn()
   });
 

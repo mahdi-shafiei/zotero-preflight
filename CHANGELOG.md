@@ -4,6 +4,21 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- **A merge no longer loses what the trashed record held.** It kept the survivor's fields and moved
+  the attachments and notes, and dropped everything else: the trashed record's tags, its
+  collections, its relations, its citation key and the earliest date added. A merge now carries all
+  of them, as Zotero's own merge does: it adds the tags (a manual tag on the kept record stays
+  manual), files the kept record in the trashed record's collections, keeps the earliest date added
+  and the citation key, gives it the trashed record's relations, and records the merge so that
+  links and Word, LibreOffice and note citations of the trashed record lead to the kept one. Notes
+  move even if they are in the Trash, with their links to the trashed record rewritten. The preview
+  says each of these before anything is written, and names any second citation key a merge cannot
+  keep.
+- **A few merges you declined are offered again.** Where a merge now carries a citation key, or a
+  record holding one is now the one kept, the offer has changed, so it is asked again.
+
 ## 0.4.5 - 2026-11-30
 
 ### Changed

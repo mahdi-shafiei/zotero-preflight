@@ -299,7 +299,7 @@ test('the merge row names the record it will trash', () => {
   fire(view.ruleRow('Merge duplicate records'), 'click');
   fire(view.row('merge-1'), 'click');
   assert.ok(view.detailText().includes(
-    'keep "Deep residual learning" (2016); trash "Deep residual learning for image recognition" (2015)'
+    'keep "Deep residual learning" (2016); trash "Deep residual learning for image recognition" (2015); links and citations to the trashed record lead to the kept one'
   ), JSON.stringify(view.detailText()));
 });
 
