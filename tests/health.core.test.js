@@ -210,7 +210,9 @@ test('metadata health reports OpenAlex mismatches and preprint publication candi
         openAlexDoi: '10.1000/different',
         date: '2024',
         publicationTitle: 'Journal',
-        extra: 'arXiv: 2401.12345',
+        // A link a reader follows to the preprint. Zotero's own `arXiv:` line in Extra records where
+        // the work was posted and is not reported (tests/venue-and-provenance.test.js).
+        url: 'https://arxiv.org/abs/2401.12345',
         tags: [],
         collections: [1],
         attachments: []

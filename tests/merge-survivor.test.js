@@ -93,6 +93,16 @@ test('an arXiv record is recognised as the preprint even when it is typed as an 
   assert.equal(survivorInEveryOrder([published, preprint]), 'PUB');
 });
 
+// Zotero's arXiv line in Extra is where the work was first posted, not a mark that this record is
+// the preprint: Zotero's translator writes it on the journal article itself. Two published records
+// of one work, one carrying the line, are equal on `published`, and the next criterion decides.
+test('a published record carrying Zotero\'s arXiv line is not taken for the preprint', () => {
+  const withLine = entry('ZLINE', { title: 'T', DOI: '10.1/x', publicationTitle: 'CVPR', extra: 'arXiv:1512.03385 [cs.CV]', dateAdded: ADDED_LATER });
+  const without = entry('AWITHOUT', { title: 'T', DOI: '10.1/x', publicationTitle: 'CVPR', dateAdded: ADDED_EARLIER });
+  assert.equal(withLine.isPreprint, false);
+  assert.equal(survivorInEveryOrder([withLine, without]), 'ZLINE', 'the more recently added, as for any two published records');
+});
+
 // Keyed against the answer each time, so the item key cannot be what passes it.
 test('with neither a preprint, the more recently added record survives, DOI or not', () => {
   const olderWithDoi = entry('AOLDDOI', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_EARLIER });

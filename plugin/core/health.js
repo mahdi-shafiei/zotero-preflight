@@ -5,11 +5,13 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
   // never requires it back, so the namespace holds it in Zotero and this require resolves it under
   // Node. ./link-identity likewise, for the DOI-versus-own-link finding.
   // ./registry for the check against a DOI's registrar that corrects a record before a merge.
-  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity'), ...require('./registry') }
+  // ./arxiv for Zotero's arXiv line in Extra, which the preprint marker leaves out.
+  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity'), ...require('./registry'), ...require('./arxiv') }
   : root.PaperReconcilerCore;
 
 const {
   isBlank,
+  withoutArxivExtraLine,
   decodeDoiEscapes,
   extractDoi,
   sanitizeFieldText,
@@ -1107,7 +1109,8 @@ function preprintMarkerSource(item = {}) {
   const candidates = [
     ['url', getField(item, 'url') || item.url || ''],
     ['DOI', getField(item, 'DOI') || item.DOI || ''],
-    ['extra', getExtra(item)]
+    // Zotero's own arXiv line is where the work was first posted, not a link that leads to it.
+    ['extra', withoutArxivExtraLine(getExtra(item))]
   ];
   for (const [field, value] of candidates) {
     if (PREPRINT_SERVER_RX.test(`${value || ''}`)) return field;

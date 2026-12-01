@@ -256,6 +256,7 @@ var PaperReconciler = {
     'MERGES_LABEL',
     'crossTypeMergeRisk',
     'MERGE_OFFER_KINDS',
+    'withoutArxivExtraLine',
     'OVERLAPPING_OFFER_REASON',
     'registryVerdict',
     'mergeCorrectionChanges',

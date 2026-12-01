@@ -216,3 +216,33 @@ test('CONTROL: the title and date findings are untouched', async () => {
   assert.equal(titled(plan, 'Missing title').length, 1);
   assert.equal(titled(plan, 'Missing date').length, 1);
 });
+
+// ------------------------------------------------------- Zotero's arXiv line in Extra
+
+// Zotero's arXiv translator writes `arXiv:<id> [<category>]` into Extra on a journal article
+// (arXiv.org.js:399-412), and Zotero leaves it as free text: `arXiv` normalises to no field and no
+// CSL variable in schema 44, so it is neither cited nor followed. It records where the work was
+// first posted, which is not the hazard this finding reports -- a url a reader follows, or a DOI a
+// citation resolves, that leads to the preprint. Measured 2026-12-01 over a 5,891-record collection:
+// 109 published records carried the line and 32 of them were reported for it alone.
+const ARXIV_LINES = ['arXiv:1512.03385 [cs.CV]', 'arXiv: 1706.03762', 'arXiv:hep-th/9901001', 'arXiv:2301.00001v2 [astro-ph.CO]'];
+
+test('Zotero\'s arXiv line in Extra is not a preprint marker', () => {
+  for (const line of ARXIV_LINES) {
+    const item = { itemType: 'journalArticle', extra: `${line}\nCitation Key: smith2026` };
+    assert.equal(preprintMarkerSource(item), '', line);
+    assert.equal(hasPreprintMarker(item), false, line);
+  }
+});
+
+test('CONTROL: other preprint-server text in Extra, a preprint url and a preprint DOI still are', () => {
+  assert.equal(preprintMarkerSource({ extra: 'arXiv:1512.03385 [cs.CV]\nPosted to bioRxiv first' }), 'extra');
+  assert.equal(preprintMarkerSource({ extra: 'Preprint at arXiv, see the abstract page' }), 'extra');
+  assert.equal(preprintMarkerSource({ extra: 'arXiv:1512.03385 [cs.CV]', url: 'https://arxiv.org/abs/1512.03385' }), 'url');
+  assert.equal(preprintMarkerSource({ extra: 'arXiv:1512.03385', DOI: '10.48550/arXiv.1512.03385' }), 'DOI');
+});
+
+test('a published record carrying only Zotero\'s arXiv line is not reported for provenance', async () => {
+  const found = titled(await scan({ ...PUBLISHED_WITH_PROVENANCE, url: 'https://www.nature.com/articles/x', extra: 'arXiv:2301.00001 [cs.LG]' }), FINDING);
+  assert.deepEqual(found, []);
+});

@@ -94,6 +94,14 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- **Zotero's own arXiv line in Extra no longer marks a published record as a preprint.** Zotero's
+  arXiv translator writes `arXiv: <id> [<category>]` into Extra on the journal article itself, as
+  a record of where the work was first posted, and Zotero leaves it as free text. The scan read it
+  as a preprint marker: such a record was reported as "Published record with preprint
+  provenance", and counted as the preprint when a merge chose which record to keep. Over a
+  collection of 5,891 records Zotero flags as duplicates, 30 of those reports go, and one merge
+  offer now keeps the published record. A preprint link, a preprint DOI and any other mention of a
+  preprint server in Extra are still reported.
 - **A value a registrar's correction replaces is kept.** Before a merge, the registrar's record
   may replace a value of the kept record, such as a placeholder title. The old value was kept
   nowhere; it is now kept in the merge's note, as the record's own value before the correction.
