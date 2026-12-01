@@ -16,7 +16,9 @@ All notable project changes are tracked here. The project is still pre-release a
   - blank journal, volume, issue, pages and date are filled.
 
   Author lists are compared by surname, so a list written with initials ("Smith, J.") counts as
-  the same people. A correct list is only ever extended with the authors it lacks, never
+  the same people, and a surname written in capitals ("WANG") counts as a surname. What is an
+  initial follows Zotero's own rule, so an author list written in capitals ("SNOW, TEAM") is not
+  mistaken for a garbled one. A correct list is only ever extended with the authors it lacks, never
   re-spelt, so a name the registrar has misspelt or swapped is not written over one the record
   holds correctly.
 
