@@ -111,3 +111,15 @@ test('the kept-record choices in the pane are exactly the planner\'s preferences
   assert.deepEqual(values, [...KEPT_RECORD_PREFERENCES]);
   assert.match(read('plugin/prefs.js'), new RegExp(`extensions\\.paperReconciler\\.keptRecord", "${DEFAULT_KEPT_RECORD}"\\)`));
 });
+
+// The labels live once, in core (zoplicate's for its four values): each radio must name its value by
+// that label, so the pane and the "why kept" sentence cannot call one choice two things.
+test('each kept-record choice in the pane is labelled with the planner\'s name for it', () => {
+  const { KEPT_RECORD_LABELS } = require('../plugin/core/duplicates');
+  const pane = read('plugin/preferences.xhtml');
+  const radios = [...pane.matchAll(/<radio\b[^>]*value="([^"]+)"[^>]*label="([^"]+)"/g)];
+  assert.equal(radios.length, Object.keys(KEPT_RECORD_LABELS).length, 'one radio per preference');
+  for (const [, value, label] of radios) {
+    assert.ok(label.startsWith(KEPT_RECORD_LABELS[value]), `radio ${value} is labelled "${label}", not "${KEPT_RECORD_LABELS[value]}"`);
+  }
+});

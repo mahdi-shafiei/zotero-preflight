@@ -36,8 +36,8 @@ const { comparableFromItem, mergeableFromItem } = require('../plugin/core/health
 //    is the citable one -- and the preprint's identifiers are carried onto it.
 // 2. The more recently added record beats the older one (decided 2026-12-01). Its DOI and fields are
 //    not lost: `updates` carries whatever it lacks from the others.
-// 3. The record using more fields wins, as zoplicate's Most Detailed counts them.
-// 4. Lexicographic item reference, so the outcome is stable rather than merely different.
+// 3. Lexicographic item reference, so the outcome is stable rather than merely different. A field
+//    count is not consulted: more fields filled is no evidence that a record's values are right.
 //
 // Type-specific fields are carried only between records of the SAME item type. A non-blank value
 // read off the donor proves the field exists for the donor's type, and equal types then prove it
@@ -101,10 +101,11 @@ test('with neither a preprint, the more recently added record survives, DOI or n
   assert.equal(planFor([olderWithDoi, newerWithout]).updates.DOI, '10.1/x', 'the DOI is carried onto it');
 });
 
-test('added at the same moment, the record using more fields survives', () => {
+// The fuller record sorts last by key here, so a field count deciding the tie would show.
+test('equal on every rule, the first by key survives, whatever its field count', () => {
   const sparse = entry('ASPARSE', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER, usedFieldCount: 3 });
   const full = entry('ZFULL', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER, usedFieldCount: 7 });
-  assert.equal(survivorInEveryOrder([sparse, full]), 'ZFULL');
+  assert.equal(survivorInEveryOrder([sparse, full]), 'ASPARSE');
 });
 
 // Stability is the minimum the survivor rule owes: two records that are equally good must not swap survivors

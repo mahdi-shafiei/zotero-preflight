@@ -624,8 +624,9 @@ const KEPT_RECORD_CRITERIA = Object.freeze({
 });
 
 // The default: confirmed field by field, then holding the registrar's title (the latest version),
-// then published over preprint, then the most recently added. Every preference ends in it, so each
-// is deterministic; zoplicate's Most Detailed breaks its own ties by the oldest first.
+// then published over preprint, then the most recently added. Every preference ends in it, then in
+// the item key, so each is deterministic; zoplicate's Most Detailed breaks its own ties by the
+// oldest first.
 const LATEST_CORRECT_ORDER = Object.freeze(['confirmed', 'registrarTitle', 'published', 'latestAdded']);
 const PREFERENCE_ORDER = Object.freeze({
   latestCorrect: [],
@@ -635,8 +636,12 @@ const PREFERENCE_ORDER = Object.freeze({
   mostDetailed: ['mostDetailed', 'earliestAdded']
 });
 
+// Equal on all of these, the item key decides (byKeptRecordOrder). A field count is not consulted
+// on a tie: more fields filled is not evidence that a record's values are correct, and over a
+// collection of 5,891 records no merge offer reached a tie here (measured 2026-12-01). The count is
+// its own preference, Most Detailed.
 function keptRecordOrder(preference) {
-  return ['trusted', ...PREFERENCE_ORDER[keptRecordPreference(preference)], ...LATEST_CORRECT_ORDER, 'mostDetailed'];
+  return ['trusted', ...PREFERENCE_ORDER[keptRecordPreference(preference)], ...LATEST_CORRECT_ORDER];
 }
 
 // The first criterion on which two records differ, or null when they are equal on all of them.
@@ -878,8 +883,12 @@ function rankForKeeping(group, registry, preference) {
   return { ranked: facts.map((fact) => fact.entry), keptBecause };
 }
 
-// Zoplicate's labels for its values (addon/locale/en-US/addon.ftl:43-46).
-const PREFERENCE_LABELS = Object.freeze({
+/**
+ * Each preference's name as Settings shows it: zoplicate's labels for its four values
+ * (addon/locale/en-US/addon.ftl:43-46), and this plugin's own for the default.
+ */
+const KEPT_RECORD_LABELS = Object.freeze({
+  latestCorrect: 'Latest Correct Version',
   earliestAdded: 'Earliest Added', latestAdded: 'Latest Added', latestModified: 'Latest Modified', mostDetailed: 'Most Detailed'
 });
 
@@ -906,7 +915,7 @@ function defaultReason(criterion, bothConfirmed) {
 function keptReason(kept, next, criterion, preference) {
   if (criterion === 'trusted') return 'The other record carries an identifier found on more records than one work can have.';
   if (PREFERENCE_REASONS[criterion] && keptRecordPreference(preference) !== DEFAULT_KEPT_RECORD) {
-    const label = PREFERENCE_LABELS[keptRecordPreference(preference)];
+    const label = KEPT_RECORD_LABELS[keptRecordPreference(preference)];
     if (PREFERENCE_ORDER[keptRecordPreference(preference)].includes(criterion)) return `Kept by your setting, ${label}: ${PREFERENCE_REASONS[criterion]}.`;
   }
   return defaultReason(criterion, kept.confirmed === 1 && next.confirmed === 1);
@@ -984,6 +993,7 @@ const duplicatesApi = {
   itemRefKey,
   buildMergePlan,
   KEPT_RECORD_PREFERENCES,
+  KEPT_RECORD_LABELS,
   DEFAULT_KEPT_RECORD,
   keptRecordPreference,
   describeMergeOffer,

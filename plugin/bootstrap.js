@@ -737,10 +737,11 @@ var PaperReconciler = {
       maxIssues: this.getNumericPref('maxPreviewIssues', 5000),
       maxActions: this.getNumericPref('maxPreviewActions', 5000),
       showReplacements: this.getBooleanPref('showReplacementMetadata', false),
-      // Which record a merge keeps, as stored. The planner reads a value it does not offer as the
-      // default (keptRecordPreference, core/duplicates.js); reading it here needs no core, so the
-      // options stay readable before the plugin has started, as every other preference is.
-      keptRecord: `${this.getPref('keptRecord', 'latestCorrect')}`,
+      // Which record a merge keeps, as stored. The planner reads a value it does not offer -- this
+      // blank fallback included -- as the default (keptRecordPreference, core/duplicates.js), so
+      // the default lives in one place, and reading it here needs no core, so the options stay
+      // readable before the plugin has started, as every other preference is.
+      keptRecord: `${this.getPref('keptRecord', '')}`,
       onYield: async () => new Promise((resolve) => setTimeout(resolve, 0))
     };
   },

@@ -56,6 +56,12 @@ function nonReportActionIDs(plan = {}) {
     .map((action) => action.id);
 }
 
+// A date added before any seeded record's own, for a record a merge must send to the Trash: the
+// kept-record default keeps the more recently added (core/duplicates.js), and records seeded in one
+// second otherwise tie on the date, leaving the item key to decide. Zotero saves a date set on a new
+// item (setField('dateAdded'), xpcom/data/item.js:694-707 and :1639-1641 at 10.0.6).
+const SEEDED_EARLIER = '2020-01-01 00:00:00';
+
 async function seedDisposableDuplicatePair(rootContext) {
   const Zotero = getZotero(rootContext);
   if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
@@ -67,8 +73,9 @@ async function seedDisposableDuplicatePair(rootContext) {
   // the first a merge can write that not every item type has, and a setField Zotero refuses would
   // throw inside the merge transaction, which no unit test can catch.
   //
-  // The fuller record is the one that survives, so the venue sits on the survivor-to-be and the
-  // fields it lacks sit on the other.
+  // The record kept follows the kept-record order, whose default keeps the more recently added, so
+  // the donor is dated earlier: saved in the same second, the two would tie on the date and the item
+  // key would decide. The venue sits on the survivor-to-be and the fields it lacks on the donor.
   const SURVIVOR_FIELDS = {
     title: 'Paper Reconciler Disposable E2E Duplicate',
     date: '2026',
@@ -91,6 +98,7 @@ async function seedDisposableDuplicatePair(rootContext) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = libraryID;
     for (const [field, value] of Object.entries(fields)) item.setField(field, value);
+    if (fields === DONOR_FIELDS) item.setField('dateAdded', SEEDED_EARLIER);
     await item.saveTx();
     seeded.push(item);
   }
@@ -1309,12 +1317,16 @@ async function seedDisposablePdfDuplicatePair(rootContext) {
     record.setField('title', 'Paper Reconciler Disposable E2E PDF Duplicate');
     record.setField('date', '2026');
     record.setField('DOI', '10.5555/paper-reconciler-e2e-pdf-duplicate');
-    // The second record is the fuller one, so the merge keeps it and trashes the first, while the
+    // The second record is the one the merge keeps, and the first goes to the Trash, while the
     // preview, with the two copies tied, keeps the copy it meets first: the FIRST record's. That
     // is the shape that lost both copies, when the merge kept the survivor's own copy on the same
-    // tie and the preview's change then trashed it.
+    // tie and the preview's change then trashed it. Which record is kept follows the kept-record
+    // order (core/duplicates.js), whose default keeps the more recently added, so the first record
+    // is dated earlier: seeded in the same second, the two would tie, and the item key would decide.
     if (index === PDF_MERGE_RECORDS - 1) {
       for (const [field, value] of Object.entries(PDF_MERGE_FULLER_FIELDS)) record.setField(field, value);
+    } else {
+      record.setField('dateAdded', SEEDED_EARLIER);
     }
     await record.saveTx();
 
@@ -2132,7 +2144,7 @@ async function runPdfMergeLeg(rootContext, applyPlan) {
 // added, relations and notes onto the kept one, as Zotero's own merge does (mergeItems.mjs,
 // 10.0.9). Each is a host API -- addTag, addToCollection, setField('dateAdded'),
 // Zotero.Notes.replaceItemKey, the merge-tracking relation -- so only a real Zotero shows that the
-// write lands. The kept record is the fuller one; the donor is older, tagged, filed and has a note.
+// write lands. The donor is older, so the default keeps the other; it is tagged, filed and has a note.
 const RECORD_MERGE_SEED = Object.freeze({
   title: 'Paper Reconciler Disposable E2E Record Merge',
   DOI: '10.5555/paper-reconciler-e2e-record-merge',
@@ -2460,7 +2472,12 @@ async function runWindowLegs(rootContext, options, item) {
   const scanOutcome = await readScanProgressOutcome(rootContext, options, scanItems);
   const scanProgressOk = scanProgressLegOk(scanOutcome);
 
-  return { previewDialog, previewOk, progressOutcome, progressOk, scanOutcome, scanProgressOk };
+  // The Merging section in Settings. Fails open only where Settings cannot open (the node fakes);
+  // run-zotero-e2e.sh refuses a host result in which it did not run.
+  const preferencesPaneOutcome = await readPreferencesPaneOutcome(rootContext);
+  const preferencesPaneOk = preferencesPaneLegOk(preferencesPaneOutcome);
+
+  return { previewDialog, previewOk, progressOutcome, progressOk, scanOutcome, scanProgressOk, preferencesPaneOutcome, preferencesPaneOk };
 }
 
 // The result file run-zotero-e2e.sh reads: `ok` over every leg, then one section per leg.
@@ -2498,7 +2515,7 @@ function e2eOk(parts) {
   return allHold([
     'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
-    'scanProgressOk'
+    'scanProgressOk', 'preferencesPaneOk'
   ].map((name) => () => parts[name]));
 }
 
@@ -2518,7 +2535,8 @@ function legSections(parts) {
     rollback: { outcome: parts.rollbackOutcome, rollbackOk: parts.rollbackOk },
     noticeBatching: { outcome: parts.noticeOutcome, noticeOk: parts.noticeOk },
     applyProgress: { outcome: parts.progressOutcome, progressOk: parts.progressOk },
-    scanProgress: { outcome: parts.scanOutcome, scanProgressOk: parts.scanProgressOk }
+    scanProgress: { outcome: parts.scanOutcome, scanProgressOk: parts.scanProgressOk },
+    preferencesPane: { outcome: parts.preferencesPaneOutcome, preferencesPaneOk: parts.preferencesPaneOk }
   };
 }
 
@@ -2701,6 +2719,96 @@ function progressLegOk(progressOutcome) {
   ]);
 }
 
+// ------------------------------------------------------------------ the Merging section in Settings
+
+// The kept-record preference and the controls that show it. Unit tests hold the pane's markup and
+// values; only a real Zotero binds them (Zotero_Preferences._syncFromPref and _syncToPrefOnModify,
+// preferences/preferences.js:446-475 at 10.0.9), the way its own panes bind a radiogroup
+// (preferences_general.xhtml:41-45).
+const KEPT_RECORD_PREF = 'extensions.paperReconciler.keptRecord';
+const KEPT_RECORD_GROUP_ID = 'paper-reconciler-kept-record';
+const SETTINGS_WAIT_MS = 20000;
+
+// What the Merging section shows right now, read off the open Settings window.
+function readKeptRecordControls(win, Zotero) {
+  const group = win?.document?.getElementById?.(KEPT_RECORD_GROUP_ID);
+  if (!group) return { found: false };
+  const width = win.innerWidth;
+  const radios = [...group.querySelectorAll('radio')];
+  return {
+    found: true,
+    shown: `${group.value ?? ''}`,
+    stored: `${Zotero.Prefs.get(KEPT_RECORD_PREF, true) ?? ''}`,
+    hasUserValue: Zotero.Prefs.prefHasUserValue?.(KEPT_RECORD_PREF, true) ?? null,
+    radios: radios.length,
+    // Every choice inside the window: a label that runs off its edge cannot be read.
+    allInside: radios.length > 0 && radios.every((radio) => {
+      const box = radio.getBoundingClientRect();
+      return box.width > 0 && box.right <= width;
+    })
+  };
+}
+
+// Change the preference, then press Restore defaults, reading the section after each.
+async function exerciseKeptRecordControls(rootContext, win, Zotero) {
+  const read = () => readKeptRecordControls(win, Zotero);
+  const opened = read();
+  Zotero.Prefs.set(KEPT_RECORD_PREF, 'earliestAdded', true);
+  await waitUntil(rootContext, () => read().shown === 'earliestAdded', { timeoutMs: SETTINGS_WAIT_MS });
+  const afterSet = read();
+  win.document.querySelector('[data-pr-restore="keptRecord"]')?.click();
+  await waitUntil(rootContext, () => read().shown === 'latestCorrect', { timeoutMs: SETTINGS_WAIT_MS });
+  return { opened, afterSet, afterRestore: read() };
+}
+
+// Zotero and this plugin's pane, where Settings can be opened on it; null in the node fakes.
+function settingsHostOf(rootContext) {
+  const Zotero = getZotero(rootContext);
+  const paneID = rootContext.preferencePaneIDs?.[0];
+  const canOpen = typeof Zotero?.Utilities?.Internal?.openPreferences === 'function';
+  return canOpen && paneID && typeof Zotero.Prefs?.set === 'function' ? { Zotero, paneID } : null;
+}
+
+/**
+ * Open Settings on this plugin's pane in a real Zotero and check the Merging section: it shows the
+ * stored choice, follows the preference when it changes, and Restore defaults clears it.
+ *
+ * @param {object} rootContext the plugin object: its registered `preferencePaneIDs`, and `Zotero`
+ * @returns {Promise<object>} what was read, with `ran` false where the host cannot open Settings
+ */
+async function readPreferencesPaneOutcome(rootContext) {
+  const host = settingsHostOf(rootContext);
+  if (!host) return { ran: false, reason: 'no Settings window to open, or no registered pane' };
+  const { Zotero, paneID } = host;
+  const win = Zotero.Utilities.Internal.openPreferences(paneID);
+  try {
+    const found = await waitUntil(rootContext, () => readKeptRecordControls(win, Zotero).found, { timeoutMs: SETTINGS_WAIT_MS });
+    if (!found) return { ran: true, found: false };
+    return { ran: true, found: true, ...await exerciseKeptRecordControls(rootContext, win, Zotero) };
+  } finally {
+    Zotero.Prefs.clear(KEPT_RECORD_PREF, true);
+    win?.close?.();
+  }
+}
+
+/**
+ * Whether the Merging section bound its preference in the host: shown as stored, followed a change,
+ * and Restore defaults returned it to the default, with every choice inside the window.
+ *
+ * @param {object} outcome readPreferencesPaneOutcome's result
+ * @returns {boolean} true where the leg did not run (the node fakes)
+ */
+function preferencesPaneLegOk(outcome) {
+  return !outcome.ran || allHold([
+    () => outcome.found === true,
+    () => outcome.opened.shown === 'latestCorrect' && outcome.opened.stored === 'latestCorrect',
+    () => outcome.opened.radios === 5 && outcome.opened.allInside === true,
+    () => outcome.afterSet.shown === 'earliestAdded',
+    () => outcome.afterRestore.shown === 'latestCorrect' && outcome.afterRestore.stored === 'latestCorrect',
+    () => outcome.afterRestore.hasUserValue !== true
+  ]);
+}
+
 function scanProgressLegOk(scanOutcome) {
   return !scanOutcome.ran || allHold([
     () => scanOutcome.opened === true,
@@ -2841,6 +2949,8 @@ const api = {
   seedDisposableTitleCreatorPair,
   readTitleCreatorOutcome,
   titleCreatorLegOk,
+  preferencesPaneLegOk,
+  readPreferencesPaneOutcome,
   seedDisposableSharedValueGroup,
   readSharedValueOutcome,
   seedDisposableContradictingGroup,

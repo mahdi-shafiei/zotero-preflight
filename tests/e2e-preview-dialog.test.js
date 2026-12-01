@@ -432,6 +432,30 @@ test('the e2e script fails a result in which the title leg never read its pair t
   assert.match(run.stderr, /title-and-creator leg never read its pair through the scan's snapshot/);
 });
 
+// The Settings leg opens the plugin's pane in Zotero's Settings window, which the node fakes cannot,
+// so the script insists on it in the host.
+const RAN_PREFERENCES_PANE = Object.freeze({ outcome: { ran: true, found: true }, preferencesPaneOk: true });
+
+test('the e2e script fails a result in which the Settings leg did not run', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS,
+    scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: RAN_PDF_MERGE,
+    attachmentSize: RAN_ATTACHMENT_SIZE,
+    extraMigration: RAN_EXTRA_MIGRATION,
+    recordMerge: RAN_RECORD_MERGE,
+    titleCreator: RAN_TITLE_CREATOR_SCAN,
+    preferencesPane: { outcome: { ran: false, reason: 'no Settings window to open, or no registered pane' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /Settings leg did not run: no Settings window to open, or no registered pane/);
+});
+
 test('CONTROL: the e2e script passes a result in which every host-only leg ran and passed', () => {
   const run = runE2EWith({
     ok: true,
@@ -445,7 +469,8 @@ test('CONTROL: the e2e script passes a result in which every host-only leg ran a
     attachmentSize: RAN_ATTACHMENT_SIZE,
     extraMigration: RAN_EXTRA_MIGRATION,
     recordMerge: RAN_RECORD_MERGE,
-    titleCreator: RAN_TITLE_CREATOR_SCAN
+    titleCreator: RAN_TITLE_CREATOR_SCAN,
+    preferencesPane: RAN_PREFERENCES_PANE
   });
   assert.equal(run.status, 0, run.stderr);
 });

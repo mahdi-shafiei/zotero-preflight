@@ -1724,3 +1724,61 @@ test('the e2e run waits for the migration before it seeds anything', async () =>
   }), /unavailable/);
   assert.deepEqual(host.events.slice(0, 3), ['flag', 'flag', 'item'], 'both flag reads come before the first seeded item');
 });
+
+// ------------------------------------------------------------------ the Settings leg
+
+// A Settings window as Zotero binds it (preferences/preferences.js:446-475 at 10.0.9): the
+// radiogroup shows the stored preference, and the Restore button clears it. `restoreClears` and
+// `rightEdge` let a control break exactly one of those.
+function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['pane-1'] } = {}) {
+  const PREF = 'extensions.paperReconciler.keptRecord';
+  const store = new Map();
+  const Prefs = {
+    get: (name) => (store.has(name) ? store.get(name) : (name === PREF ? 'latestCorrect' : undefined)),
+    set: (name, value) => { store.set(name, value); },
+    clear: (name) => { store.delete(name); },
+    prefHasUserValue: (name) => store.has(name)
+  };
+  const radio = { getBoundingClientRect: () => ({ width: 300, right: rightEdge }) };
+  const group = { get value() { return Prefs.get(PREF); }, querySelectorAll: () => [radio, radio, radio, radio, radio] };
+  const restore = { click: () => { if (restoreClears) Prefs.clear(PREF); } };
+  const win = {
+    innerWidth: 800, closed: false, close() { this.closed = true; },
+    document: { getElementById: (id) => (id === 'paper-reconciler-kept-record' ? group : null), querySelector: () => restore }
+  };
+  const Zotero = { Prefs, Promise: { delay: async () => {} }, Utilities: { Internal: { openPreferences: () => win } } };
+  return { rootContext: { Zotero, preferencePaneIDs: paneIDs }, win, Prefs, PREF };
+}
+
+test('the Settings leg passes a Merging section bound to its preference, and leaves it cleared', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const { rootContext, win, Prefs, PREF } = fakeSettingsHost();
+  const outcome = await readPreferencesPaneOutcome(rootContext);
+  assert.equal(outcome.ran, true);
+  assert.equal(outcome.afterSet.shown, 'earliestAdded');
+  assert.equal(outcome.afterRestore.shown, 'latestCorrect');
+  assert.equal(preferencesPaneLegOk(outcome), true);
+  assert.equal(Prefs.prefHasUserValue(PREF), false, 'the leg leaves no value behind');
+  assert.equal(win.closed, true, 'and closes Settings');
+});
+
+test('CONTROL: the Settings leg fails when Restore defaults does not clear the choice', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ restoreClears: false }).rootContext);
+  assert.equal(outcome.afterRestore.shown, 'earliestAdded');
+  assert.equal(preferencesPaneLegOk(outcome), false);
+});
+
+test('CONTROL: the Settings leg fails when a choice runs past the window\'s edge', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ rightEdge: 900 }).rootContext);
+  assert.equal(outcome.opened.allInside, false);
+  assert.equal(preferencesPaneLegOk(outcome), false);
+});
+
+test('the Settings leg records that it did not run where there is no pane to open', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ paneIDs: [] }).rootContext);
+  assert.equal(outcome.ran, false);
+  assert.equal(preferencesPaneLegOk(outcome), true, 'fails open; run-zotero-e2e.sh refuses it in the host');
+});

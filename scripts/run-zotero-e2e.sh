@@ -137,6 +137,13 @@ if (!titleCreator || titleCreator.scanRan !== true) {
   console.error("The title-and-creator leg never read its pair through the scan's snapshot.");
   process.exit(1);
 }
+// The Settings leg fails open in the node tests too, and is the only check that the Merging
+// section's choice is bound to its preference, and restored, in a real Zotero.
+const preferencesPane = result.preferencesPane?.outcome;
+if (!preferencesPane || preferencesPane.ran !== true) {
+  console.error(`The Settings leg did not run: ${preferencesPane?.reason || 'no result'}.`);
+  process.exit(1);
+}
 NODE
 
 if [[ "$status" -eq 124 ]]; then
