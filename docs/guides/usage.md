@@ -129,17 +129,28 @@ records up at arXiv one at a time, then previews what it would merge.
 
 ![The context menu with Reconcile Duplicates highlighted](images/usage-menu-reconcile.png)
 
-Not every group of look-alike records is offered as a merge. Here an arXiv preprint and its
-conference version share a title and an arXiv id. The repair for that pair is to convert the
-preprint first, and the plugin proposes it only when a registry confirms the two are one work. None
-has here, so the preview reports the pair and proposes nothing.
+Not every group of look-alike records is a plain merge. Here an arXiv preprint and its conference
+version share a title and an arXiv id. A preprint beside its published version is offered in its
+own category, **Merges**, as *Merge the preprint into its published version*:
 
-![A preprint beside its published version, reported and not offered as a merge](images/usage-reconcile-preview.png)
+- the published record is kept, and keeps its item type;
+- the preprint goes to the Trash;
+- the preprint's DOI, repository and archive ID go into the merge's note, "Values from merged
+  records", since the published record has its own DOI and no field for the others.
 
-A health scan finds the same pair and lists it under **Reported only** as
-*Duplicate records needing review*:
+The offer is safe only when a registrar states that the preprint is a version of the published
+record and each record is its own DOI's paper. Otherwise it is for review, and says why. Here the
+two records share one arXiv id rather than holding a DOI each, so the offer is for review:
 
-![The same pair in a scan's preview, reported as duplicate records needing review](images/usage-withheld.png)
+![The preprint offered as a merge into its conference version, for review, with the values the note keeps](images/usage-reconcile-preview.png)
+
+A health scan offers the same merge, under its own rule:
+
+![The same pair in a scan's preview, under Merge the preprint into its published version](images/usage-withheld.png)
+
+A preprint and its published version that share a record with another merge offer are listed
+under **Reported only** instead, as *Duplicate records needing review*, because two offers over one
+record cannot both apply.
 
 How the scan decides:
 

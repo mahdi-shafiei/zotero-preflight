@@ -8,8 +8,8 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
-  mergeCorrectionChanges, describeVerification, mergeOfferRisk, MERGE_OFFER_LABEL } = core;
-const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers } = health;
+  mergeCorrectionChanges, describeVerification, MERGE_OFFER_KINDS, OVERLAPPING_OFFER_REASON } = core;
+const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers, crossTypeOfferIndices } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
 // disagreed: core refuses an attachment and this accepted one. What belongs here is the extra
@@ -118,11 +118,12 @@ function mergeEntriesOf(group) {
  * almost nothing.
  *
  * @param {object[][]} groups live items, grouped
- * @param {object} [options] registry, as buildMergePlan takes it; keptRecord, the user's preference
+ * @param {object} [options] registry, as buildMergePlan takes it; keptRecord, the user's preference;
+ *   versionOfRecordFirst, for a Merges offer
  * @returns {object[]} one plan per group
  */
-root.buildMergePlans = function buildMergePlans(groups, { registry = null, keptRecord } = {}) {
-  return groups.map((group) => buildMergePlan(mergeEntriesOf(group), { registry, keptRecord }));
+root.buildMergePlans = function buildMergePlans(groups, { registry = null, keptRecord, versionOfRecordFirst = false } = {}) {
+  return groups.map((group) => buildMergePlan(mergeEntriesOf(group), { registry, keptRecord, versionOfRecordFirst }));
 };
 
 // `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
@@ -180,8 +181,9 @@ root.mergePreviewLabels = function mergePreviewLabels(items = []) {
 // correction, so a sentence about either belongs here and not in the shared table.
 const CLASS_CONSEQUENCE = Object.freeze({
   distinctArtifact: 'Dismiss this to stop it being offered again.',
-  preprintAndPublished: 'Converting the preprint would make the two mergeable, but no registry has '
-    + 'confirmed the link, so nothing is proposed here.',
+  // Every other preprint-beside-published group is offered as a merge, so a reported one is in
+  // another offer.
+  preprintAndPublished: OVERLAPPING_OFFER_REASON,
   wrongType: 'Correcting the type is offered separately; the merge follows on the next scan, once '
     + 'the group is of one type.',
   dataDefect: 'Nothing is proposed: no merge, and no type correction, because the identifier that '
@@ -280,11 +282,15 @@ async function createDuplicateRepairPlan(items = [], options = {}) {
   const { scope = {}, itemTypeSchema = null, confirmedPublishedDois = null, keptRecord } = options;
   const groups = findGroupsFor(items, options);
   const classifications = groups.map((group) => classifyDuplicateGroup(group, { confirmedPublishedDois }));
-  const offered = groups.filter((_group, index) => classifications[index].mergeable).map(mergeEntriesOf);
+  // A preprint beside its published version is a Merges offer where it shares no record with
+  // another offer (core/health.js crossTypeOfferIndices), as in the library scan.
+  const crossType = crossTypeOfferIndices(groups, classifications, new Set());
+  const offered = groups.filter((_group, index) => classifications[index].mergeable || crossType.offered.has(index)).map(mergeEntriesOf);
   const registry = await registryForOffers(offered, options);
   const sink = { issues: [], actions: [] };
   for (let index = 0; index < groups.length; index += 1) {
-    planDuplicateGroup(groups[index], index, { classified: classifications[index], itemTypeSchema, registry, keptRecord }, sink);
+    const kind = offerKindOf(classifications[index], crossType.offered.has(index));
+    planDuplicateGroup(groups[index], index, { classified: classifications[index], itemTypeSchema, registry, keptRecord, kind }, sink);
   }
   const { issues, actions } = sink;
   return createRepairPlan({
@@ -305,10 +311,17 @@ function duplicatePlanScope(scope, items) {
   };
 }
 
-// One group's actions and finding: a merge offer when it is mergeable, otherwise any justified
-// type corrections and a report.
-function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry, keptRecord }, sink) {
-  const plan = root.buildMergePlans([group], { registry: classified.mergeable ? registry : null, keptRecord })[0];
+// Which merge offer a group is, if any: a duplicate of one type, a Merges offer, or none.
+function offerKindOf(classified, isCrossTypeOffer) {
+  if (classified.mergeable) return MERGE_OFFER_KINDS.duplicates;
+  return isCrossTypeOffer ? MERGE_OFFER_KINDS.merges : null;
+}
+
+// One group's actions and finding: a merge offer when it is one, otherwise any justified type
+// corrections and a report. A Merges offer keeps the published record and changes no type, so it
+// replaces the conversion of a linked preprint this command used to offer.
+function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry, keptRecord, kind }, sink) {
+  const plan = root.buildMergePlans([group], { registry: kind ? registry : null, keptRecord, versionOfRecordFirst: Boolean(kind?.versionOfRecordFirst) })[0];
   const refs = [plan.survivor, ...(plan.mergeFrom || [])];
   const actionID = `duplicates-${index + 1}`;
   const evidence = {
@@ -317,9 +330,8 @@ function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry
     evidenceTier: classified.tier
   };
 
-  // A same-type group is the case this command always handled, and it is untouched.
-  if (classified.mergeable) {
-    pushMergeOffer(group, plan, { refs, actionID, evidence, registry }, sink);
+  if (kind) {
+    pushMergeOffer(group, plan, { refs, actionID, evidence, registry, kind }, sink);
     return;
   }
 
@@ -332,28 +344,28 @@ function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry
 }
 
 // Correction first, then the merge (decided 2026-11-30), as the library scan offers it, and safe or
-// left for review by the same conditions (core/duplicates.js mergeOfferRisk).
-function pushMergeOffer(group, plan, { refs, actionID, evidence, registry }, sink) {
+// left for review by the same conditions (core/duplicate-classes.js MERGE_OFFER_KINDS).
+function pushMergeOffer(group, plan, { refs, actionID, evidence, registry, kind }, sink) {
   const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
   const pdfChange = duplicatePdfChange(group);
   if (pdfChange) changes.push(pdfChange);
   const entries = mergeEntriesOf(group);
-  const { risk, reason } = mergeOfferRisk(entries, plan, registry, { pdfChange });
+  const { risk, reason } = kind.risk(entries, plan, registry, { pdfChange });
   sink.actions.push({
     id: actionID,
-    category: 'duplicates',
+    category: kind.category,
     risk,
-    label: MERGE_OFFER_LABEL,
+    label: kind.label,
     itemRefs: refs,
     changes
   });
   sink.issues.push({
     id: `issue-${actionID}`,
-    category: 'duplicates',
+    category: kind.category,
     severity: 'warning',
     itemRefs: refs,
-    title: 'Duplicate records',
-    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason].filter(Boolean).join(' '),
+    title: kind.title,
+    detail: [kind.why, `Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason].filter(Boolean).join(' '),
     evidence,
     actionIDs: [actionID]
   });

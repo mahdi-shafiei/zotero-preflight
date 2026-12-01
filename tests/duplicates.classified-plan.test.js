@@ -69,6 +69,8 @@ const plan = (items, options = {}) => createDuplicateRepairPlan(items, {
 
 const kinds = (p) => p.actions.flatMap((a) => a.changes.map((c) => c.kind));
 const typeActions = (p) => p.actions.filter((a) => a.changes.some((c) => c.kind === 'setItemType'));
+const mergesActions = (p) => p.actions.filter((a) => a.category === 'merges');
+const survivorOf = (action) => action.changes.find((c) => c.kind === 'mergeDuplicateItems').survivor.key;
 
 // ------------------------------------------------------------------ what did not change
 
@@ -134,14 +136,17 @@ test('the type action carries what the schema says the change costs', async () =
 });
 
 // The converse, so the pair of tests states the whole rule: fill a venue and the record is
-// correctly typed, so the group is reported rather than corrected.
+// correctly typed, so no type is corrected; the pair is a preprint beside its published version,
+// offered as a merge that keeps the published record.
 test('CONTROL: a conferencePaper with a real conference name is not corrected', async () => {
   const p = await plan([
     item('AAAAAAAA', 'preprint', { DOI: '10.48550/arXiv.2205.13504' }),
     item('BBBBBBBB', 'conferencePaper', { DOI: '10.48550/arXiv.2205.13504', conferenceName: 'ICLR' })
   ]);
   assert.deepEqual(typeActions(p), [], 'its own fields say it was published');
-  assert.ok(kinds(p).includes('reportOnly'));
+  const merges = mergesActions(p);
+  assert.equal(merges.length, 1);
+  assert.equal(survivorOf(merges[0]), 'BBBBBBBB', 'the published record is the one kept');
 });
 
 // The fail-closed rule: without the host's schema there is no honest wording for the consequence, so nothing
@@ -175,28 +180,31 @@ test('a group holding software is reported and never merged', async () => {
 
 // ------------------------------------------------------------------ preprintAndPublished
 
-test('a preprint beside a published version is reported while the linkage is unconfirmed', async () => {
+// A preprint beside its published version is offered as a merge into the published record, never
+// as a conversion of the preprint's type: the published record already holds the right type.
+test('a preprint beside a published version is a merge left for review while the linkage is unconfirmed', async () => {
   const p = await plan([
     item('AAAAAAAA', 'preprint', { DOI: '10.1016/j.jcp.2022.111722' }),
     item('BBBBBBBB', 'journalArticle', { DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'J. Comput. Phys.' })
   ]);
   assert.deepEqual(typeActions(p), []);
-  assert.ok(kinds(p).includes('reportOnly'));
+  const merges = mergesActions(p);
+  assert.equal(merges.length, 1);
+  assert.equal(merges[0].risk, 'review', 'nothing has shown the two to be versions of one paper');
+  assert.equal(survivorOf(merges[0]), 'BBBBBBBB');
 });
 
-test('with the linkage confirmed the preprint is offered for conversion', async () => {
+test('with the linkage confirmed the preprint is merged into its published version, not converted', async () => {
   const p = await plan([
     item('AAAAAAAA', 'preprint', { DOI: '10.1016/j.jcp.2022.111722' }),
     item('BBBBBBBB', 'journalArticle', { DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'J. Comput. Phys.' })
   ], { confirmedPublishedDois: new Set(['10.1016/j.jcp.2022.111722']) });
 
-  const actions = typeActions(p);
-  assert.equal(actions.length, 1);
-  const change = actions[0].changes.find((c) => c.kind === 'setItemType');
-  assert.equal(change.itemRef.key, 'AAAAAAAA');
-  assert.equal(change.fromType, 'preprint');
-  assert.equal(change.toType, 'journalArticle');
-  assert.ok(!kinds(p).includes('mergeDuplicateItems'), 'still a separate action from the merge');
+  assert.deepEqual(typeActions(p), [], 'no type is changed');
+  const merges = mergesActions(p);
+  assert.equal(merges.length, 1);
+  assert.equal(survivorOf(merges[0]), 'BBBBBBBB', 'the published record is the one kept');
+  assert.equal(merges[0].changes.filter((c) => c.kind === 'setItemType').length, 0);
 });
 
 // ------------------------------------------------------------------ contracts

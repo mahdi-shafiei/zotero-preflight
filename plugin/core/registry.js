@@ -1,8 +1,10 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./openalex') }
+  ? { ...require('./common'), ...require('./preprints'), ...require('./openalex') }
   : root.PaperReconcilerCore;
 const { normalizeComparisonText, normalizeComparableTitle, sanitizeFieldText, isDiscriminatingTitle, extractYear } = core;
+// core/preprints.js loads before this file (bootstrap.js's script list): which DOIs a preprint server holds.
+const { isPreprintDoi } = core;
 
 // What a registry -- OpenAlex, or a DOI's registrar -- may say about a record the library holds:
 // whether the work it returned is the record's own paper, and which of its values may replace the
@@ -220,17 +222,40 @@ function crossrefDate(issued) {
   return [year, month, day].filter(Boolean).map((part, index) => (index ? `${part}`.padStart(2, '0') : `${part}`)).join('-');
 }
 
+// A DOI's version links, as a registrar states them: the other versions of the same work. Measured
+// 2026-12-01 over 1,488 preprint-beside-published groups: DataCite IsVersionOf (an arXiv record
+// naming the journal or proceedings DOI) linked 355, Crossref has-preprint 34 and is-preprint-of 7.
+const CROSSREF_VERSION_RELATIONS = Object.freeze(['is-preprint-of', 'has-preprint', 'is-version-of', 'has-version']);
+const DATACITE_VERSION_RELATIONS = new Set(['IsVersionOf', 'HasVersion', 'IsPreviousVersionOf', 'IsNewVersionOf']);
+
+const linkedDoi = (value) => textOf(value).toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '');
+
+function crossrefVersionLinks(relation = {}) {
+  return CROSSREF_VERSION_RELATIONS.flatMap((kind) => relation[kind] || [])
+    .filter((entry) => textOf(entry['id-type']).toLowerCase() === 'doi')
+    .map((entry) => linkedDoi(entry.id));
+}
+
+// A preprint by the registrar's own type -- Crossref's posted-content of subtype preprint, DataCite's
+// Preprint -- or by its DOI. arXiv's DataCite record is typed Text / Article (asked 2026-12-01,
+// 10.48550/arxiv.2306.17396), so its DOI is what says preprint (core/preprints.js isPreprintDoi).
+const recordKind = (isPreprintType, DOI) => (isPreprintType || isPreprintDoi(DOI) ? 'preprint' : 'published');
+
 /**
  * One Crossref work (api.crossref.org/works, `message.items[]`) as a registry record.
  *
  * @param {object} work
- * @returns {object} source, DOI, title, creators, date, publicationTitle, volume, issue, pages
+ * @returns {object} source, type, kind (preprint or published), versionLinks, DOI, title, creators,
+ *   date, publicationTitle, volume, issue, pages
  */
 function crossrefWorkToRecord(work = {}) {
+  const DOI = `${work.DOI || ''}`.toLowerCase();
   return {
     source: 'Crossref',
     type: `${work.type || ''}`,
-    DOI: `${work.DOI || ''}`.toLowerCase(),
+    kind: recordKind(work.type === 'posted-content' && work.subtype === 'preprint', DOI),
+    versionLinks: crossrefVersionLinks(work.relation || {}),
+    DOI,
     title: sanitizeFieldText(firstOf(work.title)),
     creators: (work.author || []).map((author) => personOrName(author.given, author.family, author.name)),
     date: crossrefDate(work.issued),
@@ -259,10 +284,16 @@ function datacitePages(container = {}) {
 function dataciteToRecord(item = {}) {
   const attributes = item.attributes || {};
   const container = attributes.container || {};
+  const DOI = textOf(attributes.doi || item.id).toLowerCase();
+  const versionLinks = (attributes.relatedIdentifiers || [])
+    .filter((entry) => DATACITE_VERSION_RELATIONS.has(entry.relationType) && textOf(entry.relatedIdentifierType).toUpperCase() === 'DOI')
+    .map((entry) => linkedDoi(entry.relatedIdentifier));
   return {
     source: 'DataCite',
     type: textOf(attributes.types?.resourceTypeGeneral),
-    DOI: textOf(attributes.doi || item.id).toLowerCase(),
+    kind: recordKind(attributes.types?.resourceTypeGeneral === 'Preprint', DOI),
+    versionLinks,
+    DOI,
     title: sanitizeFieldText(firstOf(attributes.titles).title),
     creators: (attributes.creators || []).map(dataciteCreator),
     date: textOf(attributes.publicationYear),

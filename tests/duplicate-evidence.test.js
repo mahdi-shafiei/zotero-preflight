@@ -126,15 +126,18 @@ test('a merge never carries an impossible identifier onto the record it keeps', 
 const RINALMO = 'RiNALMo: General-Purpose RNA Language Models Can Generalize Well on Structure Prediction Tasks';
 const RINALMO_ABSTRACT = 'While RNA has recently been recognized as an interesting small-molecule drug target, many challenges remain to be addressed before we take full advantage of it.';
 
-test('two records typed preprint, one with an arXiv DOI and one with a journal DOI, are not a plain merge', async () => {
+test('two records typed preprint, one with an arXiv DOI and one with a journal DOI, merge into the journal one', async () => {
   const plan = await scan([
     record('RNAARXIV', { itemType: 'preprint', title: RINALMO, date: '2024', DOI: '10.48550/arxiv.2403.00043', abstractNote: RINALMO_ABSTRACT }),
     record('RNANATUR', { itemType: 'preprint', title: RINALMO, date: '2024', DOI: '10.1038/s41467-025-60872-5', abstractNote: RINALMO_ABSTRACT })
   ]);
-  assert.deepEqual(merges(plan), [], 'the Nature Communications record must not go to the Trash as a duplicate');
-  const group = groupOf(plan, 'RNAARXIV');
-  assert.ok(group, 'still reported');
-  const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(group.id));
+  const offered = merges(plan);
+  assert.equal(offered.length, 1, 'offered as the preprint merged into its published version');
+  const merge = offered[0].changes.find((change) => change.kind === 'mergeDuplicateItems');
+  assert.equal(merge.survivor.key, 'RNANATUR', 'the Nature Communications record must not go to the Trash as a duplicate');
+  assert.deepEqual(merge.mergeFrom.map((ref) => ref.key), ['RNAARXIV']);
+  assert.equal(offered[0].category, 'merges');
+  const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(offered[0].id));
   assert.equal(issue.evidence.duplicateClass, 'preprintAndPublished');
 });
 

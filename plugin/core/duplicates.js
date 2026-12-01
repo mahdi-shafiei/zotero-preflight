@@ -27,10 +27,10 @@ const MIN_DISCRIMINATING_ABSTRACT_LENGTH = 80;
 const CONTINUA_MIN_ABSTRACT_LENGTH = 12;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 // Carried onto the survivor whatever the two item types are, because every regular type has them.
-// These three are also the only fields a merge has ever actually carried: the group entries are
-// comparables, and a comparable holds title, DOI, year, arxivId and abstractNote -- so `url`,
-// `date` and `extra` sat in this allowlist from the beginning and could never be populated.
-const MERGE_UPDATE_ALWAYS_FIELDS = Object.freeze(['title', 'DOI', 'abstractNote']);
+// The DOI is not among them: a DOI names one version, and filled across types it wrote an arXiv
+// preprint's DOI onto its conference paper (decided 2026-12-01: a DOI fills only between records of
+// one type; across types it is kept in the merge's note).
+const MERGE_UPDATE_ALWAYS_FIELDS = Object.freeze(['title', 'abstractNote']);
 // Carried only between records of the SAME item type. A non-blank value read off the donor proves
 // the field exists for the donor's type, and equal types then prove it exists for the survivor's --
 // so the plugin needs none of Zotero's field tables, and the preview cannot offer a write that
@@ -38,7 +38,7 @@ const MERGE_UPDATE_ALWAYS_FIELDS = Object.freeze(['title', 'DOI', 'abstractNote'
 // `citationKey` is Zotero 10's native field. It sits here, not with the three above, because the
 // same-type rule is what proves the survivor's type has it: a merge used to drop the trashed
 // record's key whenever the kept one had none (2 of 269 offers, measured 2026-11-30).
-const MERGE_UPDATE_SAME_TYPE_FIELDS = Object.freeze(['url', 'date', 'extra', 'publicationTitle', 'volume', 'issue', 'pages', 'citationKey']);
+const MERGE_UPDATE_SAME_TYPE_FIELDS = Object.freeze(['DOI', 'url', 'date', 'extra', 'publicationTitle', 'volume', 'issue', 'pages', 'citationKey']);
 const MERGE_UPDATE_FIELDS = Object.freeze([...MERGE_UPDATE_ALWAYS_FIELDS, ...MERGE_UPDATE_SAME_TYPE_FIELDS]);
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 const MERGE_UPDATE_SAME_TYPE_FIELD_SET = new Set(MERGE_UPDATE_SAME_TYPE_FIELDS);
@@ -566,6 +566,7 @@ function itemRefKey(ref) {
 }
 
 function validateMergeGroup(group) {
+  if (!Array.isArray(group) || group.length === 0) throw new Error('buildMergePlan requires at least one item');
   const libraryIDs = new Set(group.map((item) => itemRef(item).libraryID));
   if (libraryIDs.size > 1) throw new Error('buildMergePlan requires all items to be in the same library');
   const refs = group.map((item) => itemRefKey(itemRef(item)));
@@ -594,6 +595,19 @@ function keptRecordPreference(value) {
   return KEPT_RECORD_PREFERENCES.includes(value) ? value : DEFAULT_KEPT_RECORD;
 }
 
+// Which record is the version of record, for a Merges offer. The declared type first: a journal
+// record often carries a preprint marker (an arXiv id in Extra), which `published` counts, and the
+// version of record must still win. Then the record's own DOI, for two records typed alike that the
+// classifier still reads as a preprint beside its published version by their DOIs
+// (classifyDepositBesidePublished): typed preprint, a Nature Communications DOI beside an arXiv one
+// tie on the type alone.
+function versionOfRecordFacts(entry) {
+  return {
+    publishedType: entry.itemType === 'preprint' ? 0 : 1,
+    publishedDoi: entry.DOI && !isPreprintDoi(entry.DOI) ? 1 : 0
+  };
+}
+
 // What each criterion reads off a record, once per group.
 function keptRecordFacts(entry, others, registry) {
   const verdict = registry ? registryVerdict(entry, others, registry) : { confirmed: false, holdsRegistrarTitle: false };
@@ -603,6 +617,7 @@ function keptRecordFacts(entry, others, registry) {
     confirmed: verdict.confirmed ? 1 : 0,
     registrarTitle: verdict.holdsRegistrarTitle ? 1 : 0,
     published: entry.isPreprint ? 0 : 1,
+    ...versionOfRecordFacts(entry),
     dateAdded: `${entry.dateAdded || ''}`,
     dateModified: `${entry.dateModified || ''}`,
     usedFields: Number(entry.usedFieldCount) || 0
@@ -621,6 +636,8 @@ const KEPT_RECORD_CRITERIA = Object.freeze({
   confirmed: higherFirst('confirmed'),
   registrarTitle: higherFirst('registrarTitle'),
   published: higherFirst('published'),
+  publishedType: higherFirst('publishedType'),
+  publishedDoi: higherFirst('publishedDoi'),
   latestAdded: higherFirst('dateAdded'),
   earliestAdded: lowerFirst('dateAdded'),
   latestModified: higherFirst('dateModified'),
@@ -644,8 +661,10 @@ const PREFERENCE_ORDER = Object.freeze({
 // on a tie: more fields filled is not evidence that a record's values are correct, and over a
 // collection of 5,891 records no merge offer reached a tie here (measured 2026-12-01). The count is
 // its own preference, Most Detailed.
-function keptRecordOrder(preference) {
-  return ['trusted', ...PREFERENCE_ORDER[keptRecordPreference(preference)], ...LATEST_CORRECT_ORDER];
+// A Merges offer (a preprint beside its published version) keeps the version of record whatever
+// the preference, which then orders the published records among themselves.
+function keptRecordOrder(preference, versionOfRecordFirst = false) {
+  return ['trusted', ...(versionOfRecordFirst ? ['publishedType', 'publishedDoi'] : []), ...PREFERENCE_ORDER[keptRecordPreference(preference)], ...LATEST_CORRECT_ORDER];
 }
 
 // The first criterion on which two records differ, or null when they are equal on all of them.
@@ -748,6 +767,8 @@ function holdsValue(field, kept, donor) {
     return a && b ? dateHolds(a, b) : `${kept.date}`.trim() === `${donor.date}`.trim();
   }
   if (field === 'pages') return `${kept.pages}`.replace(/[\u2010-\u2015\u2212]/g, '-') === `${donor.pages}`.replace(/[\u2010-\u2015\u2212]/g, '-');
+  // A DOI is case-insensitive (DOI Handbook 2.4).
+  if (field === 'DOI') return `${kept.DOI}`.trim().toLowerCase() === `${donor.DOI}`.trim().toLowerCase();
   return `${kept[field]}`.trim() === `${donor[field]}`.trim();
 }
 
@@ -758,17 +779,20 @@ function extraLinesLacking(kept, donor) {
 }
 
 // The fields a donor's value is compared on: every field a merge may carry, its citation key aside
-// (a second key is named in droppedCitationKeys), and a type's own fields only between one type.
-function comparedFields(kept, donor) {
-  const sameType = isSameType(kept, donor);
-  return MERGE_UPDATE_FIELDS.filter((field) => field !== 'citationKey' && (sameType || !MERGE_UPDATE_SAME_TYPE_FIELD_SET.has(field)));
-}
+// (a second key is named in droppedCitationKeys), whatever the two types. Across types a type's own
+// fields are never filled, so a value only the trashed record holds is kept in the note.
+const COMPARED_FIELDS = Object.freeze(MERGE_UPDATE_FIELDS.filter((field) => field !== 'citationKey'));
 
+// The kept record is compared as the merge leaves it, so a field still blank there was filled by
+// no record: a trashed record's value for it is kept whole. Between records of one type that means
+// no record held it; across types it is the preprint's link, date or DOI.
 function droppedMergeFields(kept, donor) {
   const values = [];
-  for (const field of comparedFields(kept, donor)) {
-    if (isBlank(kept[field]) || isBlank(donor[field])) continue;
-    if (field === 'extra') {
+  for (const field of COMPARED_FIELDS) {
+    if (isBlank(donor[field])) continue;
+    if (isBlank(kept[field])) {
+      values.push({ field, value: `${donor[field]}`.trim(), from: itemRef(donor) });
+    } else if (field === 'extra') {
       const lines = extraLinesLacking(kept, donor);
       if (lines.length) values.push({ field, value: lines.join('\n'), from: itemRef(donor) });
     } else if (!holdsValue(field, kept, donor)) {
@@ -1057,9 +1081,14 @@ const agreesWithRegistrar = (entry, record) => heldCreators(entry).length > 0 &&
 // paper by its own title or authors: verifyAgainstRegistry also accepts a placeholder through
 // ANOTHER record's DOI (core/registry.js confirmedForPlaceholder), which leaves that record's
 // identity resting on its DOI alone.
+// Shared by both kinds of merge offer.
+const NO_IMPOSSIBLE_IDENTIFIER = Object.freeze([(c) => !c.entries.some((entry) => entry.carriesImpossibleIdentifier), 'a record carries an identifier shared by more records than one work can have']);
+const NO_PDF_MERGE = Object.freeze([(c) => !c.pdfChange, 'the offer also merges two copies of a PDF, which are compared by their text only']);
+const NO_DROPPED_CITATION_KEY = Object.freeze([(c) => !(c.plan.carry?.droppedCitationKeys || []).length, 'the merge would drop a citation key']);
+
 const SAFE_MERGE_CONDITIONS = Object.freeze([
-  [(c) => !c.entries.some((entry) => entry.carriesImpossibleIdentifier), 'a record carries an identifier shared by more records than one work can have'],
-  [(c) => !c.pdfChange, 'the offer also merges two copies of a PDF, which are compared by their text only'],
+  NO_IMPOSSIBLE_IDENTIFIER,
+  NO_PDF_MERGE,
   [(c) => c.dois.every(Boolean), 'not every record holds the DOI'],
   [(c) => new Set(c.dois).size === 1, 'the records hold different DOIs'],
   [(c) => !c.registry.unchecked?.has(c.dois[0]), 'the registrar could not be reached'],
@@ -1070,7 +1099,7 @@ const SAFE_MERGE_CONDITIONS = Object.freeze([
   [(c) => c.entries.some((entry) => agreesWithRegistrar(entry, c.record)), 'no record\'s authors agree with the registrar\'s'],
   [(c) => c.entries.every((entry) => yearsAgree(entry.date, c.record.date)), 'a record\'s year differs from the registrar\'s by more than one'],
   [(c) => c.entries.some((entry) => registryVerdict(entry, c.entries.filter((other) => other !== entry), c.registry).confirmed), 'no record matches the registrar\'s record field by field'],
-  [(c) => !(c.plan.carry?.droppedCitationKeys || []).length, 'the merge would drop a citation key']
+  NO_DROPPED_CITATION_KEY
 ]);
 
 /**
@@ -1088,9 +1117,81 @@ function mergeOfferRisk(entries, plan, registry, { pdfChange = null } = {}) {
   const dois = entries.map((entry) => registryDoiOf(entry));
   const record = registry?.records?.get?.(dois[0]) || null;
   const context = { entries, plan, registry, pdfChange, dois, record };
-  const failed = SAFE_MERGE_CONDITIONS.find(([holds]) => !holds(context));
-  if (failed) return { risk: 'review', reason: `Review: ${failed[1]}.` };
-  return { risk: 'safe', reason: `Safe: ${record.source || 'the registrar'} confirms every record is this paper, by its DOI, title, authors and year.` };
+  return riskByConditions(SAFE_MERGE_CONDITIONS, context, () => `Safe: ${record.source || 'the registrar'} confirms every record is this paper, by its DOI, title, authors and year.`);
+}
+
+// The first condition that fails leaves the offer for review, and is the sentence that says why.
+function riskByConditions(conditions, context, safeReason) {
+  const failed = conditions.find(([holds]) => !holds(context));
+  return failed ? { risk: 'review', reason: `Review: ${failed[1]}.` } : { risk: 'safe', reason: safeReason(context) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The "Merges" category: a preprint merged into its published version (decided 2026-11-30: a new
+// category, split into safe and review). The published record is kept and no record changes type.
+// Measured 2026-12-01 over 1,488 preprint-beside-published groups of a 5,891-record collection:
+// 360 hold two DOIs a registrar links (DataCite IsVersionOf 355, Crossref has-preprint 34 and
+// is-preprint-of 7, overlapping).
+
+/** The label of every Merges offer, safe or for review. */
+const MERGES_LABEL = 'Merge the preprint into its published version';
+
+const recordFor = (context, entry) => context.registry.records?.get?.(context.doiOf(entry)) || null;
+const isLinked = (from, to) => (from.versionLinks || []).includes(to.DOI);
+
+// Each record against its OWN DOI's record: a preprint and its journal version differ in year,
+// often in title, so nothing is compared across the two versions but the authors.
+const CROSS_TYPE_CONDITIONS = Object.freeze([
+  NO_IMPOSSIBLE_IDENTIFIER,
+  NO_PDF_MERGE,
+  [(c) => c.entries.every((entry) => c.doiOf(entry)), 'not every record holds a DOI'],
+  [(c) => c.dois.length === 2, 'the records do not hold exactly two DOIs'],
+  [(c) => !c.dois.some((doi) => c.registry.unchecked?.has(doi)), 'the registrar could not be reached'],
+  [(c) => c.records.length === 2, 'the registrar holds no record of one of the DOIs'],
+  [(c) => Boolean(c.preprint && c.published), 'the registrar does not name one DOI a preprint and the other published'],
+  [(c) => isLinked(c.preprint, c.published) || isLinked(c.published, c.preprint), 'no registrar states that the preprint is a version of the published record'],
+  [(c) => c.entries.every((entry) => (entry.itemType === 'preprint') === (recordFor(c, entry).kind === 'preprint')), 'a record\'s type disagrees with its DOI'],
+  // Which of two published copies of different types to keep is the user's to choose: the order
+  // would decide by date added, and kept a conference paper over the journal article of one DOI.
+  [(c) => new Set(c.entries.filter((entry) => entry.itemType !== 'preprint').map((entry) => entry.itemType)).size === 1, 'the published records are of different item types'],
+  [(c) => c.entries.every((entry) => verifyAgainstRegistry(entry, {}, c.registry, []).status === 'verified'), 'a record is not shown to be its DOI\'s paper by its own title or authors'],
+  [(c) => c.entries.every((entry) => entry.creatorsRead !== false), 'a record\'s authors could not be read'],
+  [(c) => !c.entries.some((entry) => heldCreators(entry).length && !agreesWithRegistrar(entry, recordFor(c, entry))), 'a record\'s authors disagree with its registrar\'s'],
+  [(c) => surnamesAgree(c.preprint.creators || [], c.published.creators || []), 'the registrars\' author lists disagree'],
+  [(c) => c.entries.every((entry) => yearsAgree(entry.date, recordFor(c, entry).date)), 'a record\'s year differs from its registrar\'s by more than one'],
+  [(c) => c.entries.filter((entry) => recordFor(c, entry).kind === 'published').some((entry) => registryVerdict(entry, c.entries.filter((other) => other !== entry), c.registry).confirmed), 'the published record does not match its registrar\'s record field by field'],
+  NO_DROPPED_CITATION_KEY
+]);
+
+function crossTypeContext(entries, plan, registry, pdfChange) {
+  const doiOf = (entry) => `${registryDoiOf(entry) || ''}`.toLowerCase();
+  const dois = [...new Set(entries.map(doiOf).filter(Boolean))];
+  const records = dois.map((doi) => registry.records?.get?.(doi)).filter(Boolean);
+  return {
+    entries, plan, registry, pdfChange, doiOf, dois, records,
+    preprint: records.find((record) => record.kind === 'preprint') || null,
+    published: records.find((record) => record.kind === 'published') || null
+  };
+}
+
+/**
+ * Whether a Merges offer -- a preprint beside its published version -- is safe or left for review,
+ * and the sentence that says why. Safe only where a registrar states the link between the two DOIs
+ * and each record is its own DOI's paper.
+ *
+ * @param {object[]} entries the group's merge entries
+ * @param {object} plan buildMergePlan's plan for them, built with versionOfRecordFirst
+ * @param {{records: Map, unchecked: Set}|null} registry the registrars' records for the DOIs
+ * @param {{pdfChange?: object|null}} [extra] a PDF merge the same offer carries
+ * @returns {{risk: 'safe'|'review', reason: string}} the reason is '' where no registrar was asked
+ */
+function crossTypeMergeRisk(entries, plan, registry, { pdfChange = null } = {}) {
+  if (!registry) return { risk: 'review', reason: '' };
+  const context = crossTypeContext(entries, plan, registry, pdfChange);
+  return riskByConditions(CROSS_TYPE_CONDITIONS, context, (c) => {
+    const source = isLinked(c.preprint, c.published) ? c.preprint.source : c.published.source;
+    return `Safe: ${source} states that the preprint is a version of the published record, and each record is its own DOI's paper.`;
+  });
 }
 
 /**
@@ -1114,23 +1215,31 @@ function mergeOfferRisk(entries, plan, registry, { pdfChange = null } = {}) {
  *   `mergeCarry` returns it, `verification` as verifyAgainstRegistry does, `corrections` as
  *   registryCorrections does, and `keptBecause` the sentence the preview gives for the choice
  */
-function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECORD } = {}) {
-  if (!Array.isArray(group) || group.length === 0) {
-    throw new Error('buildMergePlan requires at least one item');
-  }
+function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECORD, versionOfRecordFirst = false } = {}) {
   validateMergeGroup(group);
-  const { ranked, keptBecause } = rankForKeeping(group, registry, keptRecord);
+  const { ranked, keptBecause } = rankForKeeping(group, registry, keptRecord, versionOfRecordFirst);
   const [survivor, ...donors] = ranked;
   const filledDate = moreExactDate(survivor, donors);
   const carried = { ...mergeUpdates(survivor, donors), ...citedFills(survivor, donors), ...(filledDate ? { date: filledDate.date } : {}) };
   const verification = registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null;
-  const corrections = verification?.status === 'verified' ? registryCorrections(survivor, verification.record) : null;
+  const corrections = verification?.status === 'verified' && isOwnVersionsRecord(survivor, verification.record)
+    ? registryCorrections(survivor, verification.record) : null;
   const updates = withoutCorrectedFields(carried, corrections);
   const merged = keptAsMerged(survivor, updates, corrections, filledDate);
   return {
     survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates,
     carry: mergeCarry(survivor, donors, updates, merged, corrections), verification, corrections, keptBecause
   };
+}
+
+// Whether a registrar's record is of the kept record's own version, so that it may correct it: a
+// preprint registration for a record typed preprint, a published one for any other type. A
+// published record holding only an arXiv id resolves to its preprint's DataCite record, whose date is
+// the posting year and which has no venue; one typed preprint holding a journal's DOI resolves to the
+// journal's. A record whose kind the registrar did not state is taken as before.
+function isOwnVersionsRecord(entry, record) {
+  if (!record?.kind) return true;
+  return (entry.itemType === 'preprint') === (record.kind === 'preprint');
 }
 
 // A field the registrar corrects is the registrar's value, not a trashed record's.
@@ -1193,8 +1302,8 @@ function spokenList(parts) {
 }
 
 // The group in keeping order, and the sentence saying why its first record is kept.
-function rankForKeeping(group, registry, preference) {
-  const order = keptRecordOrder(preference);
+function rankForKeeping(group, registry, preference, versionOfRecordFirst = false) {
+  const order = keptRecordOrder(preference, versionOfRecordFirst);
   const facts = group.map((entry) => keptRecordFacts(entry, group.filter((other) => other !== entry), registry));
   facts.sort(byKeptRecordOrder(order));
   const keptBecause = facts.length > 1 ? keptReason(facts[0], facts[1], decidingCriterion(facts[0], facts[1], order), preference) : '';
@@ -1223,6 +1332,8 @@ function defaultReason(criterion, bothConfirmed) {
   if (criterion === 'confirmed') return 'The kept record is confirmed by its registrar field by field; the other is not.';
   if (criterion === 'registrarTitle') return "Both are confirmed by the registrar; the kept record holds the registrar's title, the latest version's.";
   if (criterion === 'published') return 'The kept record is the published one; the other is a preprint.';
+  if (criterion === 'publishedType') return 'The kept record is the published version; the other is its preprint.';
+  if (criterion === 'publishedDoi') return "The kept record holds the published DOI; the other holds its preprint's.";
   if (criterion === 'latestAdded') {
     return bothConfirmed ? 'Both are confirmed by the registrar alike, so the more recently added is kept.' : 'Neither is confirmed by a registrar over the other, so the more recently added is kept.';
   }
@@ -1321,6 +1432,8 @@ const duplicatesApi = {
   droppedValues,
   citedFieldsBeyondMerge,
   mergeOfferRisk,
+  crossTypeMergeRisk,
+  MERGES_LABEL,
   isMergeOffer,
   MERGE_OFFER_LABEL,
   mergeCorrectionChanges,

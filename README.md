@@ -71,7 +71,7 @@ The [usage guide](docs/guides/usage.md) shows each command and the preview.
 
 ## What a scan checks
 
-A health scan reports findings in six categories, and proposes a repair where one is safe to offer:
+A health scan reports findings in seven categories, and proposes a repair where one is safe to offer:
 
 - **Metadata:** DOIs that need normalising or can be recovered from a URL, missing DOIs for item
   types that carry one, `doi.org` links to an arXiv DOI (repaired to the arXiv page), and preprints
@@ -81,9 +81,11 @@ A health scan reports findings in six categories, and proposes a repair where on
   different works, and titles that start with a year left by a list ("2017. ...").
 - **Duplicates:** records that share a DOI, an arXiv id, a title and year, or a long abstract,
   scored and grouped. Correction notices and supplementary deposits share a title with their
-  article, so they are reported and never merged. A preprint beside its published version is
-  reported rather than merged, and so is a group in which a record's own link names a different
-  work than its DOI.
+  article, so they are reported and never merged, and so is a group in which a record's own link
+  names a different work than its DOI.
+- **Merges:** a preprint beside its published version, offered as the preprint merged into the
+  published record, which keeps its type. It is safe only when a registrar states the preprint is
+  a version of the published record and each record is its own DOI's paper.
 - **Attachments:** missing files, missing or short full-text indexes, and duplicate PDFs.
 - **Tags:** tags that differ only in case or spacing, and noisy tags.
 - **Citation keys:** missing keys, and records whose Citation Key field and `Citation Key:` line
@@ -163,7 +165,7 @@ Layout:
   (**Zotero E2E**) run only when started by hand. Each downloads the current Zotero release onto a
   GitHub-hosted Linux runner, records the version, and runs the matching script against a fresh
   disposable profile. The e2e run seeds a library and checks the metadata repair, duplicate merge,
-  preprint conversion, citation keys, undo entries, and that the preview dialog opens and fits its
+  a preprint merged into its published version, preprint conversion, citation keys, undo entries, and that the preview dialog opens and fits its
   window. Start them from the Actions tab, or with `gh workflow run "Zotero Smoke"` and
   `gh workflow run "Zotero E2E"`.
 

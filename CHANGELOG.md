@@ -22,6 +22,10 @@ All notable project changes are tracked here. The project is still pre-release a
   re-spelt, so a name the registrar has misspelt or swapped is not written over one the record
   holds correctly.
 
+  A record is corrected only from its own version's registration: a published record holding only
+  an arXiv id is not corrected from the preprint's record, whose date is the posting year, and a
+  record typed preprint is not corrected from a journal's.
+
   The preview names the registrar each correction comes from, and the offer says what was checked.
   A record holding another version's title takes nothing from the registrar. A registrar that cannot
   be reached corrects nothing, and the offer says so.
@@ -57,6 +61,32 @@ All notable project changes are tracked here. The project is still pre-release a
   Any condition that fails leaves the offer for review, and the offer says which. Safe and review
   merges stay together under Merge duplicate records. Nothing is written until you apply. Over a collection of 5,891 records Zotero flags as duplicates, 126 of
   269 merge offers are safe, and each was read before this shipped.
+
+- **A preprint beside its published version is offered as a merge, in a new category, Merges.**
+  Such a pair used to be reported, and Reconcile Duplicates offered to convert the preprint to the
+  published type once arXiv tied the two, leaving a second published record to merge on the next
+  scan. Now both the scan and Reconcile Duplicates offer *Merge the preprint into its published
+  version*:
+  - the published record is kept, whatever the kept-record preference, and keeps its item type
+    and its DOI. Two records typed alike are told apart by their DOIs, so a record typed preprint
+    that holds a journal's DOI is the one kept;
+  - the preprint goes to the Trash, with its tags, collections, notes, attachments and relations
+    carried as in any merge;
+  - the preprint's DOI, link, date and Extra, and its repository and archive ID, go into the note
+    "Values from merged records".
+
+  The offer is safe only when both DOIs are registered and a registrar (Crossref or DataCite)
+  states that the preprint is a version of the published record, each record's type agrees with its
+  DOI and its title or authors show it is that DOI's paper, the published records are of one item
+  type, the published record matches its registrar's record, and nothing identifying disagrees. Otherwise it is for review, and says which
+  condition failed. A pair that shares a record with another merge
+  offer is still reported, and says so, because two offers over one record cannot both apply.
+
+### Changed
+
+- **Reconcile Duplicates no longer offers to convert a preprint to its published version's type.**
+  The merge above replaces it. A record typed wrongly for its own DOI, such as a conference paper
+  holding an arXiv DOI, is still offered its type correction.
 
 ### Fixed
 

@@ -44,6 +44,8 @@ test('a Crossref work becomes a registry record with given and family names kept
   assert.deepEqual(crossrefWorkToRecord(ALPHAFOLD), {
     source: 'Crossref',
     type: 'journal-article',
+    kind: 'published',
+    versionLinks: [],
     DOI: '10.1038/s41586-021-03819-2',
     title: 'Highly accurate protein structure prediction with AlphaFold',
     creators: [
@@ -78,6 +80,8 @@ test('a DataCite deposit becomes a registry record with given and family names k
   assert.deepEqual(dataciteToRecord(BEACON), {
     source: 'DataCite',
     type: 'Preprint',
+    kind: 'preprint',
+    versionLinks: [],
     DOI: '10.48550/arxiv.2406.10391',
     title: 'BEACON: Benchmark for Comprehensive RNA Tasks and Language Models',
     creators: [

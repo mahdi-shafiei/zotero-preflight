@@ -225,8 +225,11 @@ test('mergeableFromItem reads every mergeable field, and the item type with it',
 });
 
 // The pair the whole change is about, with both halves acting at once: the published record keeps
-// its identity and gains what only the preprint had.
-test('a preprint merged into its published article: the article survives and gains the DOI', () => {
+// its identity and gains what only the preprint had. Not its DOI: a DOI names one version, so the
+// arXiv DOI is kept in the merge's note (core/duplicates.js droppedValues), not written onto the
+// CVPR record, where a citation would print it and the registrar check would verify the published
+// record against the arXiv one (decided 2026-12-01: a DOI fills only between records of one type).
+test('a preprint merged into its published article: the article survives, and the preprint\'s DOI is kept in the note', () => {
   const published = entry('PUB', {
     title: 'Deep residual learning for image recognition',
     date: '2016',
@@ -242,7 +245,8 @@ test('a preprint merged into its published article: the article survives and gai
   });
   const plan = planFor([preprint, published]);
   assert.equal(plan.survivor.key, 'PUB', 'the citable record is the one kept');
-  assert.equal(plan.updates.DOI, '10.48550/arxiv.1512.03385', 'the identifier is carried, not lost');
+  assert.equal(plan.updates.DOI, undefined, 'the DOI field keeps naming the published version');
+  assert.ok(plan.carry.droppedValues.some(({ field, value }) => field === 'DOI' && value === '10.48550/arxiv.1512.03385'), 'the identifier is kept, not lost');
   assert.equal(plan.updates.abstractNote, 'Deeper neural networks are more difficult to train.');
   assert.equal(plan.updates.publicationTitle, undefined, 'the survivor already has its venue');
   assert.equal(plan.updates.date, undefined, "and keeps its own year rather than the preprint's");

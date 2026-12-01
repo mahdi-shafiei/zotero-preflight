@@ -209,6 +209,7 @@ function recordFactsLine(record, role) {
 const CATEGORY_LABELS = Object.freeze({
   metadata: 'Metadata',
   duplicates: 'Duplicates',
+  merges: 'Merges',
   attachments: 'Attachments',
   tags: 'Tags',
   citationKeys: 'Citation keys',

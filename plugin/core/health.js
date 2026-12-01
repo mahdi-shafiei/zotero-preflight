@@ -29,8 +29,8 @@ const {
   describeVerification,
   MERGE_UPDATE_FIELDS,
   citedFieldsBeyondMerge,
-  mergeOfferRisk,
-  MERGE_OFFER_LABEL,
+  MERGE_OFFER_KINDS,
+  OVERLAPPING_OFFER_REASON,
   itemRef,
   itemRefKey,
   getAttachmentField,
@@ -2641,17 +2641,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
   // make the symptom invisible rather than understood, which is an earlier mistake: a group the scan
   // stops forming and never mentions is a finding the user cannot act on.
   const overFrequent = overFrequentInBuckets(buckets);
-  for (let i = 0; i < overFrequent.length; i += 1) {
-    const { field, value, count, items: members } = overFrequent[i];
-    const refs = members.map(itemRef);
-    const actionID = `duplicates-key-${i + 1}`;
-    const named = value ? `the ${field} ${value}` : `one ${field}`;
-    const detail = `${count} records carry ${named}; one of them is right.`;
-    actions.push(makeAction(actionID, 'duplicates', 'review', 'Records sharing an impossible identifier', refs, [
-      { kind: 'reportOnly', itemRefs: refs, reason: detail }
-    ]));
-    issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Impossible shared identifier', detail, { refs: refs.map(itemRefKey), field, value, count }, [actionID]));
-  }
+  pushImpossibleIdentifierReports(overFrequent, issues, actions);
 
   const duplicateGroups = await runStepsYielding(scoreDuplicateBuckets(withoutImpossibleIdentifiers(buckets, overFrequent), {
     maxBucketSize: options.maxDuplicateBucketSize,
@@ -2666,7 +2656,8 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     classifications.push(classifyDuplicateGroup(duplicateGroups[i]));
   }
   const alreadyOffered = mergeOffersInsideAnother(duplicateGroups, classifications.map((c) => c.mergeable));
-  const offerEntries = await mergeOfferEntries(duplicateGroups, classifications, alreadyOffered, options);
+  const crossType = crossTypeOfferIndices(duplicateGroups, classifications, alreadyOffered);
+  const offerEntries = await mergeOfferEntries(duplicateGroups, (index) => isOfferedGroup(index, classifications, alreadyOffered, crossType), options);
   const registry = await registryForOffers([...offerEntries.values()], options);
 
   for (let i = 0; i < duplicateGroups.length; i += 1) {
@@ -2688,43 +2679,100 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     // offer that fails. No report either: the records are not going unmentioned, they are in the
     // offer that supersedes this one.
     if (alreadyOffered.has(i)) continue;
+    const offer = { groupItems, entries: offerEntries.get(i), refs, actionID, registry, keptRecord: options.keptRecord, classified };
+    if (crossType.offered.has(i)) {
+      pushMergeOffer(offer, issues, actions, MERGE_OFFER_KINDS.merges);
+      continue;
+    }
     if (!classified.mergeable) {
-      // In words, from the table Reconcile Duplicates reads too. The kind is a machine name and
-      // stays in the evidence; printed here it read "preprintAndPublished; not offered as a merge".
-      const wording = duplicateClassWording(classified.kind);
-      const report = { kind: 'reportOnly', itemRefs: refs, reason: `${wording.title.toLowerCase()}; not offered as a merge` };
-      const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
-      const detail = `Duplicate group with ${refs.length} records. ${wording.why}`;
-      actions.push(makeAction(actionID, 'duplicates', 'review', refusedGroupLabel(classified.kind), refs, [report]));
-      issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail, evidence, [actionID]));
+      pushRefusedGroupReport({ refs, actionID, classified, isOverlapping: crossType.overlapping.has(i) }, issues, actions);
       continue;
     }
 
-    pushMergeOffer({ groupItems, entries: offerEntries.get(i), refs, actionID, registry, keptRecord: options.keptRecord }, issues, actions);
+    pushMergeOffer(offer, issues, actions, MERGE_OFFER_KINDS.duplicates);
   }
+}
+
+// The identifiers carried by more records than one work can have, each reported in its own right.
+function pushImpossibleIdentifierReports(overFrequent, issues, actions) {
+  for (let i = 0; i < overFrequent.length; i += 1) {
+    const { field, value, count, items: members } = overFrequent[i];
+    const refs = members.map(itemRef);
+    const actionID = `duplicates-key-${i + 1}`;
+    const named = value ? `the ${field} ${value}` : `one ${field}`;
+    const detail = `${count} records carry ${named}; one of them is right.`;
+    actions.push(makeAction(actionID, 'duplicates', 'review', 'Records sharing an impossible identifier', refs, [
+      { kind: 'reportOnly', itemRefs: refs, reason: detail }
+    ]));
+    issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Impossible shared identifier', detail, { refs: refs.map(itemRefKey), field, value, count }, [actionID]));
+  }
+}
+
+// A group the classifier refuses, reported in words from the table Reconcile Duplicates reads too.
+// The kind is a machine name and stays in the evidence; printed here it read
+// "preprintAndPublished; not offered as a merge".
+function pushRefusedGroupReport({ refs, actionID, classified, isOverlapping }, issues, actions) {
+  const wording = duplicateClassWording(classified.kind);
+  const report = { kind: 'reportOnly', itemRefs: refs, reason: `${wording.title.toLowerCase()}; not offered as a merge` };
+  const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
+  const overlap = isOverlapping ? ` ${OVERLAPPING_OFFER_REASON}` : '';
+  const detail = `Duplicate group with ${refs.length} records. ${wording.why}${overlap}`;
+  actions.push(makeAction(actionID, 'duplicates', 'review', refusedGroupLabel(classified.kind), refs, [report]));
+  issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail, evidence, [actionID]));
 }
 
 // One merge offer: the corrections the registrar's record makes, then the merge, then any PDF
 // merge (decided 2026-11-30: correction first, then the merge).
-function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord }, issues, actions) {
-  const plan = buildMergePlan(entries, { registry, keptRecord });
+function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord, classified }, issues, actions, kind) {
+  const plan = buildMergePlan(entries, { registry, keptRecord, versionOfRecordFirst: kind.versionOfRecordFirst });
   const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
   const pdfChange = duplicatePdfChange(groupItems);
   if (pdfChange) changes.push(pdfChange);
-  const { risk, reason } = mergeOfferRisk(entries, plan, registry, { pdfChange });
-  const detail = [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason];
-  actions.push(makeAction(actionID, 'duplicates', risk, MERGE_OFFER_LABEL, refs, changes));
-  issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail.filter(Boolean).join(' '), { refs: refs.map(itemRefKey) }, [actionID]));
+  const { risk, reason } = kind.risk(entries, plan, registry, { pdfChange });
+  const detail = [kind.why, `Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason];
+  actions.push(makeAction(actionID, kind.category, risk, kind.label, refs, changes));
+  // The class and tier as Reconcile Duplicates records them, so a preview can explain itself.
+  const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
+  issues.push(makeIssue(`issue-${actionID}`, kind.category, 'warning', refs, kind.title, detail.filter(Boolean).join(' '), evidence, [actionID]));
+}
+
+const isOfferedGroup = (index, classifications, alreadyOffered, crossType) => crossType.offered.has(index) || (classifications[index].mergeable && !alreadyOffered.has(index));
+
+/**
+ * The preprint-beside-published groups offered as Merges: each one that shares no record with any
+ * other offer. Groups overlap (mergeOffersInsideAnother), and two offers over one record fail on
+ * apply ("duplicate is already deleted"); measured 2026-12-01, 16 preprint groups shared a record
+ * with a Duplicates offer and 27 pairs of preprint groups shared one. Those stay reported.
+ *
+ * @param {object[][]} groups the scan's duplicate groups
+ * @param {object[]} classifications classifyDuplicateGroup's verdict for each, by index
+ * @param {Set<number>} alreadyOffered the offers another offer carries (mergeOffersInsideAnother)
+ * @returns {{offered: Set<number>, overlapping: Set<number>}}
+ */
+function crossTypeOfferIndices(groups, classifications, alreadyOffered) {
+  const keys = groups.map((group) => group.map((item) => itemRefKey(itemRef(item))));
+  const candidate = (index) => classifications[index].kind === 'preprintAndPublished' && !alreadyOffered.has(index);
+  const holders = new Map();
+  keys.forEach((groupKeys, index) => {
+    if (!candidate(index) && !(classifications[index].mergeable && !alreadyOffered.has(index))) return;
+    for (const key of groupKeys) holders.set(key, (holders.get(key) || 0) + 1);
+  });
+  const offered = new Set();
+  const overlapping = new Set();
+  keys.forEach((groupKeys, index) => {
+    if (candidate(index)) (groupKeys.some((key) => holders.get(key) > 1) ? overlapping : offered).add(index);
+  });
+  return { offered, overlapping };
 }
 
 // The merge entries of each group the scan will offer as a merge, by group index: built once, for
 // the registry lookup and for the plan. It reads every offered record, so it yields by records read,
 // as every other per-record pass does (tests/scan-yields.test.js bounds the stretch between yields).
-async function mergeOfferEntries(groups, classifications, alreadyOffered, options = {}) {
+async function mergeOfferEntries(groups, isOffered, options = {}) {
   const entries = new Map();
   let read = 0;
   for (let index = 0; index < groups.length; index += 1) {
-    if (!classifications[index].mergeable || alreadyOffered.has(index)) continue;
+    if (!isOffered(index)) continue;
     const groupEntries = [];
     for (const item of groups[index]) {
       await maybeYield(read, options, 'duplicate-classes');
@@ -3253,6 +3301,7 @@ const healthApi = {
   findDuplicateCandidateGroups,
   overFrequentIdentityBuckets,
   mergeOffersInsideAnother,
+  crossTypeOfferIndices,
   maybeYield,
   itemCreators,
   normalizeDoi,

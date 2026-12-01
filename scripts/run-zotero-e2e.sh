@@ -130,6 +130,13 @@ if (!recordMerge || recordMerge.ran !== true) {
   console.error(`The record-merge leg did not run: ${recordMerge?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The cross-type merge leg fails open in the node tests too, and is the only check that a preprint
+// merged into its published version keeps the published record's type and DOI in a real Zotero.
+const crossTypeMerge = result.crossTypeMerge?.outcome;
+if (!crossTypeMerge || crossTypeMerge.ran !== true) {
+  console.error(`The cross-type merge leg did not run: ${crossTypeMerge?.reason || 'no result'}.`);
+  process.exit(1);
+}
 // The title-and-creator leg's scan half skips in the node fakes, which have no snapshot builder, and
 // is the only check that the scan's snapshot names a real creator type and groups on the title route.
 const titleCreator = result.titleCreator?.outcome;

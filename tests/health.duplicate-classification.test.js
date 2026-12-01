@@ -19,8 +19,14 @@ const { classifyDuplicateGroup, duplicateClassWording } = require('../plugin/cor
 // used to build is now unreachable, and the CONTROL below said so by failing. That route is
 // asserted in tests/over-frequent-key.test.js now. What this file holds is the rule that survives
 // it -- a group the classifier refuses is never offered as a merge -- so the fixture moved to a
-// kind the scan still forms: a preprint beside its published record, which `preprintAndPublished`
-// refuses because the repair is a type correction rather than a merge.
+// kind the scan still forms: a preprint beside its published record.
+//
+// AND MOVED AGAIN (2026-12-01): a preprint beside its published version is now offered, as a
+// Merges offer that keeps the published record (decided: a new category, split into safe and
+// review), so it no longer stands for a refused group. The fixture is a software record beside its
+// paper, `distinctArtifact`, which no tier of evidence turns into a merge
+// (core/duplicate-classes.js classifyMixedTypes). The preprint pair stays in the mixed scan below,
+// so the Merges half of the contract is checked too.
 
 const SHARED_DOI = '10.1000/chromatin-organization';
 
@@ -44,17 +50,24 @@ const record = (key, fields) => ({
   ...fields
 });
 
-// One work, entered twice: the preprint and the published article, carrying the registrar's DOI.
+// A paper and its code, sharing the paper's DOI: two artifacts of one work, never one record.
 const REFUSED_PAIR = () => [
   record('R1', {
-    itemType: 'preprint',
+    itemType: 'computerProgram',
     title: 'Spatial organization of chromatin during early development',
+    url: 'https://github.com/example/chromatin-organization',
     DOI: SHARED_DOI
   }),
   record('R2', {
-    title: 'Spatial organization of chromatin in the early embryo',
+    title: 'Spatial organization of chromatin during early development',
     DOI: SHARED_DOI
   })
+];
+
+// One work, entered twice: the preprint and the published article, carrying the registrar's DOI.
+const PREPRINT_PAIR = () => [
+  record('P1', { itemType: 'preprint', title: 'Spatial organization of chromatin in the early embryo', DOI: '10.1000/chromatin-embryo' }),
+  record('P2', { title: 'Spatial organization of chromatin in the early embryo', DOI: '10.1000/chromatin-embryo' })
 ];
 
 // The control case: two records of one article, which must still be offered as a merge.
@@ -84,7 +97,7 @@ test('CONTROL: the refused pair forms one group the classifier will not merge', 
   assert.equal(groups.length, 1, 'the pair must form one group, or the fixture is stale');
 
   const classified = classifyDuplicateGroup(groups[0]);
-  assert.equal(classified.kind, 'preprintAndPublished');
+  assert.equal(classified.kind, 'distinctArtifact');
   assert.equal(classified.mergeable, false);
 });
 
@@ -128,24 +141,24 @@ test('it still offers the merge for a group the classifier accepts', async () =>
   assert.deepEqual(refKeys(offered[0]), ['M1', 'M2']);
 });
 
-// The contract, stated over a mixed scan rather than over either fixture alone: a merge offer and
-// the classifier's verdict are the same decision, so they can never disagree.
-test('every merge the scan offers is over a group the classifier calls mergeable', async () => {
-  const items = [...REFUSED_PAIR(), ...MERGEABLE_PAIR()];
+// The contract, stated over a mixed scan rather than over any fixture alone: a merge offer and
+// the classifier's verdict are the same decision, so they can never disagree. A Duplicates offer is
+// over a group the classifier calls mergeable; a Merges offer over a preprint beside its published
+// version; a refused group gets neither.
+test('every merge the scan offers is over a group the classifier offers that merge for', async () => {
+  const items = [...REFUSED_PAIR(), ...MERGEABLE_PAIR(), ...PREPRINT_PAIR()];
   const plan = await createHealthScan({ items });
   const byKey = new Map(items.map((item) => [item.key, item]));
 
   const offered = mergeActions(plan);
-  assert.ok(offered.length > 0, 'a scan offering no merge at all would satisfy this vacuously');
+  assert.deepEqual(offered.map((action) => action.category).sort(), ['duplicates', 'merges'], 'one offer of each kind, or the check is vacuous');
 
   for (const action of offered) {
     const group = refKeys(action).map((key) => byKey.get(key));
     assert.ok(group.every(Boolean), `every ref must resolve: ${refKeys(action).join(',')}`);
-    assert.equal(
-      classifyDuplicateGroup(group).mergeable,
-      true,
-      `offered a merge over a group classified ${classifyDuplicateGroup(group).kind}: ${refKeys(action).join(',')}`
-    );
+    const classified = classifyDuplicateGroup(group);
+    const allowed = action.category === 'merges' ? classified.kind === 'preprintAndPublished' : classified.mergeable;
+    assert.ok(allowed, `offered a ${action.category} merge over a group classified ${classified.kind}: ${refKeys(action).join(',')}`);
   }
 });
 
@@ -155,7 +168,7 @@ test('every merge the scan offers is over a group the classifier calls mergeable
 // read one table, and the kind stays in the evidence for whoever wants the machine name.
 test('a refused group is reported in plain words, with the class kept in the evidence', async () => {
   const plan = await createHealthScan({ items: REFUSED_PAIR() });
-  const wording = duplicateClassWording('preprintAndPublished');
+  const wording = duplicateClassWording('distinctArtifact');
 
   const action = (plan.actions || []).find((entry) => entry.category === 'duplicates');
   const issue = (plan.issues || []).find((entry) => entry.category === 'duplicates');
@@ -165,8 +178,8 @@ test('a refused group is reported in plain words, with the class kept in the evi
   assert.equal(reason, `${wording.title.toLowerCase()}; not offered as a merge`);
   assert.ok(issue.detail.includes(wording.why), issue.detail);
   for (const text of [reason, issue.detail]) {
-    assert.ok(!text.includes('preprintAndPublished'), `the machine name reached the preview: "${text}"`);
+    assert.ok(!text.includes('distinctArtifact'), `the machine name reached the preview: "${text}"`);
   }
 
-  assert.equal(issue.evidence.duplicateClass, 'preprintAndPublished');
+  assert.equal(issue.evidence.duplicateClass, 'distinctArtifact');
 });

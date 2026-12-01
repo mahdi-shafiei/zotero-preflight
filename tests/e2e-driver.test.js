@@ -894,6 +894,7 @@ const {
   readContradictionOutcome,
   seedDisposablePreprintBesidePublished,
   readPublishedLinkageOutcome,
+  linkageLegOk,
   SHARED_VALUE_RECORDS
 } = require('../plugin/modules/e2e-driver');
 
@@ -1037,18 +1038,22 @@ test('the published-linkage leg seeds a preprint on openRxiv\'s prefix beside it
   assert.deepEqual(preprint.getCreators(), published.getCreators());
 });
 
-test('the supplier\'s answer is what turns the group from a report into an offered repair', async () => {
+test('the pair is merged into its published version, and the supplier\'s answer raises the tier', async () => {
   const seeded = await seedDisposablePreprintBesidePublished(seedHost());
   const outcome = await readPublishedLinkageOutcome(await linkageHost(), seeded, duplicates.createDuplicateRepairPlan);
 
   assert.equal(outcome.duplicateClass, 'preprintAndPublished');
   assert.equal(outcome.confirmedCount, 1, 'the collector read the published DOI off the registry answer');
   assert.equal(outcome.evidenceTier, 2, 'LINKAGE: a registry tied the preprint to the published record');
-  assert.equal(outcome.schemaAvailable, true, 'the fixture supplies one, so the strong path is the one measured');
-  assert.equal(outcome.typeCorrectionProposed, true);
+  assert.equal(outcome.schemaAvailable, true, 'the fixture supplies one, so a type correction would be proposed, not reported');
+  assert.equal(outcome.mergesOffered, 1);
+  assert.equal(outcome.keptKey, seeded[1].key, 'the published record is kept');
+  assert.equal(outcome.typeCorrectionProposed, false, 'no type is changed');
   // And the control, in the same leg: the identical group with nothing supplied.
   assert.equal(outcome.unsuppliedTier, 3, 'INFERRED without the supplier');
-  assert.equal(outcome.unsuppliedTypeCorrectionProposed, false, 'so nothing is proposed, which is what the published-DOI supplier fixed');
+  assert.equal(outcome.unsuppliedMergesOffered, 1, 'offered the same merge');
+  assert.equal(outcome.unsuppliedTypeCorrectionProposed, false);
+  assert.equal(linkageLegOk(outcome), true);
 });
 
 // The prefix change's control, held here rather than in the host so the e2e run stays short: an unrecognised

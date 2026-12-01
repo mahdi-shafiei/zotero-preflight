@@ -399,9 +399,11 @@ async function seedDisposablePreprintBesidePublished(rootContext) {
  * Run the real supplier over the live pair, and plan the group with and without its answer.
  *
  * The registry itself is stubbed -- the e2e must not reach the network -- but everything between
- * the answer and the classifier's verdict is the shipped path: the collector keys the set, the
- * classifier re-keys it, and the tier decides whether a repair is offered. Both plans are built
- * here so the control travels with the result rather than in a separate run.
+ * the answer and the classifier's verdict is the shipped path: the collector keys the set and the
+ * classifier re-keys it into the tier. Either way the pair is offered as the preprint merged into
+ * its published version, keeping the published record and changing no type; the answer raises
+ * only the tier. Both plans are built here so the control travels with the result rather than in
+ * a separate run.
  *
  * @param {object} rootContext the plugin object, for collectDuplicateEnrichment and runBoundedTasks
  * @param {object[]} items the seeded pair
@@ -432,17 +434,19 @@ async function readPublishedLinkageOutcome(rootContext, items, createDuplicatePl
   const read = async (options) => {
     const plan = await createDuplicatePlan(items, { scope, ...options });
     const issue = (plan.issues || [])[0] || null;
-    const corrections = actionsWithChange(plan, 'setItemType');
+    const merges = (plan.actions || []).filter((action) => action.category === 'merges');
+    const merge = merges[0]?.changes.find((change) => change.kind === 'mergeDuplicateItems');
     return {
       plannedActions: (plan.actions || []).length,
       ...classEvidenceOf(issue),
-      typeCorrectionProposed: corrections.length > 0
+      typeCorrectionProposed: actionsWithChange(plan, 'setItemType').length > 0,
+      mergesOffered: merges.length,
+      keptKey: merge?.survivor?.key ?? null
     };
   };
 
-  // Without the host's schema a justified correction is REPORTED rather than proposed -- a fail-closed
-  // rule, because there is no honest way to say which fields the change would clear. Recorded so
-  // the caller asserts against the path the host is actually on, as the conversion leg does.
+  // The schema is passed as Reconcile Duplicates passes it, so a type correction, were one still
+  // built for this class, would be proposed rather than reported, and the leg would see it.
   const itemTypeSchema = typeof rootContext.itemTypeSchema === 'function' ? rootContext.itemTypeSchema() : null;
   const supplied = await read({ confirmedPublishedDois, itemTypeSchema });
   const unsupplied = await read({ itemTypeSchema });
@@ -452,8 +456,10 @@ async function readPublishedLinkageOutcome(rootContext, items, createDuplicatePl
     schemaAvailable: Boolean(itemTypeSchema),
     confirmedCount: confirmedPublishedDois.size,
     ...supplied,
+    publishedKey: items[1]?.key ?? null,
     unsuppliedTier: unsupplied.evidenceTier,
-    unsuppliedTypeCorrectionProposed: unsupplied.typeCorrectionProposed
+    unsuppliedTypeCorrectionProposed: unsupplied.typeCorrectionProposed,
+    unsuppliedMergesOffered: unsupplied.mergesOffered
   };
 }
 
@@ -2067,12 +2073,13 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const duplicates = await runDuplicatesLeg(rootContext, metadata.applyPlan);
   const pdfMerge = await runPdfMergeLeg(rootContext, metadata.applyPlan);
   const recordMerge = await runRecordMergeLeg(rootContext, metadata.applyPlan);
+  const crossTypeMerge = await runCrossTypeMergeLeg(rootContext, metadata.applyPlan);
   const attachmentSize = await runAttachmentSizeLeg(rootContext);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -2183,12 +2190,13 @@ function canSeedRecordMerge(rootContext) {
     && typeof rootContext.repairApplyRuntime === 'function';
 }
 
-async function seedRecord(Zotero, fields, { tag, dateAdded } = {}) {
-  const item = new Zotero.Item('journalArticle');
+async function seedRecord(Zotero, fields, { tag, dateAdded, itemType = 'journalArticle', creators } = {}) {
+  const item = new Zotero.Item(itemType);
   item.libraryID = Zotero.Libraries.userLibraryID;
   for (const [field, value] of Object.entries(fields)) item.setField(field, value);
   if (dateAdded) item.setField('dateAdded', dateAdded);
   if (tag) item.addTag(tag, 0);
+  if (creators) item.setCreators(creators);
   await item.saveTx();
   return item;
 }
@@ -2327,6 +2335,103 @@ function assessRecordMerge(outcome = {}) {
 async function runRecordMergeLeg(rootContext, applyPlan) {
   const recordMergeOutcome = await readRecordMergeOutcome(rootContext, applyPlan);
   return { recordMergeOutcome, recordMergeOk: assessRecordMerge(recordMergeOutcome) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The cross-type merge leg. A Merges offer keeps a journal article and trashes the preprint beside
+// it, a record of another type, which Zotero's own merge refuses; the plugin's merge does it, and
+// only a real Zotero shows the kept record keeping its type and DOI while the preprint's DOI and
+// archive ID, which a journal article cannot hold, land in the note. Both DOIs are on prefixes no
+// real paper resolves under: the preprint's on openRxiv's, so it reads as a preprint, as the
+// published-linkage leg seeds it.
+const CROSS_TYPE_MERGE_SEED = Object.freeze({
+  title: 'Paper Reconciler Disposable E2E Preprint Merged Into Its Published Version',
+  creator: Object.freeze({ firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' }),
+  publishedDoi: '10.5555/paper-reconciler-e2e-cross-type-published',
+  preprintDoi: '10.64898/paper-reconciler-e2e-cross-type-preprint',
+  archiveID: 'Paper Reconciler E2E 42',
+  preprintTag: 'paper-reconciler-e2e-preprint-tag'
+});
+
+async function seedCrossTypeMergePair(rootContext) {
+  const Zotero = getZotero(rootContext);
+  const creators = [CROSS_TYPE_MERGE_SEED.creator];
+  const published = await seedRecord(Zotero, {
+    title: CROSS_TYPE_MERGE_SEED.title, date: '2026', DOI: CROSS_TYPE_MERGE_SEED.publishedDoi,
+    publicationTitle: 'Paper Reconciler E2E Journal', volume: '4', pages: '10-19'
+  }, { creators });
+  const preprint = await seedRecord(Zotero, {
+    title: CROSS_TYPE_MERGE_SEED.title, date: '2026', DOI: CROSS_TYPE_MERGE_SEED.preprintDoi,
+    repository: 'Paper Reconciler E2E Server', archiveID: CROSS_TYPE_MERGE_SEED.archiveID
+  }, { itemType: 'preprint', creators, tag: CROSS_TYPE_MERGE_SEED.preprintTag });
+  return { records: [published, preprint], published, preprint };
+}
+
+// What Zotero holds after the cross-type merge, read off the live items rather than the plan.
+function readCrossTypeMergedRecord(Zotero, seeded, change) {
+  const survivor = seeded.records.find((item) => item.key === change.survivor.key);
+  const replaced = survivor.getRelationsByPredicate(Zotero.Relations.replacedItemPredicate);
+  return {
+    survivor: survivor.key,
+    survivorType: Zotero.ItemTypes.getName(survivor.itemTypeID),
+    survivorDoi: survivor.getField('DOI'),
+    deleted: seeded.records.filter((item) => item.deleted).map((item) => item.key),
+    replacedRecorded: replaced.includes(Zotero.URI.getItemURI(seeded.preprint)),
+    survivorTags: survivor.getTags().map((entry) => entry.tag),
+    mergeNotes: mergeNotesOf(Zotero, survivor)
+  };
+}
+
+async function readCrossTypeMergeOutcome(rootContext, applyPlan) {
+  if (!canSeedRecordMerge(rootContext)) {
+    return { ran: false, reason: 'no notes, relations, hydration or apply runtime' };
+  }
+  const seeded = await seedCrossTypeMergePair(rootContext);
+  const { plan, itemByRef, action } = await scanSeededRecords(rootContext, seeded.records, 'mergeDuplicateItems');
+  if (!action) return { ran: true, planned: false, actions: (plan.actions || []).map((entry) => entry.label) };
+  const summary = await applyPlan({
+    plan,
+    selectedActionIDs: [action.id],
+    runtime: rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(itemByRef, ref))
+  });
+  const change = action.changes.find((entry) => entry.kind === 'mergeDuplicateItems');
+  return {
+    ran: true,
+    planned: true,
+    category: action.category,
+    summary: { applied: summary.applied, failed: summary.failed },
+    published: seeded.published.key,
+    preprint: seeded.preprint.key,
+    ...readCrossTypeMergedRecord(getZotero(rootContext), seeded, change)
+  };
+}
+
+/**
+ * Did the Merges offer keep the published record as a journal article with its own DOI, trash the
+ * preprint, record it as replaced, carry its tag, and keep its DOI and archive ID in one note?
+ *
+ * @param {object} outcome readCrossTypeMergeOutcome's result
+ * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
+ *   run-zotero-e2e.sh refuses in a real host
+ */
+function assessCrossTypeMerge(outcome = {}) {
+  if (outcome.ran !== true) return true;
+  const notes = outcome.mergeNotes || [];
+  return allHold([
+    () => outcome.planned === true && outcome.category === 'merges',
+    () => outcome.summary?.failed === 0 && outcome.summary?.applied === 1,
+    () => Boolean(outcome.published) && outcome.survivor === outcome.published,
+    () => outcome.survivorType === 'journalArticle' && outcome.survivorDoi === CROSS_TYPE_MERGE_SEED.publishedDoi,
+    () => (outcome.deleted || []).includes(outcome.preprint),
+    () => outcome.replacedRecorded === true,
+    () => (outcome.survivorTags || []).includes(CROSS_TYPE_MERGE_SEED.preprintTag),
+    () => notes.length === 1 && notes[0].includes(CROSS_TYPE_MERGE_SEED.preprintDoi) && notes[0].includes(CROSS_TYPE_MERGE_SEED.archiveID)
+  ]);
+}
+
+async function runCrossTypeMergeLeg(rootContext, applyPlan) {
+  const crossTypeMergeOutcome = await readCrossTypeMergeOutcome(rootContext, applyPlan);
+  return { crossTypeMergeOutcome, crossTypeMergeOk: assessCrossTypeMerge(crossTypeMergeOutcome) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2581,7 +2686,7 @@ function e2eResult(parts) {
 
 function e2eOk(parts) {
   return allHold([
-    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'crossTypeMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
     'scanProgressOk', 'preferencesPaneOk'
   ].map((name) => () => parts[name]));
@@ -2592,6 +2697,7 @@ function legSections(parts) {
   return {
     pdfMerge: { outcome: parts.pdfMergeOutcome, pdfMergeOk: parts.pdfMergeOk },
     recordMerge: { outcome: parts.recordMergeOutcome, recordMergeOk: parts.recordMergeOk },
+    crossTypeMerge: { outcome: parts.crossTypeMergeOutcome, crossTypeMergeOk: parts.crossTypeMergeOk },
     attachmentSize: { outcome: parts.attachmentSizeOutcome, attachmentSizeOk: parts.attachmentSizeOk },
     venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
     titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
@@ -2698,17 +2804,26 @@ function contradictionLegOk(contradictionOutcome, contradictionItems) {
   ]);
 }
 
+/**
+ * Is the preprint beside its published version offered as a merge that keeps the published record
+ * and changes no type, at tier 2 with the supplier's answer and tier 3 without it?
+ *
+ * @param {object} linkageOutcome readPublishedLinkageOutcome's result
+ * @returns {boolean}
+ */
 function linkageLegOk(linkageOutcome) {
   return allHold([
     () => linkageOutcome.duplicateClass === 'preprintAndPublished',
     () => linkageOutcome.confirmedCount === 1,
     () => linkageOutcome.evidenceTier === 2,
-    // With the host's schema the repair is offered; without it the scan reports instead, and asserting
-    // that path too is why this is a condition rather than a skip.
-    () => linkageOutcome.typeCorrectionProposed === linkageOutcome.schemaAvailable,
-    // The control, in the same leg: without the supplier's answer the identical group is tier 3
-    // and offers nothing, which is what every one of these groups did before the linkage supplier.
+    // The repair is the merge into the published record, with no type changed.
+    () => linkageOutcome.mergesOffered === 1,
+    () => linkageOutcome.keptKey === linkageOutcome.publishedKey,
+    () => linkageOutcome.typeCorrectionProposed === false,
+    // The control, in the same leg: without the supplier's answer the identical group is tier 3,
+    // and is offered the same merge.
     () => linkageOutcome.unsuppliedTier === 3,
+    () => linkageOutcome.unsuppliedMergesOffered === 1,
     () => linkageOutcome.unsuppliedTypeCorrectionProposed === false
   ]);
 }
@@ -3017,6 +3132,7 @@ const api = {
   seedDisposableTitleCreatorPair,
   readTitleCreatorOutcome,
   titleCreatorLegOk,
+  linkageLegOk,
   preferencesPaneLegOk,
   readPreferencesPaneOutcome,
   seedDisposableSharedValueGroup,
@@ -3049,6 +3165,8 @@ const api = {
   assessPdfMerge,
   assessRecordMerge,
   RECORD_MERGE_SEED,
+  assessCrossTypeMerge,
+  CROSS_TYPE_MERGE_SEED,
   PDF_MERGE_RECORDS,
   SCAN_RECORDS,
   PROGRESS_RECORDS,

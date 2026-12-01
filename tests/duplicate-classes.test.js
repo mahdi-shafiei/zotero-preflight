@@ -129,18 +129,21 @@ test('a mis-typed member yields a type correction and no merge', () => {
   );
 });
 
-test('a preprint beside a genuinely published version is reported, not converted, without linkage', () => {
+test('a preprint beside a genuinely published version converts no type, without linkage', () => {
   const group = classifyDuplicateGroup([
     item('preprint', { key: 'A', DOI: '10.48550/arXiv.2009.04544' }),
     item('journalArticle', { key: 'B', DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'Journal of Computational Physics' })
   ]);
   assert.equal(group.kind, 'preprintAndPublished');
   assert.equal(group.mergeable, false);
-  assert.deepEqual(group.typeChanges, [], 'a conversion here needs tier 2, which nobody supplied');
+  assert.deepEqual(group.typeChanges, [], 'its repair is a merge into the published record');
   assert.equal(group.tier, EVIDENCE_TIERS.INFERRED);
 });
 
-test('with the linkage confirmed, the same group offers the conversion at tier 2', () => {
+// The published record is kept and the preprint merged into it (core/duplicate-classes.js
+// MERGE_OFFER_KINDS.merges), so a confirmed linkage raises the tier and converts nothing: turning the
+// preprint into a second published record is the two-step repair that merge replaced.
+test('with the linkage confirmed, the same group is tier 2 and still converts no type', () => {
   const group = classifyDuplicateGroup([
     item('preprint', { key: 'A', DOI: '10.48550/arXiv.2009.04544' }),
     item('journalArticle', { key: 'B', DOI: '10.1016/j.jcp.2022.111722', publicationTitle: 'Journal of Computational Physics' })
@@ -148,11 +151,7 @@ test('with the linkage confirmed, the same group offers the conversion at tier 2
 
   assert.equal(group.kind, 'preprintAndPublished');
   assert.equal(group.tier, EVIDENCE_TIERS.LINKAGE);
-  assert.equal(group.typeChanges.length, 1);
-  assert.deepEqual(
-    { from: group.typeChanges[0].fromType, to: group.typeChanges[0].toType },
-    { from: 'preprint', to: 'journalArticle' }
-  );
+  assert.deepEqual(group.typeChanges, []);
 });
 
 // Class C, 405 sets. The code is a distinct artifact of the same work, so no amount of evidence
@@ -242,12 +241,11 @@ test('a linkage is matched whichever form either side stores the DOI in', () => 
   for (const [itemDoi, setDoi] of forms) {
     const group = linkedPair(itemDoi, setDoi);
     assert.equal(group.tier, EVIDENCE_TIERS.LINKAGE, `item ${itemDoi} / set ${setDoi}`);
-    assert.equal(group.typeChanges.length, 1, `item ${itemDoi} / set ${setDoi}`);
   }
 });
 
 // The control the forgiving half needs: a key that matched everything would promote every
-// preprint-beside-published group to tier 2 and propose a conversion on no evidence at all.
+// preprint-beside-published group to tier 2 on no evidence at all.
 test('CONTROL: the key does not collapse DOIs that differ', () => {
   const distinct = [
     '10.1016/j.jcp.2022.111723',
@@ -262,7 +260,6 @@ test('CONTROL: the key does not collapse DOIs that differ', () => {
   for (const setDoi of distinct) {
     const group = linkedPair('10.1016/j.jcp.2022.111722', setDoi);
     assert.equal(group.tier, EVIDENCE_TIERS.INFERRED, setDoi || '(empty)');
-    assert.deepEqual(group.typeChanges, [], setDoi || '(empty)');
   }
 });
 

@@ -7,7 +7,8 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex'), ...require('./arxiv'), ...require('./link-identity') }
   : root.PaperReconcilerCore;
 const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
-  normalizeComparisonText, isDiscriminatingAbstract, extractArxivId, linkConflicts } = core;
+  normalizeComparisonText, isDiscriminatingAbstract, extractArxivId, linkConflicts,
+  MERGE_OFFER_LABEL, MERGES_LABEL, mergeOfferRisk, crossTypeMergeRisk } = core;
 
 // What a flagged duplicate group IS, so a caller can tell the three repairs apart.
 //
@@ -232,10 +233,9 @@ function refOf(item) {
  *
  * Returns `typeChanges` only where the evidence reaches the tier that justifies a write:
  *   * a member whose declared type is contradicted at tier 1 -> correct that member's type
- *   * a preprint beside a published version -> convert the preprint, but ONLY when the caller has
- *     confirmed the linkage (tier 2). Without it the group is reported and nothing is proposed,
- *     because absence of a confirmation is not evidence of anything
- *     (`core/arxiv.js:62`).
+ *   * a preprint beside a published version -> none. Its repair is a merge into the published
+ *     record with no type change (MERGE_OFFER_KINDS.merges), so a confirmed linkage raises only the
+ *     tier (tier 2), which the finding's evidence records.
  *
  * `mergeable` is false for every class but `sameType`. That is deliberate and is not a limitation
  * of the classifier: `applyAction` saves the items a change touched only AFTER running every change
@@ -342,7 +342,7 @@ function classifyMixedTypes(members, confirmedPublishedDois, result) {
 
   const preprints = members.filter((m) => m.declaredType === 'preprint');
   const published = members.filter((m) => m.says === 'published' && PAPER_TYPES.includes(m.declaredType));
-  if (preprints.length && published.length) return classifyPreprintBesidePublished(preprints, published, confirmedPublishedDois, result);
+  if (preprints.length && published.length) return classifyPreprintBesidePublished(published, confirmedPublishedDois, result);
 
   return result('unclassified', EVIDENCE_TIERS.NONE, false);
 }
@@ -377,18 +377,12 @@ function classifyDepositBesidePublished(members, result) {
   return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
 }
 
-function classifyPreprintBesidePublished(preprints, published, confirmedPublishedDois, result) {
+// The linkage decides the tier only: no type is converted, because the published record is kept and
+// the preprint merged into it (MERGE_OFFER_KINDS.merges). Converting the preprint instead made a
+// second published record, merged only on the next scan, and renamed the preprint's PDF.
+function classifyPreprintBesidePublished(published, confirmedPublishedDois, result) {
   const confirmed = confirmedPublishedMember(published, confirmedPublishedDois);
-  // The linkage decides the tier, and the tier decides whether anything is proposed.
-  if (!confirmed) return result('preprintAndPublished', EVIDENCE_TIERS.INFERRED, false);
-  return result('preprintAndPublished', EVIDENCE_TIERS.LINKAGE, false, preprints.map((m) => ({
-    index: m.index,
-    ref: m.ref,
-    fromType: 'preprint',
-    toType: confirmed.declaredType,
-    tier: EVIDENCE_TIERS.LINKAGE,
-    why: [`a registry ties this preprint to the published record`]
-  })));
+  return result('preprintAndPublished', confirmed ? EVIDENCE_TIERS.LINKAGE : EVIDENCE_TIERS.INFERRED, false);
 }
 
 // The caller's set holds the published DOIs a registry tied to a preprint. Matched on the record's
@@ -444,6 +438,30 @@ const DUPLICATE_CLASS_WORDING = Object.freeze({
   })
 });
 
+// Why a preprint-beside-published group is reported rather than offered as a merge: a record in it
+// is in another offer (core/health.js crossTypeOfferIndices).
+const OVERLAPPING_OFFER_REASON = 'Not offered as a merge: a record in it is also in another offer, and two offers over one record cannot both apply.';
+
+/**
+ * The two kinds of merge offer, as both the library scan and Reconcile Duplicates make them: a
+ * duplicate of one type, and a preprint merged into its published version (the "Merges" category,
+ * owner 2026-11-30), which keeps the version of record and asks the cross-type conditions.
+ *
+ * A Merges offer is the preprintAndPublished class offered, so it is worded by that class's entry
+ * above rather than by a second title for the same verdict.
+ */
+const MERGE_OFFER_KINDS = Object.freeze({
+  duplicates: Object.freeze({ category: 'duplicates', label: MERGE_OFFER_LABEL, title: 'Duplicate records', why: '', risk: mergeOfferRisk, versionOfRecordFirst: false }),
+  merges: Object.freeze({
+    category: 'merges',
+    label: MERGES_LABEL,
+    title: DUPLICATE_CLASS_WORDING.preprintAndPublished.title,
+    why: DUPLICATE_CLASS_WORDING.preprintAndPublished.why,
+    risk: crossTypeMergeRisk,
+    versionOfRecordFirst: true
+  })
+});
+
 /**
  * The words a preview shows for a refused duplicate class.
  *
@@ -466,7 +484,9 @@ const duplicateClassesApi = {
   recordVerdict,
   sharedKeyOf,
   classifyDuplicateGroup,
-  duplicateClassWording
+  duplicateClassWording,
+  MERGE_OFFER_KINDS,
+  OVERLAPPING_OFFER_REASON
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = duplicateClassesApi;

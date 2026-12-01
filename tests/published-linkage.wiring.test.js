@@ -4,10 +4,11 @@ const assert = require('node:assert/strict');
 const { makeBootstrapContext, runScript, withItemTypeSchema } = require('./helpers/bootstrap-context');
 
 // The last mile of the tier-2 supplier. core/arxiv.js finds the published DOI and
-// core/duplicate-classes.js will propose a conversion once a registry confirms one -- but the two
-// never met: `confirmedPublishedDois` had no caller, so all 1,111 preprint-beside-published groups
-// reported instead of proposing. Nothing below stubs the plan builder or the classifier; the only
-// stub is the registry lookup itself, whose own behaviour is covered in published-linkage.test.js.
+// core/duplicate-classes.js records the linkage as tier 2 once a registry confirms one -- but the
+// two once never met: `confirmedPublishedDois` had no caller. The pair is offered as the preprint
+// merged into its published version either way, so the tier on its finding is what the supply
+// changes. Nothing below stubs the plan builder or the classifier; the only stubs are the two network
+// lookups, arXiv's (covered in published-linkage.test.js) and the registrar's for the merge offer.
 
 const item = (key, itemType, fields = {}) => {
   const values = {
@@ -58,6 +59,10 @@ async function reconcile({ publishedDoi }) {
     publishedDoi: selected.itemType === 'preprint' ? publishedDoi : ''
   });
 
+  // The pair is a merge offer, and Reconcile Duplicates checks an offer against its DOI's registrar
+  // first. That lookup is network, so it is stubbed as a registrar that could not be reached.
+  context.PaperReconciler.lookupRegistryRecords = async (dois) => ({ records: new Map(), unchecked: new Set(dois) });
+
   let previewed = null;
   context.PaperReconciler.openRepairPlanDialog = async (plan) => {
     previewed = plan;
@@ -68,29 +73,29 @@ async function reconcile({ publishedDoi }) {
 }
 
 const changeKinds = (plan) => (plan?.actions || []).flatMap((a) => a.changes.map((c) => c.kind));
+// The tier on the Merges offer's finding, and the record that offer keeps.
+const mergesOffer = (plan) => {
+  const action = (plan?.actions || []).find((a) => a.category === 'merges');
+  const issue = action && plan.issues.find((i) => i.actionIDs.includes(action.id));
+  return { tier: issue?.evidence?.evidenceTier ?? null, kept: action?.changes.find((c) => c.kind === 'mergeDuplicateItems').survivor.key ?? null };
+};
 
-test('a confirmed published DOI reaches the classifier, so the conversion is proposed', async () => {
+test('a confirmed published DOI reaches the classifier, so the merge offer is tier 2', async () => {
   const plan = await reconcile({ publishedDoi: PUBLISHED_DOI });
 
   assert.ok(plan, 'no plan was previewed at all');
-  assert.ok(
-    changeKinds(plan).includes('setItemType'),
-    `no conversion proposed; changes were ${JSON.stringify(changeKinds(plan))}`
-  );
-  const change = plan.actions.flatMap((a) => a.changes).find((c) => c.kind === 'setItemType');
-  assert.equal(change.fromType, 'preprint');
-  assert.equal(change.toType, 'journalArticle');
+  assert.deepEqual(mergesOffer(plan), { tier: 2, kept: 'BBBBBBBB' }, `changes were ${JSON.stringify(changeKinds(plan))}`);
+  assert.equal(changeKinds(plan).includes('setItemType'), false, 'the preprint is merged, not converted');
 });
 
 // The control that makes the test above mean something: the SAME pair, the same plan builder, and
-// no registry answer. If this proposed a conversion too, the assertion above would be measuring
-// the fixture rather than the supply.
-test('CONTROL: with no registry answer the same pair is still only reported', async () => {
+// no registry answer. If this were tier 2 too, the assertion above would be measuring the fixture
+// rather than the supply.
+test('CONTROL: with no registry answer the same pair is offered at tier 3', async () => {
   const plan = await reconcile({ publishedDoi: '' });
 
   assert.ok(plan, 'no plan was previewed at all');
-  assert.equal(changeKinds(plan).includes('setItemType'), false, 'a conversion on no evidence');
-  assert.ok(changeKinds(plan).includes('reportOnly'), `changes were ${JSON.stringify(changeKinds(plan))}`);
+  assert.deepEqual(mergesOffer(plan), { tier: 3, kept: 'BBBBBBBB' }, `changes were ${JSON.stringify(changeKinds(plan))}`);
 });
 
 // The supplier normalizes its answer, but the set is the one half of the match that arrives from
@@ -98,5 +103,5 @@ test('CONTROL: with no registry answer the same pair is still only reported', as
 // silently match nothing. Keyed at the match, so this holds.
 test('a published DOI supplied in a registry’s own form still matches', async () => {
   const plan = await reconcile({ publishedDoi: `https://doi.org/${PUBLISHED_DOI.toUpperCase()}` });
-  assert.ok(changeKinds(plan).includes('setItemType'), `changes were ${JSON.stringify(changeKinds(plan))}`);
+  assert.equal(mergesOffer(plan).tier, 2, `changes were ${JSON.stringify(changeKinds(plan))}`);
 });
