@@ -29,13 +29,14 @@ const { comparableFromItem, mergeableFromItem } = require('../plugin/core/health
 // `const [survivor, ...others] = group`, so which record went to the trash was decided by Zotero's
 // selection order.
 //
-// The survivor rule below is ordered by what the wrong choice costs:
+// Which record survives is now the user's preference (core/duplicates.js, keptRecordOrder; its
+// rules are tested in tests/kept-record.test.js). Without a registrar the default reads, in order:
 //
 // 1. A published record beats a preprint. Losing the published record is the expensive error -- it
 //    is the citable one -- and the preprint's identifiers are carried onto it.
-// 2. Having a DOI beats not having one. An identifier cannot be reconstructed from the record.
-// 3. More non-blank mergeable fields wins. `updates` only fills blanks, so the more complete
-//    record is the one that needs least carried onto it and loses least that cannot be.
+// 2. The more recently added record beats the older one (decided 2026-12-01). Its DOI and fields are
+//    not lost: `updates` carries whatever it lacks from the others.
+// 3. The record using more fields wins, as zoplicate's Most Detailed counts them.
 // 4. Lexicographic item reference, so the outcome is stable rather than merely different.
 //
 // Type-specific fields are carried only between records of the SAME item type. A non-blank value
@@ -48,8 +49,13 @@ const snapshot = (key, fields = {}) => ({
   key,
   libraryID: 1,
   itemType: fields.itemType || 'journalArticle',
+  dateAdded: fields.dateAdded || '',
+  usedFieldCount: fields.usedFieldCount,
   getField: (field) => `${fields[field] ?? ''}`
 });
+
+const ADDED_EARLIER = '2023-01-01 10:00:00';
+const ADDED_LATER = '2025-01-01 10:00:00';
 
 const entry = (key, fields) => {
   const item = snapshot(key, fields);
@@ -87,17 +93,18 @@ test('an arXiv record is recognised as the preprint even when it is typed as an 
   assert.equal(survivorInEveryOrder([published, preprint]), 'PUB');
 });
 
-test('with neither a preprint, the record carrying a DOI survives', () => {
-  assert.equal(
-    survivorInEveryOrder([entry('NODOI', { title: 'T' }), entry('DOI', { title: 'T', DOI: '10.1/x' })]),
-    'DOI'
-  );
+// Keyed against the answer each time, so the item key cannot be what passes it.
+test('with neither a preprint, the more recently added record survives, DOI or not', () => {
+  const olderWithDoi = entry('AOLDDOI', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_EARLIER });
+  const newerWithout = entry('ZNEWNODOI', { title: 'T', dateAdded: ADDED_LATER });
+  assert.equal(survivorInEveryOrder([olderWithDoi, newerWithout]), 'ZNEWNODOI');
+  assert.equal(planFor([olderWithDoi, newerWithout]).updates.DOI, '10.1/x', 'the DOI is carried onto it');
 });
 
-test('with both carrying a DOI, the more complete record survives', () => {
-  const sparse = entry('SPARSE', { title: 'T', DOI: '10.1/x' });
-  const full = entry('FULL', { title: 'T', DOI: '10.1/x', publicationTitle: 'CVPR', volume: '1', pages: '770-778', date: '2016' });
-  assert.equal(survivorInEveryOrder([sparse, full]), 'FULL');
+test('added at the same moment, the record using more fields survives', () => {
+  const sparse = entry('ASPARSE', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER, usedFieldCount: 3 });
+  const full = entry('ZFULL', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER, usedFieldCount: 7 });
+  assert.equal(survivorInEveryOrder([sparse, full]), 'ZFULL');
 });
 
 // Stability is the minimum the survivor rule owes: two records that are equally good must not swap survivors
@@ -109,12 +116,12 @@ test('records of equal quality still yield one stable survivor', () => {
 });
 
 test('the rule holds across a group of three', () => {
-  const preprint = entry('PRE', { title: 'T', itemType: 'preprint' });
-  const sparse = entry('SPARSE', { title: 'T', DOI: '10.1/x' });
-  const full = entry('FULL', { title: 'T', DOI: '10.1/x', publicationTitle: 'CVPR', pages: '1-9' });
-  const plan = planFor([preprint, sparse, full]);
-  assert.equal(survivorInEveryOrder([preprint, sparse, full]), 'FULL');
-  assert.deepEqual(plan.mergeFrom.map((ref) => ref.key).sort(), ['PRE', 'SPARSE']);
+  const preprint = entry('APRE', { title: 'T', itemType: 'preprint', dateAdded: '2026-01-01 10:00:00' });
+  const older = entry('BOLDER', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_EARLIER });
+  const newer = entry('ZNEWER', { title: 'T', DOI: '10.1/x', publicationTitle: 'CVPR', pages: '1-9', dateAdded: ADDED_LATER });
+  const plan = planFor([preprint, older, newer]);
+  assert.equal(survivorInEveryOrder([preprint, older, newer]), 'ZNEWER', 'published first, though the preprint is newest');
+  assert.deepEqual(plan.mergeFrom.map((ref) => ref.key).sort(), ['APRE', 'BOLDER']);
 });
 
 test('CONTROL: a single-record group still plans that record as the survivor', () => {
@@ -127,13 +134,13 @@ test('CONTROL: a single-record group still plans that record as the survivor', (
 
 // Which way the data flows is now decided by the survivor rule, not by the order: the record that
 // survives is the one that keeps its own values, so a field is carried only where the survivor
-// outranks the donor and is nevertheless missing that field. Here the survivor wins on its DOI
-// while the donor holds the venue.
+// outranks the donor and is nevertheless missing that field. Here the survivor wins on its date
+// added while the donor holds the venue.
 test('venue data reaches the survivor, which it could not before', () => {
-  const survivor = entry('KEEP', { title: 'T', DOI: '10.1/x' });
-  const donor = entry('GONE', { title: 'T', publicationTitle: 'CVPR', volume: '1', issue: '2', pages: '770-778' });
+  const survivor = entry('KEEP', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER });
+  const donor = entry('GONE', { title: 'T', publicationTitle: 'CVPR', volume: '1', issue: '2', pages: '770-778', dateAdded: ADDED_EARLIER });
   const { updates } = planFor([survivor, donor]);
-  assert.equal(planFor([survivor, donor]).survivor.key, 'KEEP', 'the DOI decides who survives');
+  assert.equal(planFor([survivor, donor]).survivor.key, 'KEEP', 'the more recently added survives');
   assert.equal(updates.publicationTitle, 'CVPR');
   assert.equal(updates.volume, '1');
   assert.equal(updates.issue, '2');
@@ -142,8 +149,8 @@ test('venue data reaches the survivor, which it could not before', () => {
 
 // url, date and extra were in MERGE_UPDATE_FIELDS all along and could never be populated.
 test('the three fields that were listed but unreachable are now carried', () => {
-  const survivor = entry('KEEP', { title: 'T', DOI: '10.1/x' });
-  const donor = entry('GONE', { title: 'T', url: 'https://example.org/x', date: '2016-05-01', extra: 'PMID: 123' });
+  const survivor = entry('KEEP', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER });
+  const donor = entry('GONE', { title: 'T', url: 'https://example.org/x', date: '2016-05-01', extra: 'PMID: 123', dateAdded: ADDED_EARLIER });
   const { updates } = planFor([survivor, donor]);
   assert.equal(updates.url, 'https://example.org/x');
   assert.equal(updates.date, '2016-05-01');
@@ -177,8 +184,8 @@ test('a type-specific field is not carried between records of different types', 
 });
 
 test('a field valid on every regular type is carried whatever the types are', () => {
-  const survivor = entry('BOOK', { title: '', DOI: '10.1/x', itemType: 'book' });
-  const donor = entry('ART', { title: 'Carried anyway', abstractNote: 'Also carried.' });
+  const survivor = entry('BOOK', { title: '', DOI: '10.1/x', itemType: 'book', dateAdded: ADDED_LATER });
+  const donor = entry('ART', { title: 'Carried anyway', abstractNote: 'Also carried.', dateAdded: ADDED_EARLIER });
   const { updates } = planFor([survivor, donor]);
   assert.equal(planFor([survivor, donor]).survivor.key, 'BOOK');
   assert.equal(updates.title, 'Carried anyway');
@@ -248,8 +255,8 @@ test('a preprint merged into its published article: the article survives and gai
 test('a multi-line field is carried intact, not flattened', () => {
   const extra = 'Citation Key: he2016deep\nPMID: 12345678\nOpenAlex DOI: 10.1/x';
   const abstractNote = 'First paragraph.\n\nSecond paragraph, after a blank line.';
-  const survivor = entry('KEEP', { title: 'T', DOI: '10.1/x' });
-  const donor = entry('GONE', { title: 'T', extra, abstractNote });
+  const survivor = entry('KEEP', { title: 'T', DOI: '10.1/x', dateAdded: ADDED_LATER });
+  const donor = entry('GONE', { title: 'T', extra, abstractNote, dateAdded: ADDED_EARLIER });
   const { updates } = planFor([survivor, donor]);
   assert.equal(updates.extra, extra, 'the lines of Extra are the data');
   assert.equal(updates.abstractNote, abstractNote);

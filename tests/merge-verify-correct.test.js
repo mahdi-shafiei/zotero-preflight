@@ -42,11 +42,15 @@ function snapshot(key, fields) {
 }
 
 // The kept record is the fuller one and already holds the journal fields, so a case changes only
-// what it names; each case varies what it holds.
+// what it names; each case varies what it holds. These cases are about what the registrar corrects
+// on the record kept, not which record is kept, so they run under Earliest Added with the kept
+// record added first: under the default a confirmed twin would be kept instead of a garbled record
+// (tests/kept-record.test.js holds that rule).
 const kept = (fields = {}) => snapshot('KEPTREC1', {
   url: `https://www.nature.com/articles/${DOI}`, publicationTitle: 'Nature', volume: '596', issue: '7873', pages: '583-589', ...fields
 });
-const other = (fields = {}) => snapshot('OTHERREC', fields);
+const other = (fields = {}) => snapshot('OTHERREC', { dateAdded: '2024-06-01 10:00:00', ...fields });
+const KEEP_THE_FIRST_ADDED = 'earliestAdded';
 
 function resolver(records = [REGISTERED], { unchecked = [] } = {}) {
   const asked = [];
@@ -58,7 +62,8 @@ function resolver(records = [REGISTERED], { unchecked = [] } = {}) {
 }
 
 async function scanWith(items, resolveRegistryRecords) {
-  const plan = await createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options: { resolveRegistryRecords } });
+  const options = { resolveRegistryRecords, keptRecord: KEEP_THE_FIRST_ADDED };
+  const plan = await createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
   const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
   assert.ok(action, 'the pair is offered as a merge');
   const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(action.id));
@@ -194,8 +199,8 @@ test('Reconcile Duplicates corrects a garbled list held in Zotero\'s own creator
   const { resolve } = resolver();
   const plan = await createDuplicateRepairPlan([
     liveItem('KEPTREC1', { creators: ZOTERO_GARBLED, fields: { url: `https://www.nature.com/articles/${DOI}`, abstractNote: 'An abstract the kept record holds.' } }),
-    liveItem('OTHERREC', { creators: ZOTERO_CLEAN, fields: { publicationTitle: '', volume: '', issue: '', pages: '' } })
-  ], { scope: { kind: 'selection', libraryID: 1 }, resolveRegistryRecords: resolve });
+    { ...liveItem('OTHERREC', { creators: ZOTERO_CLEAN, fields: { publicationTitle: '', volume: '', issue: '', pages: '' } }), dateAdded: '2024-06-01 10:00:00' }
+  ], { scope: { kind: 'selection', libraryID: 1 }, resolveRegistryRecords: resolve, keptRecord: KEEP_THE_FIRST_ADDED });
   const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
   assert.deepEqual(action.changes.map((change) => change.kind), ['setCreators', 'mergeDuplicateItems']);
   assert.equal(changeOf(action, 'setCreators').itemRef.key, 'KEPTREC1');

@@ -106,7 +106,7 @@ test('every hint names the preference whose default it shows', () => {
 
 test('each section offers an explain toggle and a restore button', () => {
   const sections = pane().split('<groupbox>').slice(1);
-  assert.equal(sections.length, 3, 'expected three sections');
+  assert.equal(sections.length, 4, 'Duplicate Detection, Merging, OpenAlex, Scan Limits');
   for (const section of sections) {
     assert.equal((section.match(/data-pr-explain/g) || []).length, 1);
     assert.equal((section.match(/data-pr-restore/g) || []).length, 1);

@@ -8,7 +8,7 @@ const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourc
   normalizePreprintDoi, MIN_DISCRIMINATING_TITLE_WORDS, CONTINUA_MIN_TITLE_LENGTH,
   hasContinuaScript, wordCharacterCount, isDiscriminatingTitle } = core;
 // core/registry.js loads before this file (bootstrap.js's script list).
-const { verifyAgainstRegistry, registryCorrections } = core;
+const { verifyAgainstRegistry, registryCorrections, registryVerdict } = core;
 
 const WEIGHTS = Object.freeze({ doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 // The title floor's reasoning (core/common.js, MIN_DISCRIMINATING_TITLE_WORDS) applied to the abstract weight, which carries as much weight as a DOI.
@@ -568,35 +568,89 @@ function validateMergeGroup(group) {
   if (new Set(refs).size !== refs.length) throw new Error('buildMergePlan requires distinct items');
 }
 
-// What a wrong survivor costs, in order. The record kept is the one the user is left with and the
-// others go to the trash, so this is the most consequential decision the plugin makes -- and it was
-// `const [survivor] = group`, which is to say Zotero's selection order.
-function survivorRank(entry = {}) {
+// ---------------------------------------------------------------------------------------------
+// Which record of a group is kept. The others go to the Trash, so this is the most consequential
+// decision a merge makes. It is a preference (decided 2026-11-30), offered as zoplicate offers it:
+// zoplicate 19f8b85, `bulk.master.item` (addon/prefs.js:3), its four values compared in
+// `compareItemsByPref` (src/shared/duplicates/typeLossOptimizer.ts:160-175). Zotero's own merge
+// pane defaults to the oldest (elements/duplicatesMergePane.js:81-87 at 10.0.9). The default here
+// is the latest correct version, the record a registrar confirms (decided 2026-12-01).
+
+/** The kept-record preferences, the default first. */
+const KEPT_RECORD_PREFERENCES = Object.freeze(['latestCorrect', 'earliestAdded', 'latestAdded', 'latestModified', 'mostDetailed']);
+const DEFAULT_KEPT_RECORD = KEPT_RECORD_PREFERENCES[0];
+
+/**
+ * A kept-record preference as the planner takes it: anything it does not name reads as the default.
+ *
+ * @param {unknown} value the stored preference
+ * @returns {string} one of KEPT_RECORD_PREFERENCES
+ */
+function keptRecordPreference(value) {
+  return KEPT_RECORD_PREFERENCES.includes(value) ? value : DEFAULT_KEPT_RECORD;
+}
+
+// What each criterion reads off a record, once per group.
+function keptRecordFacts(entry, others, registry) {
+  const verdict = registry ? registryVerdict(entry, others, registry) : { confirmed: false, holdsRegistrarTitle: false };
   return {
-    // A record carrying an identifier the scan found on more records than one work can have is
-    // never the one kept: its value is not this work's, and keeping it keeps the wrong DOI.
+    entry,
     trusted: entry.carriesImpossibleIdentifier ? 0 : 1,
-    // A published record beats a preprint of it: the published one is the citable record, and the
-    // preprint's identifiers are carried onto it rather than lost.
+    confirmed: verdict.confirmed ? 1 : 0,
+    registrarTitle: verdict.holdsRegistrarTitle ? 1 : 0,
     published: entry.isPreprint ? 0 : 1,
-    // An identifier cannot be reconstructed from the record that is missing it.
-    identified: isBlank(entry.DOI) ? 0 : 1,
-    // `updates` fills blanks only, so the fullest record needs least carried onto it and loses
-    // least that cannot be carried at all.
-    filled: MERGE_UPDATE_FIELDS.reduce((count, field) => (isBlank(entry[field]) ? count : count + 1), 0)
+    dateAdded: `${entry.dateAdded || ''}`,
+    dateModified: `${entry.dateModified || ''}`,
+    usedFields: Number(entry.usedFieldCount) || 0
   };
 }
 
-function bySurvivorPreference(a, b) {
-  const left = survivorRank(a);
-  const right = survivorRank(b);
-  return (right.trusted - left.trusted)
-    || (right.published - left.published)
-    || (right.identified - left.identified)
-    || (right.filled - left.filled)
-    // Not a quality criterion: it is what makes the answer stable. Two equally good records must
-    // not swap survivors because the user happened to click them in the other order.
-    || itemRefKey(itemRef(a)).localeCompare(itemRefKey(itemRef(b)));
+const higherFirst = (name) => (a, b) => (b[name] > a[name]) - (b[name] < a[name]);
+const lowerFirst = (name) => (a, b) => (a[name] > b[name]) - (a[name] < b[name]);
+
+// Each criterion orders two records' facts, the preferred one first.
+const KEPT_RECORD_CRITERIA = Object.freeze({
+  // A record carrying an identifier found on more records than one work can have is never kept,
+  // under any preference: measured 2026-11-30, a DOI stamped onto 113 unrelated records made each
+  // stamped record the one kept, because any DOI outranked none.
+  trusted: higherFirst('trusted'),
+  confirmed: higherFirst('confirmed'),
+  registrarTitle: higherFirst('registrarTitle'),
+  published: higherFirst('published'),
+  latestAdded: higherFirst('dateAdded'),
+  earliestAdded: lowerFirst('dateAdded'),
+  latestModified: higherFirst('dateModified'),
+  mostDetailed: higherFirst('usedFields')
+});
+
+// The default: confirmed field by field, then holding the registrar's title (the latest version),
+// then published over preprint, then the most recently added. Every preference ends in it, so each
+// is deterministic; zoplicate's Most Detailed breaks its own ties by the oldest first.
+const LATEST_CORRECT_ORDER = Object.freeze(['confirmed', 'registrarTitle', 'published', 'latestAdded']);
+const PREFERENCE_ORDER = Object.freeze({
+  latestCorrect: [],
+  earliestAdded: ['earliestAdded'],
+  latestAdded: ['latestAdded'],
+  latestModified: ['latestModified'],
+  mostDetailed: ['mostDetailed', 'earliestAdded']
+});
+
+function keptRecordOrder(preference) {
+  return ['trusted', ...PREFERENCE_ORDER[keptRecordPreference(preference)], ...LATEST_CORRECT_ORDER, 'mostDetailed'];
+}
+
+// The first criterion on which two records differ, or null when they are equal on all of them.
+function decidingCriterion(a, b, order) {
+  return order.find((name) => KEPT_RECORD_CRITERIA[name](a, b) !== 0) || null;
+}
+
+// Equal on every criterion, the item key decides. Not a quality criterion: it is what makes the
+// answer stable, so two equal records never swap because they were selected in the other order.
+function byKeptRecordOrder(order) {
+  return (a, b) => {
+    const criterion = decidingCriterion(a, b, order);
+    return criterion ? KEPT_RECORD_CRITERIA[criterion](a, b) : itemRefKey(itemRef(a.entry)).localeCompare(itemRefKey(itemRef(b.entry)));
+  };
 }
 
 function mergeUpdates(survivor, donors) {
@@ -725,30 +779,34 @@ function describeMergeCarry(carry = {}) {
  * by way of `groupDuplicates` seeding each component at its lowest input index, and that decided
  * both which record went to the trash and which donor's value won a field.
  *
- * With a registry -- the registrars' records for the group's DOIs -- the kept record is checked
- * against its own, and what that record shows to be wrong is corrected before the merge (decided
- * 2026-11-30: correction first, then the merge). A field a correction writes is not also filled
- * from a trashed record.
+ * The kept record follows the user's preference (keptRecordOrder). With a registry -- the
+ * registrars' records for the group's DOIs -- each record is checked against its own, which is what
+ * the default reads, and what the kept record's shows to be wrong is corrected before the merge
+ * (decided 2026-11-30: correction first, then the merge). A field a correction writes is not also
+ * filled from a trashed record.
  *
  * @param {object[]} group entries carrying the comparable and mergeable projections of each item
- * @param {object} [options] registry: lookupRegistryRecords' result, when the registrars were asked
+ * @param {object} [options] registry: lookupRegistryRecords' result, when the registrars were asked;
+ *   keptRecord: one of KEPT_RECORD_PREFERENCES, the default when absent
  * @returns {{survivor: object, mergeFrom: object[], updates: object, carry: object,
- *   verification: object|null, corrections: object|null}} `carry` as `mergeCarry` returns it,
- *   `verification` as verifyAgainstRegistry does and `corrections` as registryCorrections does
+ *   verification: object|null, corrections: object|null, keptBecause: string}} `carry` as
+ *   `mergeCarry` returns it, `verification` as verifyAgainstRegistry does, `corrections` as
+ *   registryCorrections does, and `keptBecause` the sentence the preview gives for the choice
  */
-function buildMergePlan(group, { registry = null } = {}) {
+function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECORD } = {}) {
   if (!Array.isArray(group) || group.length === 0) {
     throw new Error('buildMergePlan requires at least one item');
   }
   validateMergeGroup(group);
-  const [survivor, ...donors] = [...group].sort(bySurvivorPreference);
+  const { ranked, keptBecause } = rankForKeeping(group, registry, keptRecord);
+  const [survivor, ...donors] = ranked;
   const carried = mergeUpdates(survivor, donors);
   const verification = registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null;
   const corrections = verification?.status === 'verified' ? registryCorrections(survivor, verification.record) : null;
   const updates = withoutCorrectedFields(carried, corrections);
   return {
     survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates,
-    carry: mergeCarry(survivor, donors, updates), verification, corrections
+    carry: mergeCarry(survivor, donors, updates), verification, corrections, keptBecause
   };
 }
 
@@ -811,33 +869,68 @@ function spokenList(parts) {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-// Why the kept record outranks the next one, read off the same ranking that chose it.
-function keptBecause(kept, next) {
-  const a = survivorRank(kept);
-  const b = survivorRank(next);
-  if (a.trusted !== b.trusted) return 'The other record carries an identifier found on more records than one work can have.';
-  if (a.published !== b.published) return 'The kept record is the published one; the other is a preprint.';
-  if (a.identified !== b.identified) return 'The kept record carries a DOI and the other does not.';
-  if (a.filled !== b.filled) return `The kept record holds more of the fields a merge keeps (${a.filled} against ${b.filled}).`;
-  return 'The records are equally complete, so the first by key is kept.';
+// The group in keeping order, and the sentence saying why its first record is kept.
+function rankForKeeping(group, registry, preference) {
+  const order = keptRecordOrder(preference);
+  const facts = group.map((entry) => keptRecordFacts(entry, group.filter((other) => other !== entry), registry));
+  facts.sort(byKeptRecordOrder(order));
+  const keptBecause = facts.length > 1 ? keptReason(facts[0], facts[1], decidingCriterion(facts[0], facts[1], order), preference) : '';
+  return { ranked: facts.map((fact) => fact.entry), keptBecause };
+}
+
+// Zoplicate's labels for its values (addon/locale/en-US/addon.ftl:43-46).
+const PREFERENCE_LABELS = Object.freeze({
+  earliestAdded: 'Earliest Added', latestAdded: 'Latest Added', latestModified: 'Latest Modified', mostDetailed: 'Most Detailed'
+});
+
+const PREFERENCE_REASONS = Object.freeze({
+  earliestAdded: 'the kept record was added first',
+  latestAdded: 'the kept record was added last',
+  latestModified: 'the kept record was modified last',
+  mostDetailed: 'the kept record has the most fields filled'
+});
+
+// The latest-correct order, said for the criterion that decided. `bothConfirmed` changes the last
+// one: two records the registrar confirms alike differ only in when they were added.
+function defaultReason(criterion, bothConfirmed) {
+  if (criterion === 'confirmed') return 'The kept record is confirmed by its registrar field by field; the other is not.';
+  if (criterion === 'registrarTitle') return "Both are confirmed by the registrar; the kept record holds the registrar's title, the latest version's.";
+  if (criterion === 'published') return 'The kept record is the published one; the other is a preprint.';
+  if (criterion === 'latestAdded') {
+    return bothConfirmed ? 'Both are confirmed by the registrar alike, so the more recently added is kept.' : 'Neither is confirmed by a registrar over the other, so the more recently added is kept.';
+  }
+  return 'The records are equal on every rule, so the first by key is kept.';
+}
+
+// Why the kept record outranks the next one, read off the same order that chose it.
+function keptReason(kept, next, criterion, preference) {
+  if (criterion === 'trusted') return 'The other record carries an identifier found on more records than one work can have.';
+  if (PREFERENCE_REASONS[criterion] && keptRecordPreference(preference) !== DEFAULT_KEPT_RECORD) {
+    const label = PREFERENCE_LABELS[keptRecordPreference(preference)];
+    if (PREFERENCE_ORDER[keptRecordPreference(preference)].includes(criterion)) return `Kept by your setting, ${label}: ${PREFERENCE_REASONS[criterion]}.`;
+  }
+  return defaultReason(criterion, kept.confirmed === 1 && next.confirmed === 1);
 }
 
 /**
  * A merge offer in words: what its records share, and why the one kept is kept.
  *
  * Every merge offer read "Duplicate group with 2 records." over rows that showed only a title and a
- * year, so nothing let a person judge it. This is read from the same fingerprint the score uses and
- * the same ranking `buildMergePlan` sorts by, so it cannot say something the planner did not do.
+ * year, so nothing let a person judge it. What the records share is read from the same fingerprint
+ * the score uses, and why the kept one is kept from the plan that chose it, so it cannot say
+ * something the planner did not do.
  *
  * @param {object[]} group entries as `buildMergePlan` takes them
+ * @param {object} plan buildMergePlan's result for that group
  * @returns {string} two sentences, or '' for a group of fewer than two
  */
-function describeMergeOffer(group = []) {
+function describeMergeOffer(group = [], plan = {}) {
   if (!Array.isArray(group) || group.length < 2) return '';
-  const [kept, ...others] = [...group].sort(bySurvivorPreference);
-  const shared = sharedSignals(kept, others);
+  const keptKey = plan.survivor ? itemRefKey(plan.survivor) : null;
+  const kept = group.find((entry) => itemRefKey(itemRef(entry)) === keptKey) || group[0];
+  const shared = sharedSignals(kept, group.filter((entry) => entry !== kept));
   const what = shared.length ? `They share ${spokenList(shared)}.` : 'They are grouped by the duplicate score.';
-  return `${what} ${keptBecause(kept, others[0])}`;
+  return [what, plan.keptBecause].filter(Boolean).join(' ');
 }
 
 /**
@@ -890,6 +983,9 @@ const duplicatesApi = {
   itemRef,
   itemRefKey,
   buildMergePlan,
+  KEPT_RECORD_PREFERENCES,
+  DEFAULT_KEPT_RECORD,
+  keptRecordPreference,
   describeMergeOffer,
   describeMergeCarry,
   mergeCorrectionChanges,

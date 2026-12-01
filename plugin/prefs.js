@@ -12,6 +12,7 @@ pref("extensions.paperReconciler.attachmentTextTimeoutMs", 5000);
 pref("extensions.paperReconciler.scanBatchSize", 500);
 pref("extensions.paperReconciler.scanYieldEvery", 10);
 pref("extensions.paperReconciler.maxDuplicateBucketSize", 500);
+pref("extensions.paperReconciler.keptRecord", "latestCorrect");
 pref("extensions.paperReconciler.maxPreviewIssues", 5000);
 pref("extensions.paperReconciler.maxPreviewActions", 5000);
 pref("extensions.paperReconciler.showReplacementMetadata", false);

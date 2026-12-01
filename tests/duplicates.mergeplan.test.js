@@ -5,12 +5,13 @@ const { buildMergePlan, applyMergePlan } = require('../plugin/core/duplicates');
 
 // This asserted that the FIRST item survives, which was the defect: the group arrives in Zotero's
 // selection order, so that made the user's click order decide which record went to the trash.
-// B survives here because it carries a DOI, and A's title is carried onto it. See
-// tests/merge-survivor.test.js for the ordered rule and what each step of it costs.
-test('buildMergePlan keeps the identified record and carries what it lacks', () => {
+// B survives here because it was added more recently (the default kept-record preference without a
+// registrar), and A's title is carried onto it. See tests/merge-survivor.test.js and
+// tests/kept-record.test.js for the ordered rule.
+test('buildMergePlan keeps by the preference and carries what the kept record lacks', () => {
   const group = [
-    { key: 'A', libraryID: 1, title: 'Paper', DOI: '', year: '', arxivId: '' },
-    { key: 'B', libraryID: 1, title: '', DOI: '10.1/x', year: '2024', arxivId: '2401.12345' }
+    { key: 'A', libraryID: 1, title: 'Paper', DOI: '', year: '', arxivId: '', dateAdded: '2023-01-01 10:00:00' },
+    { key: 'B', libraryID: 1, title: '', DOI: '10.1/x', year: '2024', arxivId: '2401.12345', dateAdded: '2025-01-01 10:00:00' }
   ];
 
   const plan = buildMergePlan(group);

@@ -27,7 +27,7 @@ test('every input has an id and a label that names it', () => {
 
 test('each group explains itself in one description', () => {
   const groups = pane.split('<groupbox').slice(1);
-  assert.equal(groups.length, 3, 'Duplicate Detection, OpenAlex, Scan Limits');
+  assert.equal(groups.length, 4, 'Duplicate Detection, Merging, OpenAlex, Scan Limits');
   for (const group of groups) {
     const descriptions = group.match(/<description\b[^>]*>[^<]{20,}<\/description>/g) || [];
     assert.equal(descriptions.length, 1, `a group without exactly one help line: ${group.slice(0, 80)}`);

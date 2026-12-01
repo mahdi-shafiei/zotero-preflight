@@ -241,6 +241,7 @@ var PaperReconciler = {
     'declinedKeysFor',
     'describeMergeOffer',
     'describeMergeCarry',
+    'registryVerdict',
     'mergeCorrectionChanges',
     'verifyAgainstRegistry',
     'registryCorrections',
@@ -736,6 +737,10 @@ var PaperReconciler = {
       maxIssues: this.getNumericPref('maxPreviewIssues', 5000),
       maxActions: this.getNumericPref('maxPreviewActions', 5000),
       showReplacements: this.getBooleanPref('showReplacementMetadata', false),
+      // Which record a merge keeps, as stored. The planner reads a value it does not offer as the
+      // default (keptRecordPreference, core/duplicates.js); reading it here needs no core, so the
+      // options stay readable before the plugin has started, as every other preference is.
+      keptRecord: `${this.getPref('keptRecord', 'latestCorrect')}`,
       onYield: async () => new Promise((resolve) => setTimeout(resolve, 0))
     };
   },
@@ -1510,6 +1515,9 @@ var PaperReconciler = {
       creators: this.safeGetCreators(item),
       // A merge keeps the earliest date added of its records, as Zotero's does (mergeItems.mjs).
       dateAdded: item.dateAdded || '',
+      // Read by the kept-record preferences Latest Modified and Most Detailed (core/duplicates.js).
+      dateModified: item.dateModified || '',
+      usedFieldCount: this.safeUsedFieldCount(item),
       attachments: []
     };
     // Derived, like `publicationTitle` and `venueField` above, and for the same reason: the
@@ -1767,6 +1775,19 @@ var PaperReconciler = {
   //
   // Every failure is caught, as the getters above catch theirs: one record whose creators cannot
   // be read must not abort a scan of the library. It is logged and reported as unread.
+  // Most Detailed counts the fields an item uses, as zoplicate counts them: Zotero's getUsedFields
+  // (item.js:321-326 at 10.0.9), which needs the item's data loaded. 0 when it cannot be read, so an
+  // unread item is never the most detailed.
+  safeUsedFieldCount(item) {
+    if (typeof item.getUsedFields !== 'function') return 0;
+    try {
+      return item.getUsedFields(false).length;
+    } catch (error) {
+      Zotero.debug(`Paper Reconciler could not count the fields of ${item?.key}: ${error}`);
+      return 0;
+    }
+  },
+
   safeGetCreators(item) {
     if (typeof item.getCreators !== 'function') return Array.isArray(item.creators) ? item.creators : undefined;
     let creators;

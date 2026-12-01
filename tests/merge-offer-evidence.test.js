@@ -28,9 +28,9 @@ function snapshot(key, fields) {
 }
 
 // The measured pair: a PDF import with nothing but the PDF's own fields, beside the bioRxiv page.
-const PDF_IMPORT = snapshot('PDFIMPRT', { DOI: BIORXIV_DOI, url: `https://www.biorxiv.org/content/${BIORXIV_DOI}.full.pdf` });
+const PDF_IMPORT = snapshot('PDFIMPRT', { DOI: BIORXIV_DOI, url: `https://www.biorxiv.org/content/${BIORXIV_DOI}.full.pdf`, dateAdded: '2026-05-10 09:00:00' });
 const PAGE_RECORD = snapshot('PAGERECD', {
-  DOI: BIORXIV_DOI, url: `https://www.biorxiv.org/content/${BIORXIV_DOI}v1`,
+  DOI: BIORXIV_DOI, url: `https://www.biorxiv.org/content/${BIORXIV_DOI}v1`, dateAdded: '2026-05-12 09:00:00',
   extra: 'ISSN: 2692-8205\nPages: 2026.05.05.722888\nSection: New Results',
   attachments: [{ key: 'PAGEPDF1', libraryID: 1, itemType: 'attachment', contentType: 'application/pdf', filename: 'Diederen et al. - 2026.pdf', size: 1258291, fields: { title: 'Full Text PDF', url: '' } }]
 });
@@ -51,14 +51,15 @@ test('a merge offer says what its records share', async () => {
 test('a merge offer says why the kept record is the one kept', async () => {
   const plan = await scan([PDF_IMPORT, PAGE_RECORD]);
   const detail = mergeIssue(plan).detail;
-  assert.match(detail, /The kept record holds more of the fields a merge keeps \(\d+ against \d+\)\./, detail);
+  assert.match(detail, /Neither is confirmed by a registrar over the other, so the more recently added is kept\./, detail);
 });
 
-test('when one record has the DOI, that is the reason it is kept', async () => {
-  const withDoi = snapshot('WITHDOI1', { itemType: 'journalArticle', DOI: '10.1038/s41586-020-03051-4', date: '2020' });
-  const without = snapshot('NODOI001', { itemType: 'journalArticle', date: '2020', url: 'https://www.nature.com/articles/s41586-020-03051-4', publicationTitle: 'Nature' });
-  const detail = mergeIssue(await scan([withDoi, without])).detail;
-  assert.match(detail, /The kept record carries a DOI and the other does not\./, detail);
+// The reason is read off the rule that decided, here the published record over its preprint.
+test('when one record is the published one, that is the reason it is kept', async () => {
+  const published = snapshot('APUBLISH', { itemType: 'journalArticle', DOI: '10.1038/s41586-020-03051-4', date: '2020', publicationTitle: 'Nature', dateAdded: '2020-01-01 10:00:00' });
+  const preprint = snapshot('ZPREPRNT', { itemType: 'journalArticle', DOI: '10.1038/s41586-020-03051-4', date: '2020', url: 'https://arxiv.org/abs/2001.00001', dateAdded: '2021-01-01 10:00:00' });
+  const detail = mergeIssue(await scan([published, preprint])).detail;
+  assert.match(detail, /The kept record is the published one; the other is a preprint\./, detail);
 });
 
 test('Reconcile Duplicates says the same about its merge offers', async () => {
@@ -66,7 +67,7 @@ test('Reconcile Duplicates says the same about its merge offers', async () => {
   const plan = await createDuplicateRepairPlan([live(PDF_IMPORT), live(PAGE_RECORD)], { scope: { kind: 'selection', libraryID: 1 } });
   const merge = plan.actions.find((action) => action.label === 'Merge duplicate records');
   const issue = plan.issues.find((candidate) => candidate.actionIDs.includes(merge.id));
-  assert.match(issue.detail, /share the DOI .*the title.*\. The kept record /, issue.detail);
+  assert.match(issue.detail, /share the DOI .*the title.*\. Neither is confirmed by a registrar over the other, so the more recently added is kept\./, issue.detail);
 });
 
 // ------------------------------------------------------------------ the records

@@ -2261,8 +2261,19 @@ function recordLevelProjection(item) {
     tags: getTagEntries(item),
     collections: getCollections(item),
     dateAdded: `${item.dateAdded || ''}`,
+    // What the kept-record preferences read besides the date added (core/duplicates.js,
+    // keptRecordOrder): Latest Modified, and Most Detailed's count of the fields the item uses,
+    // as zoplicate counts them (getUsedFields, Zotero item.js:321-326 at 10.0.9).
+    dateModified: `${item.dateModified || ''}`,
+    usedFieldCount: usedFieldCountOf(item),
     creatorsRead: typeof item.getCreators === 'function' || Array.isArray(item.creators)
   };
+}
+
+// A live item answers getUsedFields; a scan snapshot carries the count bootstrap read from it.
+function usedFieldCountOf(item) {
+  if (typeof item.getUsedFields === 'function') return item.getUsedFields(false).length;
+  return Number.isFinite(item.usedFieldCount) ? item.usedFieldCount : 0;
 }
 
 // The group entries buildMergePlan needs: what makes two records comparable, and what a merge may
@@ -2554,7 +2565,7 @@ function* scoreDuplicateBuckets(buckets, { maxBucketSize = DEFAULT_MAX_DUPLICATE
  * holding every record Zotero flags as a duplicate, a DOI stamped onto 113 unrelated records made
  * each stamped record the one a merge KEPT, its clean twin going to the Trash, because any DOI
  * outranked none. So each such record is compared, classified and merged as a copy without the
- * value, and marked, so `survivorRank` puts it last.
+ * value, and marked, so the kept-record order (core/duplicates.js, `trusted`) puts it last.
  *
  * @param {Map<string, object[]>} buckets from `bucketDuplicateCandidates`
  * @param {object[]} overFrequent from `overFrequentInBuckets`
@@ -2659,18 +2670,18 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
       continue;
     }
 
-    pushMergeOffer({ groupItems, entries: offerEntries.get(i), refs, actionID, registry }, issues, actions);
+    pushMergeOffer({ groupItems, entries: offerEntries.get(i), refs, actionID, registry, keptRecord: options.keptRecord }, issues, actions);
   }
 }
 
 // One merge offer: the corrections the registrar's record makes, then the merge, then any PDF
 // merge (decided 2026-11-30: correction first, then the merge).
-function pushMergeOffer({ groupItems, entries, refs, actionID, registry }, issues, actions) {
-  const plan = buildMergePlan(entries, { registry });
+function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord }, issues, actions) {
+  const plan = buildMergePlan(entries, { registry, keptRecord });
   const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
   const pdfChange = duplicatePdfChange(groupItems);
   if (pdfChange) changes.push(pdfChange);
-  const detail = [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries), describeVerification(plan.verification, plan.corrections)];
+  const detail = [`Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections)];
   actions.push(makeAction(actionID, 'duplicates', 'review', 'Merge duplicate records', refs, changes));
   issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail.filter(Boolean).join(' '), { refs: refs.map(itemRefKey) }, [actionID]));
 }

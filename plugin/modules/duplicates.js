@@ -118,10 +118,11 @@ function mergeEntriesOf(group) {
  * almost nothing.
  *
  * @param {object[][]} groups live items, grouped
+ * @param {object} [options] registry, as buildMergePlan takes it; keptRecord, the user's preference
  * @returns {object[]} one plan per group
  */
-root.buildMergePlans = function buildMergePlans(groups, { registry = null } = {}) {
-  return groups.map((group) => buildMergePlan(mergeEntriesOf(group), { registry }));
+root.buildMergePlans = function buildMergePlans(groups, { registry = null, keptRecord } = {}) {
+  return groups.map((group) => buildMergePlan(mergeEntriesOf(group), { registry, keptRecord }));
 };
 
 // `labels` maps itemRefKey to itemLabel, so a row names the record a person would recognise
@@ -276,14 +277,14 @@ function findGroupsFor(items, { duplicateThreshold, duplicateWeights, threshold,
  * @returns {Promise<object>} a repair plan
  */
 async function createDuplicateRepairPlan(items = [], options = {}) {
-  const { scope = {}, itemTypeSchema = null, confirmedPublishedDois = null } = options;
+  const { scope = {}, itemTypeSchema = null, confirmedPublishedDois = null, keptRecord } = options;
   const groups = findGroupsFor(items, options);
   const classifications = groups.map((group) => classifyDuplicateGroup(group, { confirmedPublishedDois }));
   const offered = groups.filter((_group, index) => classifications[index].mergeable).map(mergeEntriesOf);
   const registry = await registryForOffers(offered, options);
   const sink = { issues: [], actions: [] };
   for (let index = 0; index < groups.length; index += 1) {
-    planDuplicateGroup(groups[index], index, { classified: classifications[index], itemTypeSchema, registry }, sink);
+    planDuplicateGroup(groups[index], index, { classified: classifications[index], itemTypeSchema, registry, keptRecord }, sink);
   }
   const { issues, actions } = sink;
   return createRepairPlan({
@@ -306,8 +307,8 @@ function duplicatePlanScope(scope, items) {
 
 // One group's actions and finding: a merge offer when it is mergeable, otherwise any justified
 // type corrections and a report.
-function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry }, sink) {
-  const plan = root.buildMergePlans([group], { registry: classified.mergeable ? registry : null })[0];
+function planDuplicateGroup(group, index, { classified, itemTypeSchema, registry, keptRecord }, sink) {
+  const plan = root.buildMergePlans([group], { registry: classified.mergeable ? registry : null, keptRecord })[0];
   const refs = [plan.survivor, ...(plan.mergeFrom || [])];
   const actionID = `duplicates-${index + 1}`;
   const evidence = {
@@ -349,7 +350,7 @@ function pushMergeOffer(group, plan, { refs, actionID, evidence }, sink) {
     severity: 'warning',
     itemRefs: refs,
     title: 'Duplicate records',
-    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(mergeEntriesOf(group)), describeVerification(plan.verification, plan.corrections)].filter(Boolean).join(' '),
+    detail: [`Duplicate group with ${refs.length} records.`, describeMergeOffer(mergeEntriesOf(group), plan), describeVerification(plan.verification, plan.corrections)].filter(Boolean).join(' '),
     evidence,
     actionIDs: [actionID]
   });

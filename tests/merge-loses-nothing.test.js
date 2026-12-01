@@ -39,9 +39,9 @@ const TRASHED = snapshot('TRSHREC1', {
   collections: [11, 42, 57]
 });
 
-const scan = (items) => createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 } });
-async function mergeChange(items) {
-  const plan = await scan(items);
+const scan = (items, options = {}) => createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
+async function mergeChange(items, options = {}) {
+  const plan = await scan(items, options);
   const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
   assert.ok(action, 'the pair is offered as a merge');
   return { plan, action, change: action.changes.find((candidate) => candidate.kind === 'mergeDuplicateItems') };
@@ -73,8 +73,11 @@ test('a second, different citation key is named as dropped, never lost silently'
   assert.deepEqual(change.plan.carry.droppedCitationKeys, ['jumper2021highly']);
 });
 
+// The kept record must be the older one here, so that no earlier date added is carried onto it;
+// the default keeps the more recently added, so this asks for Earliest Added.
 test('nothing is carried when the kept record already holds it all', async () => {
-  const { change } = await mergeChange([{ ...KEPT, dateAdded: '2020-01-01 00:00:00' }, { ...TRASHED, tags: [], collections: [11], citationKey: '' }]);
+  const { change } = await mergeChange([{ ...KEPT, dateAdded: '2020-01-01 00:00:00' }, { ...TRASHED, tags: [], collections: [11], citationKey: '' }], { keptRecord: 'earliestAdded' });
+  assert.equal(change.survivor.key, 'KEPTREC1');
   assert.deepEqual(change.plan.carry, { tags: [], collections: [], dateAdded: '', droppedCitationKeys: [] });
 });
 

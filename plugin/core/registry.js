@@ -2,7 +2,7 @@
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./openalex') }
   : root.PaperReconcilerCore;
-const { normalizeComparisonText, normalizeComparableTitle, sanitizeFieldText, isDiscriminatingTitle } = core;
+const { normalizeComparisonText, normalizeComparableTitle, sanitizeFieldText, isDiscriminatingTitle, extractYear } = core;
 
 // What a registry -- OpenAlex, or a DOI's registrar -- may say about a record the library holds:
 // whether the work it returned is the record's own paper, and which of its values may replace the
@@ -533,6 +533,62 @@ function isSamePaper(entry, record) {
   return surnamesAgree(entry.creators || [], record.creators || []);
 }
 
+/**
+ * Whether the registrar confirms a record field by field, and whether it holds the registrar's title.
+ *
+ * Confirmed means every field the record holds and the registrar holds too agrees: the title (it is
+ * this DOI's paper, and not a placeholder), the authors (read, not garbled, the same people), the
+ * year (within one: an online date and an issue date straddle a year end), and the journal, volume,
+ * issue and pages the registrar keeps for a journal record. A field the record leaves blank is not
+ * wrong, so it does not count against it (decided 2026-12-01: the latest record "while accuracy of
+ * all fields are verified"). The registrar holds the LATEST version's title, so holding it is what
+ * marks the latest version among confirmed records.
+ *
+ * @param {object} entry a record's merge entry
+ * @param {object[]} others the other records' merge entries
+ * @param {{records: Map, unchecked: Set}} registry what lookupRegistryRecords returned
+ * @returns {{confirmed: boolean, holdsRegistrarTitle: boolean}}
+ */
+function registryVerdict(entry = {}, others = [], registry = {}) {
+  const verification = verifyAgainstRegistry(entry, {}, registry, others);
+  const confirmed = verification.status === 'verified' && isConfirmedFieldByField(entry, verification.record);
+  return { confirmed, holdsRegistrarTitle: confirmed && sameTitle(textOf(entry.title), textOf(verification.record.title)) };
+}
+
+function isConfirmedFieldByField(entry, record) {
+  if (isPlaceholderTitle(entry.title) || entry.creatorsRead === false) return false;
+  return authorsConfirmed(entry.creators || [], record.creators || [])
+    && yearsAgree(entry.date, record.date)
+    && correctableFields(entry, record).every((field) => fieldAgrees(field, textOf(entry[field]).trim(), textOf(record[field]).trim()));
+}
+
+function authorsConfirmed(held, incoming) {
+  if (!held.length || isGarbledCreatorList(held)) return false;
+  return !incoming.length || surnamesAgree(held, incoming);
+}
+
+function yearsAgree(heldDate, incomingDate) {
+  const held = Number(extractYear(textOf(heldDate)));
+  const incoming = Number(extractYear(textOf(incomingDate)));
+  return !held || !incoming || Math.abs(held - incoming) <= 1;
+}
+
+// The year is compared by yearsAgree, and the title by verifyAgainstRegistry; the journal by
+// containment, as a title is (replacesExistingValue), so PubMed's "Journal of visualized
+// experiments : JoVE" is the registrar's "Journal of Visualized Experiments"; pages whatever dash
+// they use.
+const FIELD_KEYS = Object.freeze({
+  publicationTitle: (value) => normalizeComparableTitle(value),
+  pages: (value) => value.replace(/[‐-―−]/g, '-').replace(/\s+/g, '')
+});
+
+function fieldAgrees(field, held, incoming) {
+  if (field === 'title' || field === 'date' || !held || !incoming) return true;
+  const key = FIELD_KEYS[field] || ((value) => value);
+  const [a, b] = [key(held), key(incoming)];
+  return field === 'publicationTitle' ? a.includes(b) || b.includes(a) : a === b;
+}
+
 // What the registrars said about one DOI: a record, nothing, or nothing because none answered.
 function registryAnswer(DOI, { records = new Map(), unchecked = new Set() } = {}) {
   if (unchecked.has(DOI)) return { status: 'unchecked', DOI };
@@ -588,6 +644,7 @@ const registryApi = {
   acceptsRegistryCreators,
   registryCorrections,
   verifyAgainstRegistry,
+  registryVerdict,
   describeVerification
 };
 

@@ -40,6 +40,26 @@
   </groupbox>
 
   <groupbox>
+    <label><html:h2>Merging</html:h2></label>
+    <html:div class="pr-section-controls">
+      <html:label class="pr-explain-label" for="paper-reconciler-explain-merging">
+        <html:input id="paper-reconciler-explain-merging" type="checkbox" data-pr-explain="true"/>
+        Explain these settings
+      </html:label>
+      <html:button class="pr-restore" data-pr-restore="keptRecord">Restore defaults</html:button>
+    </html:div>
+    <description>Which record of a duplicate group a merge keeps; the others go to the Trash. Their tags, collections, notes, attachments and the fields the kept record lacks are carried onto it, and the preview names the record kept and why.</description>
+    <radiogroup id="paper-reconciler-kept-record" preference="extensions.paperReconciler.keptRecord">
+      <radio value="latestCorrect" label="Latest Correct Version (the record its registrar confirms field by field, then the latest version, then the most recently added)"/>
+      <radio value="earliestAdded" label="Earliest Added"/>
+      <radio value="latestAdded" label="Latest Added"/>
+      <radio value="latestModified" label="Latest Modified"/>
+      <radio value="mostDetailed" label="Most Detailed (the most fields filled)"/>
+    </radiogroup>
+    <html:div class="pr-hint">Latest Correct Version checks each record against Crossref or DataCite; without a DOI, or when they cannot be reached, it keeps the published record, then the most recently added. Latest Modified follows any edit, including one a tool made. A record carrying an identifier found on more records than one work can have is never kept.</html:div>
+  </groupbox>
+
+  <groupbox>
     <label><html:h2>OpenAlex</html:h2></label>
     <html:div class="pr-section-controls">
       <html:label class="pr-explain-label" for="paper-reconciler-explain-openalex">

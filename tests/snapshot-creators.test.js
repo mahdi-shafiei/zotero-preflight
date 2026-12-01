@@ -77,6 +77,20 @@ test('creators that cannot be read are left out, so nothing reads them as none',
   assert.equal(health.mergeableFromItem(built).creatorsRead, false);
 });
 
+// The kept-record preferences Latest Modified and Most Detailed read these, as zoplicate reads them
+// off a live item (dateModified; getUsedFields, Zotero item.js:321-326 at 10.0.9).
+test('the snapshot carries when the record was modified and how many fields it uses', async () => {
+  const context = await plugin();
+  const item = Object.assign(liveItem('AAAAAAAD', { fields: { title: 'A title' } }), {
+    dateModified: '2026-11-30 20:35:06', getUsedFields: () => [1, 2, 4, 7, 9]
+  });
+  const built = await snapshotOf(context, item);
+  assert.equal(built.dateModified, '2026-11-30 20:35:06');
+  assert.equal(built.usedFieldCount, 5);
+  const unreadable = Object.assign(liveItem('AAAAAAAE'), { getUsedFields: () => { throw new Error("Item data not loaded and 'itemData' not requested"); } });
+  assert.equal((await snapshotOf(context, unreadable)).usedFieldCount, 0, 'unread counts as no fields, never as the most detailed');
+});
+
 // ------------------------------------------------------------------ what the scan now decides
 
 const SHARED_TITLE = 'A Title Two Records Share Without Any Identifier';
@@ -145,12 +159,16 @@ test('the scan corrects a garbled author list on the kept record from the regist
   // The garbled shape a PDF import leaves, as Zotero stores it: the first surname alone, then each
   // surname with the NEXT person's initial, then a trailing initial.
   const garbled = [oneField('Jumper'), person('R.', 'Evans'), person('A.', 'Pritzel'), oneField('J.')];
+  // Kept under Earliest Added, added first: this is about the correction reaching the kept record,
+  // and the default would keep the confirmed twin instead (tests/kept-record.test.js).
+  const added = (item, dateAdded) => Object.assign(item, { dateAdded });
   const items = [
-    await snapshotOf(context, liveItem('KEPTREC1', { fields: { ...journal, url: `https://www.nature.com/articles/${DOI}` }, creators: garbled })),
-    await snapshotOf(context, liveItem('OTHERREC', { fields: { title: TITLE, DOI, date: '2021' }, creators: REGISTERED.creators.map((c) => person(c.firstName, c.lastName)) }))
+    await snapshotOf(context, added(liveItem('KEPTREC1', { fields: { ...journal, url: `https://www.nature.com/articles/${DOI}` }, creators: garbled }), '2024-05-01 10:00:00')),
+    await snapshotOf(context, added(liveItem('OTHERREC', { fields: { title: TITLE, DOI, date: '2021' }, creators: REGISTERED.creators.map((c) => person(c.firstName, c.lastName)) }), '2024-06-01 10:00:00'))
   ];
   const resolveRegistryRecords = async () => ({ records: new Map([[DOI, REGISTERED]]), unchecked: new Set() });
-  const plan = await health.createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options: { resolveRegistryRecords } });
+  const options = { resolveRegistryRecords, keptRecord: 'earliestAdded' };
+  const plan = await health.createHealthScan({ items, scope: { kind: 'collection', libraryID: 1 }, options });
   const action = plan.actions.find((candidate) => candidate.label === 'Merge duplicate records');
   assert.ok(action, 'the pair is offered as a merge');
   const setCreators = action.changes.find((change) => change.kind === 'setCreators');

@@ -1657,7 +1657,8 @@ test('every preference readHealthOptions names reaches the scan', () => {
     'extensions.paperReconciler.scanYieldEvery': 21,
     'extensions.paperReconciler.maxPreviewIssues': 22,
     'extensions.paperReconciler.maxPreviewActions': 23,
-    'extensions.paperReconciler.showReplacementMetadata': true
+    'extensions.paperReconciler.showReplacementMetadata': true,
+    'extensions.paperReconciler.keptRecord': 'earliestAdded'
   };
   const options = contextWithPrefs(stored).readHealthOptions();
 
@@ -1673,6 +1674,7 @@ test('every preference readHealthOptions names reaches the scan', () => {
   assert.equal(options.maxIssues, 22);
   assert.equal(options.maxActions, 23);
   assert.equal(options.showReplacements, true);
+  assert.equal(options.keptRecord, 'earliestAdded');
 });
 
 test('CONTROL: a Zotero without Prefs at all still yields the fallbacks', () => {

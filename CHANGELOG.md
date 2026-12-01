@@ -26,6 +26,23 @@ All notable project changes are tracked here. The project is still pre-release a
   A record holding another version's title takes nothing from the registrar. A registrar that cannot
   be reached corrects nothing, and the offer says so.
 
+- **You choose which record a merge keeps.** A new Merging section in Settings offers the
+  choices zoplicate offers, Earliest Added, Latest Added, Latest Modified and Most Detailed, and a
+  new default, Latest Correct Version:
+  - the record its DOI's registrar confirms field by field (title, authors, year, journal, volume,
+    issue and pages, where the record holds them);
+  - of those, the one holding the registrar's title, which is the latest version's;
+  - then a published record over its preprint;
+  - then the most recently added.
+
+  Over a collection of 5,891 records Zotero flags as duplicates, this keeps a different record in
+  27 of 269 merge offers: a confirmed record over one with a garbled author list, a wrong year or
+  an earlier version's title, and the more recently added of two confirmed records. Whatever is
+  kept, the other records' fields, tags, collections, notes and attachments are carried onto it, and
+  a record carrying an identifier found on more records than one work can have is never kept. The
+  preview says which rule chose the record. A merge you declined whose kept record changes is
+  offered again.
+
 ### Fixed
 
 - **A merge no longer loses what the trashed record held.** It kept the survivor's fields and moved

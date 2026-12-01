@@ -98,3 +98,16 @@ test('preferences pane is a Zotero 10 XHTML fragment with direct preference bind
   assert.match(pane, /<html:input\b[^>]*type="checkbox"[^>]*preference="extensions\.paperReconciler\.showReplacementMetadata"/);
   assert.doesNotMatch(pane, /<textbox\b/);
 });
+
+// Derived, so the pane and the planner cannot drift: a radio the planner does not know would be read
+// as the default (keptRecordPreference), silently, and a value the planner offers with no radio
+// would be unreachable.
+test('the kept-record choices in the pane are exactly the planner\'s preferences', () => {
+  const { KEPT_RECORD_PREFERENCES, DEFAULT_KEPT_RECORD } = require('../plugin/core/duplicates');
+  const pane = read('plugin/preferences.xhtml');
+  const group = /<radiogroup\b[^>]*preference="extensions\.paperReconciler\.keptRecord"[^>]*>([\s\S]*?)<\/radiogroup>/.exec(pane);
+  assert.ok(group, 'a radiogroup bound to keptRecord');
+  const values = [...group[1].matchAll(/<radio\b[^>]*value="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(values, [...KEPT_RECORD_PREFERENCES]);
+  assert.match(read('plugin/prefs.js'), new RegExp(`extensions\\.paperReconciler\\.keptRecord", "${DEFAULT_KEPT_RECORD}"\\)`));
+});
