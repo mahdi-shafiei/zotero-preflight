@@ -37,7 +37,6 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.equal(typeof context.PaperReconciler.enrichArxivMetadata, 'function');
   assert.equal(typeof context.PaperReconciler.findDuplicateGroups, 'function');
   assert.equal(typeof context.PaperReconciler.applyMergePlans, 'function');
-  assert.equal(typeof context.PaperReconciler.updateItemsFromOpenAlex, 'function');
   assert.equal(typeof context.PaperReconciler.openRepairPlanDialog, 'function');
   assert.equal(typeof context.PaperReconciler.openRunProgressWindow, 'function');
   assert.equal(typeof context.PaperReconciler.runDisposableE2E, 'function');
@@ -478,7 +477,7 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
   assert.deepEqual(calls, []);
 });
 
-test('onUpdateSelectedItemsFromOpenAlex still opens progress if the legacy updater was replaced', async () => {
+test('onUpdateSelectedItemsFromOpenAlex opens progress and goes through the previewed plan', async () => {
   const context = makeBootstrapContext({ chromeRegistration: true });
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
@@ -493,9 +492,6 @@ test('onUpdateSelectedItemsFromOpenAlex still opens progress if the legacy updat
   };
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.updateItemsFromOpenAlex = async () => {
-    throw new Error('selected-item menu must use the preview/progress pipeline');
-  };
   context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
     runtime.reportProgress({ item, status: 'checking', message: 'Looking up OpenAlex metadata' });
     return plan;

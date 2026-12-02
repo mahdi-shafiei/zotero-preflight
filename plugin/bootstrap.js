@@ -160,7 +160,6 @@ var PaperReconciler = {
   chromeNamespace: 'paper-reconciler',
   chromeURI: '',
   chromeHandle: null,
-  loadedUpdateItemsFromOpenAlex: null,
 
   async startup({ id = '', rootURI = '' } = {}) {
     if (this.initialized) return;
@@ -173,7 +172,6 @@ var PaperReconciler = {
       Services.scriptloader.loadSubScript(`${this.rootURI}${script}`, this);
     }
 
-    this.loadedUpdateItemsFromOpenAlex = this.updateItemsFromOpenAlex;
     this.verifyModuleWiring();
     // The same Fluent file is needed by two different consumers: each main
     // window's DOM, and the Zotero.ftl bundle that formats undo labels.
@@ -208,8 +206,7 @@ var PaperReconciler = {
     'previewMergePlans',
     'runBoundedTasks',
     'startDisposableBench',
-    'startDisposableE2E',
-    'updateItemsFromOpenAlex'
+    'startDisposableE2E'
   ],
   // Derived, not curated. The criterion is the one this list always claimed: every name a module
   // destructures off the shared namespace at LOAD time, because an absent one breaks that module

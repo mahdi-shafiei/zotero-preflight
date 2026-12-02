@@ -2,8 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  createOpenAlexUpdateRepairPlan,
-  updateItemsFromOpenAlex
+  createOpenAlexUpdateRepairPlan
 } = require('../plugin/modules/openalex-update');
 
 function makeItem(fields, overrides = {}) {
@@ -155,18 +154,3 @@ test('createOpenAlexUpdateRepairPlan stops between items when cancelled', async 
   ]);
 });
 
-test('updateItemsFromOpenAlex preserves existing direct-update API for existing callers', async () => {
-  const calls = [];
-  const item = makeItem({ key: 'A', title: 'Old', DOI: '' }, { calls });
-  const summary = await updateItemsFromOpenAlex([item], {
-    fetchOpenAlexMetadataForItem: async () => ({ title: 'New', DOI: '10.1000/new', matchSource: 'title' }),
-    runTx: async (fn) => fn()
-  });
-
-  assert.equal(summary.updated, 1);
-  assert.deepEqual(calls, [
-    ['setField', 'A', 'title', 'New'],
-    ['setField', 'A', 'DOI', '10.1000/new'],
-    ['save', 'A']
-  ]);
-});

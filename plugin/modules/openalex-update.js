@@ -17,14 +17,13 @@ const health = typeof require === 'function'
   ? require('../core/health')
   : root.PaperReconcilerCore;
 const {
-  buildMetadataUpdatePlan,
   fetchOpenAlexMetadataForItem,
   normalizeComparableTitle,
   normalizeComparisonText,
   METADATA_UPDATE_FIELDS
 } = core;
 const { createRepairPlan, planRecordsFromItems, validateRepairPlan, getField, reportOnlyAction, pushReport } = health;
-const { sameValue, extractYear, itemRef, itemRefKey, saveInsideTransaction } = core;
+const { sameValue, extractYear, itemRef, itemRefKey } = core;
 const { isTypeChangeSchema, typeChangeFieldPlan, discardedFieldValues } = core;
 // The identity check and the per-field replace policy live in core/registry.js, which the duplicate
 // merge shares: one definition of "is this registry record this paper" and "may it replace this".
@@ -85,55 +84,6 @@ function isMetadataUpdateCandidate(item) {
   const metadata = zoteroItemToMetadata(item);
   return Boolean(`${metadata.DOI || metadata.title || ''}`.trim());
 }
-
-function resultKey(item, index) {
-  return item?.key || item?.id || `item-${index + 1}`;
-}
-
-
-function resolveWritableField(item, field, runtime = {}) {
-  if (typeof runtime.resolveField !== 'function') return field;
-  return runtime.resolveField(item, field);
-}
-
-/**
- * Write an accepted update onto one item, inside the caller's transaction.
- *
- * Each field is resolved through the host before writing, because a base field name is not always
- * the name the item's own type uses, and a setField Zotero refuses throws mid-transaction. A
- * field the type cannot hold is skipped rather than attempted.
- *
- * @param {object} item a live Zotero item
- * @param {object} plan from the preview
- * @param {object} [runtime] resolveField and friends
- * @returns {Promise<string[]>} the fields actually written
- */
-async function applyOpenAlexUpdatePlan(item, plan, runtime = {}) {
-  const appliedFields = [];
-  for (const field of METADATA_UPDATE_FIELDS) {
-    if (!Object.prototype.hasOwnProperty.call(plan.fields || {}, field)) continue;
-    const zoteroField = resolveWritableField(item, field, runtime);
-    if (!zoteroField) continue;
-    item.setField(zoteroField, plan.fields[field]);
-    appliedFields.push(field);
-  }
-
-  let appliedCreators = 0;
-  if (plan.creators?.length && typeof item.setCreators === 'function') {
-    item.setCreators(plan.creators);
-    appliedCreators = plan.creators.length;
-  }
-
-  await saveInsideTransaction(item);
-  return { fields: appliedFields, creators: appliedCreators };
-}
-
-function skippedResult(item, index, reason) {
-  return { key: resultKey(item, index), status: 'skipped', reason };
-}
-
-
-
 
 // The one conversion this plugin offers. The PAIR is a product decision; everything the
 // conversion costs is computed from the live schema and never written down here.
@@ -425,75 +375,12 @@ function openAlexUpdateEvidence(conversion, incoming, fields) {
   };
 }
 
-/**
- * The older, direct update path: look up and write, item by item.
- *
- * Kept because it is what the standalone command used before the repair-plan consolidation, and
- * it still runs each write in the caller's transaction. New work goes through
- * `createOpenAlexUpdateRepairPlan` so the user sees a preview first.
- *
- * @param {object[]} [items]
- * @param {object} [runtime] fetcher, runTx, overwrite
- * @returns {Promise<object[]>} one result per item
- */
-async function updateItemsFromOpenAlex(items = [], runtime = {}) {
-  const update = {
-    runtime,
-    runTx: typeof runtime.runTx === 'function' ? runtime.runTx : async (fn) => fn(),
-    fetcher: runtime.fetchOpenAlexMetadataForItem || fetchOpenAlexMetadataForItem,
-    overwrite: runtime.overwrite !== false
-  };
-  const results = [];
-  for (let index = 0; index < items.length; index += 1) {
-    results.push(await updateOneItemFromOpenAlex(items[index], index, update));
-  }
-
-  return {
-    updated: results.filter((result) => result.status === 'updated').length,
-    skipped: results.filter((result) => result.status === 'skipped').length,
-    failed: results.filter((result) => result.status === 'failed').length,
-    results
-  };
-}
-
-async function updateOneItemFromOpenAlex(item, index, { runtime, runTx, fetcher, overwrite }) {
-  if (!isMetadataUpdateCandidate(item)) return skippedResult(item, index, 'unsupported item');
-  try {
-    const current = zoteroItemToMetadata(item);
-    const incoming = await fetcher(current);
-    if (!incoming) return skippedResult(item, index, 'no OpenAlex match');
-
-    const plan = buildMetadataUpdatePlan(current, incoming, { overwrite });
-    if (!plan.changed) return skippedResult(item, index, 'no metadata changes');
-
-    let applied = { fields: [], creators: 0 };
-    await runTx(async () => {
-      applied = await applyOpenAlexUpdatePlan(item, plan, runtime);
-    });
-    return {
-      key: resultKey(item, index),
-      status: 'updated',
-      matchSource: incoming.matchSource || 'openalex',
-      fields: applied.fields,
-      creators: applied.creators
-    };
-  } catch (error) {
-    return {
-      key: resultKey(item, index),
-      status: 'failed',
-      error: error?.message || String(error)
-    };
-  }
-}
-
 const api = {
   buildPreviewFieldChanges,
   zoteroItemToMetadata,
   isMetadataUpdateCandidate,
   typeConversionChange,
-  applyOpenAlexUpdatePlan,
-  createOpenAlexUpdateRepairPlan,
-  updateItemsFromOpenAlex
+  createOpenAlexUpdateRepairPlan
 };
 
 Object.assign(root, api);

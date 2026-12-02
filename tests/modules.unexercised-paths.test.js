@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const { applyRepairPlan } = require('../plugin/modules/health-runtime');
 const { forgetDeclinedKeys, recordDeclinedKeys } = require('../plugin/modules/declined-store');
 const { openAddonDialog } = require('../plugin/modules/dialog-utils');
-const { updateItemsFromOpenAlex } = require('../plugin/modules/openalex-update');
 const { createRunProgress } = require('../plugin/modules/run-progress');
 
 // Paths in modules/ that no other test reached. Several are on the apply path, where a change
@@ -170,14 +169,6 @@ test('the window-watcher route hands the dialog an io that can reach itself acro
 test('CONTROL: with no file to open, no route is tried', () => {
   const result = openAddonDialog({ fileName: '', windowServices: { mainWindow: { openDialog: () => assert.fail('opened') } } });
   assert.deepEqual(result, { url: '', window: null, opener: null });
-});
-
-test('an OpenAlex match that changes nothing is skipped, and nothing is written', async () => {
-  const item = { key: 'A', libraryID: 1, getField: (field) => ({ title: 'Same', DOI: '10.1000/a' })[field] || '', getCreators: () => [], setField: () => assert.fail('written') };
-  const summary = await updateItemsFromOpenAlex([item], { fetchOpenAlexMetadataForItem: async () => ({ title: 'Same', DOI: '10.1000/a' }) });
-
-  assert.equal(summary.skipped, 1);
-  assert.equal(summary.results[0].reason, 'no metadata changes');
 });
 
 test('a progress report for a phase the run does not have changes nothing', () => {

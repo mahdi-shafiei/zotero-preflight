@@ -98,6 +98,14 @@ All notable project changes are tracked here. The project is still pre-release a
   The merge above replaces it. A record typed wrongly for its own DOI, such as a conference paper
   holding an arXiv DOI, is still offered its type correction.
 
+### Removed
+
+- **The OpenAlex updater that wrote without a preview.** `updateItemsFromOpenAlex` looked records up
+  and wrote each one directly, with no plan and nothing shown first. No command called it -- Update
+  from OpenAlex goes through the previewed plan -- but it was still loaded and exported. It is gone,
+  with the helpers only it used, and a test now fails if any module other than the plan appliers
+  (and the harnesses that seed disposable test libraries) calls Zotero's write methods.
+
 ### Fixed
 
 - **Only a record's link and DOI mark it as a preprint, and both are read against the plugin's
