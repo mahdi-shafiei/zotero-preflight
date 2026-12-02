@@ -32,6 +32,7 @@ const {
   citedFieldsBeyondMerge,
   MERGE_OFFER_KINDS,
   OVERLAPPING_OFFER_REASON,
+  SAFE_PART_FIRST_REASON,
   itemRef,
   itemRefKey,
   getAttachmentField,
@@ -2570,13 +2571,14 @@ const isOfferableClass = (classified) => classified.mergeable || classified.kind
  * @param {object[]} [classifications] classifyDuplicateGroup's verdict for each, by index
  * @param {Set<number>} [alreadyOffered] the groups inside another offer (mergeOffersInsideAnother)
  * @param {Function} [classify] the classifier, classifyDuplicateGroup unless a test passes another
- * @returns {{groups: object[][], classifications: object[], superseded: Set<number>, overlapping: Set<number>}}
- *   the groups with each union appended; the groups a union replaces; the unions not offered
+ * @returns {{groups: object[][], classifications: object[], superseded: Set<number>, overlapping: Set<number>, members: Map<number, number[]>}}
+ *   the groups with each union appended; the groups a union replaces; the unions not offered; each
+ *   union's own groups, by the union's index
  */
 function joinOverlappingOffers(groups = [], classifications = [], alreadyOffered = new Set(), classify = classifyDuplicateGroup) {
   const candidates = groups.map((_group, index) => index)
     .filter((index) => isOfferableClass(classifications[index]) && !alreadyOffered.has(index));
-  const joined = { groups: [...groups], classifications: [...classifications], superseded: new Set(), overlapping: new Set() };
+  const joined = { groups: [...groups], classifications: [...classifications], superseded: new Set(), overlapping: new Set(), members: new Map() };
   for (const component of offerComponents(groups, candidates)) {
     if (component.length > 1) appendUnion(joined, component, classify);
   }
@@ -2609,6 +2611,7 @@ function appendUnion(joined, members, classify) {
   const index = joined.groups.push(union) - 1;
   joined.classifications.push(classified);
   for (const member of members) joined.superseded.add(member);
+  joined.members.set(index, members);
   if (!isOfferableClass(classified)) joined.overlapping.add(index);
 }
 
@@ -2748,8 +2751,12 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
   }
   const offered = offeredGroups(duplicateGroups, classifications);
   const { groups, classes, alreadyOffered, crossType } = offered;
-  const offerEntries = await mergeOfferEntries(groups, (index) => isOfferedGroup(index, classes, alreadyOffered, crossType), options);
+  const offerEntries = await mergeOfferEntries(groups, offered.needsEntries, options);
   const registry = await registryForOffers([...offerEntries.values()], options);
+  const offerAt = (index) => ({
+    groupItems: groups[index], entries: offerEntries.get(index), refs: groups[index].map(itemRef), actionID: `duplicates-${index + 1}`,
+    registry, keptRecord: options.keptRecord, classified: classes[index], stageTitles: options.attachmentStageTitles
+  });
 
   for (let i = 0; i < groups.length; i += 1) {
     await maybeYield(i, options, 'duplicates');
@@ -2771,18 +2778,54 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     // offer that supersedes this one -- or, for a group joined into a union, in the union's offer or
     // report.
     if (alreadyOffered.has(i)) continue;
-    const offer = { groupItems, entries: offerEntries.get(i), refs, actionID, registry, keptRecord: options.keptRecord, classified, stageTitles: options.attachmentStageTitles };
-    if (crossType.offered.has(i)) {
-      pushMergeOffer(offer, issues, actions, MERGE_OFFER_KINDS.merges);
-      continue;
-    }
-    if (!classified.mergeable) {
+    const kind = offerKindOf(i, classes, crossType);
+    if (!kind) {
       pushRefusedGroupReport({ refs, actionID, classified, isOverlapping: offered.isOverlapping(i) }, issues, actions);
       continue;
     }
-
-    pushMergeOffer(offer, issues, actions, MERGE_OFFER_KINDS.duplicates);
+    if (offered.members.has(i)) {
+      pushJoinedOffer(i, kind, { groups, classes, members: offered.members, offerAt }, issues, actions);
+      continue;
+    }
+    pushMergeOffer(offerAt(i), issues, actions, kind);
   }
+}
+
+// The kind of merge offer a group is made as, or null for a group that is only reported.
+function offerKindOf(index, classes, crossType) {
+  if (crossType.offered.has(index)) return MERGE_OFFER_KINDS.merges;
+  return classes[index].mergeable ? MERGE_OFFER_KINDS.duplicates : null;
+}
+
+// A union's own group, offered alone, is made as its own class says: crossTypeOfferIndices never saw
+// it, because the union replaced it.
+function partKindOf(classified) {
+  if (classified.mergeable) return MERGE_OFFER_KINDS.duplicates;
+  return classified.kind === 'preprintAndPublished' ? MERGE_OFFER_KINDS.merges : null;
+}
+
+const recordKeys = (group) => group.map((item) => itemRefKey(itemRef(item)));
+
+// A joined group: the union, or its safe parts first with the union reported (safePartsFirst).
+function pushJoinedOffer(index, kind, { groups, classes, members, offerAt }, issues, actions) {
+  const union = { ...buildMergeOffer(offerAt(index), kind), keys: recordKeys(groups[index]) };
+  const parts = members.get(index)
+    .filter((member) => partKindOf(classes[member]))
+    .map((member) => ({ ...buildMergeOffer(offerAt(member), partKindOf(classes[member])), keys: recordKeys(groups[member]) }));
+  const chosen = safePartsFirst(union, parts);
+  for (const { action, issue } of chosen.offers) {
+    actions.push(action);
+    issues.push(issue);
+  }
+  if (chosen.report) pushSafePartFirstReport(offerAt(index), issues, actions);
+}
+
+// A union reported while its safe part is offered: it writes nothing, and says why.
+function pushSafePartFirstReport({ refs, actionID, classified }, issues, actions) {
+  const report = { kind: 'reportOnly', itemRefs: refs, reason: 'part of this group is offered as a safe merge first' };
+  const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
+  actions.push(makeAction(actionID, 'duplicates', 'review', 'Duplicate records needing review', refs, [report]));
+  issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', `Duplicate group with ${refs.length} records. ${SAFE_PART_FIRST_REASON}`, evidence, [actionID]));
 }
 
 // Which groups the scan offers as merges: a group inside a larger offer is dropped, groups sharing a
@@ -2794,11 +2837,16 @@ function offeredGroups(duplicateGroups, classifications) {
   const joined = joinOverlappingOffers(duplicateGroups, classifications, contained);
   const alreadyOffered = new Set([...contained, ...joined.superseded]);
   const crossType = crossTypeOfferIndices(joined.groups, joined.classifications, alreadyOffered);
+  const isOffered = (index) => isOfferedGroup(index, joined.classifications, alreadyOffered, crossType);
+  // A union's own groups need their merge entries too: safePartsFirst may offer one of them instead.
+  const partOfOffered = new Set([...joined.members].filter(([union]) => isOffered(union)).flatMap(([, members]) => members));
   return {
     groups: joined.groups,
     classes: joined.classifications,
     alreadyOffered,
     crossType,
+    members: joined.members,
+    needsEntries: (index) => isOffered(index) || partOfOffered.has(index),
     isOverlapping: (index) => crossType.overlapping.has(index) || joined.overlapping.has(index)
   };
 }
@@ -2833,7 +2881,15 @@ function pushRefusedGroupReport({ refs, actionID, classified, isOverlapping }, i
 
 // One merge offer: the corrections the registrar's record makes, then the merge, then any PDF
 // merge (decided 2026-11-30: correction first, then the merge).
-function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord, classified, stageTitles }, issues, actions, kind) {
+function pushMergeOffer(offer, issues, actions, kind) {
+  const { action, issue } = buildMergeOffer(offer, kind);
+  actions.push(action);
+  issues.push(issue);
+}
+
+// The action and issue of one merge offer, built without pushing, so a union and its parts can be
+// compared before either is offered (safePartsFirst).
+function buildMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord, classified, stageTitles }, kind) {
   const pdfChange = duplicatePdfChange(groupItems);
   const built = buildMergePlan(entries, { registry, keptRecord, versionOfRecordFirst: kind.versionOfRecordFirst });
   const plan = withPdfRetitles(built, kind.versionOfRecordFirst ? preprintPdfRetitles(groupItems, built.survivor.key, pdfChange, stageTitles) : []);
@@ -2841,10 +2897,38 @@ function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRec
   if (pdfChange) changes.push(pdfChange);
   const { risk, reason } = kind.risk(entries, plan, registry, { pdfChange });
   const detail = [kind.why, `Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason];
-  actions.push(makeAction(actionID, kind.category, risk, kind.label, refs, changes));
   // The class and tier as Reconcile Duplicates records them, so a preview can explain itself.
   const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
-  issues.push(makeIssue(`issue-${actionID}`, kind.category, 'warning', refs, kind.title, detail.filter(Boolean).join(' '), evidence, [actionID]));
+  return {
+    action: makeAction(actionID, kind.category, risk, kind.label, refs, changes),
+    issue: makeIssue(`issue-${actionID}`, kind.category, 'warning', refs, kind.title, detail.filter(Boolean).join(' '), evidence, [actionID])
+  };
+}
+
+/**
+ * Which of a joined group's offers to make: the union, or its safe parts first.
+ *
+ * Joining can cost a safe merge: two copies a registrar confirms are safe on their own, but beside a
+ * version with no DOI their union can only be reviewed -- measured over a 5,891-record collection,
+ * 11 safe offers became parts of review offers. So a union left for review gives way to its safe
+ * parts, each offered as it is, and is itself only reported until that merge is applied and the
+ * library is scanned again; two safe parts that share a record cannot both apply, so the first wins.
+ * A safe union, or one with no safe part, is offered whole.
+ *
+ * @param {{action: object, keys: string[]}} union the union's built offer and its record keys
+ * @param {{action: object, keys: string[]}[]} [parts] the offers of the groups it joined, in order
+ * @returns {{offers: object[], report: object|null}} what to offer, and the union to report, if any
+ */
+function safePartsFirst(union, parts = []) {
+  if (union.action.risk === 'safe') return { offers: [union], report: null };
+  const taken = new Set();
+  const safe = [];
+  for (const part of parts) {
+    if (part.action.risk !== 'safe' || part.keys.some((key) => taken.has(key))) continue;
+    for (const key of part.keys) taken.add(key);
+    safe.push(part);
+  }
+  return safe.length ? { offers: safe, report: union } : { offers: [union], report: null };
 }
 
 const withPdfRetitles = (plan, retitle) => (retitle.length ? { ...plan, carry: { ...plan.carry, retitle } } : plan);
@@ -3445,6 +3529,7 @@ const healthApi = {
   overFrequentIdentityBuckets,
   mergeOffersInsideAnother,
   joinOverlappingOffers,
+  safePartsFirst,
   crossTypeOfferIndices,
   maybeYield,
   itemCreators,

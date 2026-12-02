@@ -133,3 +133,57 @@ test('no record is in two merge offers', async () => {
   }
   assert.ok(seen.size > 0, 'CONTROL: there was an offer to check');
 });
+
+// ------------------------------------------------------------------ safe first (decided 2026-12-01)
+
+// Joining can cost a safe merge: two copies the registrar confirms are a safe offer on their own,
+// but beside a version with no DOI their union can only be reviewed. Measured over a 5,891-record
+// collection, joining turned 11 safe offers into parts of review offers. So a safe part is offered
+// as it is, and the rest is reported until that merge is applied and the library is scanned again;
+// only a union with no safe part, or a safe union, is offered whole.
+const { safePartsFirst } = require('../plugin/core/health');
+const { SAFE_PART_FIRST_REASON } = require('../plugin/core/duplicate-classes');
+const { snapshot, resolver } = require('./helpers/registry-records');
+
+const offer = (id, risk, keys) => ({ action: { id, risk }, keys });
+
+test('a safe union is offered whole', () => {
+  const chosen = safePartsFirst(offer('u', 'safe', ['A', 'B', 'C']), [offer('p', 'safe', ['A', 'B'])]);
+  assert.deepEqual(chosen.offers.map((o) => o.action.id), ['u']);
+  assert.equal(chosen.report, null);
+});
+
+test('a union left for review gives way to its safe part, and is reported', () => {
+  const chosen = safePartsFirst(offer('u', 'review', ['A', 'B', 'C']), [offer('p', 'safe', ['A', 'B']), offer('q', 'review', ['A', 'C'])]);
+  assert.deepEqual(chosen.offers.map((o) => o.action.id), ['p']);
+  assert.equal(chosen.report.action.id, 'u');
+});
+
+test('two safe parts that share a record: only the first is offered', () => {
+  const chosen = safePartsFirst(offer('u', 'review', ['A', 'B', 'C']), [offer('p', 'safe', ['A', 'B']), offer('q', 'safe', ['B', 'C'])]);
+  assert.deepEqual(chosen.offers.map((o) => o.action.id), ['p']);
+});
+
+test('CONTROL: a union with no safe part is offered whole, for review', () => {
+  const chosen = safePartsFirst(offer('u', 'review', ['A', 'B', 'C']), [offer('p', 'review', ['A', 'B'])]);
+  assert.deepEqual(chosen.offers.map((o) => o.action.id), ['u']);
+  assert.equal(chosen.report, null);
+});
+
+// Two copies of a paper the registrar confirms, and a preprint of it with no DOI.
+const SAFE_PAIR_AND_PREPRINT = () => [
+  snapshot('AA', { dateAdded: '2024-05-01 10:00:00' }),
+  snapshot('BB', { dateAdded: '2024-06-01 10:00:00' }),
+  snapshot('WW', { itemType: 'preprint', DOI: '', venueField: '', url: 'https://www.biorxiv.org/content/early/2021/07/15/x', dateAdded: '2024-07-01 10:00:00' })
+];
+
+test('the scan offers the safe pair, and reports the union until it is merged', async () => {
+  const plan = await createHealthScan({ items: SAFE_PAIR_AND_PREPRINT(), scope: { kind: 'collection', libraryID: 1 }, options: { resolveRegistryRecords: resolver().resolve } });
+  const merges = offers(plan);
+  assert.deepEqual(merges.map((action) => [action.category, action.risk, offeredKeys(action).join(',')]), [['duplicates', 'safe', 'AA,BB']]);
+  const report = plan.issues.find((issue) => (issue.detail || '').includes(SAFE_PART_FIRST_REASON));
+  assert.ok(report, JSON.stringify(plan.issues.map((issue) => issue.title)));
+  assert.deepEqual(report.itemRefs.map((ref) => ref.key).sort(), ['AA', 'BB', 'WW']);
+  const reportAction = plan.actions.find((action) => report.actionIDs.includes(action.id));
+  assert.equal(reportAction.changes.every((change) => change.kind === 'reportOnly'), true, 'the report writes nothing');
+});

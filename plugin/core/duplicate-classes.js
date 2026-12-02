@@ -447,6 +447,10 @@ const DUPLICATE_CLASS_WORDING = Object.freeze({
 // is in another offer (core/health.js crossTypeOfferIndices).
 const OVERLAPPING_OFFER_REASON = 'Not offered as a merge: a record in it is also in another offer, and two offers over one record cannot both apply.';
 
+// Why a joined group is reported while part of it is offered: that part is safe on its own and the
+// whole could only be reviewed (core/health.js safePartsFirst, owner 2026-12-01: safe first).
+const SAFE_PART_FIRST_REASON = 'Not offered as one merge yet: part of it is safe on its own and is offered first. Apply that merge and scan again, and the rest is offered for review.';
+
 /**
  * The two kinds of merge offer, as both the library scan and Reconcile Duplicates make them: a
  * duplicate of one type, and a preprint merged into its published version (the "Merges" category,
@@ -491,7 +495,8 @@ const duplicateClassesApi = {
   classifyDuplicateGroup,
   duplicateClassWording,
   MERGE_OFFER_KINDS,
-  OVERLAPPING_OFFER_REASON
+  OVERLAPPING_OFFER_REASON,
+  SAFE_PART_FIRST_REASON
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = duplicateClassesApi;

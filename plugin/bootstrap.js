@@ -256,6 +256,7 @@ var PaperReconciler = {
     'arxivExtraLine',
     'arxivIdOfDoi',
     'OVERLAPPING_OFFER_REASON',
+    'SAFE_PART_FIRST_REASON',
     'registryVerdict',
     'mergeCorrectionChanges',
     'verifyAgainstRegistry',
