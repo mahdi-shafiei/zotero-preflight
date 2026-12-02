@@ -137,6 +137,13 @@ if (!crossTypeMerge || crossTypeMerge.ran !== true) {
   console.error(`The cross-type merge leg did not run: ${crossTypeMerge?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The file-rename leg fails open in the node tests too, and is the only check that a plugin apply
+// leaves a record's metadata-named PDF alone while Zotero's own rename observer is armed.
+const fileRename = result.fileRename?.outcome;
+if (!fileRename || fileRename.ran !== true) {
+  console.error(`The file-rename leg did not run: ${fileRename?.reason || 'no result'}.`);
+  process.exit(1);
+}
 // The title-and-creator leg's scan half skips in the node fakes, which have no snapshot builder, and
 // is the only check that the scan's snapshot names a real creator type and groups on the title route.
 const titleCreator = result.titleCreator?.outcome;

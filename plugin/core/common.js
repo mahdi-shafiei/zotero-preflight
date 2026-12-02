@@ -430,21 +430,35 @@ function mergeAttachmentMetadata(target, source) {
  * callers do not, so the set is optional rather than a reason for a second copy.
  *
  * `saveOptions` is passed through to Zotero's own save, which takes `options = {}`
- * (xpcom/data/dataObject.js:1009). It is omitted entirely when there are none, so the call stays
- * byte-for-byte what it was for every caller that does not need one.
+ * (xpcom/data/dataObject.js:1009), and every save also says skipRenameFile.
+ *
+ * Zotero renames a record's file when its metadata changes (autoRenameFiles.onMetadataChange, on by
+ * default), unless the record's notice data says skipRenameFile (renameFiles.mjs:213-224, 10.0.6).
+ * There is no save option of that name: the lever is `notifierData`, which a save copies into its
+ * notice (dataObject.js:1049-1051). A plugin write is previewed and the preview lists no file
+ * renames, so no plugin save may let one happen. It is set on EVERY save, not on the writes that
+ * touch a naming field: each change holds its notices in its own queue and one delivery keeps the
+ * LATER queue's data per item (notifier.js:245, :252), so a flag on one change was lost whenever a
+ * later change saved the same record. Measured before: a full-library apply of the review rules let
+ * Zotero rename 23 files no preview listed.
  *
  * @param {object} item
  * @param {Set<string>|undefined} savedItems collects the identities written
- * @param {object|null} saveOptions Zotero save options, e.g. { notifierData: {...} }
+ * @param {object|null} saveOptions Zotero save options, e.g. { notifierQueue }
  * @returns {Promise<void>}
  */
 async function saveInsideTransaction(item, savedItems, saveOptions = null) {
   if (!item || typeof item.save !== 'function') {
     throw new Error(`item ${item?.key || ''} does not expose save()`);
   }
-  if (saveOptions) await item.save(saveOptions);
-  else await item.save();
+  await item.save(withRenameSkipped(saveOptions));
   if (savedItems) savedItems.add(itemIdentity(item));
+}
+
+// The caller's options, with skipRenameFile added to their notice data; the caller's object is
+// left as it was.
+function withRenameSkipped(saveOptions) {
+  return { ...(saveOptions || {}), notifierData: { ...(saveOptions?.notifierData || {}), skipRenameFile: true } };
 }
 
 /**

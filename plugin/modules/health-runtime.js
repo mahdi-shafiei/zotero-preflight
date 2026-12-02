@@ -227,16 +227,9 @@ function applySetItemType(change, runtime, touched) {
   if (typeof item.setType !== 'function') throw new Error(`item ${item.key} does not expose setType()`);
   item.setType(typeID);
   // The field clear and the base-field move are Zotero's own work inside setType, so nothing
-  // here replays them; the change's `dropped` and `remapped` exist to be previewed.
-  //
-  // There is no `skipRenameFile` save option. The lever is `notifierData`, which
-  // DataObject._saveData merges into the Notifier payload -- "Pass along any 'notifierData'
-  // values, which become 'extraData' in notifier events" (dataObject.js:1049) -- and the
-  // auto-rename observer reads as extraData[id].skipRenameFile (renameFiles.mjs:224). Its pref,
-  // autoRenameFiles.onMetadataChange, defaults to TRUE, so without this a type change renames a
-  // file on disk that the preview never offered. A save option named skipRenameFile is accepted
-  // silently and does nothing.
-  touch(touched, item, { notifierData: { skipRenameFile: true } });
+  // here replays them; the change's `dropped` and `remapped` exist to be previewed. Zotero's file
+  // rename is skipped on every plugin save (core/common.js saveInsideTransaction).
+  touch(touched, item);
   return 1;
 }
 
@@ -276,7 +269,7 @@ async function applyMergeAttachmentMetadata(change, runtime, touched) {
   await assertPdfMergeStillHolds(change, keep, duplicates, runtime);
   for (const duplicate of duplicates) {
     // Zotero's own order (mergeItems.mjs doMerge, 10.0.9 :94-122): re-home the children, then trash.
-    await runtime.moveAttachmentChildren(duplicate, keep);
+    await runtime.moveAttachmentChildren(duplicate, keep, runtime.noticeSaveOptions || null);
     mergeAttachmentMetadata(keep, duplicate);
     duplicate.deleted = true;
     touch(touched, duplicate);

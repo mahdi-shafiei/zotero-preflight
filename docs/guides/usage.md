@@ -60,6 +60,10 @@ The buttons:
 | Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
 | Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
 
+Applying never renames a file. By default Zotero renames a record's PDF when the record's metadata
+changes; the preview does not list such renames, so the plugin asks Zotero to skip them for its own
+changes. To rename files after a fix, use Zotero's own **Rename File from Parent Metadata**.
+
 A rule the scan cut lists its first rows and says *"The scan found 14,286; the preview lists the
 first 5,000"*. The setting that sets that number is in the [setup guide](setup.md#scan-limits).
 

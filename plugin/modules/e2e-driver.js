@@ -1245,15 +1245,15 @@ function makeApplyRuntime(rootContext, itemsByRef) {
       if (typeof rootContext.attachmentFingerprintNow !== 'function') throw new Error('attachmentFingerprintNow is unavailable');
       return rootContext.attachmentFingerprintNow(item);
     },
-    moveAttachmentChildren: (from, to) => {
+    moveAttachmentChildren: (from, to, saveOptions) => {
       if (typeof rootContext.moveAttachmentChildren !== 'function') throw new Error('moveAttachmentChildren is unavailable');
-      return rootContext.moveAttachmentChildren(from, to);
+      return rootContext.moveAttachmentChildren(from, to, saveOptions);
     },
     // Bootstrap's own, as above: a record merge gives the trashed record's relations to the kept
     // one and rewrites the links in the notes it moves, exactly as a user's apply does.
-    moveRelations: (from, to) => {
+    moveRelations: (from, to, saveOptions) => {
       if (typeof rootContext.moveRelations !== 'function') throw new Error('moveRelations is unavailable');
-      return rootContext.moveRelations(from, to);
+      return rootContext.moveRelations(from, to, saveOptions);
     },
     replaceNoteItemKey: (note, fromKey, toKey) => {
       if (typeof rootContext.replaceNoteItemKey !== 'function') throw new Error('replaceNoteItemKey is unavailable');
@@ -2091,12 +2091,13 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const pdfMerge = await runPdfMergeLeg(rootContext, metadata.applyPlan);
   const recordMerge = await runRecordMergeLeg(rootContext, metadata.applyPlan);
   const crossTypeMerge = await runCrossTypeMergeLeg(rootContext, metadata.applyPlan);
+  const fileRename = await runFileRenameLeg(rootContext, metadata.applyPlan);
   const attachmentSize = await runAttachmentSizeLeg(rootContext);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...fileRename, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -2478,6 +2479,111 @@ async function runCrossTypeMergeLeg(rootContext, applyPlan) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The file-rename leg. Zotero renames a record's PDF when the record's metadata changes
+// (autoRenameFiles.onMetadataChange, on by default: defaults/preferences/zotero.js:40, 10.0.6),
+// unless the change's notice says skipRenameFile (renameFiles.mjs:213-224). A plugin apply is
+// previewed and lists no renames, so a corrected title must leave the file's name alone; only a real
+// Zotero runs that observer. A control record retitled by a plain host save shows the observer is
+// armed in this profile -- without it, an unchanged name would prove nothing.
+const FILE_RENAME_SEED = Object.freeze({
+  title: 'Paper Reconciler Disposable E2E Record Whose PDF Is Named From Its Metadata',
+  correctedTitle: 'Paper Reconciler Disposable E2E Record With Its Title Corrected',
+  controlTitle: 'Paper Reconciler Disposable E2E Control Record Zotero Renames',
+  controlRetitle: 'Paper Reconciler Disposable E2E Control Record Retitled By A Plain Save',
+  creator: Object.freeze({ firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' }),
+  // Far longer than the control's own rename takes; the probe is watched for the whole window.
+  waitMs: 10000
+});
+
+// A record with one PDF whose file name is what Zotero would name it from the record now.
+async function seedAutoNamedRecord(Zotero, title) {
+  const record = await seedRecord(Zotero, { title, date: '2026' }, { creators: [FILE_RENAME_SEED.creator] });
+  const pdfTitle = Zotero.getString('file-type-pdf');
+  const filename = `${Zotero.Attachments.getFileBaseNameFromItem(record, { attachmentTitle: pdfTitle })}.pdf`;
+  const pdf = await seedIndexedPdf(Zotero, record, { title: pdfTitle, filename, text: `Paper Reconciler e2e file-rename leg: ${title}.` });
+  return { record, pdf, filename };
+}
+
+function fileRenameProbePlan(record) {
+  const ref = itemRef(record);
+  const change = { kind: 'setFields', itemRef: ref, fields: { title: FILE_RENAME_SEED.correctedTitle } };
+  return {
+    id: 'e2e-file-rename-probe',
+    scope: { kind: 'selection', libraryID: ref.libraryID, itemCount: 1 },
+    summary: { issueCount: 0, actionCount: 1, byCategory: { metadata: 1 } },
+    issues: [],
+    actions: [{ id: 'file-rename-retitles', category: 'metadata', risk: 'safe', label: 'Corrects the title', itemRefs: [ref], changes: [change] }]
+  };
+}
+
+// True at the attachment's own modify notice -- a rename saves the attachment (item.js:3373-3380) --
+// or false when none comes within the wait. Zotero's observer starts a rename without awaiting it
+// (renameFiles.mjs:287), so a rename is heard by this notice, not by the parent's.
+function attachmentModified(Zotero, attachment) {
+  let observerID = null;
+  const heard = new Promise((resolve) => {
+    observerID = Zotero.Notifier.registerObserver({
+      notify(event, type, ids) { if (event === 'modify' && ids.includes(attachment.id)) resolve(true); }
+    }, ['item'], `paper-reconciler-e2e-file-rename-${attachment.key}`);
+  });
+  return Promise.race([heard, Zotero.Promise.delay(FILE_RENAME_SEED.waitMs).then(() => false)])
+    .finally(() => Zotero.Notifier.unregisterObserver(observerID));
+}
+
+function canRunFileRename(rootContext, Zotero) {
+  return canSeedPdfMerge(rootContext) && typeof Zotero?.Notifier?.registerObserver === 'function'
+    && typeof Zotero?.Attachments?.getFileBaseNameFromItem === 'function' && typeof Zotero?.Promise?.delay === 'function';
+}
+
+async function readFileRenameOutcome(rootContext, applyPlan) {
+  const Zotero = getZotero(rootContext);
+  if (!canRunFileRename(rootContext, Zotero)) return { ran: false, reason: 'no PDF seeding, notifier, file naming or delay' };
+  const probe = await seedAutoNamedRecord(Zotero, FILE_RENAME_SEED.title);
+  const control = await seedAutoNamedRecord(Zotero, FILE_RENAME_SEED.controlTitle);
+  const probeHeard = attachmentModified(Zotero, probe.pdf);
+  const plan = fileRenameProbePlan(probe.record);
+  const runtime = makeApplyRuntime(rootContext, new Map([[itemRefKey(itemRef(probe.record)), probe.record]]));
+  const summary = await applyPlan({ plan, selectedActionIDs: ['file-rename-retitles'], runtime });
+  const controlHeard = attachmentModified(Zotero, control.pdf);
+  control.record.setField('title', FILE_RENAME_SEED.controlRetitle);
+  await control.record.saveTx();
+  return {
+    ran: true,
+    summary: { applied: summary.applied, failed: summary.failed },
+    probeTitle: await storedField(Zotero, probe.record, 'title'),
+    controlHeard: await controlHeard,
+    probeHeard: await probeHeard,
+    seededName: probe.filename,
+    probeName: probe.pdf.attachmentFilename,
+    controlSeededName: control.filename,
+    controlName: control.pdf.attachmentFilename
+  };
+}
+
+/**
+ * Did a plugin title correction leave the record's metadata-named PDF as it was, while a plain host
+ * save in the same profile made Zotero rename the control record's?
+ *
+ * @param {object} outcome readFileRenameOutcome's result
+ * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
+ *   run-zotero-e2e.sh refuses in a real host
+ */
+function assessFileRename(outcome = {}) {
+  if (outcome.ran !== true) return true;
+  return allHold([
+    () => outcome.summary?.applied === 1 && outcome.summary?.failed === 0,
+    () => outcome.probeTitle === FILE_RENAME_SEED.correctedTitle,
+    () => outcome.controlHeard === true && Boolean(outcome.controlName) && outcome.controlName !== outcome.controlSeededName,
+    () => outcome.probeHeard === false && Boolean(outcome.seededName) && outcome.probeName === outcome.seededName
+  ]);
+}
+
+async function runFileRenameLeg(rootContext, applyPlan) {
+  const fileRenameOutcome = await readFileRenameOutcome(rootContext, applyPlan);
+  return { fileRenameOutcome, fileRenameOk: assessFileRename(fileRenameOutcome) };
+}
+
+// ---------------------------------------------------------------------------------------------
 // The attachment-size leg. Zotero.Item has no size property, so bootstrap reads a file's size with
 // IOUtils.stat, as Zotero's own getFileSize does (data/item.js:6199-6212 in 10.0.6). The node fakes
 // hand bootstrap an IOUtils of their own, so only a real host shows that the global is reachable
@@ -2729,7 +2835,7 @@ function e2eResult(parts) {
 
 function e2eOk(parts) {
   return allHold([
-    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'crossTypeMergeOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'crossTypeMergeOk', 'fileRenameOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
     'scanProgressOk', 'preferencesPaneOk'
   ].map((name) => () => parts[name]));
@@ -2741,6 +2847,7 @@ function legSections(parts) {
     pdfMerge: { outcome: parts.pdfMergeOutcome, pdfMergeOk: parts.pdfMergeOk },
     recordMerge: { outcome: parts.recordMergeOutcome, recordMergeOk: parts.recordMergeOk },
     crossTypeMerge: { outcome: parts.crossTypeMergeOutcome, crossTypeMergeOk: parts.crossTypeMergeOk },
+    fileRename: { outcome: parts.fileRenameOutcome, fileRenameOk: parts.fileRenameOk },
     attachmentSize: { outcome: parts.attachmentSizeOutcome, attachmentSizeOk: parts.attachmentSizeOk },
     venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
     titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
@@ -3210,6 +3317,8 @@ const api = {
   RECORD_MERGE_SEED,
   assessCrossTypeMerge,
   CROSS_TYPE_MERGE_SEED,
+  assessFileRename,
+  FILE_RENAME_SEED,
   PDF_MERGE_RECORDS,
   SCAN_RECORDS,
   PROGRESS_RECORDS,

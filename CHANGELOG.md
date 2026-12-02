@@ -108,6 +108,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- **Applying a fix no longer lets Zotero rename a file the preview did not list.** Zotero renames a
+  record's PDF when the record's metadata changes, unless the change says skipRenameFile; only an
+  item-type change said so, and a later change to the same record in the same apply dropped it.
+  Every save the plugin makes now says so. Measured before: applying every Duplicates, Merges and
+  title-strip change over a full library copy let Zotero rename 23 files. Zotero's own
+  **Rename File from Parent Metadata** still renames them on request.
+
 - **Two merge offers that share a record are offered as one.** The library scan compares records
   within groups that share one value -- a title, a DOI -- so a record in two such groups could be in
   two merge offers, and accepting both merged it in the first and failed the second ("duplicate is

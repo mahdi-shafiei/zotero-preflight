@@ -406,7 +406,8 @@ test('the applier changes the type through setType, with the id Zotero wants', a
 // DataObject._saveData merges into the Notifier payload (dataObject.js:1049-1051) and the
 // auto-rename observer reads as extraData[id].skipRenameFile (renameFiles.mjs:224). The pref that
 // arms that observer, autoRenameFiles.onMetadataChange, defaults to TRUE, so without this a type
-// change renames a file on disk that the preview never mentioned.
+// change renames a file on disk that the preview never mentioned. Every plugin save sets it now
+// (core/common.js saveInsideTransaction; tests/rename-skipped.test.js).
 test('the type change is saved with the rename suppressed, as notifierData', async () => {
   const fake = applyFake();
   await applyRepairPlan({
@@ -419,14 +420,16 @@ test('the type change is saved with the rename suppressed, as notifierData', asy
   assert.deepEqual(saves[0][1], { notifierData: { skipRenameFile: true } });
 });
 
-test('CONTROL: a change that is not a type change saves exactly as it did before', async () => {
+// It used to be set on a type change only, and a later change of the same record in the same apply
+// dropped it (each change's notices are queued apart, and the delivery keeps the later data).
+test('a change that is not a type change is saved with the rename suppressed too', async () => {
   const fake = applyFake();
   await applyRepairPlan({
     plan: planWith([{ kind: 'setFields', itemRef: ref, fields: { volume: '7' } }]),
     selectedActionIDs: ['a1'],
     runtime: applyRuntime(fake)
   });
-  assert.deepEqual(fake.calls.filter(([name]) => name === 'save'), [['save', null]]);
+  assert.deepEqual(fake.calls.filter(([name]) => name === 'save'), [['save', { notifierData: { skipRenameFile: true } }]]);
 });
 
 test('an item that cannot change type fails the action rather than half-applying it', async () => {

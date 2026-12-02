@@ -223,7 +223,7 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
     survivor.setField(field, value);
   }
   applyCarry(survivor, plan.carry);
-  for (const dup of duplicates) await runtime.moveRelations(dup, survivor);
+  for (const dup of duplicates) await runtime.moveRelations(dup, survivor, runtime.noticeSaveOptions || null);
   await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
   await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems, retitlesOf(plan));

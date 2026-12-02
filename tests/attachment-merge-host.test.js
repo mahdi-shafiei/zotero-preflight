@@ -68,7 +68,7 @@ function relationHost(context) {
     removeRelation(predicate, object) {
       this.relations[predicate] = (this.relations[predicate] || []).filter((o) => o !== object);
     },
-    async save() { calls.push(['save', key]); }
+    async save(options) { calls.push(['save', key, options]); }
   });
   const from = withRelations('LOSER', {
     'dc:relation': ['http://zotero.org/users/1/items/OTHER'],
@@ -124,6 +124,30 @@ test('a record merge moves relations through the same port as a PDF merge', asyn
   assert.ok(host.to.getRelationsByPredicate('dc:replaces').includes(host.uri(host.from)), 'the kept record records the one it replaced');
   assert.deepEqual([...host.pointing.getRelationsByPredicate('dc:relation')], [host.uri(host.to)]);
   assert.ok(!host.calls.some(([kind]) => kind === 'moveChildItems'), 'a record\'s children are moved by the merge, not here');
+});
+
+// Zotero's own merge saves an item re-pointed at the kept record itself; here it is saved with the
+// merge's notice options, held with the rest of the change, and -- as every plugin save -- with
+// Zotero's file rename skipped (renameFiles.mjs:224).
+test('an item re-pointed at the kept record is saved with the merge\'s notices, its file not renamed', async () => {
+  const context = await plugin();
+  const host = relationHost(context);
+  const queue = { id: 'merge-queue' };
+  await context.PaperReconciler.repairApplyRuntime(() => null).moveRelations(host.from, host.to, { notifierQueue: queue });
+  const save = host.calls.find(([kind, key]) => kind === 'save' && key === 'ELSEWHERE');
+  assert.ok(save, 'the item pointing at the trashed record is saved');
+  assert.equal(save[2]?.notifierQueue, queue);
+  assert.equal(save[2]?.notifierData?.skipRenameFile, true);
+});
+
+test('a PDF merge passes the same options to the relations it moves', async () => {
+  const context = await plugin();
+  const host = relationHost(context);
+  const queue = { id: 'merge-queue' };
+  await context.PaperReconciler.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to, { notifierQueue: queue });
+  const save = host.calls.find(([kind, key]) => kind === 'save' && key === 'ELSEWHERE');
+  assert.equal(save[2]?.notifierQueue, queue);
+  assert.equal(save[2]?.notifierData?.skipRenameFile, true);
 });
 
 test('a moved note\'s links to the trashed record are rewritten by Zotero\'s own replaceItemKey', async () => {

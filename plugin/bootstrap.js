@@ -1283,8 +1283,8 @@ var PaperReconciler = {
       discardUnsavedChanges: (items) => this.discardUnsavedChanges(items),
       applyMergePlans: (plans, runtime) => this.applyMergePlans(plans, runtime),
       attachmentFingerprint: (item) => this.attachmentFingerprintNow(item),
-      moveAttachmentChildren: (from, to) => this.moveAttachmentChildren(from, to),
-      moveRelations: (from, to) => this.moveRelations(from, to),
+      moveAttachmentChildren: (from, to, saveOptions) => this.moveAttachmentChildren(from, to, saveOptions),
+      moveRelations: (from, to, saveOptions) => this.moveRelations(from, to, saveOptions),
       replaceNoteItemKey: (note, fromKey, toKey) => this.replaceNoteItemKey(note, fromKey, toKey),
       buildMergeNote: (survivor, values, duplicates) => this.buildMergeNote(survivor, values, duplicates),
       ...this.noticeDeliveryRuntime()
@@ -1318,11 +1318,12 @@ var PaperReconciler = {
    *
    * @param {object} from the copy to be trashed
    * @param {object} to the copy that is kept
+   * @param {object|null} [saveOptions] the applier's save options, for the items moveRelations saves
    * @returns {Promise<void>}
    */
-  async moveAttachmentChildren(from, to) {
+  async moveAttachmentChildren(from, to, saveOptions = null) {
     await Zotero.Items.moveChildItems(from, to, { includeTrashed: true, skipEditCheck: true });
-    await this.moveRelations(from, to);
+    await this.moveRelations(from, to, saveOptions);
   },
 
   /**
@@ -1394,13 +1395,15 @@ var PaperReconciler = {
    * adds is how Word, LibreOffice and note citations of the trashed item find the kept one
    * (integration.js:2844-2860, editorInstance.js:1525-1531). One deliberate difference: Zotero's
    * saves both items itself, and here the applier saves them with the rest of the change, so they
-   * carry its notice options.
+   * carry its notice options; an item re-pointed at the kept one is saved here with the same
+   * options, through saveInsideTransaction, so it too says skipRenameFile.
    *
    * @param {object} from the item to be trashed
    * @param {object} to the item that is kept
+   * @param {object|null} [saveOptions] the applier's save options, e.g. { notifierQueue }
    * @returns {Promise<void>}
    */
-  async moveRelations(from, to) {
+  async moveRelations(from, to, saveOptions = null) {
     const replaced = Zotero.Relations.replacedItemPredicate;
     const fromURI = Zotero.URI.getItemURI(from);
     const toURI = Zotero.URI.getItemURI(to);
@@ -1419,7 +1422,7 @@ var PaperReconciler = {
       if (relation.subject.libraryID !== to.libraryID || relation.subject.id === to.id) continue;
       relation.subject.removeRelation(relation.predicate, fromURI);
       relation.subject.addRelation(relation.predicate, toURI);
-      await relation.subject.save();
+      await this.PaperReconcilerCore.saveInsideTransaction(relation.subject, undefined, saveOptions);
     }
     to.addRelation(replaced, fromURI);
   },
