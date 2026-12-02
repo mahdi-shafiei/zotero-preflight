@@ -312,9 +312,11 @@ test('the preview names the category Merges', () => {
 
 // ------------------------------------------------------------------ a pair inside another offer
 
-// A preprint pair that shares a record with another merge offer is reported, and the report says
-// why: two offers over one record cannot both apply. The journal record J1 is in a duplicate offer
-// with its copy J2 (one DOI) and beside its preprint P (one title and abstract).
+// A preprint pair that shares a record with another merge offer is joined to it: two offers over one
+// record cannot both apply, so the scan offers their connected component once, as Reconcile
+// Duplicates does (core/health.js joinOverlappingOffers). The journal record J1 is in a duplicate
+// pair with its copy J2 (one DOI) and beside its preprint P (one title and abstract). Before the join
+// the scan reported the preprint pair and offered only J1+J2.
 const OVERLAP_ABSTRACT = 'We study the Koopman operator with a physics-informed invertible neural network and show that it learns the dynamics of nonlinear systems from data.';
 const overlapRecord = (key, fields) => ({
   key, id: key, libraryID: 1, deleted: false, url: '', extra: '', date: '2024', year: '2024',
@@ -333,12 +335,15 @@ test('CONTROL: the overlap fixture forms a duplicate pair and a preprint pair sh
   assert.deepEqual(shapes, ['J1,J2', 'J1,P1']);
 });
 
-test('the scan reports a preprint pair inside another offer, and says why', async () => {
+test('the scan offers a preprint pair and the duplicate beside it as one Merges offer', async () => {
   const plan = await createHealthScan({ items: OVERLAPPING(), scope: { kind: 'collection', libraryID: 1 } });
-  assert.deepEqual(plan.actions.filter((a) => a.category === 'merges'), [], 'no Merges offer over a record another offer holds');
-  const issue = plan.issues.find((i) => i.evidence?.duplicateClass === 'preprintAndPublished');
-  assert.ok(issue, JSON.stringify(plan.issues.map((i) => i.title)));
-  assert.ok(issue.detail.includes(OVERLAPPING_OFFER_REASON), issue.detail);
+  const merges = plan.actions.filter((a) => a.category === 'merges');
+  assert.equal(merges.length, 1, JSON.stringify(plan.actions.map((a) => a.label)));
+  const merge = merges[0].changes.find((c) => c.kind === 'mergeDuplicateItems');
+  assert.equal(merge.survivor.key.startsWith('J'), true, merge.survivor.key);
+  assert.deepEqual([merge.survivor, ...merge.mergeFrom].map((ref) => ref.key).sort(), ['J1', 'J2', 'P1']);
+  assert.equal(plan.actions.some((a) => a.category === 'duplicates' && a.changes.some((c) => c.kind === 'mergeDuplicateItems')), false, 'J1+J2 is inside the Merges offer');
+  assert.equal(plan.issues.some((i) => i.detail.includes(OVERLAPPING_OFFER_REASON)), false);
 });
 
 // Reconcile Duplicates groups by connected component (groupDuplicates), so its groups never share a

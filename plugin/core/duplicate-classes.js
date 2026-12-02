@@ -428,6 +428,14 @@ const DUPLICATE_CLASS_WORDING = Object.freeze({
     why: 'These records were grouped on an identifier one of them may not own: its own link names a '
       + 'different work than its DOI does, so merging could fold two different papers into one.'
   }),
+  // Not the classifier's verdict: the library scan's, for duplicate groups it joined because they
+  // share records (core/health.js joinOverlappingOffers) and that together exceed
+  // MAX_DUPLICATE_SET_SIZE -- a chain through different values, which dataDefect cannot see.
+  oversizedUnion: Object.freeze({
+    title: 'Duplicate groups too large to merge as one',
+    why: 'These records come from duplicate groups that share records. Together there are more of '
+      + 'them than one set of duplicates can hold, so some of the links between them are wrong.'
+  }),
   unclassified: Object.freeze({
     title: 'Duplicate records of different types',
     why: 'Zotero will not merge records of different item types, and nothing here says which '

@@ -108,6 +108,15 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- **Two merge offers that share a record are offered as one.** The library scan compares records
+  within groups that share one value -- a title, a DOI -- so a record in two such groups could be in
+  two merge offers, and accepting both merged it in the first and failed the second ("duplicate is
+  already deleted"), leaving the third record unmerged. Such offers are now joined into one group, as
+  Reconcile Duplicates and Zotero itself group duplicates, and that group is judged like any other:
+  offered for review, safe only when every record is confirmed by the registrar, and never offered at
+  more than ten records. A preprint beside its published version that shares a record with a
+  duplicate offer is now offered with it, where it was reported. UNION_PLACEHOLDER
+
 - **Only a record's link and DOI mark it as a preprint, and both are read against the plugin's
   list of preprint servers.** The marker matched server names in the link, the DOI and Extra with a
   regex of its own. Extra is free text -- curation notes, citation-count lines, and the `arXiv:

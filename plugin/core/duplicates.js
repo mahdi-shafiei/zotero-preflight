@@ -522,23 +522,40 @@ function groupDuplicates(items, options = DEFAULT_DUPLICATE_THRESHOLD) {
   const { threshold, weights } = normalizeDuplicateOptions(options);
   const fingerprints = items.map((item) => ({ item, fp: fingerprintItem(item) }));
   const adjacency = buildAdjacency(fingerprints, threshold, weights);
-  const seen = new Set();
-  const groups = [];
+  return connectedComponents(adjacency)
+    .filter((component) => component.length > 1)
+    .map((component) => component.map((node) => fingerprints[node].item));
+}
 
-  for (let i = 0; i < fingerprints.length; i++) {
-    if (seen.has(i)) continue;
-    const stack = [i];
+/**
+ * The connected components of a graph, as lists of node indices.
+ *
+ * Every node is in exactly one component, a node with no edge in one of its own. Two callers: the
+ * duplicate groups of one bucket (groupDuplicates) and the merge offers the library scan joins
+ * because they share a record (core/health.js joinOverlappingOffers). Zotero groups its duplicates
+ * the same way, with one DisjointSetForest over its ISBN, DOI and title passes
+ * (xpcom/duplicates.js, 10.0.6).
+ *
+ * @param {Set<number>[]} adjacency each node's neighbours, by node index
+ * @returns {number[][]} the components, each in the order its nodes were reached
+ */
+function connectedComponents(adjacency) {
+  const seen = new Set();
+  const components = [];
+  for (let start = 0; start < adjacency.length; start += 1) {
+    if (seen.has(start)) continue;
+    const stack = [start];
     const component = [];
     while (stack.length) {
       const node = stack.pop();
       if (seen.has(node)) continue;
       seen.add(node);
-      component.push(fingerprints[node].item);
+      component.push(node);
       for (const next of adjacency[node]) if (!seen.has(next)) stack.push(next);
     }
-    if (component.length > 1) groups.push(component);
+    components.push(component);
   }
-  return groups;
+  return components;
 }
 
 /**
@@ -1481,6 +1498,7 @@ const duplicatesApi = {
   normalizeDuplicateOptions,
   similarityScore,
   groupDuplicates,
+  connectedComponents,
   itemRef,
   itemRefKey,
   buildMergePlan,

@@ -289,6 +289,7 @@ var PaperReconciler = {
     'getAttachmentField',
     'getField',
     'groupDuplicates',
+    'connectedComponents',
     'hasContinuaScript',
     'hashText',
     'isBlank',
