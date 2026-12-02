@@ -2608,11 +2608,20 @@ function offerComponents(groups, candidates) {
 function appendUnion(joined, members, classify) {
   const union = recordsOfGroups(members.map((index) => joined.groups[index]));
   const classified = union.length > MAX_DUPLICATE_SET_SIZE ? oversizedUnionClass() : classify(union);
+  // A refused group of exactly these records stands for the same work; the union reports it once.
+  for (const same of groupsHolding(joined.groups, union)) joined.superseded.add(same);
   const index = joined.groups.push(union) - 1;
   joined.classifications.push(classified);
   for (const member of members) joined.superseded.add(member);
   joined.members.set(index, members);
   if (!isOfferableClass(classified)) joined.overlapping.add(index);
+}
+
+// The indices of the groups holding exactly these records, in any order.
+function groupsHolding(groups, records) {
+  const keys = new Set(recordKeys(records));
+  return groups.map((_group, index) => index)
+    .filter((index) => groups[index].length === keys.size && recordKeys(groups[index]).every((key) => keys.has(key)));
 }
 
 // Each record once, in the order the groups first hold it.
@@ -2837,15 +2846,16 @@ function offeredGroups(duplicateGroups, classifications) {
   const alreadyOffered = new Set([...contained, ...joined.superseded]);
   const crossType = crossTypeOfferIndices(joined.groups, joined.classifications, alreadyOffered);
   const isOffered = (index) => isOfferedGroup(index, joined.classifications, alreadyOffered, crossType);
-  // A union's own groups need their merge entries too: safePartsFirst may offer one of them instead.
-  const partOfOffered = new Set([...joined.members].filter(([union]) => isOffered(union)).flatMap(([, members]) => members));
+  // Every union's own groups need their merge entries too, a refused union's included:
+  // safePartsFirst may offer one of them in its place.
+  const partOfUnion = new Set([...joined.members.values()].flat());
   return {
     groups: joined.groups,
     classes: joined.classifications,
     alreadyOffered,
     crossType,
     members: joined.members,
-    needsEntries: (index) => isOffered(index) || partOfOffered.has(index),
+    needsEntries: (index) => isOffered(index) || partOfUnion.has(index),
     isOverlapping: (index) => crossType.overlapping.has(index) || joined.overlapping.has(index)
   };
 }

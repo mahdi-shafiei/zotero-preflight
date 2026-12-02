@@ -100,6 +100,16 @@ test('a union the classifier refuses replaces its groups and is reported as over
   assert.deepEqual([...joined.overlapping], [2]);
 });
 
+// The scan may already hold a group of exactly the union's records, which no offer joined because
+// the classifier refused it. The union stands for that group too, or the same records are reported twice.
+test('a group holding exactly the union\'s records is replaced by the union', () => {
+  const refused = verdict('wrongType', false);
+  const joined = join([['A', 'B'], ['B', 'C'], ['C', 'B', 'A'], ['A', 'B', 'D']], [SAME, SAME, refused, refused], () => refused);
+  assert.deepEqual(keysOf(joined.groups[4]), ['A', 'B', 'C']);
+  assert.deepEqual([...joined.superseded].sort(), [0, 1, 2]);
+  assert.deepEqual([...joined.members.get(4)], [0, 1]);
+});
+
 // A library holds a handful of copies of one work (MAX_DUPLICATE_SET_SIZE). The classifier
 // refuses a larger group only when ONE value holds it together; a union chained through different
 // keys has none, so the cap is applied here.
@@ -183,6 +193,37 @@ test('a refused union still gives way to its safe part, and is reported', () => 
 test('CONTROL: a refused union with no safe part offers nothing', () => {
   const chosen = safePartsFirst(null, [offer('p', 'review', ['A', 'B'])]);
   assert.deepEqual(chosen.offers, []);
+});
+
+// The shape that crashed the scan on a real collection: a preprint, a conference copy holding the
+// preprint's arXiv DOI, and a conference copy holding none. Its groups join into a union the
+// classifier refuses as wrongType (a conference paper holds a preprint's DOI), and building the offers
+// of that union's own groups found no merge entries for them: "buildMergePlan requires at least one item".
+const SURF = 'SurfDesign: Effective Protein Design on Molecular Surfaces';
+const SURF_DOI = '10.48550/arXiv.2606.07567';
+const SURF_AUTHORS = ['Wu', 'Jin', 'Tang', 'Gerstein', 'Zeng', 'Choi', 'Leskovec', 'Xu'].map((lastName) => ({ creatorType: 'author', firstName: 'A.', lastName }));
+const SURF_ABSTRACT = 'Protein function is largely determined by molecular surface geometry and physicochemical properties of the surface.';
+const SURF_RECORDS = () => [
+  record('PFMFAKE2', { title: SURF, DOI: SURF_DOI, url: 'https://arxiv.org/abs/2606.07567', arxivId: '2606.07567', date: '2026', year: '2026', creators: SURF_AUTHORS,
+    abstractNote: 'SurfDesign represents molecular surfaces as geometric manifolds and combines surface and sequence generation.' }),
+  record('R7EFAKE2', { itemType: 'conferencePaper', venueField: 'proceedingsTitle', title: SURF, DOI: SURF_DOI, url: 'https://openreview.net/forum?id=Ca2SP32QEo', date: '2026', year: '2026', creators: SURF_AUTHORS, abstractNote: SURF_ABSTRACT }),
+  record('X3GFAKE2', { itemType: 'conferencePaper', venueField: 'proceedingsTitle', arxivId: '2606.07567', title: SURF, url: 'https://openreview.net/forum?id=Ca2SP32QEo', date: '2026', year: '2026', creators: SURF_AUTHORS, abstractNote: SURF_ABSTRACT,
+    publicationTitle: 'GenBio 2026: ICML Workshop on Generative and Agentic AI for Biology', extra: 'arXiv:2606.07567 [q-bio.BM]' })
+];
+
+test('a scan whose joined groups the classifier refuses completes, with no record in two offers', async () => {
+  const plan = await createHealthScan({ items: SURF_RECORDS(), scope: { kind: 'collection', libraryID: 1 } });
+  const union = plan.actions.filter((action) => offeredKeys(action).join(',') === 'PFMFAKE2,R7EFAKE2,X3GFAKE2');
+  assert.equal(union.length, 1);
+  assert.deepEqual(union[0].changes.map((change) => change.kind), ['reportOnly']);
+  assert.match(plan.issues.find((issue) => issue.actionIDs.includes(union[0].id)).detail, /wrong item type|identifier contradicts its item type/);
+  const seen = new Set();
+  for (const action of offers(plan)) {
+    for (const key of offeredKeys(action)) {
+      assert.equal(seen.has(key), false, key);
+      seen.add(key);
+    }
+  }
 });
 
 // Two copies of a paper the registrar confirms, and a preprint of it with no DOI.
