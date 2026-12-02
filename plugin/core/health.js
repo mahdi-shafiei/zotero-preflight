@@ -2779,12 +2779,10 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     // report.
     if (alreadyOffered.has(i)) continue;
     const kind = offerKindOf(i, classes, crossType);
+    if (offered.members.has(i)) pushJoinedOffer(i, kind, { groups, classes, members: offered.members, offerAt }, issues, actions);
+    if (offered.members.has(i) && kind) continue;
     if (!kind) {
       pushRefusedGroupReport({ refs, actionID, classified, isOverlapping: offered.isOverlapping(i) }, issues, actions);
-      continue;
-    }
-    if (offered.members.has(i)) {
-      pushJoinedOffer(i, kind, { groups, classes, members: offered.members, offerAt }, issues, actions);
       continue;
     }
     pushMergeOffer(offerAt(i), issues, actions, kind);
@@ -2806,9 +2804,10 @@ function partKindOf(classified) {
 
 const recordKeys = (group) => group.map((item) => itemRefKey(itemRef(item)));
 
-// A joined group: the union, or its safe parts first with the union reported (safePartsFirst).
+// A joined group: the union, or its safe parts first with the union reported (safePartsFirst). A
+// refused union (no kind) offers only its safe parts; the caller reports the union by its class.
 function pushJoinedOffer(index, kind, { groups, classes, members, offerAt }, issues, actions) {
-  const union = { ...buildMergeOffer(offerAt(index), kind), keys: recordKeys(groups[index]) };
+  const union = kind ? { ...buildMergeOffer(offerAt(index), kind), keys: recordKeys(groups[index]) } : null;
   const parts = members.get(index)
     .filter((member) => partKindOf(classes[member]))
     .map((member) => ({ ...buildMergeOffer(offerAt(member), partKindOf(classes[member])), keys: recordKeys(groups[member]) }));
@@ -2913,14 +2912,25 @@ function buildMergeOffer({ groupItems, entries, refs, actionID, registry, keptRe
  * 11 safe offers became parts of review offers. So a union left for review gives way to its safe
  * parts, each offered as it is, and is itself only reported until that merge is applied and the
  * library is scanned again; two safe parts that share a record cannot both apply, so the first wins.
- * A safe union, or one with no safe part, is offered whole.
+ * A safe union, or one with no safe part, is offered whole. A union the classifier refuses (`null`)
+ * still gives way to its safe parts: joining exists only so that no record is in two offers, and a
+ * safe part alone is in one; the union itself is then reported by its own class, as any refused
+ * group is.
  *
- * @param {{action: object, keys: string[]}} union the union's built offer and its record keys
+ * @param {{action: object, keys: string[]}|null} union the union's built offer and its record keys,
+ *   or null when the classifier refuses the union
  * @param {{action: object, keys: string[]}[]} [parts] the offers of the groups it joined, in order
  * @returns {{offers: object[], report: object|null}} what to offer, and the union to report, if any
  */
 function safePartsFirst(union, parts = []) {
-  if (union.action.risk === 'safe') return { offers: [union], report: null };
+  if (union?.action.risk === 'safe') return { offers: [union], report: null };
+  const safe = disjointSafeParts(parts);
+  if (!union) return { offers: safe, report: null };
+  return safe.length ? { offers: safe, report: union } : { offers: [union], report: null };
+}
+
+// The safe parts, in order, leaving out any that shares a record with one already taken.
+function disjointSafeParts(parts) {
   const taken = new Set();
   const safe = [];
   for (const part of parts) {
@@ -2928,7 +2938,7 @@ function safePartsFirst(union, parts = []) {
     for (const key of part.keys) taken.add(key);
     safe.push(part);
   }
-  return safe.length ? { offers: safe, report: union } : { offers: [union], report: null };
+  return safe;
 }
 
 const withPdfRetitles = (plan, retitle) => (retitle.length ? { ...plan, carry: { ...plan.carry, retitle } } : plan);

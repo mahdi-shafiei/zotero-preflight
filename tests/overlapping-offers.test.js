@@ -170,6 +170,21 @@ test('CONTROL: a union with no safe part is offered whole, for review', () => {
   assert.equal(chosen.report, null);
 });
 
+// A union the classifier refuses -- here because one record's type contradicts its own DOI -- is not
+// a reason to lose the safe part inside it: joining exists only so that no record is in two offers,
+// and a safe part alone is in one. Measured over the collection, this was the one safe offer the
+// first version of safe-first still lost (two copies of a conference paper beside its preprint).
+test('a refused union still gives way to its safe part, and is reported', () => {
+  const chosen = safePartsFirst(null, [offer('p', 'safe', ['A', 'B']), offer('q', 'review', ['B', 'C'])]);
+  assert.deepEqual(chosen.offers.map((o) => o.action.id), ['p']);
+  assert.equal(chosen.report, null, 'the refused union is reported by its own class, not by this');
+});
+
+test('CONTROL: a refused union with no safe part offers nothing', () => {
+  const chosen = safePartsFirst(null, [offer('p', 'review', ['A', 'B'])]);
+  assert.deepEqual(chosen.offers, []);
+});
+
 // Two copies of a paper the registrar confirms, and a preprint of it with no DOI.
 const SAFE_PAIR_AND_PREPRINT = () => [
   snapshot('AA', { dateAdded: '2024-05-01 10:00:00' }),
