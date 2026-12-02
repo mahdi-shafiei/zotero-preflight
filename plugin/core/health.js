@@ -5,13 +5,11 @@ const duplicatesCore = typeof require === 'function' && typeof module !== 'undef
   // never requires it back, so the namespace holds it in Zotero and this require resolves it under
   // Node. ./link-identity likewise, for the DOI-versus-own-link finding.
   // ./registry for the check against a DOI's registrar that corrects a record before a merge.
-  // ./arxiv for Zotero's arXiv line in Extra, which the preprint marker leaves out.
-  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity'), ...require('./registry'), ...require('./arxiv') }
+  ? { ...require('./common'), ...require('./duplicates'), ...require('./preprints'), ...require('./duplicate-classes'), ...require('./link-identity'), ...require('./registry') }
   : root.PaperReconcilerCore;
 
 const {
   isBlank,
-  withoutArxivExtraLine,
   decodeDoiEscapes,
   extractDoi,
   sanitizeFieldText,
@@ -41,7 +39,9 @@ const {
   MAX_DUPLICATE_SET_SIZE,
   linkConflicts,
   isTestPrefixDoi,
-  isPreprintDoi
+  isPreprintDoi,
+  isPreprintLink,
+  isServerNameVenue
 } = duplicatesCore;
 
 const ALLOWED_ACTION_KINDS = Object.freeze([
@@ -1087,34 +1087,24 @@ function extractExtraLine(extra = '', label = '') {
   return match ? match[1].trim() : '';
 }
 
-const PREPRINT_SERVER_RX = /\b(arxiv|biorxiv|medrxiv|chemrxiv|techrxiv|research\s+square|authorea|hal|zenodo|osf|ssrn)\b/i;
-
 /**
  * Which field carries preprint provenance, or '' for none.
  *
- * The fields are read one at a time rather than joined. Joining them matched the regex once over
- * `extra + ' ' + url + ' ' + DOI`, so a two-word marker could match ACROSS the boundary between
- * two fields -- a url ending "research" beside an extra beginning "square" read as a Research
- * Square deposit. Nothing in a library can mean that, and naming the field is also the evidence a
- * reader needs: "the url still points at arXiv" is actionable where "there is a marker somewhere"
- * is not.
+ * Only a link a reader follows and a DOI a citation resolves can lead to the preprint, so only
+ * those two are read, each against the plugin's one list of preprint servers
+ * (core/preprints.js): `isPreprintLink` and `isPreprintDoi`. Extra is free text -- curation notes,
+ * citation-count lines, Zotero's own `arXiv:<id>` line -- and none of it leads anywhere.
  *
- * The url is checked first because it is the least ambiguous, then the DOI, then the free-text
- * extra.
+ * The fields are read one at a time, and the url first because it is the least ambiguous; naming
+ * the field is the evidence a reader needs: "the url still points at arXiv" is actionable where
+ * "there is a marker somewhere" is not.
  *
  * @param {object} item
- * @returns {string} 'url', 'DOI', 'extra', or ''
+ * @returns {string} 'url', 'DOI', or ''
  */
 function preprintMarkerSource(item = {}) {
-  const candidates = [
-    ['url', getField(item, 'url') || item.url || ''],
-    ['DOI', getField(item, 'DOI') || item.DOI || ''],
-    // Zotero's own arXiv line is where the work was first posted, not a link that leads to it.
-    ['extra', withoutArxivExtraLine(getExtra(item))]
-  ];
-  for (const [field, value] of candidates) {
-    if (PREPRINT_SERVER_RX.test(`${value || ''}`)) return field;
-  }
+  if (isPreprintLink(getField(item, 'url') || item.url || '')) return 'url';
+  if (isPreprintDoi(getField(item, 'DOI') || item.DOI || '')) return 'DOI';
   return '';
 }
 
@@ -2064,6 +2054,12 @@ function addOpenAlexMismatchIssue(item, target, rawDoi) {
   });
 }
 
+// A preprint server's name, or bioRxiv's publisher, in the venue field says the record is a preprint
+// typed as an article, not that it was published.
+function isPublishedVenue(venue) {
+  return !isBlank(venue) && !isServerNameVenue(venue);
+}
+
 // PROVENANCE, not identity -- which is the whole correction here. This was called
 // "Preprint-to-published candidate" and gated on a `publicationTitle` the item holds, so it
 // could never fire on a `preprint` (that type has no such field, and getField returns '' for
@@ -2080,7 +2076,7 @@ function addPreprintProvenanceIssue(item, target, rawDoi) {
   const itemTypeName = `${item.itemType || getField(item, 'itemType') || ''}`;
   const venue = getField(item, 'publicationTitle') || item.publicationTitle || '';
   const markerFound = preprintMarkerSource(item);
-  if (!markerFound || itemTypeName === 'preprint' || isBlank(rawDoi) || isBlank(venue)) return;
+  if (!markerFound || itemTypeName === 'preprint' || isBlank(rawDoi) || !isPublishedVenue(venue)) return;
   reportMetadataFinding(target, {
     id: 'preprint-provenance',
     label: 'Report preprint provenance on a published record',

@@ -65,6 +65,25 @@ test('a venue that names a preprint server is not a venue', () => {
   assert.equal(verdict.tier, EVIDENCE_TIERS.REGISTRAR);
 });
 
+// bioRxiv's records name their publisher, Cold Spring Harbor Laboratory, and capture tools write it
+// into the venue field. Over a 5,891-record collection, 64 journalArticle records carry it as their
+// venue ("Cold Spring Harbor Laboratory", "... Press", "... Preprints"), and every one holds a dated
+// bioRxiv DOI: the publisher's name stands where a journal's would, as "arXiv" does above.
+test('bioRxiv\'s publisher named as the venue is not a venue', () => {
+  for (const venue of ['Cold Spring Harbor Laboratory', 'Cold Spring Harbor Laboratory Press', 'Cold Spring Harbor Laboratory Preprints']) {
+    const verdict = recordVerdict(item('journalArticle', { DOI: '10.1101/2023.03.15.532863', publicationTitle: venue }));
+    assert.equal(verdict.says, 'preprint', venue);
+    assert.equal(verdict.tier, EVIDENCE_TIERS.REGISTRAR, venue);
+  }
+});
+
+test('CONTROL: a Cold Spring Harbor journal or symposium is a real venue', () => {
+  for (const venue of ['Cold Spring Harbor Perspectives in Biology', 'Cold Spring Harbor Symposia on Quantitative Biology']) {
+    const verdict = recordVerdict(item('journalArticle', { DOI: '10.1101/2023.03.15.532863', publicationTitle: venue }));
+    assert.equal(verdict.says, 'published', venue);
+  }
+});
+
 test('a code-host url with no paper evidence is software, at tier 3', () => {
   const verdict = recordVerdict(item('computerProgram', { url: 'https://github.com/acme/thing' }));
   assert.equal(verdict.says, 'software');

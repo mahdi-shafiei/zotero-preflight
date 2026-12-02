@@ -92,20 +92,6 @@ function arxivIdFromStructuredExtra(extra) {
 const ARXIV_EXTRA_LINE_RX = new RegExp(`^[ \\t]*arxiv[ \\t]*:[ \\t]*${ARXIV_ID_PART}(?:v\\d+)?(?:[ \\t]*\\[[^\\]\\n]*\\])?[ \\t]*$`, 'i');
 
 /**
- * Extra without the lines in Zotero's arXiv convention.
- *
- * The line records where a work was first posted. Zotero leaves it as free text -- `arXiv` names no
- * field and no CSL variable in schema 44 -- so nothing follows or cites it, and a record carrying it
- * is not thereby the preprint. Any other mention of a preprint server is kept.
- *
- * @param {string} extra the record's Extra
- * @returns {string}
- */
-function withoutArxivExtraLine(extra) {
-  return `${extra || ''}`.split('\n').filter((line) => !ARXIV_EXTRA_LINE_RX.test(line)).join('\n');
-}
-
-/**
  * The first line of Extra in Zotero's arXiv convention, as it stands, or ''.
  *
  * @param {string} extra a record's Extra
@@ -445,7 +431,6 @@ function openAlexMayFillBlanks(base, merged) {
 }
 
 const arxivApi = {
-  withoutArxivExtraLine,
   arxivExtraLine,
   arxivIdOfDoi,
   publishedDoiFrom,

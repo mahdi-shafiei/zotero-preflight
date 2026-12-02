@@ -176,6 +176,48 @@ function detectPreprintSource({ url = '', extra = '', doi = '' } = {}) {
 }
 
 /**
+ * Whether a link leads to a preprint.
+ *
+ * A link that carries a DOI leads where that DOI resolves, so the DOI decides, by `isPreprintDoi`
+ * -- the rule core/link-identity.js's doiConflict applies to a record's own links. The server
+ * list's hosts are matched as fragments of the whole text (`detectPreprintSource`), so they are
+ * asked only of a link with no DOI: an OSF project's DOI, 10.17605/OSF.IO/..., spells the osf.io
+ * host inside a doi.org link that leads to no preprint. A doi.org link to a bioRxiv or ChemRxiv
+ * DOI names no server host, and the DOI test is what sees it.
+ *
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isPreprintLink(url = '') {
+  const value = `${url ?? ''}`.trim();
+  if (!value) return false;
+  const doi = extractDoi(value);
+  if (doi) return isPreprintDoi(doi);
+  return detectPreprintSource({ url: value }) !== null;
+}
+
+// A server name in a venue field is not a journal. The Zotero Connector writes publicationTitle
+// "arXiv" onto records it also types journalArticle, and 123 of one library's journalArticle
+// records were preprints for exactly that reason.
+const SERVER_AS_VENUE_RX = /^(arxiv|biorxiv|medrxiv|chemrxiv|techrxiv|research\s*square|ssrn|osf|preprints?(\.org)?|authorea|zenodo|qeios|peerj\s*preprints)\b/i;
+// bioRxiv's records name their publisher, Cold Spring Harbor Laboratory, and capture tools write it
+// where the journal goes. Over a 5,891-record collection, 64 journalArticle records name it as their
+// venue and every one holds a dated bioRxiv DOI. Matched whole, so its journals ("Cold Spring Harbor
+// Perspectives in Biology") and its symposia stay venues.
+const SERVER_PUBLISHER_AS_VENUE_RX = /^cold\s+spring\s+harbor\s+laboratory(\s+(press|preprints))?$/i;
+
+/**
+ * Whether a venue value only names a preprint server, or bioRxiv's publisher, rather than a venue.
+ *
+ * @param {string} value a venue field's value
+ * @returns {boolean}
+ */
+function isServerNameVenue(value = '') {
+  const venue = `${value ?? ''}`.trim();
+  return SERVER_AS_VENUE_RX.test(venue) || SERVER_PUBLISHER_AS_VENUE_RX.test(venue);
+}
+
+/**
  * What a record says about being a preprint: the server, an arXiv id, and a DOI.
  *
  * `extractArxivId` is injected because only the host can read it off a live item, and it is
@@ -217,7 +259,7 @@ function canAskCrossref(context, fetchCrossref) {
   return Boolean(PREPRINT_SOURCES[context.source]?.doiBacked && context.doi && fetchCrossref);
 }
 
-const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, decodeDoiEscapes, extractDoi, isPreprintDoi, isTestPrefixDoi, preprintSourceFromDoi, detectPreprintSource, extractPreprintContext, fetchPreprintMetadata };
+const preprintsApi = { PREPRINT_SOURCES, normalizePreprintDoi, decodeDoiEscapes, extractDoi, isPreprintDoi, isTestPrefixDoi, preprintSourceFromDoi, detectPreprintSource, isPreprintLink, isServerNameVenue, extractPreprintContext, fetchPreprintMetadata };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = preprintsApi;
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this

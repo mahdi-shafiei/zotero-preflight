@@ -64,7 +64,6 @@ const titled = (plan, title) => plan.issues.filter((issue) => issue.title === ti
 test('the marker source names the field it was found in', async () => {
   assert.equal(preprintMarkerSource({ url: 'https://arxiv.org/abs/2301.00001' }), 'url');
   assert.equal(preprintMarkerSource({ DOI: '10.48550/arXiv.2301.00001' }), 'DOI');
-  assert.equal(preprintMarkerSource({ extra: 'Related: bioRxiv deposit' }), 'extra');
   assert.equal(preprintMarkerSource({}), '');
 });
 
@@ -75,7 +74,7 @@ test('the url is named first when more than one field carries a marker', () => {
 
 test('hasPreprintMarker still answers what it always did', () => {
   assert.equal(hasPreprintMarker({ url: 'https://arxiv.org/abs/2301.00001' }), true);
-  assert.equal(hasPreprintMarker({ extra: 'Research Square deposit' }), true);
+  assert.equal(hasPreprintMarker({ url: 'https://www.researchsquare.com/article/rs-2749688/v1' }), true);
   assert.equal(hasPreprintMarker({ url: 'https://example.org/x', extra: 'none', DOI: '10.1038/x' }), false);
 });
 
@@ -217,29 +216,74 @@ test('CONTROL: the title and date findings are untouched', async () => {
   assert.equal(titled(plan, 'Missing date').length, 1);
 });
 
-// ------------------------------------------------------- Zotero's arXiv line in Extra
+// ------------------------------------------------------- what marks a preprint: its link or its DOI
 
-// Zotero's arXiv translator writes `arXiv:<id> [<category>]` into Extra on a journal article
-// (arXiv.org.js:399-412), and Zotero leaves it as free text: `arXiv` normalises to no field and no
-// CSL variable in schema 44, so it is neither cited nor followed. It records where the work was
-// first posted, which is not the hazard this finding reports -- a url a reader follows, or a DOI a
-// citation resolves, that leads to the preprint. Measured 2026-12-01 over a 5,891-record collection:
-// 109 published records carried the line and 32 of them were reported for it alone.
-const ARXIV_LINES = ['arXiv:1512.03385 [cs.CV]', 'arXiv: 1706.03762', 'arXiv:hep-th/9901001', 'arXiv:2301.00001v2 [astro-ph.CO]'];
+// The marker asks the plugin's one list of preprint servers (core/preprints.js PREPRINT_SOURCES),
+// whose hosts and DOI prefixes were each checked against the server's registrar. It used to match
+// server NAMES with its own regex, which disagreed with that list on 690 of 3,937 DOIs and 26 of
+// 5,732 links over a 5,891-record collection: it could not see a bioRxiv, openRxiv or Research
+// Square DOI (no server name in "10.1101/..."), nor researchsquare.com or preprints.org, and it
+// took Zenodo software DOIs for preprints, which the list leaves out on purpose.
+test('a link or DOI the preprint server list knows is a marker', () => {
+  for (const url of [
+    'https://www.researchsquare.com/article/rs-2749688/v1',
+    'https://www.preprints.org/manuscript/202508.1640/v1',
+    'https://doi.org/10.1101/2023.03.15.532863',
+    'https://zenodo.org/records/5043706',
+    'https://www.medrxiv.org/content/10.1101/2020.04.01.20050000v1'
+  ]) assert.equal(preprintMarkerSource({ url }), 'url', url);
+  for (const DOI of ['10.1101/2023.03.15.532863', '10.64898/2026.05.20.726735', '10.21203/rs.3.rs-2749688/v1', '10.48550/arXiv.2301.00001']) {
+    assert.equal(preprintMarkerSource({ DOI }), 'DOI', DOI);
+  }
+});
 
-test('Zotero\'s arXiv line in Extra is not a preprint marker', () => {
-  for (const line of ARXIV_LINES) {
+test('CONTROL: a DOI the list does not hold is not a marker, by link or by field', () => {
+  for (const DOI of ['10.5281/zenodo.5043706', '10.17605/OSF.IO/ABCDE', '10.1038/s41586-024-00001-0']) {
+    assert.equal(preprintMarkerSource({ DOI }), '', DOI);
+    assert.equal(preprintMarkerSource({ url: `https://doi.org/${DOI}` }), '', DOI);
+  }
+  // A link carrying a DOI leads where the DOI resolves, whatever its path spells.
+  assert.equal(preprintMarkerSource({ url: 'https://onlinelibrary.wiley.com/doi/10.1002/anie.202300001' }), '');
+});
+
+// Extra is free text: curation notes ("Reference [n] of ... (arXiv:2505.06589)"), citation-count
+// lines naming "Semantic Scholar/arXiv", and Zotero's own `arXiv:<id> [<category>]` line, which its
+// arXiv translator writes on the journal article itself (arXiv.org.js:399-412). None of it is a
+// link a reader follows or a DOI a citation resolves, which is the hazard this marker reports.
+const EXTRA_LINES = [
+  'arXiv:1512.03385 [cs.CV]', 'arXiv: 1706.03762', 'arXiv:hep-th/9901001', 'arXiv:2301.00001v2 [astro-ph.CO]',
+  'Posted to bioRxiv first', 'Research Square deposit', '12 citations (Semantic Scholar/arXiv) [2024-05-01]',
+  'Reference [3] of \'Optimal Transport for Machine Learners\' (arXiv:2505.06589)'
+];
+
+test('Extra is never a preprint marker', () => {
+  for (const line of EXTRA_LINES) {
     const item = { itemType: 'journalArticle', extra: `${line}\nCitation Key: smith2026` };
     assert.equal(preprintMarkerSource(item), '', line);
     assert.equal(hasPreprintMarker(item), false, line);
   }
 });
 
-test('CONTROL: other preprint-server text in Extra, a preprint url and a preprint DOI still are', () => {
-  assert.equal(preprintMarkerSource({ extra: 'arXiv:1512.03385 [cs.CV]\nPosted to bioRxiv first' }), 'extra');
-  assert.equal(preprintMarkerSource({ extra: 'Preprint at arXiv, see the abstract page' }), 'extra');
-  assert.equal(preprintMarkerSource({ extra: 'arXiv:1512.03385 [cs.CV]', url: 'https://arxiv.org/abs/1512.03385' }), 'url');
+test('CONTROL: beside any Extra, a preprint link or DOI still is', () => {
+  assert.equal(preprintMarkerSource({ extra: 'Posted to bioRxiv first', url: 'https://arxiv.org/abs/1512.03385' }), 'url');
   assert.equal(preprintMarkerSource({ extra: 'arXiv:1512.03385', DOI: '10.48550/arXiv.1512.03385' }), 'DOI');
+});
+
+// A record whose venue is a preprint server's name, or bioRxiv's publisher, has no venue: it is a
+// preprint typed as an article (core/duplicate-classes.js reads the venue the same way), so it is
+// not a published record to report. A real venue beside a preprint DOI is: the DOI a citation
+// resolves leads to the preprint.
+test('a real venue beside a preprint DOI is reported, naming the DOI', async () => {
+  const found = titled(await scan({ ...PUBLISHED_WITH_PROVENANCE, url: '', DOI: '10.1101/2023.03.15.532863', publicationTitle: 'Nature Methods' }), FINDING);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].evidence.markerFound, 'DOI');
+});
+
+test('CONTROL: a server or its publisher named as the venue is not a published record', async () => {
+  for (const publicationTitle of ['bioRxiv', 'Cold Spring Harbor Laboratory', 'arXiv', 'Research Square']) {
+    const plan = await scan({ ...PUBLISHED_WITH_PROVENANCE, url: '', DOI: '10.1101/2023.03.15.532863', publicationTitle });
+    assert.deepEqual(titled(plan, FINDING), [], publicationTitle);
+  }
 });
 
 test('a published record carrying only Zotero\'s arXiv line is not reported for provenance', async () => {

@@ -6,7 +6,7 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
   // its DOI; it loads before this file in bootstrap's script list.
   ? { ...require('./common'), ...require('./preprints'), ...require('./duplicates'), ...require('./openalex'), ...require('./arxiv'), ...require('./link-identity') }
   : root.PaperReconcilerCore;
-const { isBlank, isPreprintDoi, preprintSourceFromDoi, itemRef, doiIdentityKey,
+const { isBlank, isPreprintDoi, preprintSourceFromDoi, isServerNameVenue, itemRef, doiIdentityKey,
   normalizeComparisonText, isDiscriminatingAbstract, extractArxivId, linkConflicts,
   MERGE_OFFER_LABEL, MERGES_LABEL, mergeOfferRisk, crossTypeMergeRisk } = core;
 
@@ -42,10 +42,6 @@ const EVIDENCE_TIERS = Object.freeze({
 });
 
 const CODE_HOST_RX = /(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|sourceforge\.net|huggingface\.co)/i;
-// A server name in a venue field is not a journal. The Zotero Connector writes publicationTitle
-// "arXiv" onto records it also types journalArticle, and 123 of this library's journalArticle
-// records are preprints for exactly that reason.
-const SERVER_AS_VENUE_RX = /^(arxiv|biorxiv|medrxiv|chemrxiv|techrxiv|research\s*square|ssrn|osf|preprints?(\.org)?|authorea|zenodo|qeios|peerj\s*preprints)\b/i;
 const PAPER_TYPES = Object.freeze(['journalArticle', 'conferencePaper']);
 const VENUE_FIELDS = Object.freeze(['publicationTitle', 'proceedingsTitle', 'conferenceName']);
 const LOCATOR_FIELDS = Object.freeze(['volume', 'issue', 'pages']);
@@ -64,7 +60,8 @@ function field(item = {}, name) {
 function venueText(item) {
   for (const name of VENUE_FIELDS) {
     const value = field(item, name).trim();
-    if (value && !SERVER_AS_VENUE_RX.test(value)) return value;
+    // A server's name, or bioRxiv's publisher, is not a venue (core/preprints.js isServerNameVenue).
+    if (value && !isServerNameVenue(value)) return value;
   }
   return '';
 }

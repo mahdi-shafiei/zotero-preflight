@@ -100,14 +100,28 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
-- **Zotero's own arXiv line in Extra no longer marks a published record as a preprint.** Zotero's
-  arXiv translator writes `arXiv: <id> [<category>]` into Extra on the journal article itself, as
-  a record of where the work was first posted, and Zotero leaves it as free text. The scan read it
-  as a preprint marker: such a record was reported as "Published record with preprint
-  provenance", and counted as the preprint when a merge chose which record to keep. Over a
-  collection of 5,891 records Zotero flags as duplicates, 30 of those reports go, and one merge
-  offer now keeps the published record. A preprint link, a preprint DOI and any other mention of a
-  preprint server in Extra are still reported.
+- **Only a record's link and DOI mark it as a preprint, and both are read against the plugin's
+  list of preprint servers.** The marker matched server names in the link, the DOI and Extra with a
+  regex of its own. Extra is free text -- curation notes, citation-count lines, and the `arXiv:
+  <id> [<category>]` line Zotero's arXiv translator writes on the journal article itself -- and
+  none of it leads to the preprint, so it is no longer read. The link and the DOI are now asked of
+  the same list every other preprint question asks, whose DOI prefixes were each checked against
+  the server's registrar: a bioRxiv, openRxiv or Research Square DOI is seen (it names no server),
+  researchsquare.com and preprints.org links are seen, and a Zenodo or OSF project DOI is no
+  longer taken for a preprint. A link that carries a DOI is judged by that DOI. The marker decides
+  the "Published record with preprint provenance" report, and which record a merge keeps when the
+  records are otherwise equal. Over a collection of 5,891 records Zotero flags as duplicates,
+  the report goes from 788 records to 340: 339 records whose only mention of a preprint server was
+  in Extra (333 of them a repair's own log line) and 149 preprints typed as articles (next entry)
+  are no longer reported, and 40 records with a real venue whose DOI is the preprint's are
+  reported for the first time. No merge offer changes the record it keeps.
+- **A preprint server's name, or bioRxiv's publisher, in the venue field is not a venue.** Records
+  naming "Cold Spring Harbor Laboratory" as their journal are bioRxiv preprints captured with the
+  publisher's name where the journal goes, as "arXiv" is; they are now read as preprints when
+  duplicates are classified, and are not reported as published records with preprint provenance.
+  Its journals and symposia are still venues. On the collection above, 61 merge offers called such
+  a record "the published version" of its own preprint, though both hold the same preprint DOI;
+  each pair is now reported as duplicate records needing review, and nothing is offered to write.
 - **A value a registrar's correction replaces is kept.** Before a merge, the registrar's record
   may replace a value of the kept record, such as a placeholder title. The old value was kept
   nowhere; it is now kept in the merge's note, as the record's own value before the correction.
