@@ -149,6 +149,33 @@ test('CONTROL: a conferencePaper with a real conference name is not corrected', 
   assert.equal(survivorOf(merges[0]), 'BBBBBBBB', 'the published record is the one kept');
 });
 
+// bioRxiv's publisher written where the journal goes is not a venue (core/preprints.js
+// isServerNameVenue). A journalArticle naming it beside the same work's preprint is the preprint
+// typed as an article: over a 5,891-record collection, 61 such pairs were offered to merge "into the
+// published version" before that rule; each is now this type correction, left for review.
+test('a journalArticle naming bioRxiv\'s publisher as its journal gets a type action, not a Merges offer', async () => {
+  const p = await plan([
+    item('AAAAAAAA', 'preprint', { DOI: '', url: 'https://www.biorxiv.org/content/10.1101/2024.05.27.594872v1' }),
+    item('BBBBBBBB', 'journalArticle', { DOI: '10.1101/2024.05.27.594872', publicationTitle: 'Cold Spring Harbor Laboratory' })
+  ]);
+  assert.deepEqual(mergesActions(p), [], 'no record here is the published version');
+  const actions = typeActions(p);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].risk, 'review');
+  const change = actions[0].changes[0];
+  assert.equal(change.itemRef.key, 'BBBBBBBB');
+  assert.equal(`${change.fromType}->${change.toType}`, 'journalArticle->preprint');
+});
+
+test('CONTROL: a Cold Spring Harbor journal beside the preprint is still its published version', async () => {
+  const p = await plan([
+    item('AAAAAAAA', 'preprint', { DOI: '', url: 'https://www.biorxiv.org/content/10.1101/2024.05.27.594872v1' }),
+    item('BBBBBBBB', 'journalArticle', { DOI: '10.1101/2024.05.27.594872', publicationTitle: 'Cold Spring Harbor Perspectives in Biology' })
+  ]);
+  assert.deepEqual(typeActions(p), []);
+  assert.equal(mergesActions(p).length, 1);
+});
+
 // The fail-closed rule: without the host's schema there is no honest wording for the consequence, so nothing
 // is offered rather than a preview that cannot say what it would discard.
 test('with no schema the type repair is reported, never proposed', async () => {

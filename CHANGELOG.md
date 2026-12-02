@@ -120,8 +120,11 @@ All notable project changes are tracked here. The project is still pre-release a
   publisher's name where the journal goes, as "arXiv" is; they are now read as preprints when
   duplicates are classified, and are not reported as published records with preprint provenance.
   Its journals and symposia are still venues. On the collection above, 61 merge offers called such
-  a record "the published version" of its own preprint, though both hold the same preprint DOI;
-  each pair is now reported as duplicate records needing review, and nothing is offered to write.
+  a record "the published version" of a preprint of the same work; the record holds the preprint's
+  own DOI, and in 9 of them the preprint holds it too. The library scan now reports each as
+  duplicate records needing review. Reconcile Duplicates, over the same records, forms 64 such
+  groups; where it offered each as a merge, it now offers to correct the record's type from journal
+  article to preprint, left for review.
 - **A value a registrar's correction replaces is kept.** Before a merge, the registrar's record
   may replace a value of the kept record, such as a placeholder title. The old value was kept
   nowhere; it is now kept in the merge's note, as the record's own value before the correction.
