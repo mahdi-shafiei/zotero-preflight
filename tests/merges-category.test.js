@@ -476,3 +476,38 @@ test('CONTROL: no retitle for a telling title, a kept record with no PDF, or wit
   assert.deepEqual(await retitleOf(withPdfs(null, 'PDF')), [], 'alone on the kept record, a PDF is not confused with another');
   assert.deepEqual(await retitleOf(withPdfs('PDF', 'PDF'), null), [], 'no strings, no guess');
 });
+
+// ------------------------------------------------------------------ over every scan fixture
+
+// No record is in two merge offers, and no report claims one is (tests/helpers/merge-offers.js).
+const { assertOffersDisjoint } = require('./helpers/merge-offers');
+
+// The check is an instrument, so it is shown to fail before its passes are believed.
+test('CONTROL: the disjoint-offers check fails on two offers over one record, and on a report claiming one', () => {
+  const offerOf = (id, keys) => ({ id, itemRefs: keys.map((key) => ({ key, libraryID: 1 })), changes: [{ kind: 'mergeDuplicateItems' }] });
+  assert.throws(() => assertOffersDisjoint({ actions: [offerOf('a', ['A', 'B']), offerOf('b', ['B', 'C'])], issues: [] }), /B is in a and b/);
+  assert.throws(() => assertOffersDisjoint({ actions: [], issues: [{ id: 'i', detail: 'a record in it is also in another offer' }] }), /another offer/);
+  assert.equal(assertOffersDisjoint({ actions: [offerOf('a', ['A', 'B'])], issues: [] }), 2);
+});
+
+const SCANS = [
+  ['a linked preprint pair', () => [pubSnapshot, preSnapshot], { resolveRegistryRecords: resolve }],
+  ['a linked preprint pair, no registrar', () => [pubSnapshot, preSnapshot], {}],
+  ['a preprint pair beside a duplicate', OVERLAPPING, {}],
+  ['a preprint pair with a PDF each', () => withPdfs('PDF', 'PDF'), { resolveRegistryRecords: resolve, attachmentStageTitles: STAGE_TITLES }],
+  ['a preprint pair, the kept record with no PDF', () => withPdfs(null, 'PDF'), { resolveRegistryRecords: resolve, attachmentStageTitles: STAGE_TITLES }]
+];
+
+for (const [name, fixture, options] of SCANS) {
+  test(`${name}: the scan puts no record in two merge offers, and no report claims another offer`, async () => {
+    const { plan } = await scanOf(fixture(), options);
+    assert.ok(assertOffersDisjoint(plan) > 0, 'CONTROL: the scan made an offer to check');
+  });
+}
+
+for (const [name, fixture] of [['a linked preprint pair', () => [pubSnapshot, preSnapshot]], ['a preprint pair beside a duplicate', OVERLAPPING]]) {
+  test(`${name}: Reconcile Duplicates puts no record in two merge offers either`, async () => {
+    const plan = await createDuplicateRepairPlan(fixture().map(liveItem), { scope: { kind: 'selection', libraryID: 1 } });
+    assert.ok(assertOffersDisjoint(plan) > 0, 'CONTROL: the command made an offer to check');
+  });
+}

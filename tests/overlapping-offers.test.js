@@ -264,9 +264,8 @@ test('the scan offers the safe pair, and reports the union until it is merged', 
 
 // ------------------------------------------------------------------ over every scan fixture
 
-// No record is in two merge offers, and no report claims one is: the join keeps offers disjoint by
-// construction, as Zotero's own duplicate sets are (xpcom/duplicates.js, one DisjointSetForest), so
-// there is no other offer for a report to point at.
+// No record is in two merge offers, and no report claims one is (tests/helpers/merge-offers.js).
+const { assertOffersDisjoint } = require('./helpers/merge-offers');
 const SCANS = [
   ['three versions', THREE_VERSIONS, {}],
   ['SurfDesign', SURF_RECORDS, {}],
@@ -277,14 +276,7 @@ const SCANS = [
 for (const [name, fixture, options] of SCANS) {
   test(`${name}: no record in two merge offers, and no report claims another offer`, async () => {
     const plan = await createHealthScan({ items: fixture(), scope: { kind: 'collection', libraryID: 1 }, options });
-    const seen = new Map();
-    for (const action of offers(plan)) {
-      for (const key of offeredKeys(action)) {
-        assert.equal(seen.has(key), false, `${key} is in ${seen.get(key)} and ${action.id}`);
-        seen.set(key, action.id);
-      }
-    }
-    assert.ok(seen.size > 0 || plan.issues.some((issue) => issue.category === 'duplicates'), 'CONTROL: the fixture reached the duplicate rule');
-    for (const issue of plan.issues) assert.doesNotMatch(issue.detail || '', /another offer/, issue.id);
+    const offered = assertOffersDisjoint(plan);
+    assert.ok(offered > 0 || plan.issues.some((issue) => issue.category === 'duplicates'), 'CONTROL: the fixture reached the duplicate rule');
   });
 }
