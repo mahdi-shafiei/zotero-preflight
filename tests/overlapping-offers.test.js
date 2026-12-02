@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createHealthScan, findDuplicateCandidateGroups, joinOverlappingOffers } = require('../plugin/core/health');
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
-const { EVIDENCE_TIERS, DUPLICATE_CLASS_WORDING } = require('../plugin/core/duplicate-classes');
+const { EVIDENCE_TIERS, DUPLICATE_CLASS_WORDING, MERGE_OFFER_KINDS, mergeOfferKindOf } = require('../plugin/core/duplicate-classes');
 
 // The scan scores each bucket (a shared title, a shared DOI) on its own, so a record that sits in two
 // buckets lands in two groups. Two merge offers over one record cannot both apply: measured on a
@@ -71,7 +71,7 @@ test('a chain of three groups joins into one, records in first-seen order', () =
   assert.equal(joined.groups.length, 4);
   assert.deepEqual(keysOf(joined.groups[3]), ['A', 'B', 'C', 'D']);
   assert.deepEqual([...joined.superseded].sort(), [0, 1, 2]);
-  assert.deepEqual([...joined.overlapping], []);
+  assert.equal(mergeOfferKindOf(joined.classifications[3]), MERGE_OFFER_KINDS.duplicates);
 });
 
 test('groups that share nothing, and a group already inside another offer, are left alone', () => {
@@ -93,11 +93,11 @@ test('a preprint beside its published version is an offer and joins like one', (
   assert.deepEqual([...joined.superseded].sort(), [0, 1]);
 });
 
-test('a union the classifier refuses replaces its groups and is reported as overlapping', () => {
+test('a union the classifier refuses replaces its groups and is not offered', () => {
   const joined = join([['A', 'B'], ['B', 'C']], [SAME, SAME], () => verdict('distinctArtifact', false));
   assert.equal(joined.classifications[2].kind, 'distinctArtifact');
   assert.deepEqual([...joined.superseded].sort(), [0, 1]);
-  assert.deepEqual([...joined.overlapping], [2]);
+  assert.equal(mergeOfferKindOf(joined.classifications[2]), null);
 });
 
 // The scan may already hold a group of exactly the union's records, which no offer joined because
@@ -120,7 +120,7 @@ test('a union of more than ten records is never offered', () => {
   assert.equal(keysOf(joined.groups.at(-1)).length, 11);
   assert.equal(union.mergeable, false);
   assert.equal(union.kind, 'oversizedUnion');
-  assert.deepEqual([...joined.overlapping], [10]);
+  assert.equal(mergeOfferKindOf(union), null);
   assert.ok(Object.hasOwn(DUPLICATE_CLASS_WORDING, 'oversizedUnion'));
 });
 
@@ -128,20 +128,6 @@ test('CONTROL: ten records chained together are still judged', () => {
   const groups = Array.from({ length: 9 }, (_, i) => [`R${i}`, `R${i + 1}`]);
   const joined = join(groups, groups.map(() => SAME), () => SAME);
   assert.equal(joined.classifications.at(-1).mergeable, true);
-});
-
-// ------------------------------------------------------------------ the scan, end to end
-
-test('no record is in two merge offers', async () => {
-  const plan = await createHealthScan({ items: THREE_VERSIONS(), scope: { kind: 'collection', libraryID: 1 } });
-  const seen = new Map();
-  for (const action of offers(plan)) {
-    for (const key of offeredKeys(action)) {
-      assert.equal(seen.has(key), false, `${key} is in ${seen.get(key)} and ${action.id}`);
-      seen.set(key, action.id);
-    }
-  }
-  assert.ok(seen.size > 0, 'CONTROL: there was an offer to check');
 });
 
 // ------------------------------------------------------------------ safe first (decided 2026-12-01)
@@ -152,8 +138,15 @@ test('no record is in two merge offers', async () => {
 // as it is, and the rest is reported until that merge is applied and the library is scanned again;
 // only a union with no safe part, or a safe union, is offered whole.
 const { safePartsFirst } = require('../plugin/core/health');
-const { SAFE_PART_FIRST_REASON } = require('../plugin/core/duplicate-classes');
+const { SAFE_PART_FIRST_REASON, SAFE_PART_OFFERED_NOTE, JOINED_GROUP_NOTE } = require('../plugin/core/duplicate-classes');
 const { snapshot, resolver } = require('./helpers/registry-records');
+
+test('the report sentences a joined group can carry are defined', () => {
+  for (const sentence of [SAFE_PART_FIRST_REASON, SAFE_PART_OFFERED_NOTE, JOINED_GROUP_NOTE]) {
+    assert.equal(typeof sentence, 'string');
+    assert.ok(sentence.length > 20, sentence);
+  }
+});
 
 const offer = (id, risk, keys) => ({ action: { id, risk }, keys });
 
@@ -216,14 +209,39 @@ test('a scan whose joined groups the classifier refuses completes, with no recor
   const union = plan.actions.filter((action) => offeredKeys(action).join(',') === 'PFMFAKE2,R7EFAKE2,X3GFAKE2');
   assert.equal(union.length, 1);
   assert.deepEqual(union[0].changes.map((change) => change.kind), ['reportOnly']);
-  assert.match(plan.issues.find((issue) => issue.actionIDs.includes(union[0].id)).detail, /wrong item type|identifier contradicts its item type/);
-  const seen = new Set();
-  for (const action of offers(plan)) {
-    for (const key of offeredKeys(action)) {
-      assert.equal(seen.has(key), false, key);
-      seen.add(key);
-    }
-  }
+  const detail = plan.issues.find((issue) => issue.actionIDs.includes(union[0].id)).detail;
+  assert.match(detail, /wrong item type|identifier contradicts its item type/);
+  assert.ok(detail.includes(JOINED_GROUP_NOTE), detail);
+  assert.doesNotMatch(detail, /another offer|offered first|is offered as a merge/, 'nothing else is offered here');
+});
+
+// The same records where a registrar confirms the two conference copies: that pair is a safe offer on
+// its own (the shape measured on the collection), and the refused union says so -- not that a record
+// "is also in another offer", the reason the old cross-type guard gave.
+// A registrar's record holds its DOI lowercased, as both registrars' records are built
+// (core/registry.js crossrefWorkToRecord, dataciteToRecord).
+const SURF_REGISTERED = Object.freeze({
+  source: 'DataCite', type: 'preprint', kind: 'preprint', DOI: SURF_DOI.toLowerCase(), title: SURF, date: '2026-06-05', versionLinks: [],
+  creators: SURF_AUTHORS.map(({ firstName, lastName }) => ({ creatorType: 'author', firstName, lastName }))
+});
+
+test('a refused union whose safe part is offered says that part is offered', async () => {
+  const plan = await createHealthScan({ items: SURF_RECORDS(), scope: { kind: 'collection', libraryID: 1 }, options: { resolveRegistryRecords: resolver([SURF_REGISTERED]).resolve } });
+  assert.deepEqual(offers(plan).map((action) => [action.risk, offeredKeys(action).join(',')]), [['safe', 'R7EFAKE2,X3GFAKE2']]);
+  const union = plan.actions.find((action) => offeredKeys(action).join(',') === 'PFMFAKE2,R7EFAKE2,X3GFAKE2');
+  const detail = plan.issues.find((issue) => issue.actionIDs.includes(union.id)).detail;
+  assert.ok(detail.includes(SAFE_PART_OFFERED_NOTE), detail);
+  assert.ok(detail.includes(JOINED_GROUP_NOTE), detail);
+  assert.doesNotMatch(detail, /another offer/);
+});
+
+// Measured over the collection (safe merges applied, then scanned again): 10 of 11 joined groups had
+// the rest offered, and one did not -- its preprint and conference paper meet only in a group with
+// their software, which is reported. So the report says the rest is checked again, never that it is
+// offered.
+test('the safe-first report promises no outcome for the records left', () => {
+  assert.doesNotMatch(SAFE_PART_FIRST_REASON, /offered for review|(rest|records left) (is|are) offered/);
+  assert.match(SAFE_PART_FIRST_REASON, /checked again/);
 });
 
 // Two copies of a paper the registrar confirms, and a preprint of it with no DOI.
@@ -243,3 +261,30 @@ test('the scan offers the safe pair, and reports the union until it is merged', 
   const reportAction = plan.actions.find((action) => report.actionIDs.includes(action.id));
   assert.equal(reportAction.changes.every((change) => change.kind === 'reportOnly'), true, 'the report writes nothing');
 });
+
+// ------------------------------------------------------------------ over every scan fixture
+
+// No record is in two merge offers, and no report claims one is: the join keeps offers disjoint by
+// construction, as Zotero's own duplicate sets are (xpcom/duplicates.js, one DisjointSetForest), so
+// there is no other offer for a report to point at.
+const SCANS = [
+  ['three versions', THREE_VERSIONS, {}],
+  ['SurfDesign', SURF_RECORDS, {}],
+  ['SurfDesign, conference pair confirmed', SURF_RECORDS, { resolveRegistryRecords: resolver([SURF_REGISTERED]).resolve }],
+  ['a safe pair beside a preprint', SAFE_PAIR_AND_PREPRINT, { resolveRegistryRecords: resolver().resolve }]
+];
+
+for (const [name, fixture, options] of SCANS) {
+  test(`${name}: no record in two merge offers, and no report claims another offer`, async () => {
+    const plan = await createHealthScan({ items: fixture(), scope: { kind: 'collection', libraryID: 1 }, options });
+    const seen = new Map();
+    for (const action of offers(plan)) {
+      for (const key of offeredKeys(action)) {
+        assert.equal(seen.has(key), false, `${key} is in ${seen.get(key)} and ${action.id}`);
+        seen.set(key, action.id);
+      }
+    }
+    assert.ok(seen.size > 0 || plan.issues.some((issue) => issue.category === 'duplicates'), 'CONTROL: the fixture reached the duplicate rule');
+    for (const issue of plan.issues) assert.doesNotMatch(issue.detail || '', /another offer/, issue.id);
+  });
+}

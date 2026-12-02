@@ -116,14 +116,15 @@ All notable project changes are tracked here. The project is still pre-release a
   offered for review, safe only when every record is confirmed by the registrar, and never offered at
   more than ten records. A preprint beside its published version that shares a record with a
   duplicate offer is now offered with it, where it was reported. Where a joined group can only be
-  reviewed but part of it is safe on its own, that part is offered first and the group is reported
-  until the merge is applied and the library scanned again, so joining never turns a safe merge into
-  one left for review. Over a collection of 5,891 records Zotero flags as duplicates, with one set
-  of registrar answers, merge offers go from 1,642 to 1,656: 3 offers for review are replaced by
-  the joined groups that hold them, 16 joined offers appear, a safe merge not offered before is
-  now offered, and no safe offer is lost. Applying every Duplicates and Merges change over a full
-  library copy in Zotero 10.0.6, where one merge had failed with "duplicate is already deleted",
-  applied 5,242 changes with none failed.
+  reviewed, or is refused, but part of it is safe on its own, that part is offered first and the
+  group is reported, so joining never turns a safe merge into one left for review; once that merge
+  is applied, the next scan checks the records left. Each report says what was offered, and no
+  longer that a record "is also in another offer". Over a collection of 5,891 records Zotero
+  flags as duplicates, with one set of registrar answers, merge offers go from 1,642 to 1,656: 3
+  offers for review are replaced by the joined groups that hold them, 16 joined offers appear, a
+  safe merge not offered before is now offered, and no safe offer is lost. Applying every
+  Duplicates and Merges change over a full library copy in Zotero 10.0.6, where one merge had
+  failed with "duplicate is already deleted", applied 5,242 changes with none failed.
 
 - **Only a record's link and DOI mark it as a preprint, and both are read against the plugin's
   list of preprint servers.** The marker matched server names in the link, the DOI and Extra with a

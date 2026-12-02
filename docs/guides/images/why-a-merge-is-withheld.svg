@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" width="760" height="520" role="img" aria-labelledby="t d">
   <title id="t">Why a group of duplicates may not be offered as a merge</title>
-  <desc id="d">Records that share a DOI, an arXiv id, a title and year, or a long abstract are checked in five steps. A value carried by more than ten records identifies none of them and is reported. Records whose shared signals do not reach the threshold are not grouped. A preprint beside its published version is offered under Merges, as the preprint merged into its published version, unless a record in it is also in another offer, when it is reported. Another group the classifier refuses, such as software beside the paper it implements, is reported for review. A group already inside a larger merge offer is folded into that offer. What is left is offered as a merge of duplicate records: safe when the DOI's registrar shows the records are one paper, otherwise for review.</desc>
+  <desc id="d">Records that share a DOI, an arXiv id, a title and year, or a long abstract are checked in five steps. A value carried by more than ten records identifies none of them and is reported. Records whose shared signals do not reach the threshold are not grouped. A preprint beside its published version is offered under Merges, as the preprint merged into its published version. Merge offers that share a record are joined into one group and judged as one; where only part of that group is safe, that part is offered first and the group is reported. Another group the classifier refuses, such as software beside the paper it implements, is reported for review. A group already inside a larger merge offer is folded into that offer. What is left is offered as a merge of duplicate records: safe when the DOI's registrar shows the records are one paper, otherwise for review.</desc>
   <style>
     .bg { fill: #ffffff; stroke: #d0d7de; }
     .q { fill: #fff8c5; stroke: #9a6700; }
@@ -103,9 +103,9 @@
   <text class="t" x="194" y="435" text-anchor="middle">Offered: merge duplicate records</text>
   <text class="s" x="194" y="453" text-anchor="middle">safe when the DOI's registrar shows one paper,</text>
   <text class="s" x="194" y="469" text-anchor="middle">otherwise review; the duplicate goes to the Trash</text>
-  <text class="s" x="424" y="430">Reported rows write nothing. A preprint beside</text>
-  <text class="s" x="424" y="446">its published version is reported instead when a</text>
-  <text class="s" x="424" y="462">record in it is also in another offer. A shared</text>
+  <text class="s" x="424" y="430">Reported rows write nothing. Offers that share</text>
+  <text class="s" x="424" y="446">a record are joined and judged as one group;</text>
+  <text class="s" x="424" y="462">a safe part of it is offered first. A shared</text>
   <text class="s" x="424" y="478">value held by more records than the bucket cap</text>
   <text class="s" x="424" y="494">(500) is skipped rather than compared.</text>
 </svg>

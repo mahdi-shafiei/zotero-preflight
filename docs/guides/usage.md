@@ -152,9 +152,10 @@ A health scan offers the same merge, under its own rule:
 
 ![The same pair in a scan's preview, under Merge the preprint into its published version](images/usage-withheld.png)
 
-A preprint and its published version that share a record with another merge offer are listed
-under **Reported only** instead, as *Duplicate records needing review*, because two offers over one
-record cannot both apply.
+Two merge offers that share a record are joined into one group and judged as one, since two
+offers over one record cannot both apply. When only part of that group is safe, the safe part is
+offered first and the whole group is listed under **Reported only**, as *Duplicate records needing
+review*; apply the safe merge and scan again, and the records left are checked again.
 
 How the scan decides:
 

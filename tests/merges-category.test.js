@@ -239,7 +239,7 @@ test('a Merges offer has one label', () => {
 
 // ------------------------------------------------------------------ the scan, and Reconcile Duplicates
 
-const { createHealthScan, crossTypeOfferIndices } = require('../plugin/core/health');
+const { createHealthScan } = require('../plugin/core/health');
 
 const SNAPSHOT = {
   libraryID: 1, deleted: false, url: '', abstractNote: '', citationKey: '', tags: [], collections: [], attachments: [], title: TITLE, creators: AUTHORS
@@ -272,17 +272,14 @@ test('without a registrar the scan offers the Merges offer for review', async ()
   assert.equal(merges[0].risk, 'review');
 });
 
-// Groups overlap (core/health.js mergeOffersInsideAnother): two offers over one record fail on
-// apply, "duplicate is already deleted". Measured 2026-12-01: 16 preprint groups share a record with
-// a Duplicates offer, and 27 pairs of preprint groups share one.
-test('a preprint group sharing a record with another offer is not offered, and says why', () => {
-  const item = (key) => ({ key, libraryID: 1 });
-  const groups = [[item('A'), item('B')], [item('B'), item('C')], [item('D'), item('E')], [item('E'), item('F')], [item('G'), item('H')]];
-  const classes = [{ mergeable: true, kind: 'sameType' }, { mergeable: false, kind: 'preprintAndPublished' },
-    { mergeable: false, kind: 'preprintAndPublished' }, { mergeable: false, kind: 'preprintAndPublished' }, { mergeable: false, kind: 'preprintAndPublished' }];
-  const { offered, overlapping } = crossTypeOfferIndices(groups, classes, new Set());
-  assert.deepEqual([...offered], [4]);
-  assert.deepEqual([...overlapping].sort(), [1, 2, 3]);
+// Which offer a group is decides both commands: the library scan and Reconcile Duplicates ask the
+// same function, so they cannot answer opposite ways about one group.
+test('a group is a Duplicates offer, a Merges offer or none, by its class alone', () => {
+  const { mergeOfferKindOf, MERGE_OFFER_KINDS } = require('../plugin/core/duplicate-classes');
+  assert.equal(mergeOfferKindOf({ kind: 'sameType', mergeable: true }), MERGE_OFFER_KINDS.duplicates);
+  assert.equal(mergeOfferKindOf({ kind: 'preprintAndPublished', mergeable: false }), MERGE_OFFER_KINDS.merges);
+  assert.equal(mergeOfferKindOf({ kind: 'distinctArtifact', mergeable: false }), null);
+  assert.equal(mergeOfferKindOf({ kind: 'oversizedUnion', mergeable: false }), null);
 });
 
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
@@ -327,7 +324,6 @@ const OVERLAPPING = () => [
   overlapRecord('J2', { itemType: 'journalArticle', title: 'Koopman operator learning (accepted manuscript)', DOI: PUB_DOI, publicationTitle: 'Journal of Computational Physics' }),
   overlapRecord('P1', { itemType: 'preprint', title: TITLE, DOI: '10.48550/arXiv.2306.17396', date: '2023', year: '2023', abstractNote: OVERLAP_ABSTRACT })
 ];
-const { OVERLAPPING_OFFER_REASON } = require('../plugin/core/duplicate-classes');
 const { findDuplicateCandidateGroups } = require('../plugin/core/health');
 
 test('CONTROL: the overlap fixture forms a duplicate pair and a preprint pair sharing a record', () => {
@@ -343,7 +339,7 @@ test('the scan offers a preprint pair and the duplicate beside it as one Merges 
   assert.equal(merge.survivor.key.startsWith('J'), true, merge.survivor.key);
   assert.deepEqual([merge.survivor, ...merge.mergeFrom].map((ref) => ref.key).sort(), ['J1', 'J2', 'P1']);
   assert.equal(plan.actions.some((a) => a.category === 'duplicates' && a.changes.some((c) => c.kind === 'mergeDuplicateItems')), false, 'J1+J2 is inside the Merges offer');
-  assert.equal(plan.issues.some((i) => i.detail.includes(OVERLAPPING_OFFER_REASON)), false);
+  assert.equal(plan.issues.some((i) => /another offer/.test(i.detail)), false);
 });
 
 // Reconcile Duplicates groups by connected component (groupDuplicates), so its groups never share a
@@ -355,7 +351,7 @@ test('Reconcile Duplicates offers the same records as one Merges offer, keeping 
   const merge = merges[0].changes.find((c) => c.kind === 'mergeDuplicateItems');
   assert.equal(merge.survivor.key.startsWith('J'), true, merge.survivor.key);
   assert.deepEqual([merge.survivor, ...merge.mergeFrom].map((ref) => ref.key).sort(), ['J1', 'J2', 'P1']);
-  assert.equal(plan.issues.some((i) => i.detail.includes(OVERLAPPING_OFFER_REASON)), false);
+  assert.equal(plan.issues.some((i) => /another offer/.test(i.detail)), false);
 });
 
 // ------------------------------------------------------------------ the preprint's stage in the note

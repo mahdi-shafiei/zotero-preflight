@@ -8,7 +8,7 @@ const health = typeof require === 'function' && typeof module !== 'undefined' &&
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
-  mergeCorrectionChanges, describeVerification, MERGE_OFFER_KINDS } = core;
+  mergeCorrectionChanges, describeVerification, mergeOfferKindOf } = core;
 const { createRepairPlan, planRecordsFromItems, itemLabel, recordName, isRecordMap, comparableFromItem, mergeGroupEntry, isDuplicateMergeCandidate, duplicatePdfChange, normalizeDoi, registryForOffers } = health;
 
 // Candidacy is core's question and core answers it -- this had its own copy, and the two
@@ -279,10 +279,10 @@ async function createDuplicateRepairPlan(items = [], options = {}) {
   const { scope = {}, itemTypeSchema = null, confirmedPublishedDois = null, keptRecord } = options;
   const groups = findGroupsFor(items, options);
   const classifications = groups.map((group) => classifyDuplicateGroup(group, { confirmedPublishedDois }));
-  // Every preprint beside its published version is a Merges offer here. The library scan reports
-  // one whose records another offer also holds (core/health.js crossTypeOfferIndices); this
-  // command's groups are connected components (groupDuplicates), so no two of them share a record.
-  const kinds = classifications.map(offerKindOf);
+  // Every preprint beside its published version is a Merges offer here. This command's groups are
+  // connected components (groupDuplicates), so no two share a record; the library scan joins its
+  // overlapping groups to the same end (core/health.js joinOverlappingOffers).
+  const kinds = classifications.map(mergeOfferKindOf);
   const offered = groups.filter((_group, index) => kinds[index]).map(mergeEntriesOf);
   const registry = await registryForOffers(offered, options);
   const sink = { issues: [], actions: [] };
@@ -307,12 +307,6 @@ function duplicatePlanScope(scope, items) {
     libraryID: scope.libraryID ?? items.find((item) => item?.libraryID !== undefined)?.libraryID ?? null,
     itemCount: scope.itemCount ?? items.length
   };
-}
-
-// Which merge offer a group is, if any: a duplicate of one type, a Merges offer, or none.
-function offerKindOf(classified) {
-  if (classified.mergeable) return MERGE_OFFER_KINDS.duplicates;
-  return classified.kind === 'preprintAndPublished' ? MERGE_OFFER_KINDS.merges : null;
 }
 
 // One group's actions and finding: a merge offer when it is one, otherwise any justified type

@@ -443,13 +443,19 @@ const DUPLICATE_CLASS_WORDING = Object.freeze({
   })
 });
 
-// Why a preprint-beside-published group is reported rather than offered as a merge: a record in it
-// is in another offer (core/health.js crossTypeOfferIndices).
-const OVERLAPPING_OFFER_REASON = 'Not offered as a merge: a record in it is also in another offer, and two offers over one record cannot both apply.';
+// A report's sentences follow what the scan offered, never the mechanism that formed the group, and
+// promise nothing a later scan may not do. Measured 2026-12-02 over a 5,891-record collection, with
+// the safe parts applied and the library scanned again: 10 of 11 joined groups had the rest offered,
+// and one did not (its preprint and conference paper meet only in a group with their software).
 
 // Why a joined group is reported while part of it is offered: that part is safe on its own and the
 // whole could only be reviewed (core/health.js safePartsFirst, owner 2026-12-01: safe first).
-const SAFE_PART_FIRST_REASON = 'Not offered as one merge yet: part of it is safe on its own and is offered first. Apply that merge and scan again, and the rest is offered for review.';
+const SAFE_PART_FIRST_REASON = 'Not offered as one merge yet: part of it is safe on its own and is offered first. Apply that merge and scan again, and the records left are checked again.';
+
+// A joined group the classifier refuses (core/health.js joinOverlappingOffers): where it came from,
+// and, when it is so, that a safe part of it is offered on its own.
+const JOINED_GROUP_NOTE = 'These records come from duplicate groups that share records, and are judged as one group.';
+const SAFE_PART_OFFERED_NOTE = 'Part of it is safe on its own and is offered as a merge.';
 
 /**
  * The two kinds of merge offer, as both the library scan and Reconcile Duplicates make them: a
@@ -470,6 +476,19 @@ const MERGE_OFFER_KINDS = Object.freeze({
     versionOfRecordFirst: true
   })
 });
+
+/**
+ * The merge offer a duplicate group is made as, by its class alone, or null for a group that is
+ * only reported. The library scan and Reconcile Duplicates both ask this, so the two commands
+ * cannot answer opposite ways about one group.
+ *
+ * @param {{mergeable: boolean, kind: string}} classified classifyDuplicateGroup's verdict
+ * @returns {object|null} one of MERGE_OFFER_KINDS, or null
+ */
+function mergeOfferKindOf(classified) {
+  if (classified.mergeable) return MERGE_OFFER_KINDS.duplicates;
+  return classified.kind === 'preprintAndPublished' ? MERGE_OFFER_KINDS.merges : null;
+}
 
 /**
  * The words a preview shows for a refused duplicate class.
@@ -495,8 +514,10 @@ const duplicateClassesApi = {
   classifyDuplicateGroup,
   duplicateClassWording,
   MERGE_OFFER_KINDS,
-  OVERLAPPING_OFFER_REASON,
-  SAFE_PART_FIRST_REASON
+  mergeOfferKindOf,
+  SAFE_PART_FIRST_REASON,
+  JOINED_GROUP_NOTE,
+  SAFE_PART_OFFERED_NOTE
 };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = duplicateClassesApi;

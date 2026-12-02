@@ -30,9 +30,10 @@ const {
   describeVerification,
   MERGE_UPDATE_FIELDS,
   citedFieldsBeyondMerge,
-  MERGE_OFFER_KINDS,
-  OVERLAPPING_OFFER_REASON,
+  mergeOfferKindOf,
   SAFE_PART_FIRST_REASON,
+  JOINED_GROUP_NOTE,
+  SAFE_PART_OFFERED_NOTE,
   itemRef,
   itemRefKey,
   getAttachmentField,
@@ -2540,10 +2541,6 @@ function containsEvery(outer, inner) {
   return true;
 }
 
-// A group the scan would offer as a merge: a duplicate of one type, or a preprint beside its published
-// version (the Merges category).
-const isOfferableClass = (classified) => classified.mergeable || classified.kind === 'preprintAndPublished';
-
 /**
  * Join the merge offers that share a record into one group each, and judge that group.
  *
@@ -2571,14 +2568,14 @@ const isOfferableClass = (classified) => classified.mergeable || classified.kind
  * @param {object[]} [classifications] classifyDuplicateGroup's verdict for each, by index
  * @param {Set<number>} [alreadyOffered] the groups inside another offer (mergeOffersInsideAnother)
  * @param {Function} [classify] the classifier, classifyDuplicateGroup unless a test passes another
- * @returns {{groups: object[][], classifications: object[], superseded: Set<number>, overlapping: Set<number>, members: Map<number, number[]>}}
- *   the groups with each union appended; the groups a union replaces; the unions not offered; each
- *   union's own groups, by the union's index
+ * @returns {{groups: object[][], classifications: object[], superseded: Set<number>, members: Map<number, number[]>}}
+ *   the groups with each union appended; the groups a union replaces; each union's own groups, by
+ *   the union's index
  */
 function joinOverlappingOffers(groups = [], classifications = [], alreadyOffered = new Set(), classify = classifyDuplicateGroup) {
   const candidates = groups.map((_group, index) => index)
-    .filter((index) => isOfferableClass(classifications[index]) && !alreadyOffered.has(index));
-  const joined = { groups: [...groups], classifications: [...classifications], superseded: new Set(), overlapping: new Set(), members: new Map() };
+    .filter((index) => mergeOfferKindOf(classifications[index]) && !alreadyOffered.has(index));
+  const joined = { groups: [...groups], classifications: [...classifications], superseded: new Set(), members: new Map() };
   for (const component of offerComponents(groups, candidates)) {
     if (component.length > 1) appendUnion(joined, component, classify);
   }
@@ -2614,7 +2611,6 @@ function appendUnion(joined, members, classify) {
   joined.classifications.push(classified);
   for (const member of members) joined.superseded.add(member);
   joined.members.set(index, members);
-  if (!isOfferableClass(classified)) joined.overlapping.add(index);
 }
 
 // The indices of the groups holding exactly these records, in any order.
@@ -2759,7 +2755,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     classifications.push(classifyDuplicateGroup(duplicateGroups[i]));
   }
   const offered = offeredGroups(duplicateGroups, classifications);
-  const { groups, classes, alreadyOffered, crossType } = offered;
+  const { groups, classes, alreadyOffered } = offered;
   const offerEntries = await mergeOfferEntries(groups, offered.needsEntries, options);
   const registry = await registryForOffers([...offerEntries.values()], options);
   const offerAt = (index) => ({
@@ -2787,45 +2783,42 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     // offer that supersedes this one -- or, for a group joined into a union, in the union's offer or
     // report.
     if (alreadyOffered.has(i)) continue;
-    const kind = offerKindOf(i, classes, crossType);
-    if (offered.members.has(i)) pushJoinedOffer(i, kind, { groups, classes, members: offered.members, offerAt }, issues, actions);
-    if (offered.members.has(i) && kind) continue;
+    const kind = mergeOfferKindOf(classified);
+    const isUnion = offered.members.has(i);
+    const partsOffered = isUnion ? pushJoinedOffer(i, kind, { groups, classes, members: offered.members, offerAt }, issues, actions) : 0;
+    if (isUnion && kind) continue;
     if (!kind) {
-      pushRefusedGroupReport({ refs, actionID, classified, isOverlapping: offered.isOverlapping(i) }, issues, actions);
+      pushRefusedGroupReport({ refs, actionID, classified, note: isUnion ? joinedGroupNote(classified, partsOffered) : '' }, issues, actions);
       continue;
     }
     pushMergeOffer(offerAt(i), issues, actions, kind);
   }
 }
 
-// The kind of merge offer a group is made as, or null for a group that is only reported.
-function offerKindOf(index, classes, crossType) {
-  if (crossType.offered.has(index)) return MERGE_OFFER_KINDS.merges;
-  return classes[index].mergeable ? MERGE_OFFER_KINDS.duplicates : null;
-}
-
-// A union's own group, offered alone, is made as its own class says: crossTypeOfferIndices never saw
-// it, because the union replaced it.
-function partKindOf(classified) {
-  if (classified.mergeable) return MERGE_OFFER_KINDS.duplicates;
-  return classified.kind === 'preprintAndPublished' ? MERGE_OFFER_KINDS.merges : null;
-}
-
 const recordKeys = (group) => group.map((item) => itemRefKey(itemRef(item)));
 
 // A joined group: the union, or its safe parts first with the union reported (safePartsFirst). A
 // refused union (no kind) offers only its safe parts; the caller reports the union by its class.
+// Returns how many offers it made, so a refused union's report can say whether a part is offered.
 function pushJoinedOffer(index, kind, { groups, classes, members, offerAt }, issues, actions) {
   const union = kind ? { ...buildMergeOffer(offerAt(index), kind), keys: recordKeys(groups[index]) } : null;
   const parts = members.get(index)
-    .filter((member) => partKindOf(classes[member]))
-    .map((member) => ({ ...buildMergeOffer(offerAt(member), partKindOf(classes[member])), keys: recordKeys(groups[member]) }));
+    .filter((member) => mergeOfferKindOf(classes[member]))
+    .map((member) => ({ ...buildMergeOffer(offerAt(member), mergeOfferKindOf(classes[member])), keys: recordKeys(groups[member]) }));
   const chosen = safePartsFirst(union, parts);
   for (const { action, issue } of chosen.offers) {
     actions.push(action);
     issues.push(issue);
   }
   if (chosen.report) pushSafePartFirstReport(offerAt(index), issues, actions);
+  return chosen.offers.length;
+}
+
+// What a refused joined group's report adds to its class's words: where the records came from (an
+// oversized union's words already say it), and that a safe part of it is offered, when one is.
+function joinedGroupNote(classified, partsOffered) {
+  const source = classified.kind === 'oversizedUnion' ? '' : JOINED_GROUP_NOTE;
+  return [source, partsOffered ? SAFE_PART_OFFERED_NOTE : ''].filter(Boolean).join(' ');
 }
 
 // A union reported while its safe part is offered: it writes nothing, and says why.
@@ -2837,15 +2830,16 @@ function pushSafePartFirstReport({ refs, actionID, classified }, issues, actions
 }
 
 // Which groups the scan offers as merges: a group inside a larger offer is dropped, groups sharing a
-// record are joined (joinOverlappingOffers), and what is left is told apart into Duplicates and
-// Merges offers. The unions follow the scan's own groups, so `groups` and `classes` are longer than
-// what was passed in whenever two offers shared a record.
+// record are joined (joinOverlappingOffers), and each group left is offered by its class alone
+// (mergeOfferKindOf). After the join no two offers share a record -- the offers are disjoint by
+// construction, as Zotero's own duplicate sets are (xpcom/duplicates.js, one DisjointSetForest) --
+// so no later guard is needed. The unions follow the scan's own groups, so `groups` and `classes`
+// are longer than what was passed in whenever two offers shared a record.
 function offeredGroups(duplicateGroups, classifications) {
   const contained = mergeOffersInsideAnother(duplicateGroups, classifications.map((c) => c.mergeable));
   const joined = joinOverlappingOffers(duplicateGroups, classifications, contained);
   const alreadyOffered = new Set([...contained, ...joined.superseded]);
-  const crossType = crossTypeOfferIndices(joined.groups, joined.classifications, alreadyOffered);
-  const isOffered = (index) => isOfferedGroup(index, joined.classifications, alreadyOffered, crossType);
+  const isOffered = (index) => Boolean(mergeOfferKindOf(joined.classifications[index])) && !alreadyOffered.has(index);
   // Every union's own groups need their merge entries too, a refused union's included:
   // safePartsFirst may offer one of them in its place.
   const partOfUnion = new Set([...joined.members.values()].flat());
@@ -2853,10 +2847,8 @@ function offeredGroups(duplicateGroups, classifications) {
     groups: joined.groups,
     classes: joined.classifications,
     alreadyOffered,
-    crossType,
     members: joined.members,
-    needsEntries: (index) => isOffered(index) || partOfUnion.has(index),
-    isOverlapping: (index) => crossType.overlapping.has(index) || joined.overlapping.has(index)
+    needsEntries: (index) => isOffered(index) || partOfUnion.has(index)
   };
 }
 
@@ -2878,12 +2870,11 @@ function pushImpossibleIdentifierReports(overFrequent, issues, actions) {
 // A group the classifier refuses, reported in words from the table Reconcile Duplicates reads too.
 // The kind is a machine name and stays in the evidence; printed here it read
 // "preprintAndPublished; not offered as a merge".
-function pushRefusedGroupReport({ refs, actionID, classified, isOverlapping }, issues, actions) {
+function pushRefusedGroupReport({ refs, actionID, classified, note = '' }, issues, actions) {
   const wording = duplicateClassWording(classified.kind);
   const report = { kind: 'reportOnly', itemRefs: refs, reason: `${wording.title.toLowerCase()}; not offered as a merge` };
   const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
-  const overlap = isOverlapping ? ` ${OVERLAPPING_OFFER_REASON}` : '';
-  const detail = `Duplicate group with ${refs.length} records. ${wording.why}${overlap}`;
+  const detail = [`Duplicate group with ${refs.length} records.`, wording.why, note].filter(Boolean).join(' ');
   actions.push(makeAction(actionID, 'duplicates', 'review', refusedGroupLabel(classified.kind), refs, [report]));
   issues.push(makeIssue(`issue-${actionID}`, 'duplicates', 'warning', refs, 'Duplicate records', detail, evidence, [actionID]));
 }
@@ -2983,34 +2974,6 @@ function preprintPdfRetitles(groupItems, keptKey, pdfChange, titles) {
     .flatMap((item) => (item.attachments || []).filter(retitled).map((attachment) => ({ key: attachment.key, libraryID: attachment.libraryID ?? item.libraryID ?? null, title: titles.submitted })));
 }
 
-const isOfferedGroup = (index, classifications, alreadyOffered, crossType) => crossType.offered.has(index) || (classifications[index].mergeable && !alreadyOffered.has(index));
-
-/**
- * The preprint-beside-published groups offered as Merges: each one that shares no record with any
- * other offer. Groups overlap (mergeOffersInsideAnother), and two offers over one record fail on
- * apply ("duplicate is already deleted"); measured 2026-12-01, 16 preprint groups shared a record
- * with a Duplicates offer and 27 pairs of preprint groups shared one. Those stay reported.
- *
- * @param {object[][]} groups the scan's duplicate groups
- * @param {object[]} classifications classifyDuplicateGroup's verdict for each, by index
- * @param {Set<number>} alreadyOffered the offers another offer carries (mergeOffersInsideAnother)
- * @returns {{offered: Set<number>, overlapping: Set<number>}}
- */
-function crossTypeOfferIndices(groups, classifications, alreadyOffered) {
-  const keys = groups.map((group) => group.map((item) => itemRefKey(itemRef(item))));
-  const candidate = (index) => classifications[index].kind === 'preprintAndPublished' && !alreadyOffered.has(index);
-  const holders = new Map();
-  keys.forEach((groupKeys, index) => {
-    if (!candidate(index) && !(classifications[index].mergeable && !alreadyOffered.has(index))) return;
-    for (const key of groupKeys) holders.set(key, (holders.get(key) || 0) + 1);
-  });
-  const offered = new Set();
-  const overlapping = new Set();
-  keys.forEach((groupKeys, index) => {
-    if (candidate(index)) (groupKeys.some((key) => holders.get(key) > 1) ? overlapping : offered).add(index);
-  });
-  return { offered, overlapping };
-}
 
 // The merge entries of each group the scan will offer as a merge, by group index: built once, for
 // the registry lookup and for the plan. It reads every offered record, so it yields by records read,
@@ -3550,7 +3513,6 @@ const healthApi = {
   mergeOffersInsideAnother,
   joinOverlappingOffers,
   safePartsFirst,
-  crossTypeOfferIndices,
   maybeYield,
   itemCreators,
   normalizeDoi,
