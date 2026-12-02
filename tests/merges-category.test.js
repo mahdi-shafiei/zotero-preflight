@@ -352,3 +352,126 @@ test('Reconcile Duplicates offers the same records as one Merges offer, keeping 
   assert.deepEqual([merge.survivor, ...merge.mergeFrom].map((ref) => ref.key).sort(), ['J1', 'J2', 'P1']);
   assert.equal(plan.issues.some((i) => i.detail.includes(OVERLAPPING_OFFER_REASON)), false);
 });
+
+// ------------------------------------------------------------------ the preprint's stage in the note
+
+// A Merges merge keeps what the trashed preprint holds in the merge's one note, grouped under
+// "Preprint version" rather than listed among the other values, so the note reads as the paper's
+// earlier stage (decided 2026-12-01: a section of the existing note, not a second note).
+const { mergeNoteHtml, describeMergeCarry, PREPRINT_STAGE_HEADING } = require('../plugin/core/duplicates');
+
+test('a Merges merge tags what it keeps from the preprint with its stage', () => {
+  const plan = buildMergePlan([conferencePaper(), arxivPreprint()], { versionOfRecordFirst: true });
+  const values = plan.carry.droppedValues;
+  assert.ok(values.length > 0);
+  assert.ok(values.every((value) => value.from.key !== 'PREPRINT' || value.stage === 'preprint'), JSON.stringify(values));
+  assert.ok(values.some((value) => value.stage === 'preprint'));
+});
+
+test('CONTROL: a merge of records of one type tags no stage', () => {
+  const plan = buildMergePlan([pubEntry({ url: 'https://example.org/kept' }), pubEntry({ key: 'PUBLISH2', url: 'https://example.org/other' })]);
+  assert.ok(plan.carry.droppedValues.length > 0, 'the fixture must drop something, or this proves nothing');
+  assert.equal(plan.carry.droppedValues.some((value) => value.stage), false);
+});
+
+test('the note groups the preprint\'s values under its own heading, after the others', () => {
+  const host = { label: (entry) => entry.field, escape: (text) => text };
+  const html = mergeNoteHtml([
+    { field: 'url', value: 'https://example.org/copy', from: { key: 'COPY', libraryID: 1 } },
+    { field: 'DOI', value: '10.48550/arXiv.1901.02860', from: { key: 'PREPRINT', libraryID: 1 }, stage: 'preprint' }
+  ], host);
+  const [main, section] = html.split(`<h3>${PREPRINT_STAGE_HEADING}</h3>`);
+  assert.ok(section, html);
+  assert.ok(main.includes('https://example.org/copy') && !main.includes('10.48550'), html);
+  assert.ok(section.includes('10.48550/arXiv.1901.02860'), html);
+});
+
+test('CONTROL: a note with no preprint values has no preprint heading', () => {
+  const html = mergeNoteHtml([{ field: 'url', value: 'https://example.org/copy', from: { key: 'COPY', libraryID: 1 } }], { label: (entry) => entry.field, escape: (text) => text });
+  assert.equal(html.includes(PREPRINT_STAGE_HEADING), false);
+});
+
+test('the preview says the preprint\'s values go under its heading', () => {
+  const plan = buildMergePlan([conferencePaper(), arxivPreprint()], { versionOfRecordFirst: true });
+  const said = describeMergeCarry(plan.carry).join('; ');
+  assert.match(said, new RegExp(`under "${PREPRINT_STAGE_HEADING}"`), said);
+});
+
+// ------------------------------------------------------------------ Zotero's arXiv line on the kept record
+
+// The kept published record gains Zotero's own `arXiv:` line, as Zotero's arXiv translator writes it
+// on a journal article (decided 2026-12-01: follow Zotero's convention). The preprint's own line is
+// copied as it stands, so the note, which compares against the kept record as merged, no longer
+// keeps it; with no line, it is built from the preprint's arXiv id. Never a second line.
+const arxivLineOf = (plan) => `${plan.updates.extra || ''}`.split('\n').find((line) => /^arxiv:/i.test(line)) || '';
+
+test('a Merges merge copies the preprint\'s arXiv line into the kept record\'s Extra', () => {
+  const plan = buildMergePlan([conferencePaper(), arxivPreprint()], { versionOfRecordFirst: true });
+  assert.equal(plan.updates.extra, 'arXiv:1901.02860 [cs]');
+  assert.equal(plan.carry.droppedValues.some((value) => value.field === 'extra'), false, 'the line is held now, so not kept in the note');
+});
+
+test('it appends to the kept record\'s own Extra', () => {
+  const plan = buildMergePlan([conferencePaper({ extra: 'Citation Key: dai2019' }), arxivPreprint()], { versionOfRecordFirst: true });
+  assert.equal(plan.updates.extra, 'Citation Key: dai2019\narXiv:1901.02860 [cs]');
+});
+
+test('with no line on the preprint, it is built from the preprint\'s arXiv id or arXiv DOI', () => {
+  const fromId = buildMergePlan([conferencePaper(), arxivPreprint({ extra: '', arxivId: '1901.02860' })], { versionOfRecordFirst: true });
+  assert.equal(arxivLineOf(fromId), 'arXiv:1901.02860');
+  const fromDoi = buildMergePlan([conferencePaper(), arxivPreprint({ extra: '', url: '', arxivId: '' })], { versionOfRecordFirst: true });
+  assert.equal(arxivLineOf(fromDoi), 'arXiv:1901.02860');
+});
+
+test('CONTROL: no line is added when the kept record already has one, or the preprint is not on arXiv', () => {
+  const held = buildMergePlan([conferencePaper({ extra: 'arXiv:1901.02860v2 [cs.CL]' }), arxivPreprint()], { versionOfRecordFirst: true });
+  assert.equal(held.updates.extra, undefined);
+  const biorxiv = buildMergePlan([conferencePaper(), arxivPreprint({ DOI: '10.1101/2023.11.09.566187', url: '', extra: '', arxivId: '' })], { versionOfRecordFirst: true });
+  assert.equal(biorxiv.updates.extra, undefined);
+});
+
+test('CONTROL: a merge of records of one type writes no arXiv line', () => {
+  // The copy is dated earlier, so the record kept is PUBLISHD, whose blank Extra the copy fills.
+  const plan = buildMergePlan([pubEntry({ url: 'https://example.org/kept' }), pubEntry({ key: 'PUBLISH2', extra: 'arXiv:2306.17396', dateAdded: '2024-06-01 00:00:00' })]);
+  assert.equal(plan.survivor.key, 'PUBLISHD');
+  assert.equal(plan.updates.extra, 'arXiv:2306.17396', 'one type fills a blank Extra from the copy as it always did');
+  const cross = buildMergePlan([pubEntry(), preEntry({ extra: '' })]);
+  assert.equal(cross.updates.extra, undefined, 'without the Merges order nothing is written');
+});
+
+// ------------------------------------------------------------------ the preprint's PDF keeps its stage
+
+// When a Merges merge moves the preprint's PDF onto a published record that has its own, the two
+// would read alike -- Zotero titles a record's only PDF "PDF" (item.js:4427-4462, 10.0.6). A moved
+// PDF whose title is generic takes Zotero's own "Submitted Version" (decided 2026-12-01). The host
+// supplies its strings, localised; core has no Zotero. Only the library scan sees attachments.
+const STAGE_TITLES = { generic: ['PDF', 'Full Text', 'Full Text PDF'], submitted: 'Submitted Version' };
+const pdfOf = (key, title, text) => ({ key, id: key, libraryID: 1, itemType: 'attachment', contentType: 'application/pdf', fileExists: true, size: 1000, text, fields: { title } });
+const PUB_TEXT = 'The published article body, with its final figures and the referees\' requested analyses, set in the journal\'s house style for print.';
+const PRE_TEXT = 'The preprint body as first posted, before review, with the earlier figures and the analysis the referees later asked the authors to extend.';
+const withPdfs = (pubTitle, preTitle) => [
+  { ...pubSnapshot, attachments: pubTitle === null ? [] : [pdfOf('PUBPDF01', pubTitle, PUB_TEXT)] },
+  { ...preSnapshot, attachments: [pdfOf('PREPDF01', preTitle, PRE_TEXT)] }
+];
+const retitleOf = async (items, titles = STAGE_TITLES) => {
+  const { merges } = await scanOf(items, { resolveRegistryRecords: resolve, attachmentStageTitles: titles });
+  assert.equal(merges.length, 1, 'the fixture must form the Merges offer');
+  return merges[0].changes.find((change) => change.kind === 'mergeDuplicateItems').plan.carry.retitle || [];
+};
+
+test('a generic-titled preprint PDF moved beside the published one is titled "Submitted Version"', async () => {
+  assert.deepEqual(await retitleOf(withPdfs('PDF', 'PDF')), [{ key: 'PREPDF01', libraryID: 1, title: 'Submitted Version' }]);
+  assert.deepEqual(await retitleOf(withPdfs('PDF', 'Full Text PDF')), [{ key: 'PREPDF01', libraryID: 1, title: 'Submitted Version' }]);
+});
+
+test('the preview says the preprint\'s PDF is retitled', async () => {
+  const { merges } = await scanOf(withPdfs('PDF', 'PDF'), { resolveRegistryRecords: resolve, attachmentStageTitles: STAGE_TITLES });
+  const merge = merges[0].changes.find((change) => change.kind === 'mergeDuplicateItems');
+  assert.match(describeMergeCarry(merge.plan.carry).join('; '), /title the preprint's PDF "Submitted Version"/);
+});
+
+test('CONTROL: no retitle for a telling title, a kept record with no PDF, or without the host\'s strings', async () => {
+  assert.deepEqual(await retitleOf(withPdfs('PDF', 'Preprint PDF')), [], 'the arXiv translator\'s own title already tells it apart');
+  assert.deepEqual(await retitleOf(withPdfs(null, 'PDF')), [], 'alone on the kept record, a PDF is not confused with another');
+  assert.deepEqual(await retitleOf(withPdfs('PDF', 'PDF'), null), [], 'no strings, no guess');
+});

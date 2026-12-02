@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { assessCrossTypeMerge, CROSS_TYPE_MERGE_SEED } = require('../plugin/modules/e2e-driver');
-const { MERGE_NOTE_HEADING } = require('../plugin/core/duplicates');
+const { MERGE_NOTE_HEADING, PREPRINT_STAGE_HEADING } = require('../plugin/core/duplicates');
 const { isPreprintDoi } = require('../plugin/core/preprints');
 const { citedFieldsOf } = require('../plugin/core/cited-fields');
 
@@ -26,8 +26,14 @@ function passing(overrides = {}) {
     deleted: ['R'],
     replacedRecorded: true,
     survivorTags: [CROSS_TYPE_MERGE_SEED.preprintTag],
-    mergeNotes: [`<h2>${MERGE_NOTE_HEADING}</h2><ul><li><strong>DOI</strong>: ${CROSS_TYPE_MERGE_SEED.preprintDoi} <em>(from a title, R)</em></li>`
+    survivorExtra: CROSS_TYPE_MERGE_SEED.arxivLine,
+    mergeNotes: [`<h2>${MERGE_NOTE_HEADING}</h2><h3>${PREPRINT_STAGE_HEADING}</h3><ul><li><strong>DOI</strong>: ${CROSS_TYPE_MERGE_SEED.preprintDoi} <em>(from a title, R)</em></li>`
       + `<li><strong>Archive ID</strong>: ${CROSS_TYPE_MERGE_SEED.archiveID} <em>(from a title, R)</em></li></ul>`],
+    // The host's own strings, read in the run, which the titles are checked against.
+    stageTitles: { generic: ['PDF', 'Full Text', 'Full Text PDF'], submitted: 'Submitted Version' },
+    keptPdfTitle: 'PDF',
+    movedPdfTitle: 'Submitted Version',
+    movedPdfParent: 'P',
     ...overrides
   };
 }
@@ -44,6 +50,12 @@ test('the seed is a preprint DOI beside a published DOI', () => {
 });
 
 // A journal article holds no archive ID, so the preprint's can only survive in the note.
+// The preprint carries Zotero's own arXiv line, which the merge copies to the kept record as it stands.
+test('the seeded preprint carries Zotero\'s arXiv line', () => {
+  const { arxivExtraLine } = require('../plugin/core/arxiv');
+  assert.equal(arxivExtraLine(CROSS_TYPE_MERGE_SEED.arxivLine), CROSS_TYPE_MERGE_SEED.arxivLine);
+});
+
 test('the preprint\'s archive ID is a field the kept journal article cannot hold', () => {
   assert.ok(citedFieldsOf('preprint').fields.includes('archiveID'));
   assert.equal(citedFieldsOf('journalArticle').fields.includes('archiveID'), false);
@@ -62,7 +74,13 @@ for (const [what, overrides] of [
   ['no note kept the preprint\'s values', { mergeNotes: [] }],
   ['the note lost the preprint\'s DOI', { mergeNotes: [`<h2>${MERGE_NOTE_HEADING}</h2><ul><li>${CROSS_TYPE_MERGE_SEED.archiveID}</li></ul>`] }],
   ['the note lost the preprint\'s archive ID', { mergeNotes: [`<h2>${MERGE_NOTE_HEADING}</h2><ul><li>${CROSS_TYPE_MERGE_SEED.preprintDoi}</li></ul>`] }],
-  ['the merge wrote two notes', { mergeNotes: [passing().mergeNotes[0], passing().mergeNotes[0]] }]
+  ['the merge wrote two notes', { mergeNotes: [passing().mergeNotes[0], passing().mergeNotes[0]] }],
+  ['the preprint\'s values are not under their heading', { mergeNotes: [passing().mergeNotes[0].replace(`<h3>${PREPRINT_STAGE_HEADING}</h3>`, '')] }],
+  ['the kept record did not gain the arXiv line', { survivorExtra: '' }],
+  ['the moved PDF kept its generic title', { movedPdfTitle: 'PDF' }],
+  ['the kept record\'s own PDF was retitled', { keptPdfTitle: 'Submitted Version' }],
+  ['the preprint\'s PDF did not move to the kept record', { movedPdfParent: 'R' }],
+  ['the host gave no strings to check against', { stageTitles: null }]
 ]) {
   test(`the leg fails when ${what}`, () => {
     assert.equal(assessCrossTypeMerge(passing(overrides)), false);

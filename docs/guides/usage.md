@@ -136,7 +136,11 @@ own category, **Merges**, as *Merge the preprint into its published version*:
 - the published record is kept, and keeps its item type;
 - the preprint goes to the Trash;
 - the preprint's DOI, repository and archive ID go into the merge's note, "Values from merged
-  records", since the published record has its own DOI and no field for the others.
+  records", under a "Preprint version" heading, since the published record has its own DOI and no
+  field for the others;
+- the published record gains Zotero's own `arXiv:` line in Extra, if it has none;
+- in a library scan, a preprint PDF titled just "PDF" that moves beside the published record's own
+  PDF is titled "Submitted Version", so the two can be told apart.
 
 The offer is safe only when a registrar states that the preprint is a version of the published
 record and each record is its own DOI's paper. Otherwise it is for review, and says why. Here the

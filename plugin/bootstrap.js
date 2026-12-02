@@ -257,6 +257,8 @@ var PaperReconciler = {
     'crossTypeMergeRisk',
     'MERGE_OFFER_KINDS',
     'withoutArxivExtraLine',
+    'arxivExtraLine',
+    'arxivIdOfDoi',
     'OVERLAPPING_OFFER_REASON',
     'registryVerdict',
     'mergeCorrectionChanges',
@@ -759,7 +761,26 @@ var PaperReconciler = {
       // the default lives in one place, and reading it here needs no core, so the options stay
       // readable before the plugin has started, as every other preference is.
       keptRecord: `${this.getPref('keptRecord', '')}`,
+      attachmentStageTitles: this.attachmentStageTitles(),
       onYield: async () => new Promise((resolve) => setTimeout(resolve, 0))
+    };
+  },
+
+  /**
+   * Zotero's own titles for a record's PDF, localised, for a Merges merge to tell a moved preprint
+   * PDF apart (core/health.js preprintPdfRetitles): the generic ones -- "PDF", which Zotero gives a
+   * record's only PDF (item.js:4427-4462, 10.0.6), "Full Text", its title for a found copy
+   * (attachments.js:1935-1951), and "Full Text PDF", which older translators wrote -- and "Submitted
+   * Version". Read through Zotero.getString, Fluent first and then the properties bundle
+   * (intl.js:128-153). Null where the host has none, and then nothing is retitled.
+   *
+   * @returns {{generic: string[], submitted: string}|null}
+   */
+  attachmentStageTitles() {
+    if (typeof Zotero?.getString !== 'function') return null;
+    return {
+      generic: [Zotero.getString('file-type-pdf'), Zotero.getString('attachment.fullText'), 'Full Text PDF'],
+      submitted: Zotero.getString('attachment.submittedVersion')
     };
   },
 

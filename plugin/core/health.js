@@ -2682,7 +2682,7 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
     // offer that fails. No report either: the records are not going unmentioned, they are in the
     // offer that supersedes this one.
     if (alreadyOffered.has(i)) continue;
-    const offer = { groupItems, entries: offerEntries.get(i), refs, actionID, registry, keptRecord: options.keptRecord, classified };
+    const offer = { groupItems, entries: offerEntries.get(i), refs, actionID, registry, keptRecord: options.keptRecord, classified, stageTitles: options.attachmentStageTitles };
     if (crossType.offered.has(i)) {
       pushMergeOffer(offer, issues, actions, MERGE_OFFER_KINDS.merges);
       continue;
@@ -2726,10 +2726,11 @@ function pushRefusedGroupReport({ refs, actionID, classified, isOverlapping }, i
 
 // One merge offer: the corrections the registrar's record makes, then the merge, then any PDF
 // merge (decided 2026-11-30: correction first, then the merge).
-function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord, classified }, issues, actions, kind) {
-  const plan = buildMergePlan(entries, { registry, keptRecord, versionOfRecordFirst: kind.versionOfRecordFirst });
-  const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
+function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRecord, classified, stageTitles }, issues, actions, kind) {
   const pdfChange = duplicatePdfChange(groupItems);
+  const built = buildMergePlan(entries, { registry, keptRecord, versionOfRecordFirst: kind.versionOfRecordFirst });
+  const plan = withPdfRetitles(built, kind.versionOfRecordFirst ? preprintPdfRetitles(groupItems, built.survivor.key, pdfChange, stageTitles) : []);
+  const changes = [...mergeCorrectionChanges(plan), { kind: 'mergeDuplicateItems', survivor: plan.survivor, mergeFrom: plan.mergeFrom, updates: plan.updates, plan }];
   if (pdfChange) changes.push(pdfChange);
   const { risk, reason } = kind.risk(entries, plan, registry, { pdfChange });
   const detail = [kind.why, `Duplicate group with ${refs.length} records.`, describeMergeOffer(entries, plan), describeVerification(plan.verification, plan.corrections), reason];
@@ -2737,6 +2738,38 @@ function pushMergeOffer({ groupItems, entries, refs, actionID, registry, keptRec
   // The class and tier as Reconcile Duplicates records them, so a preview can explain itself.
   const evidence = { refs: refs.map(itemRefKey), duplicateClass: classified.kind, evidenceTier: classified.tier };
   issues.push(makeIssue(`issue-${actionID}`, kind.category, 'warning', refs, kind.title, detail.filter(Boolean).join(' '), evidence, [actionID]));
+}
+
+const withPdfRetitles = (plan, retitle) => (retitle.length ? { ...plan, carry: { ...plan.carry, retitle } } : plan);
+
+// An attachment's title as a snapshot or a live item holds it.
+const attachmentTitleOf = (attachment) => `${attachment.fields?.title ?? getField(attachment, 'title') ?? attachment.title ?? ''}`.trim();
+
+/**
+ * The preprint's PDFs a Merges merge moves beside the published record's own, retitled to the host's
+ * "Submitted Version" where their title is generic, so the two read apart in the item pane.
+ *
+ * Zotero titles a record's only PDF "PDF" and a further one by its filename (item.js:4427-4462,
+ * 10.0.6); its downloaded copies are "Full Text" or by version (attachments.js:1935-1951). The host
+ * supplies those strings, localised; without them nothing is retitled. A PDF the merge collapses as
+ * a copy of another is not moved, and a kept record with no PDF of its own has nothing to confuse.
+ *
+ * @param {object[]} groupItems the group's snapshots, with their attachments
+ * @param {string} keptKey the kept record's key, as the merge plan chose it
+ * @param {object|null} pdfChange duplicatePdfChange's result
+ * @param {{generic: string[], submitted: string}} [titles] the host's strings
+ * @returns {{key: string, libraryID: number|null, title: string}[]}
+ */
+function preprintPdfRetitles(groupItems, keptKey, pdfChange, titles) {
+  if (!titles?.submitted || !(titles.generic || []).length) return [];
+  const kept = groupItems.find((item) => item.key === keptKey);
+  if (!(kept?.attachments || []).some(isPdf)) return [];
+  const generic = new Set(titles.generic.map((title) => `${title}`.trim()));
+  const collapsed = new Set((pdfChange?.trash || []).map((ref) => ref.key));
+  const retitled = (attachment) => isPdf(attachment) && !collapsed.has(attachment.key) && generic.has(attachmentTitleOf(attachment));
+  return groupItems
+    .filter((item) => item !== kept && item.itemType === 'preprint')
+    .flatMap((item) => (item.attachments || []).filter(retitled).map((attachment) => ({ key: attachment.key, libraryID: attachment.libraryID ?? item.libraryID ?? null, title: titles.submitted })));
 }
 
 const isOfferedGroup = (index, classifications, alreadyOffered, crossType) => crossType.offered.has(index) || (classifications[index].mergeable && !alreadyOffered.has(index));

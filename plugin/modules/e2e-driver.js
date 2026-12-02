@@ -1304,6 +1304,32 @@ function joinPath(dir, name) {
 }
 
 /**
+ * An indexed PDF on a record, written as Zotero itself leaves one: the route bench-driver.js
+ * seedSyntheticAttachments uses. The attachment item, a zero-byte file written before any text
+ * (createDirectoryForItem empties the directory it makes), then the text through setItemContent
+ * (fulltext.js:1079 in 10.0.6); processSyncedContentNow, which indexes it, is the caller's, once.
+ *
+ * @param {object} Zotero the host
+ * @param {object} record the parent, saved
+ * @param {{title: string, filename: string, text: string}} pdfFields
+ * @returns {Promise<object>} the saved attachment
+ */
+async function seedIndexedPdf(Zotero, record, { title, filename, text }) {
+  const pdf = new Zotero.Item('attachment');
+  pdf.libraryID = record.libraryID;
+  pdf.parentID = record.id;
+  pdf.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+  pdf.attachmentContentType = 'application/pdf';
+  pdf.attachmentPath = `storage:${filename}`;
+  pdf.setField('title', title);
+  await pdf.saveTx();
+  const dir = await Zotero.Attachments.createDirectoryForItem(pdf);
+  await Zotero.File.putContentsAsync(joinPath(dir, filename), '');
+  await Zotero.Fulltext.setItemContent(record.libraryID, pdf.key, { content: text, indexedPages: 1, totalPages: 1 }, 0);
+  return pdf;
+}
+
+/**
  * Seed two duplicate records, each with the same indexed PDF and one highlight on it.
  *
  * The PDF is written as Zotero itself leaves an indexed attachment, the route bench-driver.js
@@ -1341,21 +1367,12 @@ async function seedDisposablePdfDuplicatePair(rootContext) {
     }
     await record.saveTx();
 
-    const pdf = new Zotero.Item('attachment');
-    pdf.libraryID = libraryID;
-    pdf.parentID = record.id;
-    pdf.attachmentLinkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
-    pdf.attachmentContentType = 'application/pdf';
-    pdf.attachmentPath = `storage:${PDF_MERGE_FILENAME}`;
     // The survivor's copy sorts first by title. Zotero lists a record's attachments by title by
     // default (item.js:4280, 10.0.6), so the merge before the fix, choosing on a size tie by that
     // order, kept the survivor's own copy while the preview kept the other -- and between them
     // they trashed both. With equal titles the two happened to agree and the defect stayed hidden.
-    pdf.setField('title', index === PDF_MERGE_RECORDS - 1 ? 'Accepted Manuscript PDF' : 'Full Text PDF');
-    await pdf.saveTx();
-    const dir = await Zotero.Attachments.createDirectoryForItem(pdf);
-    await Zotero.File.putContentsAsync(joinPath(dir, PDF_MERGE_FILENAME), '');
-    await Zotero.Fulltext.setItemContent(libraryID, pdf.key, { content: PDF_MERGE_TEXT, indexedPages: 1, totalPages: 1 }, 0);
+    const title = index === PDF_MERGE_RECORDS - 1 ? 'Accepted Manuscript PDF' : 'Full Text PDF';
+    const pdf = await seedIndexedPdf(Zotero, record, { title, filename: PDF_MERGE_FILENAME, text: PDF_MERGE_TEXT });
 
     const annotation = new Zotero.Item('annotation');
     annotation.libraryID = libraryID;
@@ -2350,7 +2367,12 @@ const CROSS_TYPE_MERGE_SEED = Object.freeze({
   publishedDoi: '10.5555/paper-reconciler-e2e-cross-type-published',
   preprintDoi: '10.64898/paper-reconciler-e2e-cross-type-preprint',
   archiveID: 'Paper Reconciler E2E 42',
-  preprintTag: 'paper-reconciler-e2e-preprint-tag'
+  preprintTag: 'paper-reconciler-e2e-preprint-tag',
+  // Zotero's own arXiv line, as its arXiv translator writes it; the merge copies it to the kept record.
+  arxivLine: 'arXiv:2601.00042 [cs.LG]',
+  // Two different texts, so the two PDFs are not one file the merge would collapse.
+  publishedPdfText: 'Paper Reconciler disposable end to end test: the published article\'s own PDF, as set by the journal.',
+  preprintPdfText: 'Paper Reconciler disposable end to end test: the preprint\'s PDF, as first posted to the server.'
 });
 
 async function seedCrossTypeMergePair(rootContext) {
@@ -2362,9 +2384,14 @@ async function seedCrossTypeMergePair(rootContext) {
   }, { creators });
   const preprint = await seedRecord(Zotero, {
     title: CROSS_TYPE_MERGE_SEED.title, date: '2026', DOI: CROSS_TYPE_MERGE_SEED.preprintDoi,
-    repository: 'Paper Reconciler E2E Server', archiveID: CROSS_TYPE_MERGE_SEED.archiveID
+    repository: 'Paper Reconciler E2E Server', archiveID: CROSS_TYPE_MERGE_SEED.archiveID, extra: CROSS_TYPE_MERGE_SEED.arxivLine
   }, { itemType: 'preprint', creators, tag: CROSS_TYPE_MERGE_SEED.preprintTag });
-  return { records: [published, preprint], published, preprint };
+  // Each record's only PDF, titled as Zotero titles one: its own "PDF", localised.
+  const generic = Zotero.getString('file-type-pdf');
+  const publishedPdf = await seedIndexedPdf(Zotero, published, { title: generic, filename: 'published.pdf', text: CROSS_TYPE_MERGE_SEED.publishedPdfText });
+  const preprintPdf = await seedIndexedPdf(Zotero, preprint, { title: generic, filename: 'preprint.pdf', text: CROSS_TYPE_MERGE_SEED.preprintPdfText });
+  await Zotero.Fulltext.processSyncedContentNow();
+  return { records: [published, preprint], published, preprint, publishedPdf, preprintPdf };
 }
 
 // What Zotero holds after the cross-type merge, read off the live items rather than the plan.
@@ -2378,13 +2405,17 @@ function readCrossTypeMergedRecord(Zotero, seeded, change) {
     deleted: seeded.records.filter((item) => item.deleted).map((item) => item.key),
     replacedRecorded: replaced.includes(Zotero.URI.getItemURI(seeded.preprint)),
     survivorTags: survivor.getTags().map((entry) => entry.tag),
-    mergeNotes: mergeNotesOf(Zotero, survivor)
+    survivorExtra: survivor.getField('extra'),
+    mergeNotes: mergeNotesOf(Zotero, survivor),
+    keptPdfTitle: seeded.publishedPdf.getField('title'),
+    movedPdfTitle: seeded.preprintPdf.getField('title'),
+    movedPdfParent: seeded.records.find((item) => item.id === seeded.preprintPdf.parentItemID)?.key || null
   };
 }
 
 async function readCrossTypeMergeOutcome(rootContext, applyPlan) {
-  if (!canSeedRecordMerge(rootContext)) {
-    return { ran: false, reason: 'no notes, relations, hydration or apply runtime' };
+  if (!canSeedRecordMerge(rootContext) || !canSeedPdfMerge(rootContext)) {
+    return { ran: false, reason: 'no notes, relations, full-text index, hydration or apply runtime' };
   }
   const seeded = await seedCrossTypeMergePair(rootContext);
   const { plan, itemByRef, action } = await scanSeededRecords(rootContext, seeded.records, 'mergeDuplicateItems');
@@ -2402,6 +2433,7 @@ async function readCrossTypeMergeOutcome(rootContext, applyPlan) {
     summary: { applied: summary.applied, failed: summary.failed },
     published: seeded.published.key,
     preprint: seeded.preprint.key,
+    stageTitles: rootContext.attachmentStageTitles?.() ?? null,
     ...readCrossTypeMergedRecord(getZotero(rootContext), seeded, change)
   };
 }
@@ -2425,8 +2457,19 @@ function assessCrossTypeMerge(outcome = {}) {
     () => (outcome.deleted || []).includes(outcome.preprint),
     () => outcome.replacedRecorded === true,
     () => (outcome.survivorTags || []).includes(CROSS_TYPE_MERGE_SEED.preprintTag),
-    () => notes.length === 1 && notes[0].includes(CROSS_TYPE_MERGE_SEED.preprintDoi) && notes[0].includes(CROSS_TYPE_MERGE_SEED.archiveID)
+    () => notes.length === 1 && notes[0].includes(CROSS_TYPE_MERGE_SEED.preprintDoi) && notes[0].includes(CROSS_TYPE_MERGE_SEED.archiveID),
+    () => preprintValuesUnderTheirHeading(notes[0] || ''),
+    () => `${outcome.survivorExtra || ''}`.split('\n').includes(CROSS_TYPE_MERGE_SEED.arxivLine),
+    () => outcome.movedPdfParent === outcome.published,
+    () => Boolean(outcome.stageTitles?.submitted) && outcome.movedPdfTitle === outcome.stageTitles.submitted,
+    () => (outcome.stageTitles?.generic || []).includes(outcome.keptPdfTitle)
   ]);
+}
+
+// The preprint's DOI sits after the note's preprint heading, as the merge grouped it.
+function preprintValuesUnderTheirHeading(note) {
+  const at = note.indexOf(`<h3>${core.PREPRINT_STAGE_HEADING}</h3>`);
+  return at >= 0 && note.indexOf(CROSS_TYPE_MERGE_SEED.preprintDoi, at) > at;
 }
 
 async function runCrossTypeMergeLeg(rootContext, applyPlan) {

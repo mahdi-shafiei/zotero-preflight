@@ -222,3 +222,31 @@ test('a host that cannot verify content or move children has the PDF change refu
     assert.equal(Boolean(lib.pdfA.deleted), false, `without ${missing}`);
   }
 });
+
+// A Merges merge titles the preprint's moved PDF by its stage, as its preview said
+// (core/health.js preprintPdfRetitles). The title is set as the PDF is moved, inside the merge's
+// transaction, so the merge's one undo takes it back.
+const runtimeFor = (lib) => ({
+  getItemByRef: (r) => lib.items[r.key] || null,
+  getItemByID: (id) => lib.byID.get(id),
+  moveRelations: async () => {},
+  runTx: async (fn) => fn()
+});
+
+test('a merge titles the moved PDF the plan names, and no other', async () => {
+  const lib = library();
+  lib.pdfA.fields.title = 'PDF';
+  lib.pdfB.fields.title = 'PDF';
+  const retitle = [{ key: 'PDFB', libraryID: 1, title: 'Submitted Version' }];
+  await applyMergePlans([{ survivor: ref('A'), mergeFrom: [ref('B')], updates: {}, carry: { retitle } }], runtimeFor(lib));
+  assert.equal(lib.pdfB.parentItemID, 10, 'moved to the kept record');
+  assert.equal(lib.pdfB.fields.title, 'Submitted Version');
+  assert.equal(lib.pdfA.fields.title, 'PDF', 'the kept record\'s own PDF is untouched');
+});
+
+test('CONTROL: without a retitle in the plan the moved PDF keeps its title', async () => {
+  const lib = library();
+  lib.pdfB.fields.title = 'PDF';
+  await applyMergePlans([{ survivor: ref('A'), mergeFrom: [ref('B')], updates: {} }], runtimeFor(lib));
+  assert.equal(lib.pdfB.fields.title, 'PDF');
+});

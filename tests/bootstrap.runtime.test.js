@@ -1677,6 +1677,22 @@ test('every preference readHealthOptions names reaches the scan', () => {
   assert.equal(options.keptRecord, 'earliestAdded');
 });
 
+// A Merges merge titles a moved preprint PDF by its stage only where its title is one of Zotero's
+// generic ones (core/health.js preprintPdfRetitles). Those strings are Zotero's own, localised, read
+// through Zotero.getString (intl.js:128-153, 10.0.6: Fluent first, then the properties bundle).
+test('the scan is given Zotero\'s own attachment titles, localised', () => {
+  const context = makeBootstrapContext();
+  const strings = { 'file-type-pdf': 'PDF', 'attachment.fullText': 'Volltext', 'attachment.submittedVersion': 'Eingereichte Version' };
+  context.Zotero.getString = (id) => strings[id];
+  runScript(context, 'plugin/bootstrap.js');
+  const titles = context.PaperReconciler.readHealthOptions().attachmentStageTitles;
+  assert.deepEqual({ generic: [...titles.generic], submitted: titles.submitted }, { generic: ['PDF', 'Volltext', 'Full Text PDF'], submitted: 'Eingereichte Version' });
+});
+
+test('CONTROL: without Zotero.getString the scan is given no titles, so nothing is retitled', () => {
+  assert.equal(contextWithPrefs({}).readHealthOptions().attachmentStageTitles, null);
+});
+
 test('CONTROL: a Zotero without Prefs at all still yields the fallbacks', () => {
   const context = makeBootstrapContext();
   delete context.Zotero.Prefs;

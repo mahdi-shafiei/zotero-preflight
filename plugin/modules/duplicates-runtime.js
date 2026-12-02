@@ -108,7 +108,16 @@ function rewriteNoteLinks(child, duplicate, survivor, runtime) {
   runtime.replaceNoteItemKey(child, duplicate.key, survivor.key);
 }
 
-async function reparentDuplicateChildren(duplicates, survivor, runtime, savedItems) {
+const retitlesOf = (plan) => plan.carry?.retitle || [];
+
+// A moved PDF the plan titles by its stage (core/health.js preprintPdfRetitles), set before the
+// move's save so it rides the merge's transaction and its one undo.
+function retitleMovedChild(child, retitle) {
+  const entry = retitle.find((candidate) => candidate.key === child.key);
+  if (entry && typeof child.setField === 'function') child.setField('title', entry.title);
+}
+
+async function reparentDuplicateChildren(duplicates, survivor, runtime, savedItems, retitle = []) {
   if (survivor.id === undefined || survivor.id === null) {
     for (const duplicate of duplicates) {
       if (collectChildItemIDs(duplicate).length) {
@@ -120,6 +129,7 @@ async function reparentDuplicateChildren(duplicates, survivor, runtime, savedIte
   for (const duplicate of duplicates) {
     for (const child of await getChildItems(duplicate, runtime)) {
       rewriteNoteLinks(child, duplicate, survivor, runtime);
+      retitleMovedChild(child, retitle);
       child.parentItemID = survivor.id;
       await saveInsideTransaction(child, savedItems, runtime.noticeSaveOptions || null);
     }
@@ -216,7 +226,7 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
   for (const dup of duplicates) await runtime.moveRelations(dup, survivor);
   await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
-  await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems);
+  await reparentDuplicateChildren(duplicates, survivor, runtime, savedItems, retitlesOf(plan));
   await saveMergeNote(survivor, duplicates, plan.carry, runtime, savedItems);
 
   for (const dup of duplicates) {

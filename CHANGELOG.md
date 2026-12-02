@@ -75,7 +75,13 @@ All notable project changes are tracked here. The project is still pre-release a
   - the preprint goes to the Trash, with its tags, collections, notes, attachments and relations
     carried as in any merge;
   - the preprint's DOI, link, date and Extra, and its repository and archive ID, go into the note
-    "Values from merged records".
+    "Values from merged records", under their own heading, "Preprint version";
+  - the kept record gains Zotero's own `arXiv: <id> [<category>]` line in Extra, as Zotero's arXiv
+    translator writes it on a journal article, unless it already has one;
+  - in a library scan, where the preview sees attachments, a preprint PDF moved beside the published
+    record's own PDF is titled Zotero's "Submitted Version" when its title is a generic one ("PDF",
+    "Full Text", "Full Text PDF"), so the two can be told apart. Each of these is in the preview, and
+    one undo takes the merge back with all of them.
 
   The offer is safe only when both DOIs are registered and a registrar (Crossref or DataCite)
   states that the preprint is a version of the published record, each record's type agrees with its

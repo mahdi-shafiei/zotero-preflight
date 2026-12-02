@@ -106,6 +106,29 @@ function withoutArxivExtraLine(extra) {
 }
 
 /**
+ * The first line of Extra in Zotero's arXiv convention, as it stands, or ''.
+ *
+ * @param {string} extra a record's Extra
+ * @returns {string}
+ */
+function arxivExtraLine(extra) {
+  return `${extra || ''}`.split('\n').map((line) => line.trim()).find((line) => ARXIV_EXTRA_LINE_RX.test(line)) || '';
+}
+
+// arXiv's DataCite DOI, 10.48550/arXiv.<id>, which a preprint record often holds without a url.
+const ARXIV_DOI_RX = new RegExp(`^10\\.48550\\/arxiv\\.${ARXIV_ID_PART}$`, 'i');
+
+/**
+ * The arXiv id in an arXiv DOI, lowercased, or ''.
+ *
+ * @param {string} doi a DOI, bare
+ * @returns {string}
+ */
+function arxivIdOfDoi(doi) {
+  return (`${doi || ''}`.trim().match(ARXIV_DOI_RX)?.[1] || '').toLowerCase();
+}
+
+/**
  * The PDF address for an arXiv id.
  *
  * @param {string} arxivId
@@ -423,6 +446,8 @@ function openAlexMayFillBlanks(base, merged) {
 
 const arxivApi = {
   withoutArxivExtraLine,
+  arxivExtraLine,
+  arxivIdOfDoi,
   publishedDoiFrom,
   publishedDoiFromRegistries,
   extractArxivId,

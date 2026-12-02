@@ -1,6 +1,6 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('./common'), ...require('./preprints'), ...require('./openalex'), ...require('./registry'), ...require('./cited-fields') }
+  ? { ...require('./common'), ...require('./preprints'), ...require('./openalex'), ...require('./arxiv'), ...require('./registry'), ...require('./cited-fields') }
   : root.PaperReconcilerCore;
 // The title floor and its script helpers live in core/common.js, the module every other loads
 // first, because core/openalex.js needs the floor too and Zotero loads it before this file.
@@ -9,6 +9,7 @@ const { isBlank, normalizeComparisonText, hashText, isPreprintDoi, preprintSourc
   hasContinuaScript, wordCharacterCount, isDiscriminatingTitle } = core;
 // core/registry.js loads before this file (bootstrap.js's script list).
 const { verifyAgainstRegistry, registryCorrections, registryVerdict, keepsEverySurname, surnamesAgree, yearsAgree, registryDoiOf } = core;
+const { arxivExtraLine, arxivIdOfDoi } = core;
 // core/cited-fields.js loads before this file: the fields a reference cites, per item type.
 const { citedFieldsOf } = core;
 // core/openalex.js loads before this file too; its title key is the repository's comparison of text.
@@ -883,6 +884,9 @@ function noteSource({ from, fromName, replaced }) {
 // The heading of the note that keeps what a merge would discard; it also names the note in Zotero.
 const MERGE_NOTE_HEADING = 'Values from merged records';
 
+// The section of that note holding what a Merges merge keeps from the preprint it trashes.
+const PREPRINT_STAGE_HEADING = 'Preprint version';
+
 /**
  * The note that keeps a merge's dropped values: one line per value, under its field's or creator
  * role's name, with the record it came from. The host supplies the name and the escaping (Zotero's
@@ -900,7 +904,10 @@ function mergeNoteHtml(values = [], { label, escape }) {
     const { field, value } = entry;
     return `<li><strong>${escape(label(entry) || field)}</strong>: ${escape(value).replace(/\n/g, '<br/>')} <em>(${escape(noteSource(entry))})</em></li>`;
   };
-  return `<h2>${MERGE_NOTE_HEADING}</h2><ul>${values.map(line).join('')}</ul>`;
+  const list = (entries) => (entries.length ? `<ul>${entries.map(line).join('')}</ul>` : '');
+  const preprint = values.filter((value) => value.stage === 'preprint');
+  const section = preprint.length ? `<h3>${escape(PREPRINT_STAGE_HEADING)}</h3>${list(preprint)}` : '';
+  return `<h2>${MERGE_NOTE_HEADING}</h2>${list(values.filter((value) => value.stage !== 'preprint'))}${section}`;
 }
 
 // Zotero writes a manual tag with type 0 and may omit the type altogether, so an absent type is a
@@ -1022,12 +1029,28 @@ function keptInNotePart(values) {
 }
 
 function trashedInNotePart(values) {
-  if (!values.length) return [];
-  const sources = new Set(values.map(({ from }) => from.key)).size;
-  const from = sources > 1 ? `the ${sources} trashed records` : 'the trashed record';
-  return [`keep ${countOf(values.length, 'value')} from ${from} in a note: ${values.map(spokenValue).join('; ')}`];
+  const preprint = values.filter((value) => value.stage === 'preprint');
+  const others = values.filter((value) => value.stage !== 'preprint');
+  const parts = [];
+  if (others.length) {
+    const sources = new Set(others.map(({ from }) => from.key)).size;
+    const from = sources > 1 ? `the ${sources} trashed records` : 'the trashed record';
+    parts.push(`keep ${countOf(others.length, 'value')} from ${from} in a note: ${others.map(spokenValue).join('; ')}`);
+  }
+  if (preprint.length) {
+    parts.push(`keep ${countOf(preprint.length, 'value')} of the preprint in the note, under "${PREPRINT_STAGE_HEADING}": ${preprint.map(spokenValue).join('; ')}`);
+  }
+  return parts;
 }
 const countOf = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+// The preprint's PDFs a Merges merge titles by their stage (core/health.js preprintPdfRetitles).
+function retitlePart(carry) {
+  const retitle = carry.retitle || [];
+  if (!retitle.length) return [];
+  const which = retitle.length === 1 ? 'PDF' : `${retitle.length} PDFs`;
+  return [`title the preprint's ${which} ${quoted([...new Set(retitle.map((entry) => entry.title))])}`];
+}
 
 /**
  * What a merge carries onto the kept record besides its fields, in the preview's words.
@@ -1048,6 +1071,7 @@ function describeMergeCarry(carry = {}) {
   if (carry.dateAdded) parts.push(`keep the earliest date added, ${carry.dateAdded.slice(0, 10)}`);
   for (const key of carry.droppedCitationKeys || []) parts.push(`drop citation key "${key}"`);
   parts.push(...keptInNotePart(carry.droppedValues || []));
+  parts.push(...retitlePart(carry));
   parts.push('links and citations to the trashed record lead to the kept one');
   return parts;
 }
@@ -1220,15 +1244,48 @@ function buildMergePlan(group, { registry = null, keptRecord = DEFAULT_KEPT_RECO
   const { ranked, keptBecause } = rankForKeeping(group, registry, keptRecord, versionOfRecordFirst);
   const [survivor, ...donors] = ranked;
   const filledDate = moreExactDate(survivor, donors);
-  const carried = { ...mergeUpdates(survivor, donors), ...citedFills(survivor, donors), ...(filledDate ? { date: filledDate.date } : {}) };
+  const carried = mergeFills(survivor, donors, filledDate, versionOfRecordFirst);
   const verification = ownVersionVerification(survivor, registry ? verifyAgainstRegistry(survivor, carried, registry, donors) : null);
   const corrections = verification?.status === 'verified' ? registryCorrections(survivor, verification.record) : null;
   const updates = withoutCorrectedFields(carried, corrections);
   const merged = keptAsMerged(survivor, updates, corrections, filledDate);
+  const carry = mergeCarry(survivor, donors, updates, merged, corrections);
   return {
     survivor: itemRef(survivor), mergeFrom: donors.map(itemRef), updates,
-    carry: mergeCarry(survivor, donors, updates, merged, corrections), verification, corrections, keptBecause
+    carry: versionOfRecordFirst ? withPreprintStage(carry, donors) : carry, verification, corrections, keptBecause
   };
+}
+
+// What the merge writes onto the kept record from the others: blank fields, blank cited fields, a
+// more exact date, and for a Merges merge the preprint's arXiv line.
+function mergeFills(survivor, donors, filledDate, versionOfRecordFirst) {
+  const filled = { ...mergeUpdates(survivor, donors), ...citedFills(survivor, donors), ...(filledDate ? { date: filledDate.date } : {}) };
+  return versionOfRecordFirst ? withArxivLine(survivor, donors, filled) : filled;
+}
+
+// A Merges merge gives the kept record Zotero's own arXiv line in Extra, as Zotero's arXiv translator
+// writes it on a journal article (decided 2026-12-01). The preprint's line is copied as it stands, so
+// the note, which compares against the kept record as merged, does not keep it twice; failing that,
+// it is built from the preprint's arXiv id or arXiv DOI. Never a second line.
+function withArxivLine(survivor, donors, updates) {
+  const extra = updates.extra ?? survivor.extra ?? '';
+  if (arxivExtraLine(extra)) return updates;
+  const line = donors.filter((donor) => donor.itemType === 'preprint').map(preprintArxivLine).find(Boolean);
+  return line ? { ...updates, extra: isBlank(extra) ? line : `${extra}\n${line}` } : updates;
+}
+
+function preprintArxivLine(preprint) {
+  const id = preprint.arxivId || arxivIdOfDoi(preprint.DOI);
+  return arxivExtraLine(preprint.extra) || (id ? `arXiv:${id}` : '');
+}
+
+// A Merges merge keeps what the trashed preprint holds as the paper's earlier stage: the note groups
+// those values under PREPRINT_STAGE_HEADING. A value the registrar's correction replaced is the kept
+// record's own, and stays where it is.
+function withPreprintStage(carry, donors) {
+  const preprints = new Set(donors.filter((donor) => donor.itemType === 'preprint').map((donor) => donor.key));
+  const staged = (value) => (!value.replaced && preprints.has(value.from?.key) ? { ...value, stage: 'preprint' } : value);
+  return { ...carry, droppedValues: carry.droppedValues.map(staged) };
 }
 
 // Whether a registrar's record is of the kept record's own version, so that it may correct it: a
@@ -1435,6 +1492,7 @@ const duplicatesApi = {
   describeMergeCarry,
   mergeNoteHtml,
   MERGE_NOTE_HEADING,
+  PREPRINT_STAGE_HEADING,
   droppedValues,
   citedFieldsBeyondMerge,
   mergeOfferRisk,
