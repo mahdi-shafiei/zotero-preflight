@@ -3192,17 +3192,21 @@ function readKeptRecordControls(win, Zotero) {
   if (!group) return { found: false };
   const width = win.innerWidth;
   const radios = [...group.querySelectorAll('radio')];
+  const radioBoxes = radios.map((radio) => {
+    const box = radio.getBoundingClientRect();
+    return { width: box.width, right: box.right };
+  });
   return {
     found: true,
     shown: `${group.value ?? ''}`,
     stored: `${Zotero.Prefs.get(KEPT_RECORD_PREF, true) ?? ''}`,
     hasUserValue: Zotero.Prefs.prefHasUserValue?.(KEPT_RECORD_PREF, true) ?? null,
     radios: radios.length,
-    // Every choice inside the window: a label that runs off its edge cannot be read.
-    allInside: radios.length > 0 && radios.every((radio) => {
-      const box = radio.getBoundingClientRect();
-      return box.width > 0 && box.right <= width;
-    })
+    // Every choice inside the window: a label that runs off its edge cannot be read. The widths
+    // are kept beside the verdict, so a failure says by how much and on which choice.
+    allInside: radioBoxes.length > 0 && radioBoxes.every((box) => box.width > 0 && box.right <= width),
+    windowWidth: width,
+    radioBoxes
   };
 }
 

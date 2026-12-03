@@ -1779,6 +1779,9 @@ test('CONTROL: the Settings leg fails when a choice runs past the window\'s edge
   const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ rightEdge: 900 }).rootContext);
   assert.equal(outcome.opened.allInside, false);
   assert.equal(preferencesPaneLegOk(outcome), false);
+  // The widths behind the verdict, so a failure in a real Zotero says by how much and where.
+  assert.equal(outcome.opened.windowWidth, 800);
+  assert.deepEqual(outcome.opened.radioBoxes, Array(5).fill({ width: 300, right: 900 }));
 });
 
 test('the Settings leg records that it did not run where there is no pane to open', async () => {
