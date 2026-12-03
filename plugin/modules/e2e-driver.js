@@ -1417,7 +1417,8 @@ async function scanSeededRecords(rootContext, records, changeKind) {
     scope: { kind: 'selection', libraryID: records[0].libraryID, itemCount: records.length },
     options
   });
-  const { plan } = await rootContext.partitionDeclined(scanned);
+  // The commands' own step between scan and preview, which also lists the plan's file renames.
+  const { plan } = await rootContext.partitionForPreview(scanned, (ref) => rootContext.getMappedItem(itemByRef, ref));
   const carries = (candidate) => (candidate.changes || []).some((change) => change.kind === changeKind);
   return { plan, itemByRef, action: (plan.actions || []).find(carries) || null };
 }

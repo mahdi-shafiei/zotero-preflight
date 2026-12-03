@@ -57,7 +57,7 @@ function profiledPlugin({
         return plan;
       }
     },
-    partitionDeclined: async (scanned) => ({ plan: scanned, dismissed: null }),
+    partitionForPreview: async (scanned) => ({ plan: scanned, dismissed: null }),
     openPreviewThenCancel: async () => ({ ran: true, cancelled: true, loadedAfterMs: 0, selected: [] })
   };
   return { context, clock: c, spy };
