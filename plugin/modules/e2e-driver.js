@@ -1,8 +1,8 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('../core/duplicates'), ...require('../core/health'), ...require('../core/cited-fields') }
+  ? { ...require('../core/duplicates'), ...require('../core/health'), ...require('../core/cited-fields'), ...require('../core/file-renames') }
   : root.PaperReconcilerCore;
-const { itemRef, itemRefKey, findDuplicateCandidateGroups } = core;
+const { itemRef, itemRefKey, findDuplicateCandidateGroups, FILE_RENAME_SKIP } = core;
 
 const shared = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./disposable-run')
@@ -2092,12 +2092,13 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const recordMerge = await runRecordMergeLeg(rootContext, metadata.applyPlan);
   const crossTypeMerge = await runCrossTypeMergeLeg(rootContext, metadata.applyPlan);
   const fileRename = await runFileRenameLeg(rootContext, metadata.applyPlan);
+  const listedRename = await runListedRenameLeg(rootContext, metadata.applyPlan);
   const attachmentSize = await runAttachmentSizeLeg(rootContext);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...fileRename, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...fileRename, ...listedRename, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -2481,9 +2482,10 @@ async function runCrossTypeMergeLeg(rootContext, applyPlan) {
 // ---------------------------------------------------------------------------------------------
 // The file-rename leg. Zotero renames a record's PDF when the record's metadata changes
 // (autoRenameFiles.onMetadataChange, on by default: defaults/preferences/zotero.js:40, 10.0.6),
-// unless the change's notice says skipRenameFile (renameFiles.mjs:213-224). A plugin apply is
-// previewed and lists no renames, so a corrected title must leave the file's name alone; only a real
-// Zotero runs that observer. A control record retitled by a plain host save shows the observer is
+// unless the change's notice says skipRenameFile (renameFiles.mjs:213-224). A plugin apply makes
+// only the renames its plan lists, and this plan lists none, so a corrected title must leave the
+// file's name alone; only a real Zotero runs that observer. The listed-rename leg below is the other
+// half: a rename the plan does list. A control record retitled by a plain host save shows the observer is
 // armed in this profile -- without it, an unchanged name would prove nothing.
 const FILE_RENAME_SEED = Object.freeze({
   title: 'Paper Reconciler Disposable E2E Record Whose PDF Is Named From Its Metadata',
@@ -2581,6 +2583,126 @@ function assessFileRename(outcome = {}) {
 async function runFileRenameLeg(rootContext, applyPlan) {
   const fileRenameOutcome = await readFileRenameOutcome(rootContext, applyPlan);
   return { fileRenameOutcome, fileRenameOk: assessFileRename(fileRenameOutcome) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The listed-rename leg. Three records, each retitled by one change of one plan, each with a PDF:
+// one named from its metadata, which the plan lists for renaming (core/file-renames.js); one named
+// the same way whose new name already exists in its folder, which the plan holds back; one named by
+// hand, which Zotero's rule never renames and the plan never lists. The plan goes through the
+// commands' own listing step (bootstrap partitionForPreview) and their apply runtime, so a real
+// Zotero's clone, file naming, file system and renameFileFromParent are what is exercised. The
+// first record's change is applied last, so Zotero's Undo of it is the top of the stack, and Undo
+// renames its file back through Zotero's own observer (measured on 10.0.6 before this was built).
+const LISTED_RENAME_SEED = Object.freeze({
+  probeTitle: 'Paper Reconciler Disposable E2E Listed Rename',
+  probeCorrected: 'Paper Reconciler Disposable E2E Listed Rename Corrected',
+  takenTitle: 'Paper Reconciler Disposable E2E Rename Whose New Name Is Taken',
+  takenCorrected: 'Paper Reconciler Disposable E2E Rename Whose New Name Is Taken Corrected',
+  manualTitle: 'Paper Reconciler Disposable E2E Hand Named File',
+  manualCorrected: 'Paper Reconciler Disposable E2E Hand Named File Corrected',
+  manualFilename: 'my reading copy.pdf'
+});
+
+function titleFixAction(id, record, title) {
+  const ref = itemRef(record);
+  return { id, category: 'metadata', risk: 'safe', label: 'Corrects the title', itemRefs: [ref], changes: [{ kind: 'setFields', itemRef: ref, fields: { title } }] };
+}
+
+function listedRenamePlan(seeds) {
+  const ref = itemRef(seeds.probe.record);
+  return {
+    id: 'e2e-listed-rename',
+    scope: { kind: 'selection', libraryID: ref.libraryID, itemCount: 3 },
+    summary: { issueCount: 0, actionCount: 3, byCategory: { metadata: 3 } },
+    issues: [],
+    actions: [
+      titleFixAction('listed-rename-taken', seeds.taken.record, LISTED_RENAME_SEED.takenCorrected),
+      titleFixAction('listed-rename-manual', seeds.manual.record, LISTED_RENAME_SEED.manualCorrected),
+      titleFixAction('listed-rename-probe', seeds.probe.record, LISTED_RENAME_SEED.probeCorrected)
+    ]
+  };
+}
+
+// A metadata-named PDF whose name after the correction is already a file in its folder.
+async function seedTakenRecord(Zotero) {
+  const seeded = await seedAutoNamedRecord(Zotero, LISTED_RENAME_SEED.takenTitle);
+  const corrected = seeded.record.clone(null, { skipTags: true, includeCollections: false });
+  corrected.setField('title', LISTED_RENAME_SEED.takenCorrected);
+  const takenName = `${Zotero.Attachments.getFileBaseNameFromItem(corrected, { attachmentTitle: seeded.pdf.getField('title') })}.pdf`;
+  await Zotero.File.putContentsAsync(joinPath(Zotero.Attachments.getStorageDirectory(seeded.pdf).path, takenName), '');
+  return seeded;
+}
+
+async function seedHandNamedRecord(Zotero) {
+  const record = await seedRecord(Zotero, { title: LISTED_RENAME_SEED.manualTitle, date: '2026' }, { creators: [FILE_RENAME_SEED.creator] });
+  const pdf = await seedIndexedPdf(Zotero, record, { title: Zotero.getString('file-type-pdf'), filename: LISTED_RENAME_SEED.manualFilename, text: 'Paper Reconciler e2e listed-rename leg: a hand-named file.' });
+  return { record, pdf, filename: LISTED_RENAME_SEED.manualFilename };
+}
+
+function canRunListedRename(rootContext, Zotero) {
+  return canRunFileRename(rootContext, Zotero) && typeof rootContext.partitionForPreview === 'function'
+    && typeof rootContext.repairApplyRuntime === 'function' && typeof Zotero?.UndoHistory?.undo === 'function';
+}
+
+// Zotero's Undo of the top entry, and whether it renamed the file back.
+async function undoAndHear(Zotero, pdf) {
+  const heard = attachmentModified(Zotero, pdf);
+  const undone = await Zotero.UndoHistory.undo();
+  await heard;
+  return { undone: undone === true, nameAfterUndo: pdf.attachmentFilename };
+}
+
+const renamesOf = (plan, id) => plan.actions.find((action) => action.id === id) || {};
+
+async function readListedRenameOutcome(rootContext, applyPlan) {
+  const Zotero = getZotero(rootContext);
+  if (!canRunListedRename(rootContext, Zotero)) return { ran: false, reason: 'no PDF seeding, file naming, listing step or undo' };
+  const seeds = {
+    taken: await seedTakenRecord(Zotero),
+    manual: await seedHandNamedRecord(Zotero),
+    probe: await seedAutoNamedRecord(Zotero, LISTED_RENAME_SEED.probeTitle)
+  };
+  const byRef = new Map(Object.values(seeds).map((seed) => [itemRefKey(itemRef(seed.record)), seed.record]));
+  const lookup = (ref) => byRef.get(itemRefKey(ref)) || null;
+  const { plan } = await rootContext.partitionForPreview(listedRenamePlan(seeds), lookup);
+  const summary = await applyPlan({ plan, selectedActionIDs: plan.actions.map((action) => action.id), runtime: rootContext.repairApplyRuntime(lookup) });
+  const probe = renamesOf(plan, 'listed-rename-probe');
+  const nameAfterApply = seeds.probe.pdf.attachmentFilename;
+  return {
+    ran: true,
+    summary: { applied: summary.applied, failed: summary.failed, renamedFiles: summary.renamedFiles },
+    probe: { seededName: seeds.probe.filename, listed: (probe.fileRenames || []).map(({ from, to }) => ({ from, to })), nameAfterApply, ...(await undoAndHear(Zotero, seeds.probe.pdf)) },
+    taken: { seededName: seeds.taken.filename, held: (renamesOf(plan, 'listed-rename-taken').fileRenameSkips || []).map((skip) => skip.reason), nameAfterApply: seeds.taken.pdf.attachmentFilename },
+    manual: { seededName: seeds.manual.filename, listedCount: (renamesOf(plan, 'listed-rename-manual').fileRenames || []).length, nameAfterApply: seeds.manual.pdf.attachmentFilename }
+  };
+}
+
+/**
+ * Did the plan list exactly the rename Zotero's rule makes, did the apply make it to the listed
+ * name, did Zotero's Undo rename it back -- and were the held-back and hand-named files untouched?
+ *
+ * @param {object} outcome readListedRenameOutcome's result
+ * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
+ *   run-zotero-e2e.sh refuses in a real host
+ */
+function assessListedRename(outcome = {}) {
+  if (outcome.ran !== true) return true;
+  const { summary, probe, taken, manual } = outcome;
+  const listed = probe?.listed?.[0];
+  return allHold([
+    () => summary?.applied === 3 && summary?.failed === 0 && summary?.renamedFiles === 1,
+    () => probe.listed.length === 1 && listed.from === probe.seededName && listed.to !== probe.seededName,
+    () => probe.nameAfterApply === listed.to,
+    () => probe.undone === true && probe.nameAfterUndo === probe.seededName,
+    () => taken.held.length === 1 && taken.held[0] === FILE_RENAME_SKIP.NAME_TAKEN && taken.nameAfterApply === taken.seededName,
+    () => manual.listedCount === 0 && manual.nameAfterApply === manual.seededName
+  ]);
+}
+
+async function runListedRenameLeg(rootContext, applyPlan) {
+  const listedRenameOutcome = await readListedRenameOutcome(rootContext, applyPlan);
+  return { listedRenameOutcome, listedRenameOk: assessListedRename(listedRenameOutcome) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2835,7 +2957,7 @@ function e2eResult(parts) {
 
 function e2eOk(parts) {
   return allHold([
-    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'crossTypeMergeOk', 'fileRenameOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
+    'metadataOk', 'duplicatesOk', 'pdfMergeOk', 'recordMergeOk', 'crossTypeMergeOk', 'fileRenameOk', 'listedRenameOk', 'attachmentSizeOk', 'undoOk', 'conversionOk', 'venueOk', 'titleCreatorOk',
     'sharedValueOk', 'contradictionOk', 'linkageOk', 'citationKeyOk', 'reviewCollectionOk', 'rollbackOk', 'noticeOk', 'previewOk', 'progressOk',
     'scanProgressOk', 'preferencesPaneOk'
   ].map((name) => () => parts[name]));
@@ -2848,6 +2970,7 @@ function legSections(parts) {
     recordMerge: { outcome: parts.recordMergeOutcome, recordMergeOk: parts.recordMergeOk },
     crossTypeMerge: { outcome: parts.crossTypeMergeOutcome, crossTypeMergeOk: parts.crossTypeMergeOk },
     fileRename: { outcome: parts.fileRenameOutcome, fileRenameOk: parts.fileRenameOk },
+    listedRename: { outcome: parts.listedRenameOutcome, listedRenameOk: parts.listedRenameOk },
     attachmentSize: { outcome: parts.attachmentSizeOutcome, attachmentSizeOk: parts.attachmentSizeOk },
     venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
     titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
@@ -3318,6 +3441,7 @@ const api = {
   assessCrossTypeMerge,
   CROSS_TYPE_MERGE_SEED,
   assessFileRename,
+  assessListedRename,
   FILE_RENAME_SEED,
   PDF_MERGE_RECORDS,
   SCAN_RECORDS,

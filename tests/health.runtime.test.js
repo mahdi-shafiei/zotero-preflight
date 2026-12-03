@@ -80,6 +80,8 @@ test('applyRepairPlan applies selected write actions inside transactions and use
     applied: 1,
     skipped: 0,
     failed: 0,
+    // The plan lists no file renames, so none is made (tests/apply-file-renames.test.js).
+    renamedFiles: 0,
     results: [{ actionID: 'metadata-A', status: 'applied', appliedChanges: 2 }]
   });
 });

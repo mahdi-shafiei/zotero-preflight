@@ -602,7 +602,7 @@ function fakePlugin({ ids = [1, 2, 3], actions = 4, calls = [] } = {}) {
       PaperReconcilerCore: {
         createHealthScan: async ({ items }) => { calls.push(`scan:${items.length}`); clock.advance(50); return plan; }
       },
-      partitionDeclined: async (scanned) => { calls.push('partition'); return { plan: scanned, dismissed: null }; },
+      partitionForPreview: async (scanned) => { calls.push('partition'); return { plan: scanned, dismissed: null }; },
       openPreviewThenCancel: async (_root, _options, shown) => {
         calls.push(`preview:${shown.actions.length}`);
         clock.advance(40);
@@ -635,6 +635,30 @@ test('a measured scan runs the command\'s phases in order and times each one', a
   assert.equal(run.scannedItems, 3);
   assert.equal(run.actions, 4);
   assert.equal(run.previewCancelled, true);
+});
+
+// The scan's partition step lists the plan's file renames (bootstrap partitionForPreview), so a run
+// says how many it listed and how many it held back, by reason: over a library copy without its
+// files every rename reads as held back, and only these counts show the listing ran at all.
+test('a measured scan reports the file renames its plan listed and held back, by reason', async () => {
+  const { context, clock, plan } = fakePlugin();
+  const rename = { from: 'a.pdf', to: 'b.pdf' };
+  context.partitionForPreview = async (scanned) => ({
+    plan: {
+      ...scanned,
+      actions: scanned.actions.map((action, index) => ({
+        ...action,
+        fileRenames: index === 0 ? [rename] : [],
+        fileRenameSkips: index > 0 ? [{ ...rename, reason: index === 1 ? 'missing' : 'moves' }] : []
+      }))
+    },
+    dismissed: null
+  });
+  const run = await measureLibraryScan(context, { libraryID: 1, now: clock.now });
+  assert.equal(plan.actions.length, 4);
+  assert.deepEqual(run.fileRenames, { listed: 1, heldBack: { missing: 1, moves: 2 } });
+  const none = await measureLibraryScan(fakePlugin().context, { libraryID: 1, now: clock.now });
+  assert.deepEqual(none.fileRenames, { listed: 0, heldBack: {} }, 'CONTROL: a plan with no renames says zero, not nothing');
 });
 
 test('a measured scan names each phase as it starts, and says when it is done', async () => {

@@ -121,6 +121,8 @@ var PaperReconciler = {
     'core/item-types.js',
     'core/health.js',
     'core/declined.js',
+    // After core/duplicates.js, which it reads at load time.
+    'core/file-renames.js',
     'core/patents.js',
     'modules/arxiv.js',
     'modules/registry-lookup.js',
@@ -130,6 +132,8 @@ var PaperReconciler = {
     'modules/notice-batcher.js',
     'modules/notice-delivery.js',
     'modules/health-runtime.js',
+    // After health-runtime.js and duplicates-runtime.js, whose previewRecordChanges it reads at load time.
+    'modules/file-rename-runtime.js',
     'modules/dialog-utils.js',
     'modules/openalex-update.js',
     // After core/health.js, whose plan builders it reads at load time.
@@ -187,6 +191,7 @@ var PaperReconciler = {
   // Names this file reads off `this` or off the shared namespace, which only a loaded module can
   // supply. Derived from bootstrap's own call sites rather than from memory.
   requiredModuleMethods: [
+    'annotateFileRenames',
     'applyMergePlans',
     'applyRepairPlan',
     'buildMergePlans',
@@ -204,6 +209,8 @@ var PaperReconciler = {
     'openRepairPlanDialog',
     'mergePreviewLabels',
     'previewMergePlans',
+    'writeSurvivorFields',
+    'renameListedFile',
     'runBoundedTasks',
     'startDisposableBench',
     'startDisposableE2E'
@@ -248,6 +255,16 @@ var PaperReconciler = {
     'yearsAgree',
     'registryDoiOf',
     'mergeOfferRisk',
+    'fileRenameTargets',
+    'mergedAwayRefs',
+    'movesAttachments',
+    'fileRenameCandidate',
+    'fileRenameDecision',
+    'withFileRenames',
+    'fileRenameRecheck',
+    'describeFileRename',
+    'describeFileRenameSkip',
+    'FILE_RENAME_SKIP',
     'isMergeOffer',
     'MERGE_OFFER_LABEL',
     'MERGES_LABEL',
@@ -627,6 +644,50 @@ var PaperReconciler = {
   // The same single read, returning both halves: the findings still on offer, and the ones this
   // user declined earlier so the preview can offer them back. One read rather than two, because
   // reading twice could disagree with itself if the file changed in between.
+  /**
+   * The findings still on offer and the declined ones, with the offered changes' file renames
+   * listed on them (modules/file-rename-runtime.js), so the preview shows every rename the apply
+   * may make.
+   *
+   * @param {object} plan a scanned repair plan
+   * @param {Function} getItemByRef the live Zotero item for a plan's item ref
+   * @returns {Promise<{plan: object, dismissed: object}>}
+   */
+  async partitionForPreview(plan, getItemByRef) {
+    const { plan: offered, dismissed } = await this.partitionDeclined(plan);
+    return { plan: await this.annotateFileRenames(offered, this.fileRenameHost(getItemByRef)), dismissed };
+  },
+
+  /**
+   * What file-rename-runtime.js needs from Zotero: its rename preference and template, the plan's
+   * item lookup, the apply's own field writers for previewing a change, the file system, and
+   * Zotero's renameFileFromParent.
+   *
+   * @param {Function} getItemByRef the live Zotero item for a plan's item ref
+   * @returns {object}
+   */
+  fileRenameHost(getItemByRef) {
+    return {
+      Zotero,
+      getItemByRef,
+      renamesOnMetadataChange: Zotero.Prefs.get('autoRenameFiles.onMetadataChange') === true,
+      previewRuntime: {
+        resolveField: (item, field) => this.resolveZoteroField(item, field),
+        resolveItemTypeID: (typeName) => this.resolveZoteroItemTypeID(typeName),
+        writeSurvivorFields: (survivor, plan) => this.writeSurvivorFields(survivor, plan)
+      },
+      pathExists: (path) => IOUtils.exists(path),
+      siblingPath: (path, name) => PathUtils.join(PathUtils.parent(path), name),
+      renameFileFromParent: (attachment) => zoteroRenameFiles().renameFileFromParent(attachment),
+      yieldOptions: this.readApplyYieldOptions()
+    };
+  },
+
+  // The apply's half: each rename the preview listed, made after its change commits.
+  fileRenameApplyRuntime(getItemByRef) {
+    return { renameListedFile: (rename) => this.renameListedFile(rename, this.fileRenameHost(getItemByRef)) };
+  },
+
   async partitionDeclined(plan) {
     const nothing = { ...plan, issues: [], actions: [], summary: { issueCount: 0, actionCount: 0 } };
     try {
@@ -908,7 +969,9 @@ var PaperReconciler = {
       itemTypeSchema: this.itemTypeSchema(),
       scope: selectionScope(items)
     });
-    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
+    const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
+    const getItemByRef = (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref));
+    const { plan, dismissed: dismissedPlan } = await this.partitionForPreview(scanned, getItemByRef);
     Zotero.debug(`Paper Reconciler duplicate plan: ${plan.actions?.length || 0} actions over ${items.length} items`);
     if (!plan.actions?.length && !dismissedPlan.actions?.length) {
       Zotero.alert(null, 'Paper Reconciler', 'No duplicate groups found for the selected items.');
@@ -920,11 +983,10 @@ var PaperReconciler = {
     await this.restoreDismissed(dismissedPlan, restored);
     if (!selectedActionIDs.length) return;
 
-    const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
     const summary = await this.applyWithProgress({
       plan,
       selectedActionIDs,
-      runtime: this.repairApplyRuntime((ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref))),
+      runtime: this.repairApplyRuntime(getItemByRef),
       title: 'Applying duplicate repairs',
       done: 'Duplicate repairs complete'
     });
@@ -944,7 +1006,8 @@ var PaperReconciler = {
     runtime.isCancelled = () => progress?.isStopRequested() === true;
 
     const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
-    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scannedOpenAlex);
+    const getItemByRef = (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref));
+    const { plan, dismissed: dismissedPlan } = await this.partitionForPreview(scannedOpenAlex, getItemByRef);
     if (runtime.isCancelled()) {
       this.endRun(progress, 'OpenAlex metadata lookup cancelled.');
       return;
@@ -962,10 +1025,7 @@ var PaperReconciler = {
     const summary = await this.applyWithProgress({
       plan,
       selectedActionIDs,
-      runtime: {
-        ...runtime,
-        getItemByRef: (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref))
-      },
+      runtime: { ...runtime, getItemByRef, ...this.fileRenameApplyRuntime(getItemByRef) },
       title: 'Applying OpenAlex updates',
       done: 'OpenAlex update complete'
     });
@@ -1166,7 +1226,8 @@ var PaperReconciler = {
       scope,
       options: { resolveRegistryRecords: (dois) => this.resolveRegistryRecords(dois), ...options }
     });
-    const { plan, dismissed: dismissedPlan } = await this.partitionDeclined(scanned);
+    const getItemByRef = (ref) => this.getMappedItem(itemByRef, ref);
+    const { plan, dismissed: dismissedPlan } = await this.partitionForPreview(scanned, getItemByRef);
     // Said out loud, as the OpenAlex and duplicate commands already do: an empty scan used to end
     // with no window and no message, which reads as a command that never ran. A plan whose every
     // finding was dismissed still opens, because those findings can be restored there.
@@ -1182,7 +1243,7 @@ var PaperReconciler = {
     const summary = await this.applyWithProgress({
       plan,
       selectedActionIDs,
-      runtime: this.repairApplyRuntime((ref) => this.getMappedItem(itemByRef, ref)),
+      runtime: this.repairApplyRuntime(getItemByRef),
       title: 'Applying repairs',
       done: 'Library health repairs complete'
     });
@@ -1287,6 +1348,7 @@ var PaperReconciler = {
       moveRelations: (from, to, saveOptions) => this.moveRelations(from, to, saveOptions),
       replaceNoteItemKey: (note, fromKey, toKey) => this.replaceNoteItemKey(note, fromKey, toKey),
       buildMergeNote: (survivor, values, duplicates) => this.buildMergeNote(survivor, values, duplicates),
+      ...this.fileRenameApplyRuntime(getItemByRef),
       ...this.noticeDeliveryRuntime()
     };
   },
@@ -2057,6 +2119,13 @@ function selectedItemsOrAlert() {
     return null;
   }
   return items;
+}
+
+// Zotero's own rename module, read when a rename is made (renameFiles.mjs, Zotero 10.0.6). A plugin
+// scope may lack ChromeUtils, so the main window's is the fallback, as Zotero's own windows have it.
+function zoteroRenameFiles() {
+  const chromeUtils = typeof ChromeUtils !== 'undefined' ? ChromeUtils : Zotero.getMainWindow()?.ChromeUtils;
+  return chromeUtils.importESModule('chrome://zotero/content/renameFiles.mjs');
 }
 
 function selectionScope(items) {

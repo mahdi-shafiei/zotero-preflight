@@ -60,9 +60,26 @@ The buttons:
 | Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
 | Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
 
-Applying never renames a file. By default Zotero renames a record's PDF when the record's metadata
-changes; the preview does not list such renames, so the plugin asks Zotero to skip them for its own
-changes. To rename files after a fix, use Zotero's own **Rename File from Parent Metadata**.
+Applying renames only the files the preview lists. By default Zotero renames a record's file when
+the record's metadata changes and the file is still named from that metadata. Where a change would
+do that, its row says so: *rename the file "Smith - 2024 - Title - ProQuest.pdf" to "Smith - 2024 -
+Title.pdf" as Zotero names files*. The plugin makes that rename with Zotero's own **Rename File from
+Parent Metadata** after the change is written, and Zotero's **Undo** for the change renames the file
+back. A file you named yourself is never renamed, and nothing is renamed when **Automatically rename
+files** is off in Zotero's file renaming settings, or when Zotero's hidden
+`autoRenameFiles.onMetadataChange` preference is.
+
+A rename Zotero would make is held back, and the row says why, when:
+
+- the change moves, merges or edits attachments, so which file is the record's main one is only
+  known once the change is applied (most merges of a record that has its own files);
+- the file is not on this computer, or cannot be edited in its library;
+- a file of the new name is already in its folder, where Zotero would add " 2" to the name;
+- more than one selected change would rename the same file.
+
+Use **Rename File from Parent Metadata** to rename such a file yourself. Undo is Zotero's: it
+holds the last 100 changes and is cleared when a sync brings in changes from elsewhere. Other
+add-ons that rename files when a record changes are not covered by this.
 
 A rule the scan cut lists its first rows and says *"The scan found 14,286; the preview lists the
 first 5,000"*. The setting that sets that number is in the [setup guide](setup.md#scan-limits).

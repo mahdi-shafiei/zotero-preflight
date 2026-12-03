@@ -167,19 +167,53 @@ const CHANGE_APPLIERS = new Map([
   ['addToReviewCollection', applyAddToReviewCollection]
 ]);
 
+// The appliers that write a record's own fields, which are what its file name is built from.
+const RECORD_FIELD_KINDS = new Set(['setFields', 'setItemType', 'setCreators', 'removeExtraLines']);
+
+/**
+ * Write one action's changes to one record onto an unsaved copy of it, with the apply's own
+ * appliers, so the copy holds the record as the action would leave it.
+ *
+ * This is how a preview learns what the record's file would be named after the change
+ * (core/file-renames.js). A second reading of the plan would be a second interpreter of it, free
+ * to disagree with the apply; these are the functions the apply runs. A merge's writes to the kept
+ * record come from runtime.writeSurvivorFields, which is the merge's own writer
+ * (modules/duplicates-runtime.js). Nothing is saved, and no other record is touched.
+ *
+ * @param {object} action a repair action
+ * @param {object} recordRef the record to write
+ * @param {object} item the unsaved copy to write onto
+ * @param {object} runtime resolveField, resolveItemTypeID and writeSurvivorFields
+ * @returns {object} the copy
+ */
+function previewRecordChanges(action, recordRef, item, runtime = {}) {
+  const key = itemRefKey(recordRef);
+  const onRecord = (ref) => Boolean(ref) && itemRefKey(ref) === key;
+  const previewRuntime = { ...runtime, getItemByRef: (ref) => (onRecord(ref) ? item : null) };
+  for (const change of action.changes || []) {
+    if (RECORD_FIELD_KINDS.has(change.kind) && onRecord(change.itemRef)) {
+      CHANGE_APPLIERS.get(change.kind)(change, previewRuntime, new Map());
+    } else if (change.kind === 'mergeDuplicateItems' && onRecord(mergePlanOfChange(change).survivor)) {
+      runtime.writeSurvivorFields(item, mergePlanOfChange(change));
+    }
+  }
+  return item;
+}
+
 async function applyChange(change, runtime, touched, tally) {
   const applier = CHANGE_APPLIERS.get(change.kind);
   if (!applier) throw new Error(`unsupported repair action kind: ${change.kind}`);
   return applier(change, runtime, touched, tally);
 }
 
+// A merge change carries its plan, or, from older planners, the plan's three fields on itself.
+function mergePlanOfChange(change) {
+  return change.plan || { survivor: change.survivor, mergeFrom: change.mergeFrom, updates: change.updates || {} };
+}
+
 async function applyMergeDuplicateItems(change, runtime, touched, tally) {
   if (typeof runtime.applyMergePlans !== 'function') throw new Error('mergeDuplicateItems requires runtime.applyMergePlans');
-  const merged = await runtime.applyMergePlans([change.plan || {
-    survivor: change.survivor,
-    mergeFrom: change.mergeFrom,
-    updates: change.updates || {}
-  }], runtime);
+  const merged = await runtime.applyMergePlans([mergePlanOfChange(change)], runtime);
   // The merge writes its own items and does not add them to `touched`, so what it wrote has to
   // come back from applyMergePlans to be counted in this action's undo label. Prefer the
   // identities: a duplicates action carries a mergeAttachmentMetadata change alongside the
@@ -460,7 +494,7 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
   // `stopReason` is set once a failed change's items could not be put back; nothing after it is
   // attempted.
-  const run = { runtime, runTx, results: [], stopReason: null, notices: noticeBatching(runtime) };
+  const run = { runtime, runTx, results: [], stopReason: null, notices: noticeBatching(runtime), renames: [] };
 
   try {
     for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
@@ -471,8 +505,34 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
     // Whatever was committed is heard, even when the apply ends early.
     if (run.notices) await run.notices.finish();
   }
+  await makeListedRenames(run);
 
   return applySummary(run.results, selectedActionIDs.length, selected.length);
+}
+
+/**
+ * Make the file renames the preview listed for the changes that applied, now that they are
+ * committed and announced.
+ *
+ * After the apply rather than inside each change: a rename is Zotero's own transaction
+ * (renameAttachmentFile saves the attachment alone), so it cannot join the change's, and making
+ * it once the change is committed means a rename can never be the reason a change failed. Each
+ * outcome is kept on its change's result; a host without renameListedFile makes none and says so.
+ *
+ * @param {object} run the apply's state: runtime, results, and the renames waiting to be made
+ * @returns {Promise<void>}
+ */
+async function makeListedRenames(run) {
+  const renameFile = run.runtime.renameListedFile;
+  for (const { action, index } of run.renames) {
+    const fileRenames = [];
+    for (const rename of action.fileRenames) {
+      fileRenames.push(typeof renameFile === 'function'
+        ? await renameFile(rename)
+        : { ...rename, renamed: false, reason: 'this host cannot rename files' });
+    }
+    run.results[index] = { ...run.results[index], fileRenames };
+  }
 }
 
 // One place a result is kept, so the progress window hears every outcome the summary counts.
@@ -531,6 +591,7 @@ async function applyInOwnTransaction(action, run) {
       stageActionUndo(runtime, applied);
     });
     recordResult(run, action, { actionID: action.id, status: 'applied', appliedChanges });
+    if (action.fileRenames?.length) run.renames.push({ action, index: run.results.length - 1 });
     // Held, not delivered: the whole apply is announced once, in the `finally` below. Nothing
     // is delivered while one of these transactions is open: that is not allowed.
     if (notices) await notices.committed(queue);
@@ -555,6 +616,7 @@ function applySummary(results, selectedCount, foundCount) {
     applied: results.filter((result) => result.status === 'applied').length,
     skipped: results.filter((result) => result.status === 'skipped').length + Math.max(0, selectedCount - foundCount),
     failed: results.filter((result) => result.status === 'failed').length,
+    renamedFiles: results.flatMap((result) => result.fileRenames || []).filter((rename) => rename.renamed).length,
     results
   };
 }
@@ -605,6 +667,7 @@ async function runBoundedTasks(items = [], worker, { concurrency = 1, isCancelle
 
 const healthRuntimeApi = {
   applyRepairPlan,
+  previewRecordChanges,
   runBoundedTasks,
   UNDO_ACTION_REPAIR_METADATA,
   UNDO_ACTION_MERGE_DUPLICATES

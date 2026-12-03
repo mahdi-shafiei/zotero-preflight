@@ -6,6 +6,18 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Added
 
+- **The preview lists the file renames a fix causes, and the apply makes them.** Zotero renames a
+  record's file when its metadata changes and the file is still named from that metadata; since the
+  plugin tells Zotero not to do that for its own writes, a fixed title left the file under the old
+  name. Each such rename is now on the change's row, made after the change is written with Zotero's
+  own rename, and read back; Zotero's Undo for the change renames the file back. A rename is held
+  back, with the reason on the row, when the change moves or merges attachments, the file is missing
+  or not editable, the new name is already taken, or two selected changes would rename the same
+  file. A scratch probe of these rules (not this code) over a full library copy, with each file
+  checked on disk, counted 146 renames Zotero's rule would make across every change the scan offers:
+  24 would be listed (23 title-site-name fixes, 1 merge) and 122 held back because their merge moves
+  attachments.
+
 - **A merge corrects the kept record from its DOI's registrar first.** Before a merge offer is
   shown, the scan and Reconcile Duplicates look up the kept record's DOI (or arXiv id) at Crossref
   and DataCite, in batches, a second apart, with no contact details sent. Where that record is

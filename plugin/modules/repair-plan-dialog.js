@@ -1,8 +1,11 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
-  ? { ...require('../core/duplicates'), ...require('../core/health') }
+  ? { ...require('../core/duplicates'), ...require('../core/health'), ...require('../core/file-renames') }
   : root.PaperReconcilerCore;
-const { itemRefKey, isRecordMap, isReportOnlyAction, recordName, ruleNameOf, describeMergeCarry } = core;
+const {
+  itemRefKey, isRecordMap, isReportOnlyAction, recordName, ruleNameOf, describeMergeCarry,
+  describeFileRename, describeFileRenameSkip
+} = core;
 
 const DIALOG_FEATURES = 'chrome,modal,centerscreen,resizable=yes,width=900,height=620';
 
@@ -109,10 +112,15 @@ const CHANGE_DESCRIBERS = new Map([
   ['reportOnly', (change) => `${change.reason || 'reported only'}`]
 ]);
 
+// The file renames a change causes are part of what the user agrees to, so they are on its row:
+// each listed rename, and each rename Zotero's rule would make that is held back, with why
+// (core/file-renames.js).
 function changeSummary(action = {}, records = null) {
-  const parts = (action.changes || [])
-    .map((change) => changeDescription(change, records))
-    .filter(Boolean);
+  const parts = [
+    ...(action.changes || []).map((change) => changeDescription(change, records)),
+    ...(action.fileRenames || []).map(describeFileRename),
+    ...(action.fileRenameSkips || []).map(describeFileRenameSkip)
+  ].filter(Boolean);
   return parts.length ? parts.join('; ') : 'No changes';
 }
 

@@ -1,0 +1,79 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { applyRepairPlan } = require('../plugin/modules/health-runtime');
+
+// A listed file rename is made after its change has committed and the apply's notices are out,
+// and only for a change that was ticked and applied. Each rename's outcome is kept on that
+// change's result, which is what the closing summary reports.
+
+const ref = (key) => ({ libraryID: 1, key });
+
+function item(key) {
+  return { key, libraryID: 1, fields: {}, setField(f, v) { this.fields[f] = v; }, getField(f) { return this.fields[f] ?? ''; }, async save() {} };
+}
+
+const rename = (key) => ({ recordRef: ref(key), attachmentRef: ref(`${key}-PDF`), from: `${key} old.pdf`, to: `${key} new.pdf`, retitles: false });
+
+function fix(key, { listed = true } = {}) {
+  return {
+    id: `fix-${key}`, category: 'metadata', risk: 'safe', label: key, itemRefs: [ref(key)],
+    changes: [{ kind: 'setFields', itemRef: ref(key), fields: { title: 'New' } }],
+    ...(listed ? { fileRenames: [rename(key)], fileRenameSkips: [] } : {})
+  };
+}
+
+function runtimeFor(keys, events, renameListedFile) {
+  const items = new Map(keys.map((key) => [key, item(key)]));
+  return {
+    getItemByRef: (r) => items.get(r.key) || null,
+    discardUnsavedChanges: async () => {},
+    createNotifierQueue: () => ({ size: 1 }),
+    deliverNotices: async () => { events.push('notices delivered'); },
+    renameListedFile: renameListedFile || (async (listed) => { events.push(`rename ${listed.recordRef.key}`); return { ...listed, renamed: true }; })
+  };
+}
+
+const planOf = (actions) => ({ id: 'p', scope: { kind: 'selection' }, issues: [], actions });
+
+test('listed renames run after the apply\'s notices are delivered, and each outcome is on its change\'s result', async () => {
+  const events = [];
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), fix('B')]), selectedActionIDs: ['fix-A', 'fix-B'], runtime: runtimeFor(['A', 'B'], events) });
+  assert.deepEqual(events, ['notices delivered', 'rename A', 'rename B']);
+  assert.deepEqual(summary.results.map((r) => r.fileRenames.map((f) => [f.to, f.renamed])), [[['A new.pdf', true]], [['B new.pdf', true]]]);
+  assert.equal(summary.renamedFiles, 2);
+});
+
+test('nothing is renamed for a change that was not ticked, or that failed', async () => {
+  const events = [];
+  const runtime = runtimeFor(['A', 'B'], events);
+  const broken = { ...fix('B'), changes: [{ kind: 'setFields', itemRef: ref('MISSING'), fields: { title: 'x' } }] };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), broken, fix('C')]), selectedActionIDs: ['fix-A', 'fix-B'], runtime });
+  assert.deepEqual(events.filter((e) => e.startsWith('rename')), ['rename A']);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.results[1].fileRenames, undefined);
+});
+
+test('a rename the host did not make is counted as not renamed, with its reason', async () => {
+  const events = [];
+  const runtime = runtimeFor(['A'], events, async (listed) => ({ ...listed, renamed: false, reason: 'a file of that name is already in its folder' }));
+  const summary = await applyRepairPlan({ plan: planOf([fix('A')]), selectedActionIDs: ['fix-A'], runtime });
+  assert.equal(summary.renamedFiles, 0);
+  assert.equal(summary.results[0].fileRenames[0].reason, 'a file of that name is already in its folder');
+});
+
+test('a host that cannot rename reports every listed rename as not made, and the change still applies', async () => {
+  const runtime = { ...runtimeFor(['A'], []), renameListedFile: undefined };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A')]), selectedActionIDs: ['fix-A'], runtime });
+  assert.equal(summary.applied, 1);
+  assert.equal(summary.results[0].fileRenames[0].renamed, false);
+  assert.match(summary.results[0].fileRenames[0].reason, /cannot rename/);
+});
+
+test('CONTROL: a change with no listed rename calls nothing and reports no renames', async () => {
+  const events = [];
+  const summary = await applyRepairPlan({ plan: planOf([fix('A', { listed: false })]), selectedActionIDs: ['fix-A'], runtime: runtimeFor(['A'], events) });
+  assert.deepEqual(events, ['notices delivered']);
+  assert.equal(summary.results[0].fileRenames, undefined);
+  assert.equal(summary.renamedFiles, 0);
+});

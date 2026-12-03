@@ -144,6 +144,13 @@ if (!fileRename || fileRename.ran !== true) {
   console.error(`The file-rename leg did not run: ${fileRename?.reason || 'no result'}.`);
   process.exit(1);
 }
+// The listed-rename leg fails open in the node tests too, and is the only check that a rename the
+// preview lists is made with Zotero's own rename, and taken back by Zotero's Undo, in a real Zotero.
+const listedRename = result.listedRename?.outcome;
+if (!listedRename || listedRename.ran !== true) {
+  console.error(`The listed-rename leg did not run: ${listedRename?.reason || 'no result'}.`);
+  process.exit(1);
+}
 // The title-and-creator leg's scan half skips in the node fakes, which have no snapshot builder, and
 // is the only check that the scan's snapshot names a real creator type and groups on the title route.
 const titleCreator = result.titleCreator?.outcome;

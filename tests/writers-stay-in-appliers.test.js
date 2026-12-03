@@ -17,6 +17,7 @@ const WRITE_CALL_RX = /\.(setField|setCreators|setType|save|saveTx|renameAttachm
 const WRITERS = Object.freeze({
   'plugin/modules/health-runtime.js': 'the applier of every repair plan',
   'plugin/modules/duplicates-runtime.js': 'the merge applier the plan applier delegates to',
+  'plugin/modules/file-rename-runtime.js': 'makes the file renames a plan listed, after the plan applier has committed their changes',
   'plugin/core/common.js': 'saveInsideTransaction and setAttachmentField, which the appliers call',
   'plugin/bootstrap.js': 'host functions the merge applier calls (relations, the review collection)',
   'plugin/modules/e2e-driver.js': 'seeds a disposable test library before the e2e legs',

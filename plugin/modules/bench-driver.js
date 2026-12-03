@@ -2436,7 +2436,9 @@ async function measureLibraryScan(rootContext, {
   });
   mark('partition');
   readMemoryAt('scanned');
-  const { plan } = await rootContext.partitionDeclined(scanned);
+  // The command's own step between scan and preview: declines filtered out, then the offered
+  // changes' file renames listed (bootstrap partitionForPreview), so both are in this phase.
+  const { plan } = await rootContext.partitionForPreview(scanned, (ref) => rootContext.getMappedItem(itemByRef, ref));
   mark('preview');
   const preview = await rootContext.openPreviewThenCancel(rootContext, driverOptions, plan, { settleMs: 0, now });
   mark('done');
@@ -2522,7 +2524,17 @@ function scanRunRecord(marks, { ids, snapshots, plan, preview, stats, skipText, 
 }
 
 function planFigures(plan) {
-  return { actions: plan?.actions?.length || 0, byRule: plan?.summary?.byRule || [] };
+  return { actions: plan?.actions?.length || 0, byRule: plan?.summary?.byRule || [], fileRenames: fileRenameFigures(plan) };
+}
+
+// The file renames the plan listed, and those it held back, by reason (core/file-renames.js). Over a
+// library copy without its files every rename is held back as missing, so these counts are what
+// show that the listing ran.
+function fileRenameFigures(plan) {
+  const actions = plan?.actions || [];
+  const heldBack = {};
+  for (const skip of actions.flatMap((action) => action.fileRenameSkips || [])) heldBack[skip.reason] = (heldBack[skip.reason] || 0) + 1;
+  return { listed: actions.flatMap((action) => action.fileRenames || []).length, heldBack };
 }
 
 function previewFigures(preview) {
@@ -2665,22 +2677,25 @@ const FAILURE_EXAMPLES = 5;
  *   inside the change and in their transaction, and the failures grouped by error
  */
 async function applyDefaultSelection(rootContext, run, { now, onProgress = null, limit = 0, perRule = 0, rules = null, sampler = null, frames = null, withProgressWindow = false }) {
-  const model = rootContext.createRepairPlanDialogModel(run.plan);
-  const ruleFor = ruleNamesByAction(run.plan);
+  // The plan the scan previewed, with its file renames listed (scanOnce's partition step).
+  const { plan } = run;
+  const getItemByRef = (ref) => rootContext.getMappedItem(run.itemByRef, ref);
+  const model = rootContext.createRepairPlanDialogModel(plan);
+  const ruleFor = ruleNamesByAction(plan);
   const { selectionKind, selected } = selectForApply(model, ruleFor, { rules, limit, perRule });
   // The runtime the scan command applies through, built by the same method with the same lookup,
   // so the benchmark times the path a user's apply takes rather than a copy of it.
-  const runtime = rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(run.itemByRef, ref));
+  const runtime = rootContext.repairApplyRuntime(getItemByRef);
   const probes = instrumentApply(rootContext, runtime, { now, onProgress, selected, sampler, frames });
-  const progress = openApplyProgress(rootContext, run.plan, selected, withProgressWindow);
+  const progress = openApplyProgress(rootContext, plan, selected, withProgressWindow);
   const applyRuntime = progress ? withProgressHooks(runtime, progress) : runtime;
-  const { summary, totalMs } = await timedApply(rootContext, { now, plan: run.plan, selected, runtime: applyRuntime, progress });
+  const { summary, totalMs } = await timedApply(rootContext, { now, plan, selected, runtime: applyRuntime, progress });
   return {
     selected: selected.length,
     selectionKind,
     totalMs,
-    summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed },
-    timing: applyTiming(run.plan, summary, totalMs, probes)
+    summary: { applied: summary.applied, skipped: summary.skipped, failed: summary.failed, renamedFiles: summary.renamedFiles },
+    timing: applyTiming(plan, summary, totalMs, probes)
   };
 }
 

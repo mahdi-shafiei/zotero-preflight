@@ -99,3 +99,15 @@ test('openRepairPlanDialog opens the chrome dialog and returns normalized accept
   assert.deepEqual(selected.selected, ['review-1']);
   assert.deepEqual(selected.dismissed, []);
 });
+
+// A listed file rename is part of what ticking the row agrees to, so it is on the row; so is a
+// rename Zotero's rule would make that the plan holds back, with why (core/file-renames.js).
+test('a row lists the file renames its change causes, and the ones held back', () => {
+  const plan = makePlan();
+  const rename = { recordRef: { libraryID: 1, key: 'B' }, attachmentRef: { libraryID: 1, key: 'P' }, from: 'Old.pdf', to: 'Better title.pdf', retitles: false };
+  plan.actions[1] = { ...plan.actions[1], fileRenames: [rename], fileRenameSkips: [{ ...rename, to: 'Other.pdf', reason: 'a file of that name is already in its folder' }] };
+  const summary = createRepairPlanDialogModel(plan).groups[0].actions[1].changeSummary;
+  assert.match(summary, /^replace title with "Better title"; rename the file "Old\.pdf" to "Better title\.pdf"/);
+  assert.match(summary, /the file "Old\.pdf" is not renamed to "Other\.pdf": a file of that name is already in its folder$/);
+  assert.equal(createRepairPlanDialogModel(makePlan()).groups[0].actions[1].changeSummary, 'replace title with "Better title"', 'CONTROL: no rename, no rename text');
+});

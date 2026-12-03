@@ -131,7 +131,7 @@ function scanPlugin(preview) {
       collectCurrentLibraryItemIDs: async () => { time += 1; return [1, 2]; },
       hydrateHealthItemIDs: async (ids) => ({ snapshots: ids.map((id) => ({ id })), itemByRef: new Map() }),
       PaperReconcilerCore: { createHealthScan: async () => plan },
-      partitionDeclined: async (scanned) => ({ plan: scanned }),
+      partitionForPreview: async (scanned) => ({ plan: scanned }),
       openPreviewThenCancel: async () => preview
     }
   };
@@ -171,7 +171,7 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
     collectCurrentLibraryItemIDs: async () => { calls.push('ids'); time += 1; return [1, 2, 3]; },
     hydrateHealthItemIDs: async (ids) => ({ snapshots: ids.map((id) => ({ id })), itemByRef: new Map() }),
     PaperReconcilerCore: { createHealthScan: async () => plan },
-    partitionDeclined: async (scanned) => ({ plan: scanned }),
+    partitionForPreview: async (scanned) => ({ plan: scanned }),
     openPreviewThenCancel: async () => ({ ran: true, cancelled: true, loadedAfterMs: 1 }),
     createRepairPlanDialogModel: (p) => ({ groups: [{ actions: p.actions.map((a) => ({ id: a.id, selectedByDefault: true })) }] }),
     getMappedItem: () => null,

@@ -205,6 +205,24 @@ async function saveMergeNote(survivor, duplicates, carry, runtime, savedItems) {
   await saveInsideTransaction(note, savedItems, runtime.noticeSaveOptions || null);
 }
 
+/**
+ * Write a merge's updates and carry onto the kept record, without saving it.
+ *
+ * The one writer of what a merge changes on the kept record: the merge calls it, and so does a
+ * preview that needs the kept record as the merge would leave it (health-runtime.js
+ * previewRecordChanges), so the two cannot disagree.
+ *
+ * @param {object} survivor the kept Zotero item, or an unsaved copy of it
+ * @param {object} plan the merge plan
+ * @returns {void}
+ */
+function writeSurvivorFields(survivor, plan) {
+  for (const [field, value] of Object.entries(plan.updates || {})) {
+    survivor.setField(field, value);
+  }
+  applyCarry(survivor, plan.carry);
+}
+
 async function applyOneMergePlan(plan, runtime, savedItems) {
   const survivorRef = plan.survivor;
   const mergeRefs = plan.mergeFrom || [];
@@ -219,10 +237,7 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
     return item;
   });
 
-  for (const [field, value] of Object.entries(plan.updates || {})) {
-    survivor.setField(field, value);
-  }
-  applyCarry(survivor, plan.carry);
+  writeSurvivorFields(survivor, plan);
   for (const dup of duplicates) await runtime.moveRelations(dup, survivor, runtime.noticeSaveOptions || null);
   await saveInsideTransaction(survivor, savedItems, runtime.noticeSaveOptions || null);
 
@@ -236,8 +251,9 @@ async function applyOneMergePlan(plan, runtime, savedItems) {
 }
 
 root.applyMergePlans = applyMergePlans;
+root.writeSurvivorFields = writeSurvivorFields;
 root.UNDO_ACTION_MERGE_DUPLICATES = UNDO_ACTION_MERGE_DUPLICATES;
-if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, assertSafeUpdateFields, UNDO_ACTION_MERGE_DUPLICATES };
+if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, assertSafeUpdateFields, writeSurvivorFields, UNDO_ACTION_MERGE_DUPLICATES };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
 // bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's

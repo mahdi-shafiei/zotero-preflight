@@ -455,6 +455,31 @@ test('the e2e script fails a result in which the file-rename leg did not run, an
   assert.match(run.stderr, /file-rename leg did not run: no PDF seeding, notifier, file naming or delay/);
 });
 
+// The listed-rename leg needs Zotero's own file naming, rename and Undo, which only a real Zotero
+// has, so the script insists on it in the host.
+const RAN_LISTED_RENAME = Object.freeze({ outcome: { ran: true } });
+
+test('the e2e script fails a result in which the listed-rename leg did not run, and says why', () => {
+  const run = runE2EWith({
+    ok: true,
+    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
+    reviewCollection: RAN_REVIEW_COLLECTION,
+    rollback: RAN_ROLLBACK,
+    noticeBatching: RAN_NOTICE_BATCHING,
+    applyProgress: RAN_APPLY_PROGRESS,
+    scanProgress: RAN_SCAN_PROGRESS,
+    pdfMerge: RAN_PDF_MERGE,
+    attachmentSize: RAN_ATTACHMENT_SIZE,
+    extraMigration: RAN_EXTRA_MIGRATION,
+    recordMerge: RAN_RECORD_MERGE,
+    crossTypeMerge: RAN_CROSS_TYPE_MERGE,
+    fileRename: RAN_FILE_RENAME,
+    listedRename: { outcome: { ran: false, reason: 'no PDF seeding, file naming, listing step or undo' } }
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /listed-rename leg did not run: no PDF seeding, file naming, listing step or undo/);
+});
+
 // The title-and-creator leg's scan half reads the pair through the plugin's own snapshot, whose
 // creator type only the host's Zotero.CreatorTypes can name. It skips in the node fakes, so the
 // script insists on it in the host.
@@ -475,6 +500,7 @@ test('the e2e script fails a result in which the title leg never read its pair t
     recordMerge: RAN_RECORD_MERGE,
     crossTypeMerge: RAN_CROSS_TYPE_MERGE,
     fileRename: RAN_FILE_RENAME,
+    listedRename: RAN_LISTED_RENAME,
     titleCreator: { outcome: { ran: true, scanRan: false }, titleCreatorOk: true }
   });
   assert.notEqual(run.status, 0);
@@ -500,6 +526,7 @@ test('the e2e script fails a result in which the Settings leg did not run', () =
     recordMerge: RAN_RECORD_MERGE,
     crossTypeMerge: RAN_CROSS_TYPE_MERGE,
     fileRename: RAN_FILE_RENAME,
+    listedRename: RAN_LISTED_RENAME,
     titleCreator: RAN_TITLE_CREATOR_SCAN,
     preferencesPane: { outcome: { ran: false, reason: 'no Settings window to open, or no registered pane' } }
   });
@@ -522,6 +549,7 @@ test('CONTROL: the e2e script passes a result in which every host-only leg ran a
     recordMerge: RAN_RECORD_MERGE,
     crossTypeMerge: RAN_CROSS_TYPE_MERGE,
     fileRename: RAN_FILE_RENAME,
+    listedRename: RAN_LISTED_RENAME,
     titleCreator: RAN_TITLE_CREATOR_SCAN,
     preferencesPane: RAN_PREFERENCES_PANE
   });
