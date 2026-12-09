@@ -824,6 +824,39 @@ test('stageUndoAction reaches Zotero.UndoHistory only from inside a transaction'
   assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-repair-metadata', { count: 3 }]]);
 });
 
+// Zotero's Undo records only changes to objects that existed before, so an item a repair creates
+// is staged the way Zotero's own Items.trash stages a trashing (items.js:1069-1086): one change of
+// `deleted`, here from true to false, which Undo reverses by putting the item in the Trash.
+test('stageUndoOfCreation stages the new item\'s deleted flag from true to false, inside a transaction only', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  const note = { id: 41, libraryID: 1, key: 'MERGNOTE' };
+
+  assert.equal(context.PaperReconciler.stageUndoOfCreation(note), false);
+  assert.deepEqual(context.undoChanges, []);
+
+  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoOfCreation(note));
+
+  assert.equal(staged, true);
+  assert.deepEqual(context.undoChanges, [{ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE', fields: { deleted: { old: true, new: false } } }]);
+});
+
+test('stageUndoOfCreation is a no-op when Zotero.UndoHistory is absent', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.equal(context.PaperReconciler.stageUndoOfCreation({ id: 41, libraryID: 1, key: 'MERGNOTE' }), false);
+});
+
+test('the repair apply runtime offers stageUndoOfCreation, so a merge that keeps values can run', async () => {
+  const context = makeZotero10UndoContext();
+  runScript(context, 'plugin/bootstrap.js');
+  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  const runtime = context.PaperReconciler.repairApplyRuntime(() => null);
+  assert.equal(typeof runtime.stageUndoOfCreation, 'function');
+});
+
 test('stageUndoAction is a no-op when Zotero.UndoHistory is absent', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');

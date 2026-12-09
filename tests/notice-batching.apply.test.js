@@ -337,3 +337,59 @@ test('a failed change\'s notices are never heard, even for a record it saved bef
   assert.deepEqual(summary.results.map((result) => result.status), ['failed', 'applied']);
   assert.deepEqual(host.heard, ['C']);
 });
+
+// A merge that keeps dropped values writes a note on the kept record, saved once on the change's
+// queue and staged for Undo (duplicates-runtime.js saveMergeNote): it is heard in the apply's one
+// delivery with the rest of the merge, and a merge that fails is not heard at all.
+function noteMergeFixture({ failAfterNote = false } = {}) {
+  const { applyMergePlans } = require('../plugin/modules/duplicates-runtime');
+  const host = noticeHost();
+  const items = new Map(['S', 'D'].map((key, index) => {
+    const item = host.item(key);
+    Object.assign(item, { id: index + 1, isRegularItem: () => true, isTopLevelItem: () => true, getNotes: () => [], getAttachments: () => [] });
+    return [key, item];
+  }));
+  if (failAfterNote) items.get('D').fields.fail = true;
+  const staged = [];
+  const { runtime, deliveries } = clockedRuntime(host, items, {
+    applyMergePlans: (plans, mergeRuntime) => applyMergePlans(plans, mergeRuntime),
+    buildMergeNote: () => host.item('N'),
+    stageUndoOfCreation: (item) => staged.push(item.key)
+  });
+  const ref = (key) => ({ key, libraryID: 1 });
+  const mergePlan = {
+    id: 'scan-merge-note',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    summary: { issueCount: 0, actionCount: 1, byCategory: { duplicates: 1 } },
+    issues: [],
+    actions: [{
+      id: 'merge-D-into-S',
+      category: 'duplicates',
+      risk: 'review',
+      label: 'Merge',
+      itemRefs: [ref('S'), ref('D')],
+      changes: [{
+        kind: 'mergeDuplicateItems',
+        plan: { survivor: ref('S'), mergeFrom: [ref('D')], updates: {}, carry: { droppedValues: [{ field: 'url', value: 'https://example.org/x', from: ref('D') }] } }
+      }]
+    }]
+  };
+  return { host, runtime, deliveries, mergePlan, staged };
+}
+
+test('a merge note is heard in the apply\'s one delivery, with the rest of the merge', async () => {
+  const { host, runtime, deliveries, mergePlan, staged } = noteMergeFixture();
+  const summary = await applyRepairPlan({ plan: mergePlan, selectedActionIDs: ['merge-D-into-S'], runtime });
+  assert.equal(summary.applied, 1, summary.results.map((result) => result.error).join('; '));
+  assert.deepEqual(deliveries.map(({ trigger, changes }) => [trigger, changes]), [['final', 1]]);
+  assert.deepEqual(host.heard, ['S', 'N', 'D']);
+  assert.deepEqual(staged, ['N']);
+});
+
+test('a merge that fails after its note is saved is not heard at all, note included', async () => {
+  const { host, runtime, deliveries, mergePlan } = noteMergeFixture({ failAfterNote: true });
+  const summary = await applyRepairPlan({ plan: mergePlan, selectedActionIDs: ['merge-D-into-S'], runtime });
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(deliveries, []);
+  assert.deepEqual(host.heard, []);
+});

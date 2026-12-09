@@ -13,14 +13,14 @@ const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
 // moveRelations is required of every caller, not only of merges whose records hold relations: the
 // relation is how Word, LibreOffice and note citations of the trashed record find the kept one
 // (Zotero's integration.js:2844-2860), so every merge adds one.
-// buildMergeNote is required of a caller whose plans would drop a value, and checked before the
-// transaction opens: without it the merge would discard what the preview promised to keep.
+// buildMergeNote and stageUndoOfCreation are required of a caller whose plans would drop a value,
+// and checked before the transaction opens: without the first the merge would discard what the
+// preview promised to keep, and without the second the note it writes would survive Undo.
 function assertRuntime(runtime, plans = []) {
-  if (typeof runtime?.runTx !== 'function') throw new Error('applyMergePlans requires runTx');
-  if (typeof runtime?.getItemByRef !== 'function') throw new Error('applyMergePlans requires getItemByRef');
-  if (typeof runtime?.moveRelations !== 'function') throw new Error('applyMergePlans requires moveRelations');
-  const keepsValues = plans.some((plan) => (plan?.carry?.droppedValues || []).length);
-  if (keepsValues && typeof runtime.buildMergeNote !== 'function') throw new Error('applyMergePlans requires buildMergeNote');
+  const required = ['runTx', 'getItemByRef', 'moveRelations'];
+  if (plans.some((plan) => (plan?.carry?.droppedValues || []).length)) required.push('buildMergeNote', 'stageUndoOfCreation');
+  const missing = required.find((name) => typeof runtime?.[name] !== 'function');
+  if (missing) throw new Error(`applyMergePlans requires ${missing}`);
 }
 
 /**
@@ -192,17 +192,22 @@ function applyCarry(survivor, carry = {}) {
   if (carry.dateAdded) survivor.setField('dateAdded', carry.dateAdded);
 }
 
-// One plan: update the survivor, give it the duplicates' relations and children, and trash the
-// duplicates, each save joining the caller's transaction. No attachment is trashed here (see
-// above). Relations move before the survivor is saved, so the ones it gains are written with it.
 // The values the preview said the merge keeps (core/duplicates.js droppedValues), in one child
 // note on the kept record. The host builds the note (Zotero's own note item, field names and
-// escaping); it is saved here, with the merge's other writes, so one undo takes it back with them.
+// escaping), and it is saved here with the merge's other writes, on the change's notices.
+//
+// Zotero's Undo records only changes to objects that existed before (undoHistory.js:26-43;
+// dataObject.js stages nothing for a new object, 10.0.10), so a note the merge simply created
+// survived Undo of the merge (measured in Zotero 10.0.6). After the save gives the note its id, the
+// host stages its creation as Zotero's own Items.trash stages a trashing (items.js:1069-1086): one
+// undo change of `deleted`, here from true to false. Undo of the merge then puts the note in the
+// Trash, Redo takes it out, and a merge that fails discards the staged change with its transaction.
 async function saveMergeNote(survivor, duplicates, carry, runtime, savedItems) {
   const values = carry?.droppedValues || [];
   if (!values.length) return;
   const note = runtime.buildMergeNote(survivor, values, duplicates);
   await saveInsideTransaction(note, savedItems, runtime.noticeSaveOptions || null);
+  runtime.stageUndoOfCreation(note);
 }
 
 /**
@@ -223,6 +228,9 @@ function writeSurvivorFields(survivor, plan) {
   applyCarry(survivor, plan.carry);
 }
 
+// One plan: update the survivor, give it the duplicates' relations and children, and trash the
+// duplicates, each save joining the caller's transaction. No attachment is trashed here (see
+// above). Relations move before the survivor is saved, so the ones it gains are written with it.
 async function applyOneMergePlan(plan, runtime, savedItems) {
   const survivorRef = plan.survivor;
   const mergeRefs = plan.mergeFrom || [];

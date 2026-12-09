@@ -112,6 +112,37 @@ async function pollForLoadedMainWindow(rootContext, Zotero, { timeoutMs, pollMs 
   return Zotero.getMainWindow();
 }
 
+/**
+ * The main window's items view, once it has loaded the collection Zotero selected at startup.
+ *
+ * Its own waitForLoad() promise cannot be the signal on its own: Zotero replaces it only when a
+ * refresh starts (itemTree.js, _setRowProviderUpdateHandler), so read earlier it is the one
+ * resolved when the window mounted. Zotero runs collection selections one at a time
+ * (zoteroPane.js onCollectionSelected, through Zotero.serial), so a call queued behind startup's
+ * resolves only once the view is loaded; with the selection unchanged it does nothing. A window
+ * without these is not the Zotero a person uses: this throws rather than skip the wait.
+ *
+ * @param {object} win the main window
+ * @param {{now: function(): number}} [clock] what the wait is timed by
+ * @returns {Promise<{itemsView: object, itemsViewWaitMs: number}>}
+ * @throws {Error} when the window has no collection selection or items view to wait for
+ */
+async function waitForItemsView(win, clock = { now: () => Date.now() }) {
+  const pane = win?.ZoteroPane;
+  if (typeof pane?.onCollectionSelected !== 'function') {
+    throw new Error('the main window has no collection selection to wait for');
+  }
+  const itemsView = pane.itemsView;
+  if (typeof itemsView?.waitForLoad !== 'function') throw new Error('the main window has no items view to wait for');
+  const viewStarted = clock.now();
+  await pane.onCollectionSelected();
+  if (!itemsView.collectionTreeRows?.length) {
+    throw new Error('the items view shows no collection once the collection selection settled');
+  }
+  await itemsView.waitForLoad();
+  return { itemsView, itemsViewWaitMs: clock.now() - viewStarted };
+}
+
 const api = {
   assertDisposablePaths,
   disposableGetEnv: getEnv,
@@ -119,7 +150,8 @@ const api = {
   disposableGetZotero: getZotero,
   disposableWriteTextFile: writeTextFile,
   disposableDelay: delay,
-  disposableWaitForMainWindow: waitForMainWindow
+  disposableWaitForMainWindow: waitForMainWindow,
+  disposableWaitForItemsView: waitForItemsView
 };
 
 Object.assign(root, api);

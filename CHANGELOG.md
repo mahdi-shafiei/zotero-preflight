@@ -93,7 +93,7 @@ All notable project changes are tracked here. The project is still pre-release a
   - in a library scan, where the preview sees attachments, a preprint PDF moved beside the published
     record's own PDF is titled Zotero's "Submitted Version" when its title is a generic one ("PDF",
     "Full Text", "Full Text PDF"), so the two can be told apart. Each of these is in the preview, and
-    one undo takes the merge back with all of them.
+    one undo takes the merge back with all of them, its note going to the Trash.
 
   The offer is safe only when both DOIs are registered and a registrar (Crossref or DataCite)
   states that the preprint is a version of the published record, each record's type agrees with its
@@ -186,9 +186,11 @@ All notable project changes are tracked here. The project is still pre-release a
 - **A merge keeps what the trashed record cites.** Where the two records held a field differently,
   the kept record's value survived and the other went to the Trash with its record. A merge now
   keeps every such value in one note on the kept record, "Values from merged records", each under
-  its field's name with the record it came from, and one undo takes the note back with the rest of
-  the merge. The fields are those a reference to the record's type usually cites: printed by most
-  of 17 citation styles (Zotero's 15 bundled styles and ISO 690) or required by most citation
+  its field's name with the record it came from. One undo takes the merge back and puts the note in
+  the Trash, and Redo takes it out again: Zotero's Undo records only changes to items that existed
+  before, so the merge records the note's creation as a change of its place in the Trash, as Zotero
+  records a trashing. The fields are those a reference to a record's type usually cites: printed by
+  most of 17 citation styles (Zotero's 15 bundled styles and ISO 690) or required by most citation
   standards (NISO Z39.29, ISO 690, NLM, APA, Chicago, MLA, IEEE, Cite Them Right, DataCite and
   FORCE11) for that type, such as a thesis's university and type, a book's edition, publisher and
   place, a preprint's repository and identifier, and a conference paper's conference name, and an

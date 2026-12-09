@@ -198,21 +198,69 @@ test('a runtime that cannot rewrite note links fails a merge that moves a note',
 });
 
 // What a merge would discard -- a value the trashed record holds differently -- goes into one note
-// on the kept record (core/duplicates.js droppedValues), saved inside the merge's transaction so
-// one undo takes it back with the rest.
+// on the kept record (core/duplicates.js droppedValues). Zotero's Undo records only changes to
+// objects that existed before (undoHistory.js:26-43, 10.0.10), so a note the merge simply created
+// survived Undo (measured in Zotero 10.0.6). The merge therefore saves the note once and records
+// its creation the way Zotero's own Items.trash records a trashing (items.js:1069-1086): one
+// undo change, `deleted` from true to false, which Undo reverses by putting the note in the Trash.
 const DROPPED = Object.freeze([{ field: 'url', value: 'https://example.org/article.pdf', from: { key: 'TRSHREC1', libraryID: 1 } }]);
 
-test('the values a merge would drop are saved in a note on the kept record, inside its transaction', async () => {
-  const { survivor, runtime, plan } = applyFixture();
-  const built = [];
+// A note that records each save, and a runtime that records what it was asked to stage for Undo,
+// both with whether the merge's transaction was open.
+function noteFixture() {
+  const fixture = applyFixture();
   let open = false;
-  const note = { key: 'MERGNOTE', libraryID: 1, async save() { this.savedInTransaction = open; } };
-  runtime.runTx = async (fn) => { open = true; try { return await fn(); } finally { open = false; } };
-  runtime.buildMergeNote = (item, values, from) => { built.push({ survivor: item.key, values, from: from.map((d) => d.key) }); return note; };
-  const result = await applyMergePlans([{ ...plan, carry: { ...plan.carry, droppedValues: DROPPED } }], runtime);
+  const events = [];
+  const note = {
+    key: 'MERGNOTE',
+    libraryID: 1,
+    deleted: false,
+    async save(options) { events.push({ what: 'save', deleted: this.deleted, queue: options?.notifierQueue?.id ?? null, inTransaction: open }); }
+  };
+  fixture.runtime.runTx = async (fn) => { open = true; try { return await fn(); } finally { open = false; } };
+  fixture.built = [];
+  fixture.runtime.buildMergeNote = (item, values, from) => { fixture.built.push({ survivor: item.key, values, from: from.map((d) => d.key) }); return note; };
+  fixture.runtime.stageUndoOfCreation = (item) => events.push({ what: 'stage', key: item.key, inTransaction: open });
+  fixture.dropping = { ...fixture.plan, carry: { ...fixture.plan.carry, droppedValues: DROPPED } };
+  return { ...fixture, note, events };
+}
+
+test('the values a merge would drop are saved in one note on the kept record, inside its transaction', async () => {
+  const { survivor, runtime, built, events, dropping } = noteFixture();
+  const result = await applyMergePlans([dropping], runtime);
   assert.deepEqual(built, [{ survivor: survivor.key, values: DROPPED, from: ['TRSHREC1'] }]);
-  assert.equal(note.savedInTransaction, true);
-  assert.ok(result.savedItemKeys.includes('1:MERGNOTE'), 'the note is counted in the undo entry with the rest');
+  const saves = events.filter((event) => event.what === 'save');
+  assert.equal(saves.length, 1, 'one save: the note is never put in the Trash by the merge');
+  assert.deepEqual(saves.map(({ deleted, inTransaction }) => [deleted, inTransaction]), [[false, true]]);
+  assert.equal(result.savedItemKeys.filter((key) => key === '1:MERGNOTE').length, 1, 'counted once in the undo label');
+});
+
+test('the note\'s creation is staged for Undo after its save, inside the merge\'s transaction', async () => {
+  // A new note has no id until it is saved, and the undo change names it by id.
+  const { runtime, events, dropping } = noteFixture();
+  await applyMergePlans([dropping], runtime);
+  assert.deepEqual(events.map(({ what, inTransaction }) => [what, inTransaction]), [['save', true], ['stage', true]]);
+  assert.equal(events[1].key, 'MERGNOTE');
+});
+
+test('the note is saved on the change\'s own notice queue, with the rest of the merge', async () => {
+  const { runtime, events, dropping } = noteFixture();
+  runtime.noticeSaveOptions = { notifierQueue: { id: 'change' } };
+  await applyMergePlans([dropping], runtime);
+  assert.deepEqual(events.filter((event) => event.what === 'save').map((save) => save.queue), ['change']);
+});
+
+test('a runtime that cannot stage the note\'s creation refuses a merge that would drop values, before writing anything', async () => {
+  // Without it the note would survive Undo of the merge, which is the defect this fixes.
+  const { survivor, runtime, dropping } = noteFixture();
+  delete runtime.stageUndoOfCreation;
+  await assert.rejects(applyMergePlans([dropping], runtime), /requires stageUndoOfCreation/);
+  assert.equal(survivor.saved, undefined);
+});
+
+test('CONTROL: a merge that drops nothing needs no way to stage a creation', async () => {
+  const { runtime, plan } = applyFixture();
+  await applyMergePlans([plan], runtime);
 });
 
 test('a runtime that cannot build the note refuses a merge that would drop values, before writing anything', async () => {

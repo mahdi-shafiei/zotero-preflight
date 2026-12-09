@@ -14,7 +14,8 @@ const {
   disposableGetZotero: getZotero,
   disposableWriteTextFile: defaultWriteTextFile,
   disposableDelay: delay,
-  disposableWaitForMainWindow: waitForMainWindow
+  disposableWaitForMainWindow: waitForMainWindow,
+  disposableWaitForItemsView: waitForItemsView
 } = shared;
 
 /**
@@ -1203,6 +1204,15 @@ function undoEntryMatches(entry, expectedAction) {
   return typeof entry.label === 'string' && entry.label.length > 0;
 }
 
+// One of bootstrap's own functions, called as a user's apply calls it. Throwing where it is missing
+// makes applyRepairPlan stop at a failure rather than carry on without it.
+function bootstrapOwn(rootContext, name) {
+  return (...args) => {
+    if (typeof rootContext[name] !== 'function') throw new Error(`${name} is unavailable`);
+    return rootContext[name](...args);
+  };
+}
+
 function makeApplyRuntime(rootContext, itemsByRef) {
   const itemByID = (id) => getZotero(rootContext)?.Items?.get?.(id) || null;
   return {
@@ -1222,16 +1232,10 @@ function makeApplyRuntime(rootContext, itemsByRef) {
     // the undo stack stayed empty while the plan applied cleanly.
     stageUndoAction: (action, actionArgs) => rootContext.stageUndoAction?.(action, actionArgs),
     // Bootstrap's own lookup, not a copy, so the leg measures the code a user's scan runs.
-    findOrCreateCollection: (libraryID, name) => {
-      if (typeof rootContext.findOrCreateCollection !== 'function') throw new Error('findOrCreateCollection is unavailable');
-      return rootContext.findOrCreateCollection(libraryID, name);
-    },
+    findOrCreateCollection: bootstrapOwn(rootContext, 'findOrCreateCollection'),
     // Bootstrap's own, as findOrCreateCollection is. Throwing where it is missing makes
     // applyRepairPlan stop at a failure rather than carry on over dirty items.
-    discardUnsavedChanges: (items) => {
-      if (typeof rootContext.discardUnsavedChanges !== 'function') throw new Error('discardUnsavedChanges is unavailable');
-      return rootContext.discardUnsavedChanges(items);
-    },
+    discardUnsavedChanges: bootstrapOwn(rootContext, 'discardUnsavedChanges'),
     // The runtime it is handed already carries a getItemByID -- applyRepairPlan's, which records
     // what the merge fetches -- so it is passed through as it is.
     applyMergePlans: (plans, runtime) => {
@@ -1241,29 +1245,16 @@ function makeApplyRuntime(rootContext, itemsByRef) {
     },
     // Bootstrap's own, so a previewed PDF merge is re-verified and its trashed copy's children
     // re-homed exactly as a user's apply does it. Missing, the PDF change is refused.
-    attachmentFingerprint: (item) => {
-      if (typeof rootContext.attachmentFingerprintNow !== 'function') throw new Error('attachmentFingerprintNow is unavailable');
-      return rootContext.attachmentFingerprintNow(item);
-    },
-    moveAttachmentChildren: (from, to, saveOptions) => {
-      if (typeof rootContext.moveAttachmentChildren !== 'function') throw new Error('moveAttachmentChildren is unavailable');
-      return rootContext.moveAttachmentChildren(from, to, saveOptions);
-    },
+    attachmentFingerprint: bootstrapOwn(rootContext, 'attachmentFingerprintNow'),
+    moveAttachmentChildren: bootstrapOwn(rootContext, 'moveAttachmentChildren'),
     // Bootstrap's own, as above: a record merge gives the trashed record's relations to the kept
     // one and rewrites the links in the notes it moves, exactly as a user's apply does.
-    moveRelations: (from, to, saveOptions) => {
-      if (typeof rootContext.moveRelations !== 'function') throw new Error('moveRelations is unavailable');
-      return rootContext.moveRelations(from, to, saveOptions);
-    },
-    replaceNoteItemKey: (note, fromKey, toKey) => {
-      if (typeof rootContext.replaceNoteItemKey !== 'function') throw new Error('replaceNoteItemKey is unavailable');
-      return rootContext.replaceNoteItemKey(note, fromKey, toKey);
-    },
+    moveRelations: bootstrapOwn(rootContext, 'moveRelations'),
+    replaceNoteItemKey: bootstrapOwn(rootContext, 'replaceNoteItemKey'),
     // Bootstrap's own, so a merge that would drop a value keeps it in the note a user's would.
-    buildMergeNote: (survivor, values, duplicates) => {
-      if (typeof rootContext.buildMergeNote !== 'function') throw new Error('buildMergeNote is unavailable');
-      return rootContext.buildMergeNote(survivor, values, duplicates);
-    },
+    buildMergeNote: bootstrapOwn(rootContext, 'buildMergeNote'),
+    // Bootstrap's own, so the note is staged for Undo as a user's merge stages it.
+    stageUndoOfCreation: bootstrapOwn(rootContext, 'stageUndoOfCreation'),
     // Bootstrap's own notice batching, so every leg's apply is heard as a user's would be.
     ...(typeof rootContext.noticeDeliveryRuntime === 'function' ? rootContext.noticeDeliveryRuntime() : {})
   };
@@ -2237,12 +2228,21 @@ async function seedRecordMergePair(rootContext) {
   const collection = await rootContext.findOrCreateCollection(donor.libraryID, RECORD_MERGE_SEED.collectionName);
   donor.addToCollection(collection.id);
   await donor.saveTx();
-  const note = new Zotero.Item('note');
-  note.libraryID = donor.libraryID;
-  note.parentID = donor.id;
-  note.setNote('<p>Paper Reconciler E2E note on the record a merge trashes.</p>');
-  await note.saveTx();
+  const note = await seedChildNote(Zotero, donor, '<p>Paper Reconciler E2E note on the record a merge trashes.</p>');
+  // Zotero opens a record's row only when it has a child (itemTree.jsx _toggleOpenState, 10.0.6),
+  // so the kept record carries one for the items-list reading to expand.
+  await seedChildNote(Zotero, kept, '<p>Paper Reconciler E2E note on the record a merge keeps.</p>');
   return { records: [kept, donor], kept, donor, note, collection };
+}
+
+// A child note saved under `parent`.
+async function seedChildNote(Zotero, parent, html) {
+  const note = new Zotero.Item('note');
+  note.libraryID = parent.libraryID;
+  note.parentID = parent.id;
+  note.setNote(html);
+  await note.saveTx();
+  return note;
 }
 
 // The kept record's child notes that keep a merge's dropped values, by their heading, as HTML.
@@ -2300,6 +2300,71 @@ function readMergedRecord(Zotero, seeded, change) {
   };
 }
 
+// The kept record's note that keeps a merge's dropped values, by its heading, or null.
+function mergeNoteItemOf(Zotero, survivor) {
+  return survivor.getNotes()
+    .map((id) => Zotero.Items.get(id))
+    .find((item) => (item?.getNote() || '').includes(core.MERGE_NOTE_HEADING)) || null;
+}
+
+// The merge's note across Zotero's Undo and Redo of the merge. Undo records only changes to objects
+// that existed before (undoHistory.js:26-43, 10.0.10), so a note the merge simply created survived
+// Undo; the merge stages the note's creation for Undo, and this is the host saying whether that
+// worked. Redo runs last, so the merged pair the rest of the leg read is what stays.
+async function mergeNoteAcrossUndo(Zotero, note) {
+  if (!note || typeof Zotero.UndoHistory?.undo !== 'function') return { noteFound: Boolean(note) };
+  const undone = await Zotero.UndoHistory.undo();
+  const trashedAfterUndo = note.deleted;
+  const redone = await Zotero.UndoHistory.redo();
+  return { noteFound: true, undone: undone === true, trashedAfterUndo, redone: redone === true, trashedAfterRedo: note.deleted };
+}
+
+// The kept record selected and expanded in the main window's items list, as a person looking at
+// it would have it while the merge runs, so the merge's note has a row to land in. `opened` says
+// the row really is open: Zotero leaves a record with no child closed, silently. A null pane
+// without a main window, which the assessment fails.
+async function expandInItemsList(rootContext, item) {
+  const win = await waitForMainWindow(rootContext);
+  if (!win?.ZoteroPane) return { pane: null, opened: false };
+  await waitForItemsView(win);
+  const pane = win.ZoteroPane;
+  await pane.collectionsView.selectLibrary(item.libraryID);
+  await pane.selectItem(item.id);
+  const view = pane.itemsView;
+  const row = view.getRowIndexByID(item.id);
+  if (row !== false && !view.isContainerOpen(row)) await view.toggleOpenState(row);
+  const after = view.getRowIndexByID(item.id);
+  return { pane, opened: after !== false && view.isContainerOpen(after) };
+}
+
+// An item's row in the items list, waiting up to `timeoutMs` for the list to take the apply's
+// notices; false if it never shows.
+async function waitForRow(rootContext, pane, id, { timeoutMs = 5000, pollMs = 100 } = {}) {
+  for (let waited = 0; ; waited += pollMs) {
+    const row = pane.itemsView.getRowIndexByID(id);
+    if (row !== false || waited >= timeoutMs) return row;
+    await delay(rootContext, pollMs);
+  }
+}
+
+// What the items list shows after the merge. A single delivery of a note created in the Trash and
+// taken out again drops the note's row under an expanded record (measured in Zotero 10.0.6), and
+// only a real items list shows that: Zotero's own collectionViewItemTreeTest.js asserts a child
+// note's row the same way. The moved note and the trashed donor are the reading's controls.
+async function readItemsList(rootContext, { pane, opened }, seeded, note) {
+  if (!pane) return { viewed: false };
+  const noteRow = note ? await waitForRow(rootContext, pane, note.id) : false;
+  const view = pane.itemsView;
+  const keptRow = view.getRowIndexByID(seeded.kept.id);
+  return {
+    openedBeforeApply: opened,
+    keptOpen: keptRow !== false && view.isContainerOpen(keptRow),
+    noteRow,
+    movedNoteRow: view.getRowIndexByID(seeded.note.id),
+    donorRow: view.getRowIndexByID(seeded.donor.id)
+  };
+}
+
 async function readRecordMergeOutcome(rootContext, applyPlan) {
   if (!canSeedRecordMerge(rootContext)) {
     return { ran: false, reason: 'no notes, relations, hydration or apply runtime' };
@@ -2307,26 +2372,34 @@ async function readRecordMergeOutcome(rootContext, applyPlan) {
   const seeded = await seedRecordMergePair(rootContext);
   const { plan, itemByRef, action } = await scanSeededRecords(rootContext, seeded.records, 'mergeDuplicateItems');
   if (!action) return { ran: true, planned: false, actions: (plan.actions || []).map((entry) => entry.label) };
+  const expanded = await expandInItemsList(rootContext, seeded.kept);
   const summary = await applyPlan({
     plan,
     selectedActionIDs: [action.id],
     runtime: rootContext.repairApplyRuntime((ref) => rootContext.getMappedItem(itemByRef, ref))
   });
   const change = action.changes.find((entry) => entry.kind === 'mergeDuplicateItems');
+  const Zotero = getZotero(rootContext);
+  const merged = readMergedRecord(Zotero, seeded, change);
+  const note = mergeNoteItemOf(Zotero, seeded.kept);
   return {
     ran: true,
     planned: true,
     summary: { applied: summary.applied, failed: summary.failed },
     kept: seeded.kept.key,
-    ...readMergedRecord(getZotero(rootContext), seeded, change)
+    ...merged,
+    itemsList: await readItemsList(rootContext, expanded, seeded, note),
+    mergeNoteUndo: await mergeNoteAcrossUndo(Zotero, note)
   };
 }
 
 /**
  * Did the merge carry the donor's tag, collection, date added, relation and note onto the kept
  * record, fill its date and a blank cited field from the donor's, keep the donor's other link and
- * other cited field in one note, and trash the donor? And does Zotero hold every field and role
- * the cited-field table names, for its type?
+ * other cited field in one note, and trash the donor? Does that note have a row under the kept
+ * record expanded in the items list? Did Zotero's Undo put it in the Trash, and Redo take it out?
+ * And does Zotero hold every field and role the cited-field table
+ * names, for its type?
  *
  * @param {object} outcome readRecordMergeOutcome's result
  * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
@@ -2348,8 +2421,23 @@ function assessRecordMerge(outcome = {}) {
     () => (outcome.mergeNotes || []).length === 1 && outcome.mergeNotes[0].includes(RECORD_MERGE_SEED.donorUrl),
     () => outcome.survivorArchive === RECORD_MERGE_SEED.donorArchive,
     () => (outcome.mergeNotes || []).some((html) => html.includes(RECORD_MERGE_SEED.donorArchiveLocation)),
-    () => outcome.citedFieldsChecked === citedFieldTotal() && (outcome.citedFieldsInvalid || ['unread']).length === 0
+    () => outcome.citedFieldsChecked === citedFieldTotal() && (outcome.citedFieldsInvalid || ['unread']).length === 0,
+    () => mergeNoteUndoHeld(outcome.mergeNoteUndo),
+    () => mergeNoteRowShown(outcome.itemsList)
   ]);
+}
+
+// The merge's note has a row under the expanded kept record, and the reading is live: the note
+// moved from the donor has one too, and the trashed donor has none.
+function mergeNoteRowShown(list = {}) {
+  return list.openedBeforeApply === true && list.keptOpen === true && Number.isInteger(list.noteRow)
+    && Number.isInteger(list.movedNoteRow) && list.donorRow === false;
+}
+
+// Undo put the merge's note in the Trash with the rest of the merge, and Redo took it out again.
+function mergeNoteUndoHeld(undo = {}) {
+  return undo.noteFound === true && undo.undone === true && undo.trashedAfterUndo === true
+    && undo.redone === true && undo.trashedAfterRedo === false;
 }
 
 async function runRecordMergeLeg(rootContext, applyPlan) {

@@ -31,6 +31,12 @@ function passing(overrides = {}) {
       + `<li><strong>Loc. in Archive</strong>: ${RECORD_MERGE_SEED.donorArchiveLocation} <em>(from a title, D)</em></li></ul>`],
     citedFieldsChecked: citedFieldTotal(),
     citedFieldsInvalid: [],
+    // Zotero's Undo of the merge put its note in the Trash, and Redo took it out again.
+    mergeNoteUndo: { noteFound: true, undone: true, trashedAfterUndo: true, redone: true, trashedAfterRedo: false },
+    // The main window's items list, with the kept record expanded before the merge: the merge's
+    // note has a row under it, as does the note moved from the donor, and the trashed donor has
+    // none -- which shows the reading can say absent as well as present.
+    itemsList: { openedBeforeApply: true, keptOpen: true, noteRow: 3, movedNoteRow: 2, donorRow: false },
     ...overrides
   };
 }
@@ -78,7 +84,19 @@ for (const [what, overrides] of [
   ['the note lost the donor\'s archive location', { mergeNotes: [`<h2>${MERGE_NOTE_HEADING}</h2><ul><li>${RECORD_MERGE_SEED.donorUrl}</li></ul>`] }],
   ['a cited field or role is not one Zotero holds for its type', { citedFieldsInvalid: ['thesis.university'] }],
   ['the cited-field table was not checked', { citedFieldsChecked: 0 }],
-  ['only part of the cited-field table was checked', { citedFieldsChecked: citedFieldTotal() - 1 }]
+  ['only part of the cited-field table was checked', { citedFieldsChecked: citedFieldTotal() - 1 }],
+  ['the merge note survived Undo', { mergeNoteUndo: { ...passing().mergeNoteUndo, trashedAfterUndo: false } }],
+  ['Redo left the merge note in the Trash', { mergeNoteUndo: { ...passing().mergeNoteUndo, trashedAfterRedo: true } }],
+  ['Undo did not run', { mergeNoteUndo: { ...passing().mergeNoteUndo, undone: false } }],
+  ['Redo did not run', { mergeNoteUndo: { ...passing().mergeNoteUndo, redone: false } }],
+  ['the merge note was not found to undo', { mergeNoteUndo: { noteFound: false } }],
+  ['the Undo check was not recorded', { mergeNoteUndo: undefined }],
+  ['the merge note has no row under the expanded kept record', { itemsList: { ...passing().itemsList, noteRow: false } }],
+  ['the kept record was not expanded in the items list', { itemsList: { ...passing().itemsList, keptOpen: false } }],
+  ['the kept record had no child to open before the merge, so no row could be read', { itemsList: { ...passing().itemsList, openedBeforeApply: false } }],
+  ['the note moved from the donor has no row, so the reading is not live', { itemsList: { ...passing().itemsList, movedNoteRow: false } }],
+  ['the trashed donor still has a row, so the list did not take the merge', { itemsList: { ...passing().itemsList, donorRow: 0 } }],
+  ['the items list was not read', { itemsList: undefined }]
 ]) {
   test(`the leg fails when ${what}`, () => {
     assert.equal(assessRecordMerge(passing(overrides)), false);

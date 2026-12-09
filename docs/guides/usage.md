@@ -163,6 +163,10 @@ own category, **Merges**, as *Merge the preprint into its published version*:
 - in a library scan, a preprint PDF titled just "PDF" that moves beside the published record's own
   PDF is titled "Submitted Version", so the two can be told apart.
 
+Zotero's **Undo** takes a merge back. A note the merge wrote goes to the Trash rather than away,
+since Zotero can undo a change to an item but not its creation; the Trash empties it after 30 days
+unless you changed that setting.
+
 The offer is safe only when a registrar states that the preprint is a version of the published
 record and each record is its own DOI's paper. Otherwise it is for review, and says why. Here the
 two records share one arXiv id rather than holding a DOI each, so the offer is for review:

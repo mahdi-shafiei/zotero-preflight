@@ -428,6 +428,31 @@ var PaperReconciler = {
     return true;
   },
 
+  /**
+   * Stage an item this transaction created as a change Zotero's Undo can reverse.
+   *
+   * Undo records only changes to objects that existed before (undoHistory.js:26-43, 10.0.10), so
+   * an item created inside a repair survived its Undo. Zotero's own Items.trash records a trashing
+   * by staging one change of `deleted` (items.js:1069-1086); this stages the creation the same way,
+   * as `deleted` from true to false, so Undo puts the item in the Trash and Redo takes it out. Like
+   * stageUndoAction it stages nothing outside a transaction, where Zotero would throw.
+   *
+   * @param {object} item a saved Zotero item, created in the open transaction
+   * @returns {boolean} whether the change was staged
+   */
+  stageUndoOfCreation(item) {
+    if (!Zotero.UndoHistory?.stageChange) return false;
+    if (!Zotero.DB?.inTransaction?.()) return false;
+    Zotero.UndoHistory.stageChange({
+      objectType: 'item',
+      id: item.id,
+      libraryID: item.libraryID,
+      key: item.key,
+      fields: { deleted: { old: true, new: false } }
+    });
+    return true;
+  },
+
   registerChromeResources() {
     if (this.chromeHandle) return true;
     try {
@@ -1348,6 +1373,7 @@ var PaperReconciler = {
       moveRelations: (from, to, saveOptions) => this.moveRelations(from, to, saveOptions),
       replaceNoteItemKey: (note, fromKey, toKey) => this.replaceNoteItemKey(note, fromKey, toKey),
       buildMergeNote: (survivor, values, duplicates) => this.buildMergeNote(survivor, values, duplicates),
+      stageUndoOfCreation: (item) => this.stageUndoOfCreation(item),
       ...this.fileRenameApplyRuntime(getItemByRef),
       ...this.noticeDeliveryRuntime()
     };
@@ -1429,8 +1455,9 @@ var PaperReconciler = {
    *
    * Zotero's own note item, field names (Zotero.ItemFields.getLocalizedString,
    * xpcom/data/itemFields.js:143, 10.0.6) and escaping (Zotero.Utilities.htmlSpecialChars), in the
-   * shape core/duplicates.js mergeNoteHtml lays out. The merge saves it inside its transaction, so
-   * it carries the change's notice options and one undo takes it back with the rest.
+   * shape core/duplicates.js mergeNoteHtml lays out. The merge saves it inside its transaction and
+   * stages its creation for Undo (stageUndoOfCreation), so that Zotero's Undo of the merge puts it
+   * in the Trash (modules/duplicates-runtime.js saveMergeNote says why).
    *
    * @param {object} survivor the kept record
    * @param {object[]} values the plan's dropped values (core/duplicates.js droppedValues)

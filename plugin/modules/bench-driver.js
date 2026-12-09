@@ -17,7 +17,8 @@ const {
   disposableGetZotero: getZotero,
   disposableWriteTextFile: writeTextFile,
   disposableDelay: delay,
-  disposableWaitForMainWindow: waitForMainWindow
+  disposableWaitForMainWindow: waitForMainWindow,
+  disposableWaitForItemsView: waitForItemsView
 } = shared;
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
@@ -3103,23 +3104,6 @@ async function waitForSettledHost({ env, clock, win, Zotero, libraryID, progress
   progress.note('wait for the items view');
   const { itemsView, itemsViewWaitMs } = await waitForItemsView(win, clock);
   return { libraryLoadWaitMs, itemsViewWaitMs, itemsView };
-}
-
-// Queues behind startup's collection selection until the items view has loaded it.
-async function waitForItemsView(win, clock) {
-  const pane = win.ZoteroPane;
-  if (typeof pane?.onCollectionSelected !== 'function') {
-    throw new Error('the main window has no collection selection to wait for');
-  }
-  const itemsView = pane.itemsView;
-  if (typeof itemsView?.waitForLoad !== 'function') throw new Error('the main window has no items view to wait for');
-  const viewStarted = clock.now();
-  await pane.onCollectionSelected();
-  if (!itemsView.collectionTreeRows?.length) {
-    throw new Error('the items view shows no collection once the collection selection settled');
-  }
-  await itemsView.waitForLoad();
-  return { itemsView, itemsViewWaitMs: clock.now() - viewStarted };
 }
 
 function itemsViewFacts(itemsView) {

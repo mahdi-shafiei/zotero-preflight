@@ -244,11 +244,13 @@ function makeZotero10Library({ libraryID, itemDataLoaded = true, loading = false
 }
 
 // Mirrors the Zotero 10 undo API closely enough that a missing in-transaction
-// guard fails loudly: the real Zotero.UndoHistory.stageAction() calls
-// Zotero.DB.requireTransaction(), which throws outside a transaction.
+// guard fails loudly: the real Zotero.UndoHistory.stageAction() and stageChange()
+// call Zotero.DB.requireTransaction(), which throws outside a transaction
+// (undoHistory.js, 10.0.10).
 function makeZotero10UndoContext() {
   const context = makeBootstrapContext();
   const undoCalls = [];
+  const undoChanges = [];
   const localizationCalls = [];
 
   context.Zotero.DB = makeZoteroDB();
@@ -256,6 +258,11 @@ function makeZotero10UndoContext() {
     stageAction(action, actionArgs) {
       context.Zotero.DB.requireTransaction();
       undoCalls.push([action, actionArgs]);
+    },
+    stageChange(changeRecord) {
+      context.Zotero.DB.requireTransaction();
+      // Copied out of the vm realm, as the arrays below are.
+      undoChanges.push(JSON.parse(JSON.stringify(changeRecord)));
     }
   };
   // bootstrap.js runs inside the vm context, so arrays it passes out carry that
@@ -266,6 +273,7 @@ function makeZotero10UndoContext() {
   };
 
   context.undoCalls = undoCalls;
+  context.undoChanges = undoChanges;
   context.localizationCalls = localizationCalls;
   return context;
 }
