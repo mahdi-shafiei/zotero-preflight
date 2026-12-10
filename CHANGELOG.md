@@ -125,8 +125,8 @@ All notable project changes are tracked here. The project is still pre-release a
   and Zotero's Undo records only changes to objects that existed before, so undoing that filing took
   the record out of the collection and left the collection in place. The filing now records the
   collection's creation as a change of its place in the Trash, as Zotero records a trashing: Undo of
-  the filing that created it puts it in the Trash, and Redo takes it out. A collection that already
-  existed stays where it is.
+  the filing that created it puts it in the Trash, which empties it after 30 days unless that
+  setting was changed, and Redo takes it out. A collection that already existed stays where it is.
 
 - **The Zotero end-to-end test refuses every leg that did not run, and no longer counts checks
   that could not fail.** A leg the node tests cannot run passes there, and the host script insisted

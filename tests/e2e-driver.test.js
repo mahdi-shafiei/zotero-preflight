@@ -1241,6 +1241,7 @@ const {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
   reviewCollectionLegOk,
+  filedCount,
   REVIEW_COLLECTION_RECORDS
 } = require('../plugin/modules/e2e-driver');
 const { makeCollectionStore, withCollectionMembership } = require('./helpers/zotero-collections');
@@ -1331,6 +1332,26 @@ test('the unfiled records are filed into one created collection, and a second sc
   // The fakes have no Undo; run-zotero-e2e.sh insists on this reading from the host.
   assert.equal(outcome.undo.ran, false);
   assert.equal(reviewCollectionLegOk(outcome), true);
+});
+
+// Zotero's Item.getCollections leaves out a trashed collection unless asked to include it
+// (item.js:4909-4921, 10.0.10). Undo of the creating filing trashes the collection, so a count that
+// did not ask would read 0 there whether or not Undo took the filings back.
+function itemFiledIn(collectionIDs, trashedIDs) {
+  return {
+    getCollections(includeTrashed) {
+      return includeTrashed ? [...collectionIDs] : collectionIDs.filter((id) => !trashedIDs.includes(id));
+    }
+  };
+}
+
+test('a filing in a trashed collection is still counted as filed', () => {
+  const items = [itemFiledIn([7], [7]), itemFiledIn([], [7])];
+  assert.equal(filedCount(items, 7), 1);
+});
+
+test('no record is counted as filed without a collection', () => {
+  assert.equal(filedCount([itemFiledIn([7], [])], null), 0);
 });
 
 // What the host reads across Zotero's Undo and Redo of the two filings, when the lookup staged the

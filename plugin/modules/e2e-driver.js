@@ -880,9 +880,17 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
   };
 }
 
-// How many of the records are in the collection, by Zotero's own reading of each.
+/**
+ * How many of the records are in the collection, by Zotero's own reading of each, counting a
+ * collection in the Trash: getCollections leaves one out unless asked (item.js:4909-4921, 10.0.10),
+ * and Undo of the filing that created the collection trashes it.
+ *
+ * @param {object[]} items Zotero items
+ * @param {number|null} collectionID the collection, or null where none was found
+ * @returns {number}
+ */
 function filedCount(items, collectionID) {
-  return items.filter((item) => collectionID !== null && (item.getCollections?.() || []).includes(collectionID)).length;
+  return items.filter((item) => collectionID !== null && (item.getCollections?.(true) || []).includes(collectionID)).length;
 }
 
 // The created collection across Zotero's Undo and Redo of the filings. Undo records only changes to
@@ -3666,6 +3674,7 @@ const api = {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
   reviewCollectionLegOk,
+  filedCount,
   REVIEW_COLLECTION_RECORDS,
   legsNotRun,
   E2E_LEG_NAMES,

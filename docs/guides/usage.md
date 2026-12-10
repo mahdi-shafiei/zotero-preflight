@@ -60,6 +60,15 @@ The buttons:
 | Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
 | Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
 
+Each applied change is its own entry in Zotero's **Undo**. The first change that files a record
+into the review collection, "Paper Reconciler Review", creates the collection when the library has
+none; undoing that change puts the collection in the Trash, since Zotero can undo a change to a
+collection but not its creation, and the Trash empties it after 30 days unless you changed that
+setting. A subcollection you made inside it goes to the Trash with it, and **Redo** does not take
+that subcollection out: restore it from the Trash. If a later scan creates the collection again
+before you restore the first one, the library holds two of that name, and the review change then
+asks you to rename one.
+
 Applying renames only the files the preview lists. By default Zotero renames a record's file when
 the record's metadata changes and the file is still named from that metadata. Where a change would
 do that, its row says so: *rename the file "Smith - 2024 - Title - ProQuest.pdf" to "Smith - 2024 -
