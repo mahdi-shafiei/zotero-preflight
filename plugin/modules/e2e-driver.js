@@ -3061,8 +3061,9 @@ function ranWhen(condition, reason) {
 
 // Every leg the result reports, by its section name. A leg that cannot run where it is loaded
 // passes, because the node fakes cannot run most of them; legsNotRun names each one that did not,
-// and run-zotero-e2e.sh refuses a host result that names any. Derived from the sections that build
-// the result, so a leg added there is insisted on without a second list to keep.
+// and run-zotero-e2e.sh refuses a host result that names any. A leg added to legSections is in this
+// list without being typed here; the four e2eResult builds itself are typed here, and a leg built
+// anywhere else must be added by hand, as must a reading in HOST_ONLY_READINGS.
 const E2E_LEG_NAMES = Object.freeze([
   'preprintConversion', 'undo', 'previewDialog', 'extraMigration', ...Object.keys(legSections({}))
 ]);
@@ -3084,15 +3085,14 @@ const HOST_ONLY_READINGS = Object.freeze([
  */
 function legsNotRun(result = {}) {
   const sectionOf = (leg) => result[leg];
-  const ranOf = (section) => section?.ran ?? section?.outcome?.ran;
   const declined = E2E_LEG_NAMES.flatMap((leg) => {
     const section = sectionOf(leg);
     if (!section) return [`${leg}: no result`];
-    if (ranOf(section) === true) return [];
-    return [`${leg}: ${section.reason || section.outcome?.reason || 'it did not run'}`];
+    if (section.ran === true) return [];
+    return [`${leg}: ${section.reason || 'it did not run'}`];
   });
   const partial = HOST_ONLY_READINGS
-    .filter(([leg, field]) => ranOf(sectionOf(leg)) === true && sectionOf(leg).outcome?.[field] !== true)
+    .filter(([leg, field]) => sectionOf(leg)?.ran === true && sectionOf(leg).outcome?.[field] !== true)
     .map(([leg, , why]) => `${leg}: ${why}`);
   return declined.concat(partial);
 }
@@ -3108,25 +3108,32 @@ function e2eOk(parts) {
 // The read-only and window legs' sections: each leg's outcome beside its verdict.
 function legSections(parts) {
   return {
-    pdfMerge: { outcome: parts.pdfMergeOutcome, pdfMergeOk: parts.pdfMergeOk },
-    recordMerge: { outcome: parts.recordMergeOutcome, recordMergeOk: parts.recordMergeOk },
-    crossTypeMerge: { outcome: parts.crossTypeMergeOutcome, crossTypeMergeOk: parts.crossTypeMergeOk },
-    fileRename: { outcome: parts.fileRenameOutcome, fileRenameOk: parts.fileRenameOk },
-    listedRename: { outcome: parts.listedRenameOutcome, listedRenameOk: parts.listedRenameOk },
-    attachmentSize: { outcome: parts.attachmentSizeOutcome, attachmentSizeOk: parts.attachmentSizeOk },
-    venue: { outcome: parts.venueOutcome, venueOk: parts.venueOk },
-    titleCreator: { outcome: parts.titleCreatorOutcome, titleCreatorOk: parts.titleCreatorOk },
-    sharedValue: { outcome: parts.sharedValueOutcome, sharedValueOk: parts.sharedValueOk },
-    contradiction: { outcome: parts.contradictionOutcome, contradictionOk: parts.contradictionOk },
-    publishedLinkage: { outcome: parts.linkageOutcome, linkageOk: parts.linkageOk },
-    citationKey: { outcome: parts.citationKeyOutcome, citationKeyOk: parts.citationKeyOk },
-    reviewCollection: { outcome: parts.reviewCollectionOutcome, reviewCollectionOk: parts.reviewCollectionOk },
-    rollback: { outcome: parts.rollbackOutcome, rollbackOk: parts.rollbackOk },
-    noticeBatching: { outcome: parts.noticeOutcome, noticeOk: parts.noticeOk },
-    applyProgress: { outcome: parts.progressOutcome, progressOk: parts.progressOk },
-    scanProgress: { outcome: parts.scanOutcome, scanProgressOk: parts.scanProgressOk },
-    preferencesPane: { outcome: parts.preferencesPaneOutcome, preferencesPaneOk: parts.preferencesPaneOk }
+    pdfMerge: legSection(parts.pdfMergeOutcome, { pdfMergeOk: parts.pdfMergeOk }),
+    recordMerge: legSection(parts.recordMergeOutcome, { recordMergeOk: parts.recordMergeOk }),
+    crossTypeMerge: legSection(parts.crossTypeMergeOutcome, { crossTypeMergeOk: parts.crossTypeMergeOk }),
+    fileRename: legSection(parts.fileRenameOutcome, { fileRenameOk: parts.fileRenameOk }),
+    listedRename: legSection(parts.listedRenameOutcome, { listedRenameOk: parts.listedRenameOk }),
+    attachmentSize: legSection(parts.attachmentSizeOutcome, { attachmentSizeOk: parts.attachmentSizeOk }),
+    venue: legSection(parts.venueOutcome, { venueOk: parts.venueOk }),
+    titleCreator: legSection(parts.titleCreatorOutcome, { titleCreatorOk: parts.titleCreatorOk }),
+    sharedValue: legSection(parts.sharedValueOutcome, { sharedValueOk: parts.sharedValueOk }),
+    contradiction: legSection(parts.contradictionOutcome, { contradictionOk: parts.contradictionOk }),
+    publishedLinkage: legSection(parts.linkageOutcome, { linkageOk: parts.linkageOk }),
+    citationKey: legSection(parts.citationKeyOutcome, { citationKeyOk: parts.citationKeyOk }),
+    reviewCollection: legSection(parts.reviewCollectionOutcome, { reviewCollectionOk: parts.reviewCollectionOk }),
+    rollback: legSection(parts.rollbackOutcome, { rollbackOk: parts.rollbackOk }),
+    noticeBatching: legSection(parts.noticeOutcome, { noticeOk: parts.noticeOk }),
+    applyProgress: legSection(parts.progressOutcome, { progressOk: parts.progressOk }),
+    scanProgress: legSection(parts.scanOutcome, { scanProgressOk: parts.scanProgressOk }),
+    preferencesPane: legSection(parts.preferencesPaneOutcome, { preferencesPaneOk: parts.preferencesPaneOk })
   };
+}
+
+// A leg's section: whether it ran, and why not, then its outcome and verdict. `ran` is read from the
+// section alone (legsNotRun), as for the legs e2eResult builds itself, so every section says it in
+// the same place and a test fixture cannot set it where the driver does not write it.
+function legSection(outcome, verdict) {
+  return { ...ranWhen(outcome?.ran === true, outcome?.reason || 'it did not run'), outcome, ...verdict };
 }
 
 // Without a schema there is nothing to assert beyond "no conversion was offered", which is the

@@ -21,6 +21,7 @@ const {
   legsNotRun,
   E2E_LEG_NAMES
 } = require('../plugin/modules/e2e-driver');
+const { hostResult } = require('./helpers/e2e-host-result');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
 // (xpcom/data/creators.js:28) and the internal form carries `creatorTypeID`, not `creatorType`
@@ -161,35 +162,43 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
   for (const leg of ['venue', 'citationKey', 'preprintConversion', 'undo', 'previewDialog', 'preferencesPane']) {
     assert.ok(notRun.some((line) => line.startsWith(`${leg}: `)), `${leg} is not named in:\n${notRun.join('\n')}`);
   }
+  // Each says why, in the leg's own words.
+  assert.ok(result.venue.outcome.reason, 'the venue leg gives no reason here, so this checks nothing');
+  assert.ok(notRun.includes(`venue: ${result.venue.outcome.reason}`), notRun.join('\n'));
+  // And a leg that did run here is not named as one that did not: the legs that report running in
+  // their own outcome. (One may still be named for a reading only a host can make.)
+  const ranHere = E2E_LEG_NAMES.filter((leg) => result[leg]?.outcome?.ran === true);
+  assert.ok(ranHere.length > 0, 'no leg ran in these fakes, so this checks nothing');
+  for (const leg of ranHere) {
+    assert.ok(!notRun.includes(`${leg}: it did not run`), `${leg} ran and is named as not run in:\n${notRun.join('\n')}`);
+  }
+  // Every section reports whether it ran in one place, its own `ran`: the shape the shared
+  // fixture (tests/helpers/e2e-host-result.js) is written in, so the tests below read what the
+  // driver writes. A real result once had it on the section for 4 legs and in the outcome for 18,
+  // and fixtures that set both could not tell which one legsNotRun read.
+  for (const leg of E2E_LEG_NAMES) {
+    assert.equal(typeof result[leg]?.ran, 'boolean', `${leg} reports no \`ran\` of its own`);
+  }
 });
-
-// A result in which every leg ran and made every reading only a host can make.
-function hostLikeResult() {
-  return Object.fromEntries(E2E_LEG_NAMES.map((leg) => [leg, {
-    ran: true,
-    outcome: { ran: true, scanRan: true, datesReadable: true, schemaAvailable: true }
-  }]));
-}
 
 test('CONTROL: a result in which every leg ran in the host names no leg', () => {
   assert.ok(E2E_LEG_NAMES.length >= 22, `only ${E2E_LEG_NAMES.length} legs are listed`);
-  assert.deepEqual(legsNotRun(hostLikeResult()), []);
+  assert.deepEqual(legsNotRun(hostResult()), []);
 });
 
 test('a leg missing from the result, or reporting that it did not run, is named with its reason', () => {
   for (const leg of E2E_LEG_NAMES) {
-    const missing = hostLikeResult();
+    const missing = hostResult();
     delete missing[leg];
     assert.deepEqual(legsNotRun(missing), [`${leg}: no result`]);
-    const declined = hostLikeResult();
-    declined[leg] = { ran: false, reason: 'the host offers nothing to run it on', outcome: { ran: false, reason: 'the host offers nothing to run it on' } };
+    const declined = hostResult({ [leg]: { ran: false, reason: 'the host offers nothing to run it on' } });
     assert.deepEqual(legsNotRun(declined), [`${leg}: the host offers nothing to run it on`]);
   }
 });
 
 test('a leg that ran without a reading only a host can make is named', () => {
   for (const [leg, field] of [['titleCreator', 'scanRan'], ['reviewCollection', 'datesReadable'], ['publishedLinkage', 'schemaAvailable']]) {
-    const result = hostLikeResult();
+    const result = hostResult();
     result[leg].outcome[field] = false;
     const notRun = legsNotRun(result);
     assert.equal(notRun.length, 1, notRun.join('\n'));
@@ -1435,10 +1444,6 @@ test('a failed change leaves the record as stored, and a later save of it writes
   assert.equal(outcome.storedDOI, ROLLBACK_SEED.doi, 'the failed change never reached the database');
   assert.equal(outcome.loadedDOI, ROLLBACK_SEED.doi, 'nor does the loaded record still show it');
   assert.equal(outcome.storedTitle, ROLLBACK_SEED.retitle, 'the change after it was written');
-  // No hasChanged() reading: a successful save reloads the record and clears every change flag
-  // (item.js _finalizeSave, then dataObject.js reload, 10.0.6), so after the retitle it is false
-  // whatever the put-back did. The stored and loaded DOI are what fail; the CONTROL below shows it.
-  assert.equal('hasChanged' in outcome, false);
 });
 
 // The defect the leg exists to catch: a host that "puts back" nothing lets the next save write the

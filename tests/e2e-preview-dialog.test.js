@@ -14,6 +14,7 @@ const {
   PREVIEW_PROBE_ROWS,
   E2E_LEG_NAMES
 } = require('../plugin/modules/e2e-driver');
+const { hostResult } = require('./helpers/e2e-host-result');
 
 // The e2e leg never opened the repair-plan preview. It built plans and applied them straight
 // through applyRepairPlan, so everything that went wrong with the preview itself passed the host
@@ -226,17 +227,6 @@ function runE2EWith(result) {
   }
 }
 
-// A result from a host in which every leg ran in full and the preview leg passed. Built from the
-// driver's own list of legs, so this fixture cannot fall behind it.
-function hostResult(changes = {}) {
-  const result = Object.fromEntries(E2E_LEG_NAMES.map((leg) => [leg, {
-    ran: true,
-    outcome: { ran: true, scanRan: true, datesReadable: true, schemaAvailable: true }
-  }]));
-  result.previewDialog.assessment = { ok: true, failures: [] };
-  return { ok: true, ...result, ...changes };
-}
-
 test('CONTROL: the e2e script passes a result in which every leg ran in full and passed', () => {
   const run = runE2EWith(hostResult());
   assert.equal(run.status, 0, run.stderr);
@@ -259,7 +249,7 @@ test('the e2e script fails a result whose preview leg failed, and prints why', (
 // fails the script with its reason, as every other leg does.
 test('the e2e script fails a result in which any leg did not run, and says which and why', () => {
   for (const leg of E2E_LEG_NAMES) {
-    const run = runE2EWith(hostResult({ [leg]: { ran: false, reason: 'the host offers nothing to run it on', outcome: { ran: false } } }));
+    const run = runE2EWith(hostResult({ [leg]: { ran: false, reason: 'the host offers nothing to run it on' } }));
     assert.notEqual(run.status, 0, `${leg} skipped, and the script passed`);
     assert.match(run.stderr, new RegExp(`${leg}: the host offers nothing to run it on`));
   }

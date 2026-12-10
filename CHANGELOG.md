@@ -124,8 +124,8 @@ All notable project changes are tracked here. The project is still pre-release a
   that could not fail.** A leg the node tests cannot run passes there, and the host script insisted
   on each one from its own list; the venue, citation-key, preprint-conversion and Undo legs were
   never on it. The driver now names every leg that did not run, and every reading only a host can
-  make that a leg went without, from the same sections that build its result, and the script refuses
-  a result that names any. Three checks that held whatever the plugin did are gone: the rolled-back
+  make that a leg went without, and the script refuses a result that names any. Each leg's section
+  says whether it ran in one place, and the tests read results in the shape the driver writes. Three checks that held whatever the plugin did are gone: the rolled-back
   record's change flag (a successful save clears it), the stopped scan's empty result (also empty
   when the preview opens and is closed), and "no conversion planned" where Zotero offers no item-type
   schema. The Settings leg now also requires the preference to read as changed once set, which is
