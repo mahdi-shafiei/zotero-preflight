@@ -120,6 +120,18 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- **The Zotero end-to-end test refuses every leg that did not run, and no longer counts checks
+  that could not fail.** A leg the node tests cannot run passes there, and the host script insisted
+  on each one from its own list; the venue, citation-key, preprint-conversion and Undo legs were
+  never on it. The driver now names every leg that did not run, and every reading only a host can
+  make that a leg went without, from the same sections that build its result, and the script refuses
+  a result that names any. Three checks that held whatever the plugin did are gone: the rolled-back
+  record's change flag (a successful save clears it), the stopped scan's empty result (also empty
+  when the preview opens and is closed), and "no conversion planned" where Zotero offers no item-type
+  schema. The Settings leg now also requires the preference to read as changed once set, which is
+  what lets "Restore defaults left no value" fail, and reads the Merging section only once Zotero
+  has shown the pane: the controls exist, still hidden and 0 wide, before that.
+
 - **Applying a fix no longer lets Zotero rename a file the preview did not list.** Zotero renames a
   record's PDF when the record's metadata changes, unless the change says skipRenameFile; only an
   item-type change said so, and a later change to the same record in the same apply dropped it.

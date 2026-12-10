@@ -11,7 +11,8 @@ const {
   assessPreviewLayout,
   measurePreviewWindow,
   probePreviewDialog,
-  PREVIEW_PROBE_ROWS
+  PREVIEW_PROBE_ROWS,
+  E2E_LEG_NAMES
 } = require('../plugin/modules/e2e-driver');
 
 // The e2e leg never opened the repair-plan preview. It built plans and applied them straight
@@ -225,333 +226,57 @@ function runE2EWith(result) {
   }
 }
 
+// A result from a host in which every leg ran in full and the preview leg passed. Built from the
+// driver's own list of legs, so this fixture cannot fall behind it.
+function hostResult(changes = {}) {
+  const result = Object.fromEntries(E2E_LEG_NAMES.map((leg) => [leg, {
+    ran: true,
+    outcome: { ran: true, scanRan: true, datesReadable: true, schemaAvailable: true }
+  }]));
+  result.previewDialog.assessment = { ok: true, failures: [] };
+  return { ok: true, ...result, ...changes };
+}
+
+test('CONTROL: the e2e script passes a result in which every leg ran in full and passed', () => {
+  const run = runE2EWith(hostResult());
+  assert.equal(run.status, 0, run.stderr);
+});
+
 test('the e2e script fails a result in which the preview leg did not run, whatever ok says', () => {
-  const run = runE2EWith({ ok: true, previewDialog: { ran: false } });
+  const run = runE2EWith(hostResult({ previewDialog: { ran: false, reason: 'no dialog route' } }));
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /preview dialog leg did not run/);
+  assert.match(run.stderr, /previewDialog: no dialog route/);
 });
 
 test('the e2e script fails a result whose preview leg failed, and prints why', () => {
-  const run = runE2EWith({ ok: true, previewDialog: { ran: true, assessment: { ok: false, failures: ['Apply Selected lies outside the window'] } } });
+  const run = runE2EWith(hostResult({ previewDialog: { ran: true, assessment: { ok: false, failures: ['Apply Selected lies outside the window'] } } }));
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /Apply Selected lies outside the window/);
 });
 
-// The review-collection leg fails open in node too, so the script insists on it the same way --
-// including on reading the filed items' stored Date Modified, which only a host can do.
-const RAN_REVIEW_COLLECTION = Object.freeze({ outcome: { ran: true, datesReadable: true } });
-
-test('the e2e script fails a result in which the review-collection leg did not run, whatever ok says', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: { outcome: { ran: false } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /review-collection leg did not run/);
+// The script once kept its own list of the legs to insist on, and four legs that pass when they
+// cannot run were never added to it: venue, citation key, preprint conversion and undo. Each now
+// fails the script with its reason, as every other leg does.
+test('the e2e script fails a result in which any leg did not run, and says which and why', () => {
+  for (const leg of E2E_LEG_NAMES) {
+    const run = runE2EWith(hostResult({ [leg]: { ran: false, reason: 'the host offers nothing to run it on', outcome: { ran: false } } }));
+    assert.notEqual(run.status, 0, `${leg} skipped, and the script passed`);
+    assert.match(run.stderr, new RegExp(`${leg}: the host offers nothing to run it on`));
+  }
 });
 
-test('the e2e script fails a review-collection leg that could not read the stored dates', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: { outcome: { ran: true, datesReadable: false } }
-  });
+test('the e2e script fails a result that has no section for a leg', () => {
+  const result = hostResult();
+  delete result.citationKey;
+  const run = runE2EWith(result);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /did not read the filed items' stored Date Modified/);
+  assert.match(run.stderr, /citationKey: no result/);
 });
 
-// The rollback leg fails open in node too, so the script insists on it the same way.
-const RAN_ROLLBACK = Object.freeze({ outcome: { ran: true } });
-
-test('the e2e script fails a result in which the rollback leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: { outcome: { ran: false, reason: 'the host offers no discardUnsavedChanges' } }
-  });
+test('the e2e script fails a leg that ran without a reading only a host can make', () => {
+  const result = hostResult();
+  result.reviewCollection.outcome.datesReadable = false;
+  const run = runE2EWith(result);
   assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /rollback leg did not run: the host offers no discardUnsavedChanges/);
-});
-
-// The notice-batching leg fails open in node too, so the script insists on it the same way.
-const RAN_NOTICE_BATCHING = Object.freeze({ outcome: { ran: true } });
-
-test('the e2e script fails a result in which the notice-batching leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: { outcome: { ran: false, reason: 'this host holds no notices' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /notice-batching leg did not run: this host holds no notices/);
-});
-
-// The apply-progress leg fails open in node too, so the script insists on it the same way.
-const RAN_APPLY_PROGRESS = Object.freeze({ outcome: { ran: true } });
-
-test('the e2e script fails a result in which the apply-progress leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: { outcome: { ran: false, reason: 'no applyWithProgress or no window watcher' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /apply-progress leg did not run: no applyWithProgress or no window watcher/);
-});
-
-// The scan-progress leg fails open in node too, so the script insists on it the same way.
-const RAN_SCAN_PROGRESS = Object.freeze({ outcome: { ran: true } });
-
-test('the e2e script fails a result in which the scan-progress leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: { outcome: { ran: false, reason: 'no scanWithProgress or no window watcher' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /scan-progress leg did not run: no scanWithProgress or no window watcher/);
-});
-
-// The PDF-merge leg needs an indexed PDF and the library scan's own route, which the node fakes do
-// not have, so the script insists on it in the host: it is the only check that a merge of records
-// holding the same PDF keeps exactly the previewed copy and moves its annotations.
-const RAN_PDF_MERGE = Object.freeze({ outcome: { ran: true, planned: true } });
-
-test('the e2e script fails a result in which the PDF-merge leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: { outcome: { ran: false, reason: 'no full-text store, attachment storage, hydration or apply runtime' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /PDF-merge leg did not run: no full-text store, attachment storage, hydration or apply runtime/);
-});
-
-// The attachment-size leg needs a real host's IOUtils and attachment storage, which the node fakes
-// do not have, so the script insists on it in the host.
-const RAN_ATTACHMENT_SIZE = Object.freeze({ outcome: { ran: true, expectedBytes: 69, storedSize: 69, linkedSize: null } });
-
-test('the e2e script fails a result in which the attachment-size leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: { outcome: { ran: false, reason: 'no attachment storage or snapshot builder' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /attachment-size leg did not run: no attachment storage or snapshot builder/);
-});
-
-// The wait for Zotero's own Extra-field migration has nothing to wait for in node, so the script
-// insists on it in the host: without it, a migration that lands after the seeding rewrites the
-// seeded citation keys between preview and apply, and the citation-key leg fails on timing alone.
-const RAN_EXTRA_MIGRATION = Object.freeze({ ran: true, pendingAtStart: true, waitedMs: 120 });
-
-test('the e2e script fails a result in which the Extra-migration wait did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: { ran: false, reason: 'the host has no Zotero.Schema' }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /Extra-field migration wait did not run: the host has no Zotero\.Schema/);
-});
-
-// The record-merge leg needs a real host's tags, collections, notes and relations, which the node
-// fakes do not have, so the script insists on it in the host: it is the only check that a merge
-// carries what Zotero's own merge carries.
-const RAN_RECORD_MERGE = Object.freeze({ outcome: { ran: true, planned: true } });
-
-test('the e2e script fails a result in which the record-merge leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: { outcome: { ran: false, reason: 'no notes, relations, hydration or apply runtime' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /record-merge leg did not run: no notes, relations, hydration or apply runtime/);
-});
-
-// The cross-type merge leg applies a preprint merged into its published version, which only a real
-// Zotero can do, so the script insists on it in the host.
-const RAN_CROSS_TYPE_MERGE = Object.freeze({ outcome: { ran: true, planned: true } });
-
-test('the e2e script fails a result in which the cross-type merge leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: RAN_RECORD_MERGE,
-    crossTypeMerge: { outcome: { ran: false, reason: 'no notes, relations, hydration or apply runtime' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /cross-type merge leg did not run: no notes, relations, hydration or apply runtime/);
-});
-
-// The file-rename leg needs Zotero's own rename observer, which only a real Zotero runs, so the
-// script insists on it in the host.
-const RAN_FILE_RENAME = Object.freeze({ outcome: { ran: true, controlHeard: true } });
-
-test('the e2e script fails a result in which the file-rename leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: RAN_RECORD_MERGE,
-    crossTypeMerge: RAN_CROSS_TYPE_MERGE,
-    fileRename: { outcome: { ran: false, reason: 'no PDF seeding, notifier, file naming or delay' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /file-rename leg did not run: no PDF seeding, notifier, file naming or delay/);
-});
-
-// The listed-rename leg needs Zotero's own file naming, rename and Undo, which only a real Zotero
-// has, so the script insists on it in the host.
-const RAN_LISTED_RENAME = Object.freeze({ outcome: { ran: true } });
-
-test('the e2e script fails a result in which the listed-rename leg did not run, and says why', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: RAN_RECORD_MERGE,
-    crossTypeMerge: RAN_CROSS_TYPE_MERGE,
-    fileRename: RAN_FILE_RENAME,
-    listedRename: { outcome: { ran: false, reason: 'no PDF seeding, file naming, listing step or undo' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /listed-rename leg did not run: no PDF seeding, file naming, listing step or undo/);
-});
-
-// The title-and-creator leg's scan half reads the pair through the plugin's own snapshot, whose
-// creator type only the host's Zotero.CreatorTypes can name. It skips in the node fakes, so the
-// script insists on it in the host.
-const RAN_TITLE_CREATOR_SCAN = Object.freeze({ outcome: { ran: true, scanRan: true }, titleCreatorOk: true });
-
-test('the e2e script fails a result in which the title leg never read its pair through the scan', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: RAN_RECORD_MERGE,
-    crossTypeMerge: RAN_CROSS_TYPE_MERGE,
-    fileRename: RAN_FILE_RENAME,
-    listedRename: RAN_LISTED_RENAME,
-    titleCreator: { outcome: { ran: true, scanRan: false }, titleCreatorOk: true }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /title-and-creator leg never read its pair through the scan's snapshot/);
-});
-
-// The Settings leg opens the plugin's pane in Zotero's Settings window, which the node fakes cannot,
-// so the script insists on it in the host.
-const RAN_PREFERENCES_PANE = Object.freeze({ outcome: { ran: true, found: true }, preferencesPaneOk: true });
-
-test('the e2e script fails a result in which the Settings leg did not run', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: RAN_RECORD_MERGE,
-    crossTypeMerge: RAN_CROSS_TYPE_MERGE,
-    fileRename: RAN_FILE_RENAME,
-    listedRename: RAN_LISTED_RENAME,
-    titleCreator: RAN_TITLE_CREATOR_SCAN,
-    preferencesPane: { outcome: { ran: false, reason: 'no Settings window to open, or no registered pane' } }
-  });
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /Settings leg did not run: no Settings window to open, or no registered pane/);
-});
-
-test('CONTROL: the e2e script passes a result in which every host-only leg ran and passed', () => {
-  const run = runE2EWith({
-    ok: true,
-    previewDialog: { ran: true, assessment: { ok: true, failures: [] } },
-    reviewCollection: RAN_REVIEW_COLLECTION,
-    rollback: RAN_ROLLBACK,
-    noticeBatching: RAN_NOTICE_BATCHING,
-    applyProgress: RAN_APPLY_PROGRESS,
-    scanProgress: RAN_SCAN_PROGRESS,
-    pdfMerge: RAN_PDF_MERGE,
-    attachmentSize: RAN_ATTACHMENT_SIZE,
-    extraMigration: RAN_EXTRA_MIGRATION,
-    recordMerge: RAN_RECORD_MERGE,
-    crossTypeMerge: RAN_CROSS_TYPE_MERGE,
-    fileRename: RAN_FILE_RENAME,
-    listedRename: RAN_LISTED_RENAME,
-    titleCreator: RAN_TITLE_CREATOR_SCAN,
-    preferencesPane: RAN_PREFERENCES_PANE
-  });
-  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /reviewCollection: it did not read the filed items' stored Date Modified/);
 });

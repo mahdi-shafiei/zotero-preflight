@@ -994,8 +994,7 @@ async function readRollbackOutcome(rootContext, item, applyPlan) {
     errors: results.filter((result) => result.status !== 'applied').map((result) => `${result.error || result.reason}`),
     storedDOI: await storedField(Zotero, item, 'DOI'),
     storedTitle: await storedField(Zotero, item, 'title'),
-    loadedDOI: `${item.getField('DOI') || ''}`,
-    hasChanged: typeof item.hasChanged === 'function' ? item.hasChanged() : null
+    loadedDOI: `${item.getField('DOI') || ''}`
   };
 }
 
@@ -2087,10 +2086,11 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const listedRename = await runListedRenameLeg(rootContext, metadata.applyPlan);
   const attachmentSize = await runAttachmentSizeLeg(rootContext);
   const conversion = await runConversionLeg(rootContext, metadata.createPlan, metadata.applyPlan);
+  const undoAvailable = undoAvailableIn(rootContext);
   const undoOk = undoLegOk(rootContext, metadata.metadataUndo, duplicates.duplicatesUndo);
   const reads = await runReadOnlyLegs(rootContext, duplicates.createDuplicatePlan, metadata.applyPlan);
   const windows = await runWindowLegs(rootContext, options, metadata.item);
-  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...fileRename, ...listedRename, ...attachmentSize, ...conversion, undoOk, ...reads, ...windows, extraMigration });
+  const result = e2eResult({ ...metadata, ...duplicates, ...pdfMerge, ...recordMerge, ...crossTypeMerge, ...fileRename, ...listedRename, ...attachmentSize, ...conversion, undoAvailable, undoOk, ...reads, ...windows, extraMigration });
   const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed with ok=${result.ok}`);
@@ -2898,6 +2898,12 @@ async function runConversionLeg(rootContext, createPlan, applyPlan) {
   return { itemTypeSchema, preprintPlan, preprintActionIDs, preprintSummary, conversion, conversionOk };
 }
 
+// Whether the host keeps an undo history to read the staged entries from; legsNotRun names the
+// undo leg where it does not.
+function undoAvailableIn(rootContext) {
+  return typeof getZotero(rootContext)?.UndoHistory?.getUndoAction === 'function';
+}
+
 function undoLegOk(rootContext, metadataUndo, duplicatesUndo) {
   // Only assert where the host can produce an undo entry, so a build with undo disabled does not
   // fail the leg -- but where it can, both entries must carry the right action AND a label that
@@ -2908,8 +2914,7 @@ function undoLegOk(rootContext, metadataUndo, duplicatesUndo) {
     || rootContext.PaperReconciler?.UNDO_ACTION_MERGE_DUPLICATES;
   const expectedRepairAction = rootContext.UNDO_ACTION_REPAIR_METADATA
     || rootContext.PaperReconciler?.UNDO_ACTION_REPAIR_METADATA;
-  const undoAvailable = typeof getZotero(rootContext)?.UndoHistory?.getUndoAction === 'function';
-  return !undoAvailable
+  return !undoAvailableIn(rootContext)
     || (undoEntryMatches(metadataUndo, expectedRepairAction)
       && undoEntryMatches(duplicatesUndo, expectedMergeAction));
 
@@ -3030,6 +3035,7 @@ function e2eResult(parts) {
       mergeCarriedOk: parts.mergeCarriedOk
     },
     preprintConversion: {
+      ...ranWhen(parts.itemTypeSchema, 'the host offers no item-type schema, so no type change can be built'),
       schemaAvailable: Boolean(parts.itemTypeSchema),
       plannedActions: parts.preprintPlan.actions.length,
       selectedActionIDs: parts.preprintActionIDs,
@@ -3040,8 +3046,55 @@ function e2eResult(parts) {
     ...legSections(parts),
     previewDialog: parts.previewDialog,
     extraMigration: parts.extraMigration,
-    undo: { metadata: parts.metadataUndo, duplicates: parts.duplicatesUndo }
+    undo: {
+      ...ranWhen(parts.undoAvailable, 'the host keeps no undo history'),
+      metadata: parts.metadataUndo,
+      duplicates: parts.duplicatesUndo
+    }
   };
+}
+
+// A section's `ran`, and why not, for a leg that decides whether it can run from one condition.
+function ranWhen(condition, reason) {
+  return condition ? { ran: true } : { ran: false, reason };
+}
+
+// Every leg the result reports, by its section name. A leg that cannot run where it is loaded
+// passes, because the node fakes cannot run most of them; legsNotRun names each one that did not,
+// and run-zotero-e2e.sh refuses a host result that names any. Derived from the sections that build
+// the result, so a leg added there is insisted on without a second list to keep.
+const E2E_LEG_NAMES = Object.freeze([
+  'preprintConversion', 'undo', 'previewDialog', 'extraMigration', ...Object.keys(legSections({}))
+]);
+
+// Readings a leg that ran cannot make without a host, and passes without: [leg, outcome field, why].
+const HOST_ONLY_READINGS = Object.freeze([
+  ['titleCreator', 'scanRan', "it never read its pair through the scan's snapshot"],
+  ['reviewCollection', 'datesReadable', "it did not read the filed items' stored Date Modified"],
+  ['publishedLinkage', 'schemaAvailable', 'the host offered no item-type schema, so no type correction could be offered']
+]);
+
+/**
+ * Every leg of an e2e result that did not run, and every reading only a host can make that a leg
+ * which ran did not make. Each passes its own verdict, so a host result in which any is named
+ * measured less than it says.
+ *
+ * @param {object} result the e2e result runDisposableE2E writes
+ * @returns {string[]} one line per gap, `leg: why`; empty when every leg ran in full
+ */
+function legsNotRun(result = {}) {
+  const sectionOf = (leg) => result[leg];
+  const ranOf = (section) => section?.ran ?? section?.outcome?.ran;
+  const declined = E2E_LEG_NAMES.flatMap((leg) => {
+    const section = sectionOf(leg);
+    if (!section) return [`${leg}: no result`];
+    if (ranOf(section) === true) return [];
+    return [`${leg}: ${section.reason || section.outcome?.reason || 'it did not run'}`];
+  });
+  const partial = HOST_ONLY_READINGS
+    .filter(([leg, field]) => ranOf(sectionOf(leg)) === true && sectionOf(leg).outcome?.[field] !== true)
+    .map(([leg, , why]) => `${leg}: ${why}`);
+  return declined.concat(partial);
 }
 
 function e2eOk(parts) {
@@ -3079,7 +3132,9 @@ function legSections(parts) {
 // Without a schema there is nothing to assert beyond "no conversion was offered", which is the
 // documented fail-closed path rather than a failure.
 function conversionLegOk(itemTypeSchema, conversion, preprintSummary, preprintActionIDs) {
-  if (!itemTypeSchema) return conversion.planned === false;
+  // Without a schema no type change can be built (openalex-update.js isTypeChangeSchema), so the
+  // leg has nothing to measure: it did not run, and legsNotRun names it.
+  if (!itemTypeSchema) return true;
   return allHold([
     () => conversion.planned,
     () => preprintSummary.failed === 0,
@@ -3229,8 +3284,7 @@ function rollbackLegOk(rollbackOutcome) {
     () => rollbackOutcome.statuses.join(',') === 'failed,applied',
     () => rollbackOutcome.storedDOI === ROLLBACK_SEED.doi,
     () => rollbackOutcome.loadedDOI === ROLLBACK_SEED.doi,
-    () => rollbackOutcome.storedTitle === ROLLBACK_SEED.retitle,
-    () => rollbackOutcome.hasChanged === false
+    () => rollbackOutcome.storedTitle === ROLLBACK_SEED.retitle
   ]);
 }
 
@@ -3365,7 +3419,8 @@ function preferencesPaneLegOk(outcome) {
     () => outcome.paneShown === true,
     () => outcome.opened.shown === 'latestCorrect' && outcome.opened.stored === 'latestCorrect',
     () => outcome.opened.radios === 5 && outcome.opened.allInside === true,
-    () => outcome.afterSet.shown === 'earliestAdded',
+    // The live half of `hasUserValue !== true` below: the same reading after the change says yes.
+    () => outcome.afterSet.shown === 'earliestAdded' && outcome.afterSet.hasUserValue === true,
     () => outcome.afterRestore.shown === 'latestCorrect' && outcome.afterRestore.stored === 'latestCorrect',
     () => outcome.afterRestore.hasUserValue !== true
   ]);
@@ -3375,7 +3430,6 @@ function scanProgressLegOk(scanOutcome) {
   return !scanOutcome.ran || allHold([
     () => scanOutcome.opened === true,
     () => scanOutcome.stopPressed === true,
-    () => scanOutcome.result === null,
     () => scanOutcome.previewOpened === false,
     () => scanOutcome.rows[0] === 'Loading records:Done',
     () => new RegExp(`^Checking metadata:[\\d,]+ / ${SCAN_RECORDS}:active$`).test(scanOutcome.rows[1] || ''),
@@ -3528,6 +3582,8 @@ const api = {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
   REVIEW_COLLECTION_RECORDS,
+  legsNotRun,
+  E2E_LEG_NAMES,
   seedDisposableRollbackRecord,
   readRollbackOutcome,
   ROLLBACK_SEED,

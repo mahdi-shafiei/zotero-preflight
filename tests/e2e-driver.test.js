@@ -17,7 +17,9 @@ const {
   CITATION_KEY_CONFLICT,
   CITATION_KEY_SUPERSEDED,
   waitForExtraMigration,
-  EXTRA_MIGRATION_FLAG_SQL
+  EXTRA_MIGRATION_FLAG_SQL,
+  legsNotRun,
+  E2E_LEG_NAMES
 } = require('../plugin/modules/e2e-driver');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
@@ -152,6 +154,47 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], '/tmp/paper-reconciler-e2e.abc/result.json');
   assert.equal(writes[0][1].ok, true);
+  // `ok` is true only because these fakes cannot run most legs, and each one that cannot passes.
+  // Every such leg must be named, so run-zotero-e2e.sh can refuse the same result from a host;
+  // these four once passed there unrefused, because the script kept its own list of legs.
+  const notRun = legsNotRun(result);
+  for (const leg of ['venue', 'citationKey', 'preprintConversion', 'undo', 'previewDialog', 'preferencesPane']) {
+    assert.ok(notRun.some((line) => line.startsWith(`${leg}: `)), `${leg} is not named in:\n${notRun.join('\n')}`);
+  }
+});
+
+// A result in which every leg ran and made every reading only a host can make.
+function hostLikeResult() {
+  return Object.fromEntries(E2E_LEG_NAMES.map((leg) => [leg, {
+    ran: true,
+    outcome: { ran: true, scanRan: true, datesReadable: true, schemaAvailable: true }
+  }]));
+}
+
+test('CONTROL: a result in which every leg ran in the host names no leg', () => {
+  assert.ok(E2E_LEG_NAMES.length >= 22, `only ${E2E_LEG_NAMES.length} legs are listed`);
+  assert.deepEqual(legsNotRun(hostLikeResult()), []);
+});
+
+test('a leg missing from the result, or reporting that it did not run, is named with its reason', () => {
+  for (const leg of E2E_LEG_NAMES) {
+    const missing = hostLikeResult();
+    delete missing[leg];
+    assert.deepEqual(legsNotRun(missing), [`${leg}: no result`]);
+    const declined = hostLikeResult();
+    declined[leg] = { ran: false, reason: 'the host offers nothing to run it on', outcome: { ran: false, reason: 'the host offers nothing to run it on' } };
+    assert.deepEqual(legsNotRun(declined), [`${leg}: the host offers nothing to run it on`]);
+  }
+});
+
+test('a leg that ran without a reading only a host can make is named', () => {
+  for (const [leg, field] of [['titleCreator', 'scanRan'], ['reviewCollection', 'datesReadable'], ['publishedLinkage', 'schemaAvailable']]) {
+    const result = hostLikeResult();
+    result[leg].outcome[field] = false;
+    const notRun = legsNotRun(result);
+    assert.equal(notRun.length, 1, notRun.join('\n'));
+    assert.match(notRun[0], new RegExp(`^${leg}: `));
+  }
 });
 
 test('startDisposableE2E reads Zotero Services.env when loaded on the plugin object', () => {
@@ -1392,7 +1435,10 @@ test('a failed change leaves the record as stored, and a later save of it writes
   assert.equal(outcome.storedDOI, ROLLBACK_SEED.doi, 'the failed change never reached the database');
   assert.equal(outcome.loadedDOI, ROLLBACK_SEED.doi, 'nor does the loaded record still show it');
   assert.equal(outcome.storedTitle, ROLLBACK_SEED.retitle, 'the change after it was written');
-  assert.equal(outcome.hasChanged, false);
+  // No hasChanged() reading: a successful save reloads the record and clears every change flag
+  // (item.js _finalizeSave, then dataObject.js reload, 10.0.6), so after the retitle it is false
+  // whatever the put-back did. The stored and loaded DOI are what fail; the CONTROL below shows it.
+  assert.equal('hasChanged' in outcome, false);
 });
 
 // The defect the leg exists to catch: a host that "puts back" nothing lets the next save write the
@@ -1738,14 +1784,14 @@ test('the e2e run waits for the migration before it seeds anything', async () =>
 // Zotero puts a pane's markup in the window, still hidden, before it finishes loading the pane and
 // shows it (preferences.js _loadPane and _showPane, 10.0.6 and 10.0.10); a hidden pane's controls
 // measure 0 wide. The fake shows the pane after `showAfterPolls` polls, never with Infinity.
-function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['pane-1'], showAfterPolls = 2 } = {}) {
+function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['pane-1'], showAfterPolls = 2, userValueSeen = true } = {}) {
   const PREF = 'extensions.paperReconciler.keptRecord';
   const store = new Map();
   const Prefs = {
     get: (name) => (store.has(name) ? store.get(name) : (name === PREF ? 'latestCorrect' : undefined)),
     set: (name, value) => { store.set(name, value); },
     clear: (name) => { store.delete(name); },
-    prefHasUserValue: (name) => store.has(name)
+    prefHasUserValue: (name) => userValueSeen && store.has(name)
   };
   const pane = { loaded: false, container: { hidden: true } };
   let polls = 0;
@@ -1775,6 +1821,16 @@ test('the Settings leg passes a Merging section bound to its preference, and lea
   assert.equal(preferencesPaneLegOk(outcome), true);
   assert.equal(Prefs.prefHasUserValue(PREF), false, 'the leg leaves no value behind');
   assert.equal(win.closed, true, 'and closes Settings');
+});
+
+// "Restore defaults left no user value" is read by prefHasUserValue, which a host that never reports
+// one would pass whatever Restore did. The same reading after the change must say there is one.
+test('CONTROL: the Settings leg fails when the preference never reads as changed, even after it was set', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ userValueSeen: false }).rootContext);
+  assert.equal(outcome.afterSet.shown, 'earliestAdded');
+  assert.equal(outcome.afterRestore.hasUserValue, false);
+  assert.equal(preferencesPaneLegOk(outcome), false);
 });
 
 test('CONTROL: the Settings leg fails when Restore defaults does not clear the choice', async () => {
