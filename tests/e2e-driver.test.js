@@ -1735,7 +1735,10 @@ test('the e2e run waits for the migration before it seeds anything', async () =>
 // A Settings window as Zotero binds it (preferences/preferences.js:446-475 at 10.0.9): the
 // radiogroup shows the stored preference, and the Restore button clears it. `restoreClears` and
 // `rightEdge` let a control break exactly one of those.
-function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['pane-1'] } = {}) {
+// Zotero puts a pane's markup in the window, still hidden, before it finishes loading the pane and
+// shows it (preferences.js _loadPane and _showPane, 10.0.6 and 10.0.10); a hidden pane's controls
+// measure 0 wide. The fake shows the pane after `showAfterPolls` polls, never with Infinity.
+function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['pane-1'], showAfterPolls = 2 } = {}) {
   const PREF = 'extensions.paperReconciler.keptRecord';
   const store = new Map();
   const Prefs = {
@@ -1744,14 +1747,21 @@ function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['p
     clear: (name) => { store.delete(name); },
     prefHasUserValue: (name) => store.has(name)
   };
-  const radio = { getBoundingClientRect: () => ({ width: 300, right: rightEdge }) };
+  const pane = { loaded: false, container: { hidden: true } };
+  let polls = 0;
+  const poll = async () => {
+    polls += 1;
+    if (polls >= showAfterPolls) Object.assign(pane, { loaded: true, container: { hidden: false } });
+  };
+  const radio = { getBoundingClientRect: () => (pane.container.hidden ? { width: 0, right: 0 } : { width: 300, right: rightEdge }) };
   const group = { get value() { return Prefs.get(PREF); }, querySelectorAll: () => [radio, radio, radio, radio, radio] };
   const restore = { click: () => { if (restoreClears) Prefs.clear(PREF); } };
   const win = {
     innerWidth: 800, closed: false, close() { this.closed = true; },
+    Zotero_Preferences: { panes: new Map(paneIDs.map((id) => [id, pane])) },
     document: { getElementById: (id) => (id === 'paper-reconciler-kept-record' ? group : null), querySelector: () => restore }
   };
-  const Zotero = { Prefs, Promise: { delay: async () => {} }, Utilities: { Internal: { openPreferences: () => win } } };
+  const Zotero = { Prefs, Promise: { delay: poll }, Utilities: { Internal: { openPreferences: () => win } } };
   return { rootContext: { Zotero, preferencePaneIDs: paneIDs }, win, Prefs, PREF };
 }
 
@@ -1782,6 +1792,22 @@ test('CONTROL: the Settings leg fails when a choice runs past the window\'s edge
   // The widths behind the verdict, so a failure in a real Zotero says by how much and where.
   assert.equal(outcome.opened.windowWidth, 800);
   assert.deepEqual(outcome.opened.radioBoxes, Array(5).fill({ width: 300, right: 900 }));
+});
+
+test('the Settings leg reads the Merging section only once Zotero has shown its pane', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ showAfterPolls: 5 }).rootContext);
+  assert.equal(outcome.paneShown, true);
+  assert.deepEqual(outcome.opened.radioBoxes, Array(5).fill({ width: 300, right: 600 }));
+  assert.equal(preferencesPaneLegOk(outcome), true);
+});
+
+test('CONTROL: the Settings leg fails, saying so, when Zotero never shows the pane', async () => {
+  const { readPreferencesPaneOutcome, preferencesPaneLegOk } = require('../plugin/modules/e2e-driver');
+  const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ showAfterPolls: Infinity }).rootContext);
+  assert.equal(outcome.found, true, 'the markup was there');
+  assert.equal(outcome.paneShown, false);
+  assert.equal(preferencesPaneLegOk(outcome), false);
 });
 
 test('the Settings leg records that it did not run where there is no pane to open', async () => {

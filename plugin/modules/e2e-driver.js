@@ -3310,6 +3310,15 @@ async function exerciseKeptRecordControls(rootContext, win, Zotero) {
   return { opened, afterSet, afterRestore: read() };
 }
 
+// Whether Zotero has finished loading this plugin's pane and shown it. Zotero puts the pane's
+// markup in the window before it loads the pane's strings and shows it (preferences.js _loadPane,
+// then _showPane, 10.0.6 and 10.0.10), so the controls exist, bound to their preference, while
+// they are still hidden and measure 0 wide; a leg that read them then measured nothing.
+function paneShownIn(win, paneID) {
+  const pane = win?.Zotero_Preferences?.panes?.get?.(paneID);
+  return pane?.loaded === true && pane.container?.hidden === false;
+}
+
 // Zotero and this plugin's pane, where Settings can be opened on it; null in the node fakes.
 function settingsHostOf(rootContext) {
   const Zotero = getZotero(rootContext);
@@ -3333,7 +3342,9 @@ async function readPreferencesPaneOutcome(rootContext) {
   try {
     const found = await waitUntil(rootContext, () => readKeptRecordControls(win, Zotero).found, { timeoutMs: SETTINGS_WAIT_MS });
     if (!found) return { ran: true, found: false };
-    return { ran: true, found: true, ...await exerciseKeptRecordControls(rootContext, win, Zotero) };
+    const paneShown = await waitUntil(rootContext, () => paneShownIn(win, paneID), { timeoutMs: SETTINGS_WAIT_MS });
+    if (!paneShown) return { ran: true, found: true, paneShown: false };
+    return { ran: true, found: true, paneShown: true, ...await exerciseKeptRecordControls(rootContext, win, Zotero) };
   } finally {
     Zotero.Prefs.clear(KEPT_RECORD_PREF, true);
     win?.close?.();
@@ -3341,8 +3352,9 @@ async function readPreferencesPaneOutcome(rootContext) {
 }
 
 /**
- * Whether the Merging section bound its preference in the host: shown as stored, followed a change,
- * and Restore defaults returned it to the default, with every choice inside the window.
+ * Whether the Merging section bound its preference in the host: on a pane Zotero has shown, shown as
+ * stored, followed a change, and Restore defaults returned it to the default, with every choice
+ * inside the window.
  *
  * @param {object} outcome readPreferencesPaneOutcome's result
  * @returns {boolean} true where the leg did not run (the node fakes)
@@ -3350,6 +3362,7 @@ async function readPreferencesPaneOutcome(rootContext) {
 function preferencesPaneLegOk(outcome) {
   return !outcome.ran || allHold([
     () => outcome.found === true,
+    () => outcome.paneShown === true,
     () => outcome.opened.shown === 'latestCorrect' && outcome.opened.stored === 'latestCorrect',
     () => outcome.opened.radios === 5 && outcome.opened.allInside === true,
     () => outcome.afterSet.shown === 'earliestAdded',
