@@ -422,34 +422,34 @@ var PaperReconciler = {
   // outside one. A missing undo label must never cost the user their repair, so
   // the transaction is checked here rather than letting the write roll back.
   stageUndoAction(action, actionArgs) {
-    if (!Zotero.UndoHistory?.stageAction) return false;
-    if (!Zotero.DB?.inTransaction?.()) return false;
+    if (!this.canStageUndo('stageAction')) return false;
     Zotero.UndoHistory.stageAction(action, actionArgs);
     return true;
   },
 
+  // Whether Zotero.UndoHistory offers `method` and a transaction is open for it to stage into.
+  canStageUndo(method) {
+    return typeof Zotero.UndoHistory?.[method] === 'function' && Boolean(Zotero.DB?.inTransaction?.());
+  },
+
   /**
-   * Stage an item this transaction created as a change Zotero's Undo can reverse.
+   * Stage an item or collection this transaction created as a change Zotero's Undo can reverse.
    *
    * Undo records only changes to objects that existed before (undoHistory.js:26-43, 10.0.10), so
-   * an item created inside a repair survived its Undo. Zotero's own Items.trash records a trashing
-   * by staging one change of `deleted` (items.js:1069-1086); this stages the creation the same way,
-   * as `deleted` from true to false, so Undo puts the item in the Trash and Redo takes it out. Like
-   * stageUndoAction it stages nothing outside a transaction, where Zotero would throw.
+   * an object created inside a repair survived its Undo. Zotero's own Items.trash records a
+   * trashing by staging one change of `deleted` (items.js:1069-1086), as Collection.trash does for
+   * a subcollection (collection.js:625-636); this stages the creation the same way, as `deleted`
+   * from true to false, so Undo puts the object in the Trash and Redo takes it out. The record
+   * names the object by Zotero's own objectType (dataObject.js:75), which Undo resolves to the
+   * class holding it (undoHistory.js:421-424). Like stageUndoAction it stages nothing outside a
+   * transaction, where Zotero would throw.
    *
-   * @param {object} item a saved Zotero item, created in the open transaction
+   * @param {object} object a saved Zotero item or collection, created in the open transaction
    * @returns {boolean} whether the change was staged
    */
-  stageUndoOfCreation(item) {
-    if (!Zotero.UndoHistory?.stageChange) return false;
-    if (!Zotero.DB?.inTransaction?.()) return false;
-    Zotero.UndoHistory.stageChange({
-      objectType: 'item',
-      id: item.id,
-      libraryID: item.libraryID,
-      key: item.key,
-      fields: { deleted: { old: true, new: false } }
-    });
+  stageUndoOfCreation(object) {
+    if (!this.canStageUndo('stageChange')) return false;
+    Zotero.UndoHistory.stageChange(creationUndoRecord(object));
     return true;
   },
 
@@ -1373,7 +1373,7 @@ var PaperReconciler = {
       moveRelations: (from, to, saveOptions) => this.moveRelations(from, to, saveOptions),
       replaceNoteItemKey: (note, fromKey, toKey) => this.replaceNoteItemKey(note, fromKey, toKey),
       buildMergeNote: (survivor, values, duplicates) => this.buildMergeNote(survivor, values, duplicates),
-      stageUndoOfCreation: (item) => this.stageUndoOfCreation(item),
+      stageUndoOfCreation: (object) => this.stageUndoOfCreation(object),
       ...this.fileRenameApplyRuntime(getItemByRef),
       ...this.noticeDeliveryRuntime()
     };
@@ -1575,7 +1575,10 @@ var PaperReconciler = {
    * Called inside the action's transaction, so a created collection is saved with the item's
    * membership and rolls back with it: Zotero unloads a new object whose transaction rolls back
    * (dataObject.js:1162). Nothing is cached here for that reason -- the next action asks Zotero
-   * again, and finds the collection only if it was committed.
+   * again, and finds the collection only if it was committed. Zotero's Undo records only changes
+   * to objects that existed before (undoHistory.js:26-43, 10.0.10), so a created collection's
+   * creation is staged with the action (stageUndoOfCreation): Undo of the action that created it
+   * puts it in the Trash with the item's filing taken back, and Redo takes it out.
    *
    * @param {number} libraryID the item's library
    * @param {string} name the collection name the preview showed
@@ -1593,6 +1596,7 @@ var PaperReconciler = {
     if (matches.length === 1) return matches[0];
     const collection = new Zotero.Collection({ name, libraryID });
     await collection.save();
+    this.stageUndoOfCreation(collection);
     return collection;
   },
 
@@ -2014,6 +2018,22 @@ function missingCoreMembers(core, requiredCoreMembers) {
   // Testing for a function could never be satisfied by the three constants the list carries, so
   // the test disagreed with the criterion it enforced.
   return requiredCoreMembers.filter((name) => core[name] === undefined).map((name) => `PaperReconcilerCore.${name}`);
+}
+
+// The undo record of an object's creation: one change of `deleted` from true to false, under the
+// object's own type (stageUndoOfCreation says why). An object naming no type is refused, since Undo
+// could not find it again.
+function creationUndoRecord(object) {
+  if (typeof object?.objectType !== 'string' || !object.objectType) {
+    throw new Error(`cannot stage the creation of ${object?.key || 'an object'} for Undo: it names no object type`);
+  }
+  return {
+    objectType: object.objectType,
+    id: object.id,
+    libraryID: object.libraryID,
+    key: object.key,
+    fields: { deleted: { old: true, new: false } }
+  };
 }
 
 // The add-on manager's startup service, through whichever component globals the host defines.

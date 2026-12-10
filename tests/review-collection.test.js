@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { applyRepairPlan } = require('../plugin/modules/health-runtime');
-const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context');
+const { runScript, makeBootstrapContext, makeZotero10UndoContext } = require('./helpers/bootstrap-context');
 const { makeCollectionStore, withCollectionMembership } = require('./helpers/zotero-collections');
 
 // "Add to review collection" is the scan's action for an unfiled item, ticked by default as safe.
@@ -160,8 +160,8 @@ function withCollections(context, existing = []) {
   return collections;
 }
 
-async function startedContext(existing = []) {
-  const context = makeBootstrapContext();
+async function startedContext(existing = [], { makeContext = makeBootstrapContext } = {}) {
+  const context = makeContext();
   const collections = withCollections(context, existing);
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
@@ -197,6 +197,46 @@ test('the lookup creates the collection in the item library when there is none',
   assert.equal(created.parentKey, false);
 });
 
+// Zotero's Undo records only changes to objects that existed before (undoHistory.js:26-43,
+// 10.0.10), so a collection the lookup created inside an action survived Undo of that action while
+// the item's filing was taken back. The lookup stages the creation as the merge stages its note
+// (bootstrap.js stageUndoOfCreation): Undo of the action puts the collection in the Trash.
+test('a collection the lookup creates inside a transaction is staged for Undo as a creation', async () => {
+  const { context, collections } = await startedContext([], { makeContext: makeZotero10UndoContext });
+
+  const created = await context.PaperReconciler.runZoteroTransaction(
+    () => context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review')
+  );
+
+  assert.equal(collections.created.length, 1);
+  assert.deepEqual(context.undoChanges, [{
+    objectType: 'collection', id: created.id, libraryID: 1, key: created.key, fields: { deleted: { old: true, new: false } }
+  }]);
+});
+
+// A collection that already existed is not the action's to take back: Undo leaves it where it was.
+test('a collection the lookup finds is not staged for Undo', async () => {
+  const { context } = await startedContext([{ id: 5, name: 'Paper Reconciler Review', libraryID: 1 }], { makeContext: makeZotero10UndoContext });
+
+  const found = await context.PaperReconciler.runZoteroTransaction(
+    () => context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review')
+  );
+
+  assert.equal(found.id, 5);
+  assert.deepEqual(context.undoChanges, []);
+});
+
+// Zotero's stageChange throws outside a transaction (undoHistory.js:369), and a creation there is
+// no action's to undo: the lookup creates the collection and stages nothing.
+test('outside a transaction the lookup creates the collection and stages nothing', async () => {
+  const { context, collections } = await startedContext([], { makeContext: makeZotero10UndoContext });
+
+  await context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review');
+
+  assert.equal(collections.created.length, 1);
+  assert.deepEqual(context.undoChanges, []);
+});
+
 test('the lookup refuses when two top-level collections share the name', async () => {
   const { context, collections } = await startedContext([
     { id: 1, name: 'Paper Reconciler Review', libraryID: 1 },
@@ -230,9 +270,9 @@ test('the health and duplicate apply runtimes both carry the collection lookup',
 
 // The whole route a user's scan takes, with the action built by the real scan rather than by hand:
 // an unfiled item is scanned, the action is selected, and the bootstrap runtime applies it.
-test('an unfiled item from a real scan ends up in the review collection, created once for two items', async () => {
-  const { context, collections } = await startedContext();
-  const plugin = context.PaperReconciler;
+// Two unfiled items scanned and every review-collection action they are offered applied, through
+// the bootstrap runtime.
+async function fileUnfiledThroughScan(plugin) {
   const items = [makeZoteroItem('A'), makeZoteroItem('B')];
   const itemByRef = new Map(items.map((item) => [`1:${item.key}`, item]));
   const snapshots = items.map((item) => ({
@@ -250,12 +290,17 @@ test('an unfiled item from a real scan ends up in the review collection, created
     offered = plan.actions.filter((action) => action.changes.some((change) => change.kind === 'addToReviewCollection'));
     return { selected: offered.map((action) => action.id), dismissed: [] };
   };
-
   const summary = await plugin.runHealthScanForSnapshots({
     snapshots,
     itemByRef,
     scope: { kind: 'selection', libraryID: 1, itemCount: items.length }
   });
+  return { items, offered, summary };
+}
+
+test('an unfiled item from a real scan ends up in the review collection, created once for two items', async () => {
+  const { context, collections } = await startedContext();
+  const { items, offered, summary } = await fileUnfiledThroughScan(context.PaperReconciler);
 
   assert.equal(offered.length, 2);
   assert.equal(summary.failed, 0);
@@ -264,6 +309,20 @@ test('an unfiled item from a real scan ends up in the review collection, created
   const [review] = collections.created;
   assert.equal(review.name, 'Paper Reconciler Review');
   for (const item of items) assert.deepEqual(item.getCollections(), [review.id]);
+});
+
+// Each action is its own transaction and its own undo step; only the one that created the
+// collection stages its creation, so undoing the other leaves the collection in place.
+test('across two filings the created collection is staged for Undo once', async () => {
+  const { context, collections } = await startedContext([], { makeContext: makeZotero10UndoContext });
+  const { summary } = await fileUnfiledThroughScan(context.PaperReconciler);
+
+  assert.equal(summary.applied, 2);
+  assert.equal(context.undoCalls.length, 2, 'one undo step per action');
+  const [review] = collections.created;
+  assert.deepEqual(context.undoChanges.filter((change) => change.objectType === 'collection'), [{
+    objectType: 'collection', id: review.id, libraryID: 1, key: review.key, fields: { deleted: { old: true, new: false } }
+  }]);
 });
 
 // Zotero's own "add to collection" leaves an item's Date Modified alone: Collection.addItems saves

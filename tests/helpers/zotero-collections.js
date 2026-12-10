@@ -5,7 +5,8 @@
 // - Zotero.Collections.getByLibrary(libraryID) returns the library's TOP-LEVEL collections that
 //   are not in the trash (xpcom/data/collections.js:72-100).
 // - new Zotero.Collection(params) takes name, libraryID, parentID and parentKey
-//   (xpcom/data/collection.js:34); an id exists only after save().
+//   (xpcom/data/collection.js:34); an id and a key exist only after save() (collection.js:294,
+//   dataObject.js:1183, 10.0.10), and objectType is 'collection' (collection.js:39).
 // - item.addToCollection(id) is a no-op for a collection the item is already in, and changes
 //   nothing durable until save(); getCollections() reads the item's collections
 //   (xpcom/data/item.js:4909-4994).
@@ -29,7 +30,9 @@ function makeCollectionStore(existing = []) {
     }
   };
   function Collection(params = {}) {
+    this.objectType = 'collection';
     this.id = null;
+    this.key = null;
     this.name = params.name;
     this.libraryID = params.libraryID;
     this.parentKey = false;
@@ -37,6 +40,7 @@ function makeCollectionStore(existing = []) {
     this.save = async () => {
       if (!this.name) throw new Error('collection name is required');
       this.id = nextID;
+      this.key = `COLL${nextID}`;
       nextID += 1;
       store.push(this);
       created.push(this);

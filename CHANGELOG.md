@@ -120,6 +120,14 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ### Fixed
 
+- **Undo of "Add to review collection" puts a collection the filing created in the Trash.** The
+  first filing creates the review collection ("Paper Reconciler Review") when the library has none,
+  and Zotero's Undo records only changes to objects that existed before, so undoing that filing took
+  the record out of the collection and left the collection in place. The filing now records the
+  collection's creation as a change of its place in the Trash, as Zotero records a trashing: Undo of
+  the filing that created it puts it in the Trash, and Redo takes it out. A collection that already
+  existed stays where it is.
+
 - **The Zotero end-to-end test refuses every leg that did not run, and no longer counts checks
   that could not fail.** A leg the node tests cannot run passes there, and the host script insisted
   on each one from its own list; the venue, citation-key, preprint-conversion and Undo legs were

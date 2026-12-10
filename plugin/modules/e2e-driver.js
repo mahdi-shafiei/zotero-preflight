@@ -789,8 +789,9 @@ async function readCitationKeyOutcome(rootContext, items, applyPlan) {
 // The review collection. "Add to review collection" used to be reported applied while nothing was
 // written, because the applier skipped the write when the runtime had no hook and none did. What
 // only a host can settle: that a collection created inside the action's transaction is committed
-// with it, that Zotero accepts the item's membership change on save(), and that the membership
-// reads back through the snapshot builder so a second scan offers nothing.
+// with it, that Zotero accepts the item's membership change on save(), that the membership reads
+// back through the snapshot builder so a second scan offers nothing, and that Zotero's Undo of the
+// filings puts the collection the first one created in the Trash.
 const REVIEW_COLLECTION_RECORDS = 2;
 // Zotero dates a save to the whole second (db.js, _transactionDate), so a seed and a filing in the
 // same second would read as "kept" whatever the filing did. The seed gives each record a Date
@@ -872,10 +873,60 @@ async function readReviewCollectionOutcome(rootContext, items, applyPlan) {
     failed: summary.failed,
     errors: (summary.results || []).filter((result) => result.status === 'failed').map((result) => `${result.error}`),
     collectionsNamed: named.length,
-    filed: items.filter((item) => collectionID !== null && (item.getCollections?.() || []).includes(collectionID)).length,
+    filed: filedCount(items, collectionID),
     secondScanOffers: second.actions.length,
-    ...reviewDateCounts(datesReadable, datesBefore, datesAfter)
+    ...reviewDateCounts(datesReadable, datesBefore, datesAfter),
+    undo: await reviewCollectionAcrossUndo(rootContext, items, collectionID, summary.applied)
   };
+}
+
+// How many of the records are in the collection, by Zotero's own reading of each.
+function filedCount(items, collectionID) {
+  return items.filter((item) => collectionID !== null && (item.getCollections?.() || []).includes(collectionID)).length;
+}
+
+// The created collection across Zotero's Undo and Redo of the filings. Undo records only changes to
+// objects that existed before (undoHistory.js:26-43, 10.0.10), so the collection the first filing
+// created survived its Undo; the lookup stages the creation (bootstrap.js stageUndoOfCreation), and
+// this is the host saying whether that worked. One undo step per applied action, the last first,
+// each step's action read before it is taken back; Redo runs last, so the filed records are what
+// stays. Not run where the host has no Undo (the node fakes); run-zotero-e2e.sh insists on it.
+async function reviewCollectionAcrossUndo(rootContext, items, collectionID, steps) {
+  const Zotero = getZotero(rootContext);
+  if (collectionID === null || typeof Zotero?.UndoHistory?.redo !== 'function') return { ran: false };
+  const trashed = () => Zotero.Collections.get(collectionID)?.deleted ?? null;
+  const { actions, undone } = await undoSteps(rootContext, steps);
+  const trashedAfterUndo = trashed();
+  const filedAfterUndo = filedCount(items, collectionID);
+  const redone = [];
+  for (let step = 0; step < steps; step += 1) redone.push(await Zotero.UndoHistory.redo());
+  return {
+    ran: true,
+    expectedAction: repairUndoAction(rootContext) || null,
+    actions,
+    undone,
+    trashedAfterUndo,
+    filedAfterUndo,
+    redone,
+    trashedAfterRedo: trashed(),
+    filedAfterRedo: filedCount(items, collectionID)
+  };
+}
+
+// `steps` of Zotero's Undo, each step's action read before it is taken back.
+async function undoSteps(rootContext, steps) {
+  const actions = [];
+  const undone = [];
+  for (let step = 0; step < steps; step += 1) {
+    actions.push(readUndoEntry(rootContext)?.action ?? null);
+    undone.push(await getZotero(rootContext).UndoHistory.undo());
+  }
+  return { actions, undone };
+}
+
+// The undo action a repair stages, as the plugin object or the test host carries it.
+function repairUndoAction(rootContext) {
+  return rootContext.UNDO_ACTION_REPAIR_METADATA || rootContext.PaperReconciler?.UNDO_ACTION_REPAIR_METADATA;
 }
 
 function canScanForReview(rootContext) {
@@ -2912,8 +2963,7 @@ function undoLegOk(rootContext, metadataUndo, duplicatesUndo) {
   // while stageAction was never called.
   const expectedMergeAction = rootContext.UNDO_ACTION_MERGE_DUPLICATES
     || rootContext.PaperReconciler?.UNDO_ACTION_MERGE_DUPLICATES;
-  const expectedRepairAction = rootContext.UNDO_ACTION_REPAIR_METADATA
-    || rootContext.PaperReconciler?.UNDO_ACTION_REPAIR_METADATA;
+  const expectedRepairAction = repairUndoAction(rootContext);
   return !undoAvailableIn(rootContext)
     || (undoEntryMatches(metadataUndo, expectedRepairAction)
       && undoEntryMatches(duplicatesUndo, expectedMergeAction));
@@ -3068,12 +3118,19 @@ const E2E_LEG_NAMES = Object.freeze([
   'preprintConversion', 'undo', 'previewDialog', 'extraMigration', ...Object.keys(legSections({}))
 ]);
 
-// Readings a leg that ran cannot make without a host, and passes without: [leg, outcome field, why].
+// Readings a leg that ran cannot make without a host, and passes without: [leg, path in its
+// outcome, why]. A path names a nested reading with dots.
 const HOST_ONLY_READINGS = Object.freeze([
   ['titleCreator', 'scanRan', "it never read its pair through the scan's snapshot"],
   ['reviewCollection', 'datesReadable', "it did not read the filed items' stored Date Modified"],
+  ['reviewCollection', 'undo.ran', "it did not run Undo and Redo of its filings, so the review collection's place in the Trash was never read"],
   ['publishedLinkage', 'schemaAvailable', 'the host offered no item-type schema, so no type correction could be offered']
 ]);
+
+// The value at a dotted path in `outcome`, or undefined where any step of it is missing.
+function readingAt(outcome, path) {
+  return path.split('.').reduce((value, key) => value?.[key], outcome);
+}
 
 /**
  * Every leg of an e2e result that did not run, and every reading only a host can make that a leg
@@ -3092,7 +3149,7 @@ function legsNotRun(result = {}) {
     return [`${leg}: ${section.reason || 'it did not run'}`];
   });
   const partial = HOST_ONLY_READINGS
-    .filter(([leg, field]) => sectionOf(leg)?.ran === true && sectionOf(leg).outcome?.[field] !== true)
+    .filter(([leg, path]) => sectionOf(leg)?.ran === true && readingAt(sectionOf(leg).outcome, path) !== true)
     .map(([leg, , why]) => `${leg}: ${why}`);
   return declined.concat(partial);
 }
@@ -3272,6 +3329,14 @@ function citationKeyLegOk(citationKeyOutcome) {
   ]);
 }
 
+/**
+ * Whether the review-collection leg held: both records filed into one created collection, their
+ * Date Modified left alone, nothing offered again, and Undo of the filings putting the collection
+ * in the Trash, with Redo taking it out. Passes a leg that did not run, as the node fakes cannot.
+ *
+ * @param {object} reviewCollectionOutcome what readReviewCollectionOutcome measured
+ * @returns {boolean}
+ */
 function reviewCollectionLegOk(reviewCollectionOutcome) {
   return !reviewCollectionOutcome.ran || allHold([
     () => reviewCollectionOutcome.offered === REVIEW_COLLECTION_RECORDS,
@@ -3282,8 +3347,20 @@ function reviewCollectionLegOk(reviewCollectionOutcome) {
     () => reviewCollectionOutcome.filed === REVIEW_COLLECTION_RECORDS,
     () => reviewCollectionOutcome.secondScanOffers === 0,
     // Filing leaves Date Modified alone; run-zotero-e2e.sh refuses a host result without the dates.
-    () => (reviewCollectionOutcome.datesReadable !== true || (reviewCollectionOutcome.datesSeededInPast === REVIEW_COLLECTION_RECORDS && reviewCollectionOutcome.datesKept === REVIEW_COLLECTION_RECORDS))
+    () => (reviewCollectionOutcome.datesReadable !== true || (reviewCollectionOutcome.datesSeededInPast === REVIEW_COLLECTION_RECORDS && reviewCollectionOutcome.datesKept === REVIEW_COLLECTION_RECORDS)),
+    // run-zotero-e2e.sh refuses a host result in which Undo did not run.
+    () => reviewCollectionUndoHeld(reviewCollectionOutcome.undo)
   ]);
+}
+
+// Every filing was one of the plugin's repairs and Undo took it back, putting the collection the
+// first one created in the Trash; Redo filed both records again and took the collection out.
+function reviewCollectionUndoHeld(undo = {}) {
+  if (undo.ran !== true) return true;
+  const everyStep = (values, expected) => values.length === REVIEW_COLLECTION_RECORDS && values.every((value) => value === expected);
+  return Boolean(undo.expectedAction) && everyStep(undo.actions, undo.expectedAction)
+    && everyStep(undo.undone, true) && undo.trashedAfterUndo === true && undo.filedAfterUndo === 0
+    && everyStep(undo.redone, true) && undo.trashedAfterRedo === false && undo.filedAfterRedo === REVIEW_COLLECTION_RECORDS;
 }
 
 function rollbackLegOk(rollbackOutcome) {
@@ -3588,6 +3665,7 @@ const api = {
   CITATION_KEY_CONFLICT,
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
+  reviewCollectionLegOk,
   REVIEW_COLLECTION_RECORDS,
   legsNotRun,
   E2E_LEG_NAMES,

@@ -15,7 +15,7 @@ const { E2E_LEG_NAMES } = require('../../plugin/modules/e2e-driver');
 function hostResult(changes = {}) {
   const sections = Object.fromEntries(E2E_LEG_NAMES.map((leg) => [leg, {
     ran: true,
-    outcome: { scanRan: true, datesReadable: true, schemaAvailable: true }
+    outcome: { scanRan: true, datesReadable: true, schemaAvailable: true, undo: { ran: true } }
   }]));
   sections.previewDialog.assessment = { ok: true, failures: [] };
   return { ok: true, ...sections, ...changes };

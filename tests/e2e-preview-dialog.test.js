@@ -270,3 +270,13 @@ test('the e2e script fails a leg that ran without a reading only a host can make
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /reviewCollection: it did not read the filed items' stored Date Modified/);
 });
+
+// Only a host has Undo, so only the host run can say whether Undo of the filing that created the
+// review collection put the collection in the Trash.
+test('the e2e script fails a review-collection leg that did not run Undo and Redo of its filings', () => {
+  const result = hostResult();
+  result.reviewCollection.outcome.undo = { ran: false };
+  const run = runE2EWith(result);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /reviewCollection: it did not run Undo and Redo of its filings/);
+});

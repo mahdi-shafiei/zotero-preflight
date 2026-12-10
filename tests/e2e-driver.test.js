@@ -196,12 +196,21 @@ test('a leg missing from the result, or reporting that it did not run, is named 
   }
 });
 
+// Each reading as the leg would report it missing; `undo.ran` is nested in the review leg's outcome.
+const WITHOUT_HOST_READING = [
+  ['titleCreator', (outcome) => { outcome.scanRan = false; }],
+  ['reviewCollection', (outcome) => { outcome.datesReadable = false; }],
+  ['publishedLinkage', (outcome) => { outcome.schemaAvailable = false; }],
+  ['reviewCollection', (outcome) => { outcome.undo.ran = false; }],
+  ['reviewCollection', (outcome) => { delete outcome.undo; }]
+];
+
 test('a leg that ran without a reading only a host can make is named', () => {
-  for (const [leg, field] of [['titleCreator', 'scanRan'], ['reviewCollection', 'datesReadable'], ['publishedLinkage', 'schemaAvailable']]) {
+  for (const [leg, withoutReading] of WITHOUT_HOST_READING) {
     const result = hostResult();
-    result[leg].outcome[field] = false;
+    withoutReading(result[leg].outcome);
     const notRun = legsNotRun(result);
-    assert.equal(notRun.length, 1, notRun.join('\n'));
+    assert.equal(notRun.length, 1, `${withoutReading}: ${notRun.join('\n')}`);
     assert.match(notRun[0], new RegExp(`^${leg}: `));
   }
 });
@@ -1231,6 +1240,7 @@ test('CONTROL: without the native field in the snapshot the keyed record is offe
 const {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
+  reviewCollectionLegOk,
   REVIEW_COLLECTION_RECORDS
 } = require('../plugin/modules/e2e-driver');
 const { makeCollectionStore, withCollectionMembership } = require('./helpers/zotero-collections');
@@ -1318,7 +1328,66 @@ test('the unfiled records are filed into one created collection, and a second sc
   // same second would look "kept" either way: the seed carries a Date Modified years in the past.
   assert.equal(outcome.datesSeededInPast, REVIEW_COLLECTION_RECORDS, 'the seed set the past date');
   assert.equal(outcome.datesKept, REVIEW_COLLECTION_RECORDS, 'filing left every Date Modified as stored');
+  // The fakes have no Undo; run-zotero-e2e.sh insists on this reading from the host.
+  assert.equal(outcome.undo.ran, false);
+  assert.equal(reviewCollectionLegOk(outcome), true);
 });
+
+// What the host reads across Zotero's Undo and Redo of the two filings, when the lookup staged the
+// collection's creation: each undo step was one of the plugin's repairs and was taken back, the
+// collection went to the Trash with both filings, and Redo brought both back.
+function heldReviewUndo(overrides = {}) {
+  return {
+    ran: true,
+    expectedAction: 'paper-reconciler-undo-repair-metadata',
+    actions: ['paper-reconciler-undo-repair-metadata', 'paper-reconciler-undo-repair-metadata'],
+    undone: [true, true],
+    trashedAfterUndo: true,
+    filedAfterUndo: 0,
+    redone: [true, true],
+    trashedAfterRedo: false,
+    filedAfterRedo: REVIEW_COLLECTION_RECORDS,
+    ...overrides
+  };
+}
+
+function filedReviewOutcome(undo) {
+  return {
+    ran: true,
+    offered: REVIEW_COLLECTION_RECORDS,
+    collectionNames: ['Paper Reconciler Review'],
+    failed: 0,
+    applied: REVIEW_COLLECTION_RECORDS,
+    collectionsNamed: 1,
+    filed: REVIEW_COLLECTION_RECORDS,
+    secondScanOffers: 0,
+    datesReadable: false,
+    undo
+  };
+}
+
+test('the review-collection leg passes when Undo trashed the created collection and Redo restored it', () => {
+  assert.equal(reviewCollectionLegOk(filedReviewOutcome(heldReviewUndo())), true);
+});
+
+// Each is a way the collection's creation could fail to come back through Undo: the defect this
+// reading exists for (the collection survived Undo), an Undo Zotero declined as stale, which clears
+// its history (undoHistory.js:264-267, 10.0.10), and an undo step that was not the plugin's.
+for (const [name, undo] of [
+  ['the created collection survived Undo', heldReviewUndo({ trashedAfterUndo: false })],
+  ['Zotero declined the second undo', heldReviewUndo({ undone: [true, false] })],
+  ['a filing survived Undo', heldReviewUndo({ filedAfterUndo: 1 })],
+  ['Redo left the collection in the Trash', heldReviewUndo({ trashedAfterRedo: true })],
+  ['Redo did not refile the records', heldReviewUndo({ filedAfterRedo: 0 })],
+  ['Zotero declined a redo', heldReviewUndo({ redone: [true, false] })],
+  ['an undo step was not one of the repairs', heldReviewUndo({ actions: ['undo-action-trash', 'paper-reconciler-undo-repair-metadata'] })],
+  ['the repair action was not known', heldReviewUndo({ expectedAction: null, actions: [null, null] })],
+  ['fewer undo steps than filings', heldReviewUndo({ actions: ['paper-reconciler-undo-repair-metadata'], undone: [true], redone: [true] })]
+]) {
+  test(`the review-collection leg fails when ${name}`, () => {
+    assert.equal(reviewCollectionLegOk(filedReviewOutcome(undo)), false);
+  });
+}
 
 // The defect the leg exists to catch: without the lookup, the actions must fail and nothing be
 // filed. Before the fix they reported applied. If this ever passes with applied > 0, the leg has
