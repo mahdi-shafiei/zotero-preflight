@@ -185,7 +185,8 @@ own category, **Merges**, as *Merge the preprint into its published version*:
 
 Zotero's **Undo** takes a merge back. A note the merge wrote goes to the Trash rather than away,
 since Zotero can undo a change to an item but not its creation; the Trash empties it after 30 days
-unless you changed that setting.
+unless you changed that setting. It goes there even if you edited it after the merge, since Zotero
+saves a note's edits outside its Undo history; restore it from the Trash to keep your edits.
 
 The offer is safe only when a registrar states that the preprint is a version of the published
 record and each record is its own DOI's paper. Otherwise it is for review, and says why. Here the
