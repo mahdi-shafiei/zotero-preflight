@@ -9,6 +9,7 @@ const shared = typeof require === 'function' && typeof module !== 'undefined' &&
   : root;
 const {
   assertDisposablePaths,
+  disposableRunningPaths: runningPaths,
   disposableGetEnv: getEnv,
   disposableGetServices: getServices,
   disposableGetZotero: getZotero,
@@ -19,15 +20,17 @@ const {
 } = shared;
 
 /**
- * Refuse to run unless the profile is a disposable e2e one: named `paper-reconciler-e2e[._-]...`,
- * with the Zotero data directory inside it. See assertDisposablePaths in disposable-run.js.
+ * Refuse to run unless Zotero is running in a disposable e2e profile: named
+ * `paper-reconciler-e2e[._-]...`, with the Zotero data directory inside it, and both the
+ * directories Zotero itself reports. See assertDisposablePaths in disposable-run.js.
  *
- * @param {object} [paths] profileDir, dataDir
+ * @param {object} [paths] profileDir, dataDir: the directories the environment names
+ * @param {object} [running] profileDir, dataDir: the directories Zotero is running in
  * @returns {boolean} true, or it throws
- * @throws {Error} when either condition fails
+ * @throws {Error} when any condition fails
  */
-function assertDisposableE2EPaths(paths = {}) {
-  return assertDisposablePaths(paths, { prefix: 'paper-reconciler-e2e', label: 'E2E' });
+function assertDisposableE2EPaths(paths = {}, running = {}) {
+  return assertDisposablePaths(paths, running, { prefix: 'paper-reconciler-e2e', label: 'E2E' });
 }
 
 function debug(rootContext, message) {
@@ -478,6 +481,14 @@ const PREPRINT_SEED_FIELDS = Object.freeze({
   url: 'https://example.org/paper-reconciler-e2e-preprint'
 });
 
+// What converting that seed to a journalArticle must do, by Zotero 10.0.6's schema
+// (resource/schema/global/schema.json): a journal article has no slot for genre (based on `type`),
+// archiveID (based on `number`) or seriesNumber, so setType clears them; repository is based on
+// `publisher`, which a journal article has, so setType moves its value there. The leg checks the
+// plan against these, not only against itself: a plan that predicted nothing would otherwise pass.
+const PREPRINT_CONVERSION_DROPS = Object.freeze(['archiveID', 'genre', 'seriesNumber']);
+const PREPRINT_CONVERSION_MOVES = Object.freeze(['repository->publisher']);
+
 // The journal metadata OpenAlex would return. Every field is one a preprint has NO slot for, so
 // applying this to an unconverted preprint throws 'is not a valid field for type' inside the
 // transaction (xpcom/data/item.js:811) -- which is the defect the conversion exists to fix.
@@ -499,9 +510,15 @@ async function seedDisposablePreprint(rootContext) {
   return item;
 }
 
-// Reads the conversion's outcome off the HOST, and -- the part no unit test can do -- checks the
-// plan's computed consequences against what Zotero actually did. If the reimplementation of
-// setType's base-field rule is wrong, `droppedMatches` is what says so.
+/**
+ * Read the conversion's outcome off the HOST, and -- the part no unit test can do -- check the
+ * plan's computed consequences against what Zotero actually did. If the reimplementation of
+ * setType's base-field rule is wrong, `droppedMatches` is what says so.
+ *
+ * @param {object} plan the repair plan built for the seeded preprint
+ * @param {object} item the seeded preprint, after the plan was applied
+ * @returns {object} `{planned: false}` without a type change, else what was planned and read
+ */
 function readConversionOutcome(plan, item) {
   const change = (plan.actions || [])
     .flatMap((action) => action.changes || [])
@@ -511,16 +528,18 @@ function readConversionOutcome(plan, item) {
   const dropped = change.dropped || [];
   const remapped = change.remapped || [];
   const unlocking = change.unlocking || [];
-  const emptied = [...dropped].filter((field) => !read(field));
-  const stillSet = [...dropped].filter((field) => read(field));
+  const moves = [...remapped].map((move) => `${move.from}->${move.to}`);
+  const stillSet = PREPRINT_CONVERSION_DROPS.filter((field) => read(field));
   return {
     planned: true,
     itemType: `${item?.itemType ?? ''}`,
     dropped: [...dropped],
-    remapped: [...remapped].map((move) => `${move.from}->${move.to}`),
+    remapped: moves,
     unlocking: [...unlocking],
     stillSet,
-    droppedMatches: stillSet.length === 0 && emptied.length === dropped.length,
+    // The plan named exactly the fields the seed loses, and the host cleared every one of them.
+    droppedMatches: sameMembers(dropped, PREPRINT_CONVERSION_DROPS) && stillSet.length === 0,
+    remappedMatches: sameMembers(moves, PREPRINT_CONVERSION_MOVES),
     // The reason the conversion was offered: these must now be readable.
     unlocked: Object.fromEntries([...unlocking].map((field) => [field, read(field)])),
     // repository is based on publisher, so Zotero moves the value rather than dropping it.
@@ -2142,7 +2161,7 @@ async function runDisposableE2E(rootContext = root, options = {}) {
   const profileDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_PROFILE');
   const dataDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_DATA_DIR');
   const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_RESULT');
-  assertDisposableE2EPaths({ profileDir, dataDir });
+  assertDisposableE2EPaths({ profileDir, dataDir }, runningPaths(rootContext));
   if (!resultPath) throw new Error('PAPER_RECONCILER_E2E_RESULT is required');
 
   // Before the first seed: a migration that lands later rewrites the seeded citation keys.
@@ -3220,8 +3239,16 @@ function legSection(outcome, verdict) {
   return { ...ranWhen(outcome?.ran === true, outcome?.reason || 'it did not run'), outcome, ...verdict };
 }
 
-// Without a schema there is nothing to assert beyond "no conversion was offered", which is the
-// documented fail-closed path rather than a failure.
+/**
+ * Did the preprint conversion leg pass? Without a schema there is nothing to assert beyond "no
+ * conversion was offered", which is the documented fail-closed path rather than a failure.
+ *
+ * @param {object|null} itemTypeSchema bootstrap's schema adapter, or null where the host has none
+ * @param {object} conversion readConversionOutcome's result
+ * @param {object} preprintSummary the apply's summary
+ * @param {string[]} preprintActionIDs the actions the leg selected
+ * @returns {boolean} whether every check held
+ */
 function conversionLegOk(itemTypeSchema, conversion, preprintSummary, preprintActionIDs) {
   // Without a schema no type change can be built (openalex-update.js isTypeChangeSchema), so the
   // leg has nothing to measure: it did not run, and legsNotRun names it.
@@ -3231,9 +3258,12 @@ function conversionLegOk(itemTypeSchema, conversion, preprintSummary, preprintAc
     () => preprintSummary.failed === 0,
     () => preprintSummary.applied === preprintActionIDs.length,
     () => conversion.itemType === 'journalArticle',
+    () => conversion.dropped.length > 0,
     () => conversion.droppedMatches,
     () => conversion.unlocking.length > 0,
     () => conversion.unlocking.every((field) => conversion.unlocked[field]),
+    () => conversion.remapped.length > 0,
+    () => conversion.remappedMatches,
     () => conversion.remapped.every((move) => conversion.moved[move.split('->')[1]])
   ]);
 }
@@ -3631,6 +3661,12 @@ function stopAndCloseState(read) {
 // Every check in order, stopping at the first that fails: the && chain a leg's verdict was, with each
 // condition its own function so a later one may rely on an earlier one having held. It returns what
 // the chain returned -- the first falsy value, or the last -- because that value is the result's.
+// Whether two lists of strings hold the same members, in any order.
+function sameMembers(actual, expected) {
+  const sorted = (list) => [...new Set(list)].sort().join('\n');
+  return actual.length === expected.length && sorted(actual) === sorted(expected);
+}
+
 function allHold(checks) {
   let held = true;
   for (const check of checks) {
@@ -3665,6 +3701,8 @@ function classEvidenceOf(issue) {
 const api = {
   assertDisposableE2EPaths,
   runDisposableE2E,
+  readConversionOutcome,
+  conversionLegOk,
   waitForExtraMigration,
   EXTRA_MIGRATION_FLAG_SQL,
   PREVIEW_PROBE_ROWS,

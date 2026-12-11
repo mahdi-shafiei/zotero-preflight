@@ -13,6 +13,7 @@ const shared = typeof require === 'function' && typeof module !== 'undefined' &&
   : root;
 const {
   assertDisposablePaths,
+  disposableRunningPaths: runningPaths,
   disposableGetEnv: getEnv,
   disposableGetZotero: getZotero,
   disposableWriteTextFile: writeTextFile,
@@ -26,15 +27,17 @@ const core = typeof require === 'function' && typeof module !== 'undefined' && m
 const { ruleNameOf } = core;
 
 /**
- * Refuse to run unless the profile is a disposable benchmark one: named
- * `paper-reconciler-bench[._-]...`, with the Zotero data directory inside it.
+ * Refuse to run unless Zotero is running in a disposable benchmark profile: named
+ * `paper-reconciler-bench[._-]...`, with the Zotero data directory inside it, and both the
+ * directories Zotero itself reports. See assertDisposablePaths in disposable-run.js.
  *
- * @param {object} [paths] profileDir, dataDir
+ * @param {object} [paths] profileDir, dataDir: the directories the environment names
+ * @param {object} [running] profileDir, dataDir: the directories Zotero is running in
  * @returns {boolean} true, or it throws
- * @throws {Error} when either condition fails
+ * @throws {Error} when any condition fails
  */
-function assertDisposableBenchPaths(paths = {}) {
-  return assertDisposablePaths(paths, { prefix: 'paper-reconciler-bench', label: 'Benchmark' });
+function assertDisposableBenchPaths(paths = {}, running = {}) {
+  return assertDisposablePaths(paths, running, { prefix: 'paper-reconciler-bench', label: 'Benchmark' });
 }
 
 function debug(rootContext, message) {
@@ -2965,7 +2968,7 @@ async function openBench(rootContext, options) {
   const profileDir = env('PAPER_RECONCILER_BENCH_PROFILE');
   const dataDir = env('PAPER_RECONCILER_BENCH_DATA_DIR');
   const resultPath = env('PAPER_RECONCILER_BENCH_RESULT');
-  assertDisposableBenchPaths({ profileDir, dataDir });
+  assertDisposableBenchPaths({ profileDir, dataDir }, runningPaths(rootContext));
   if (!resultPath) throw new Error('PAPER_RECONCILER_BENCH_RESULT is required');
   const Zotero = getZotero(rootContext);
   const win = await waitForMainWindow(rootContext);

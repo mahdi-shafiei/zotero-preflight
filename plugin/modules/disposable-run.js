@@ -19,26 +19,57 @@ function isInside(parent, child) {
   return Boolean(normalizedParent && normalizedChild.startsWith(`${normalizedParent}/`));
 }
 
+const RUNNING_DIRECTORIES = Object.freeze([
+  { key: 'profileDir', name: 'profile' },
+  { key: 'dataDir', name: 'data directory' }
+]);
+
 /**
- * Refuse to run unless the profile is unmistakably a throwaway one for this kind of run.
+ * Refuse to run unless Zotero is running in an unmistakably throwaway profile for this kind of run.
  *
  * A driver writes items with no preview in front of it, so it is a write path the product's
- * preview-before-write rule does not cover. The profile's basename must match `<prefix>[._-]`
- * AND the data directory must sit inside it -- a real Zotero profile satisfies neither.
+ * preview-before-write rule does not cover. The named profile's basename must match
+ * `<prefix>[._-]` AND the named data directory must sit inside it -- a real Zotero profile
+ * satisfies neither. Those names come from the environment, which says only where the run was
+ * MEANT to be: a person's own Zotero started from a shell carrying the variables would pass on
+ * them alone. So Zotero's own directories must also be the named ones.
  *
- * @param {object} [paths] profileDir, dataDir
+ * @param {object} [paths] profileDir, dataDir: the disposable directories the environment names
+ * @param {object} [running] profileDir, dataDir: the directories Zotero is running in
+ *   (Zotero.Profile.dir and Zotero.DataDirectory.dir; see disposableRunningPaths)
  * @param {object} kind prefix (e.g. `paper-reconciler-e2e`) and label (e.g. `E2E`) for messages
  * @returns {boolean} true, or it throws
- * @throws {Error} when either condition fails
+ * @throws {Error} when any condition fails
  */
-function assertDisposablePaths({ profileDir, dataDir } = {}, { prefix, label }) {
+function assertDisposablePaths({ profileDir, dataDir } = {}, running = {}, { prefix, label }) {
   if (!new RegExp(`^${prefix}[._-]`).test(basename(profileDir))) {
     throw new Error(`${label} requires a disposable Paper Reconciler profile directory`);
   }
   if (!isInside(profileDir, dataDir)) {
     throw new Error(`${label} Zotero data dir must be inside the disposable profile`);
   }
+  const named = { profileDir, dataDir };
+  for (const { key, name } of RUNNING_DIRECTORIES) {
+    if (!cleanPath(running[key]) || cleanPath(running[key]) !== cleanPath(named[key])) {
+      throw new Error(`${label} refuses: Zotero is running in ${name} ${running[key] || '(unknown)'}, not the disposable ${named[key]}`);
+    }
+  }
   return true;
+}
+
+/**
+ * The profile and data directory the running Zotero is using, read from Zotero itself.
+ *
+ * Zotero 10.0.6: `Zotero.Profile.dir` is `OS.Constants.Path.profileDir` (xpcom/profile.js), and
+ * `Zotero.DataDirectory.dir` is a getter that throws until the data directory is initialised
+ * (xpcom/dataDirectory.js) -- a throw that stops the run, which is the safe outcome.
+ *
+ * @param {object} rootContext the plugin object, or a test's stand-in for it
+ * @returns {{profileDir: (string|undefined), dataDir: (string|undefined)}}
+ */
+function runningPaths(rootContext) {
+  const Zotero = getZotero(rootContext);
+  return { profileDir: Zotero?.Profile?.dir, dataDir: Zotero?.DataDirectory?.dir };
 }
 
 // Prefer the injected services object, as every other module does, so this does not depend on
@@ -145,6 +176,7 @@ async function waitForItemsView(win, clock = { now: () => Date.now() }) {
 
 const api = {
   assertDisposablePaths,
+  disposableRunningPaths: runningPaths,
   disposableGetEnv: getEnv,
   disposableGetServices: getServices,
   disposableGetZotero: getZotero,

@@ -510,6 +510,9 @@ show_progress() {
 run_zotero() {
   local mode="$1" result="$2" log="$3" sampler status
   local progress="$results/$mode.progress"
+  # BENCH_RESULT_DIR may be a directory an earlier run wrote to. Its result and progress files are
+  # removed before the launch, so the checks below read only what this launch wrote.
+  rm -f -- "$result" "$progress"
   : > "$results/rss-$mode.tsv"
   cat /proc/loadavg > "$results/load-$mode-before.txt"
   sample_rss "$results/rss-$mode.tsv" &

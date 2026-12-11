@@ -11,6 +11,7 @@ const {
   readHostQueues,
   runDisposableBench
 } = require('../plugin/modules/bench-driver');
+const { runningIn } = require('./helpers/disposable-host');
 const { normalizeComparisonText } = require('../plugin/core/common');
 const { attachmentTextSignals } = require('../plugin/core/duplicates');
 const { createHealthScan } = require('../plugin/core/health');
@@ -447,6 +448,7 @@ async function runSeed(host, env) {
   };
   host.context.Zotero.getMainWindow = () => win;
   host.context.Zotero.Utilities = { Internal: { quit: () => {} } };
+  Object.assign(host.context.Zotero, runningIn('/tmp/paper-reconciler-bench.t'));
   host.context.collectCurrentLibraryItemIDs = async () => [...host.items.keys()];
   const result = await runDisposableBench(host.context, {
     env: {

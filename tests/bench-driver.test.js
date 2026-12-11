@@ -33,14 +33,13 @@ const {
   runDisposableBench,
   startDisposableBench
 } = require('../plugin/modules/bench-driver');
+const { runningIn } = require('./helpers/disposable-host');
 
 // --- the disposable gate --------------------------------------------------------------------
 
 test('the benchmark runs only in a paper-reconciler-bench profile with its data inside', () => {
-  assert.equal(assertDisposableBenchPaths({
-    profileDir: '/tmp/paper-reconciler-bench.abc',
-    dataDir: '/tmp/paper-reconciler-bench.abc/zotero-data'
-  }), true);
+  const disposable = { profileDir: '/tmp/paper-reconciler-bench.abc', dataDir: '/tmp/paper-reconciler-bench.abc/zotero-data' };
+  assert.equal(assertDisposableBenchPaths(disposable, { ...disposable }), true);
   assert.throws(() => assertDisposableBenchPaths({
     profileDir: '/home/me/.zotero/zotero/abcd.default',
     dataDir: '/home/me/.zotero/zotero/abcd.default/zotero-data'
@@ -54,6 +53,31 @@ test('the benchmark runs only in a paper-reconciler-bench profile with its data 
     profileDir: '/tmp/paper-reconciler-bench.abc',
     dataDir: '/home/me/Zotero'
   }), /inside the disposable profile/);
+});
+
+// The environment names where the run SHOULD be; only Zotero knows where it is. A person's own
+// Zotero started from a shell carrying the benchmark variables must be refused.
+test('the benchmark refuses a Zotero running outside the profile and data directory it was given', () => {
+  const disposable = { profileDir: '/tmp/paper-reconciler-bench.abc', dataDir: '/tmp/paper-reconciler-bench.abc/zotero-data' };
+  assert.throws(
+    () => assertDisposableBenchPaths(disposable, { profileDir: '/home/me/.zotero/zotero/abcd.default', dataDir: '/home/me/Zotero' }),
+    /Benchmark refuses: Zotero is running in profile \/home\/me\/\.zotero\/zotero\/abcd\.default/
+  );
+  assert.throws(
+    () => assertDisposableBenchPaths(disposable, { profileDir: disposable.profileDir, dataDir: '/home/me/Zotero' }),
+    /Benchmark refuses: Zotero is running in data directory \/home\/me\/Zotero/
+  );
+  assert.throws(() => assertDisposableBenchPaths(disposable, {}), /Benchmark refuses: Zotero is running in profile/);
+  assert.equal(assertDisposableBenchPaths(disposable, { ...disposable }), true);
+});
+
+test('a benchmark in a Zotero running in the person\'s own profile writes nothing and seeds nothing', async () => {
+  const host = fakeBenchHost();
+  host.context.Zotero.Profile = { dir: '/home/me/.zotero/zotero/abcd.default' };
+  host.context.Zotero.DataDirectory = { dir: '/home/me/Zotero' };
+  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_MODE: 'seed', PAPER_RECONCILER_BENCH_SIZE: '10' }), /Benchmark refuses: Zotero is running in /);
+  assert.deepEqual(host.written, {});
+  assert.deepEqual(host.calls, [], 'no plugin call was made');
 });
 
 // --- the synthetic library ------------------------------------------------------------------
@@ -1339,6 +1363,7 @@ function fakeBenchHost() {
     clearTimeout: (id) => clearTimeout(id)
   };
   context.Zotero = {
+    ...runningIn('/tmp/paper-reconciler-bench.t'),
     Libraries: { userLibraryID: 1, get: () => ({ waitForDataLoad: async (type) => { host.waitedFor = type; } }) },
     getMainWindow: () => win,
     Utilities: { Internal: { quit: () => { host.quit = true; } } },

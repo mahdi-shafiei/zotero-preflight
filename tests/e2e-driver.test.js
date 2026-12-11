@@ -9,6 +9,8 @@ const duplicatesRuntimeModule = require('../plugin/modules/duplicates-runtime');
 const {
   assertDisposableE2EPaths,
   runDisposableE2E,
+  readConversionOutcome,
+  conversionLegOk,
   startDisposableE2E,
   seedDisposableCitationKeyRecords,
   readCitationKeyOutcome,
@@ -22,6 +24,7 @@ const {
   E2E_LEG_NAMES
 } = require('../plugin/modules/e2e-driver');
 const { hostResult } = require('./helpers/e2e-host-result');
+const { runningIn } = require('./helpers/disposable-host');
 // Zotero stores creators internally and `getCreators()` returns copies of THOSE objects, not the
 // API JSON that went in: `Zotero.Creators.fields` is `['firstName', 'lastName', 'fieldMode']`
 // (xpcom/data/creators.js:28) and the internal form carries `creatorTypeID`, not `creatorType`
@@ -44,13 +47,16 @@ test('assertDisposableE2EPaths requires an explicitly disposable profile and nes
     () => assertDisposableE2EPaths({ profileDir: '/tmp/paper-reconciler-e2e.abc', dataDir: '/tmp/zotero-data' }),
     /inside the disposable profile/
   );
-  assert.equal(
-    assertDisposableE2EPaths({
-      profileDir: '/tmp/paper-reconciler-e2e.abc',
-      dataDir: '/tmp/paper-reconciler-e2e.abc/zotero-data'
-    }),
-    true
+  const disposable = { profileDir: '/tmp/paper-reconciler-e2e.abc', dataDir: '/tmp/paper-reconciler-e2e.abc/zotero-data' };
+  assert.throws(
+    () => assertDisposableE2EPaths(disposable, { profileDir: '/home/user/.zotero/zotero/abc.default', dataDir: '/home/user/Zotero' }),
+    /E2E refuses: Zotero is running in profile \/home\/user\/\.zotero\/zotero\/abc\.default/
   );
+  assert.throws(
+    () => assertDisposableE2EPaths(disposable, { profileDir: disposable.profileDir, dataDir: '/home/user/Zotero' }),
+    /E2E refuses: Zotero is running in data directory \/home\/user\/Zotero/
+  );
+  assert.equal(assertDisposableE2EPaths(disposable, { ...disposable }), true);
 });
 
 test('runDisposableE2E seeds a disposable Zotero item and applies a preview repair plan', async () => {
@@ -128,6 +134,7 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
+      ...runningIn('/tmp/paper-reconciler-e2e.abc'),
       Libraries: { userLibraryID: 1 },
       Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
       DB: { executeTransaction: async (fn) => fn() },
@@ -300,6 +307,7 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
 
   global.Zotero = {
     Item: FakeZoteroItem,
+    ...runningIn('/tmp/paper-reconciler-e2e.abc'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: { executeTransaction: async (fn) => fn() },
@@ -414,6 +422,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
 
   const Zotero = {
     Item: FakeZoteroItem,
+    ...runningIn('/tmp/paper-reconciler-e2e.abc'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: {
@@ -537,6 +546,7 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
+      ...runningIn('/tmp/paper-reconciler-e2e.abc'),
       Libraries: { userLibraryID: 1 },
       Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
       DB: { executeTransaction: async (fn) => fn() },
@@ -589,6 +599,7 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
 
   const Zotero = {
     Item: FakeZoteroItem,
+    ...runningIn('/tmp/paper-reconciler-e2e.abc'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: {
@@ -638,6 +649,51 @@ const E2E_ENV = {
   PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
   PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
 };
+
+// A Zotero that records every item it is asked to create, running in the directories given.
+function guardedHost(running) {
+  const seeded = [];
+  const Zotero = {
+    Profile: { dir: running.profileDir },
+    DataDirectory: { dir: running.dataDir },
+    Libraries: { userLibraryID: 1 },
+    debug() {},
+    Item: class {
+      constructor(type) { seeded.push(type); }
+      setField() {}
+      async saveTx() { throw new Error('stopped at the first seed'); }
+    }
+  };
+  return { seeded, context: { Zotero } };
+}
+
+// A person's own Zotero launched from a shell that carries the e2e variables: the strings name a
+// disposable profile, and Zotero is running in their real one. The guard must read where Zotero
+// IS running, from Zotero, not where the environment says it is.
+test('runDisposableE2E seeds nothing when Zotero runs outside the named disposable profile', async () => {
+  const own = { profileDir: '/home/someone/.zotero/zotero/abcd1234.default', dataDir: '/home/someone/Zotero' };
+  const named = { profileDir: E2E_ENV.PAPER_RECONCILER_E2E_PROFILE, dataDir: E2E_ENV.PAPER_RECONCILER_E2E_DATA_DIR };
+  for (const running of [
+    own,
+    { profileDir: named.profileDir, dataDir: own.dataDir },
+    { profileDir: own.profileDir, dataDir: named.dataDir },
+    { profileDir: undefined, dataDir: undefined }
+  ]) {
+    const host = guardedHost(running);
+    await assert.rejects(
+      runDisposableE2E(host.context, { env: E2E_ENV, writeTextFile: async () => {} }),
+      /E2E refuses: Zotero is running in /,
+      JSON.stringify(running)
+    );
+    assert.deepEqual(host.seeded, [], `nothing seeded when Zotero runs in ${JSON.stringify(running)}`);
+  }
+});
+
+test('CONTROL: runDisposableE2E reaches its first seed when Zotero runs in the named disposable profile', async () => {
+  const host = guardedHost({ profileDir: `${E2E_ENV.PAPER_RECONCILER_E2E_PROFILE}/`, dataDir: E2E_ENV.PAPER_RECONCILER_E2E_DATA_DIR });
+  await assert.rejects(runDisposableE2E(host.context, { env: E2E_ENV, writeTextFile: async () => {} }), /stopped at the first seed/);
+  assert.deepEqual(host.seeded, ['journalArticle']);
+});
 
 test('runDisposableE2E fails the leg when an undo label does not resolve', async () => {
   const result = await runDisposableE2E(
@@ -743,6 +799,7 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
 
   const Zotero = {
     Item: FakeZoteroItem,
+    ...runningIn('/tmp/paper-reconciler-e2e.venue'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: {
@@ -1905,6 +1962,7 @@ test('the e2e run waits for the migration before it seeds anything', async () =>
     async saveTx() { this.id = 1; this.key = 'SEEDED01'; }
   };
   host.context.Zotero.debug = () => {};
+  Object.assign(host.context.Zotero, runningIn('/tmp/paper-reconciler-e2e.abc'));
   // No plan builders: the run stops right after its first seed, which is all this test needs.
   await assert.rejects(runDisposableE2E(host.context, {
     env: {
@@ -2012,4 +2070,60 @@ test('the Settings leg records that it did not run where there is no pane to ope
   const outcome = await readPreferencesPaneOutcome(fakeSettingsHost({ paneIDs: [] }).rootContext);
   assert.equal(outcome.ran, false);
   assert.equal(preferencesPaneLegOk(outcome), true, 'fails open; run-zotero-e2e.sh refuses it in the host');
+});
+
+// ------------------------------------------------------------------ the preprint conversion leg
+
+// The seeded preprint as a real Zotero leaves it after setType to journalArticle: Zotero 10.0.6's
+// schema gives a journal article no slot for genre (base `type`), archiveID (base `number`) or
+// seriesNumber, so those are cleared, and repository (base `publisher`) moves to publisher.
+function convertedPreprint() {
+  const fields = {
+    title: 'Paper Reconciler Disposable E2E Preprint',
+    date: '2026',
+    DOI: '10.5555/paper-reconciler-e2e-published',
+    url: 'https://example.org/paper-reconciler-e2e-preprint',
+    publisher: 'Paper Reconciler E2E Server',
+    publicationTitle: 'Paper Reconciler E2E Journal',
+    volume: '9',
+    issue: '4',
+    pages: '201-209'
+  };
+  return { itemType: 'journalArticle', getField: (field) => fields[field] || '' };
+}
+
+function conversionVerdict(dropped, remapped, item = convertedPreprint()) {
+  const plan = { actions: [{ changes: [{ kind: 'setItemType', dropped, remapped, unlocking: ['publicationTitle', 'volume', 'issue', 'pages'] }] }] };
+  return conversionLegOk({ schema: true }, readConversionOutcome(plan, item), { failed: 0, applied: 1 }, ['a']);
+}
+
+const AS_BUILT_DROPS = ['genre', 'archiveID', 'seriesNumber'];
+const AS_BUILT_MOVES = [{ from: 'repository', to: 'publisher' }];
+
+test('CONTROL: the conversion leg passes the plan that lists what Zotero dropped and moved', () => {
+  assert.equal(conversionVerdict(AS_BUILT_DROPS, AS_BUILT_MOVES), true);
+  assert.equal(conversionVerdict(['seriesNumber', 'genre', 'archiveID'], AS_BUILT_MOVES), true, 'in any order');
+});
+
+// An empty list made every check over it vacuous: a plan that predicted nothing passed.
+test('the conversion leg fails a plan that lists no dropped fields', () => {
+  assert.equal(conversionVerdict([], AS_BUILT_MOVES), false);
+});
+
+test('the conversion leg fails a plan that under-lists the dropped fields', () => {
+  assert.equal(conversionVerdict(['genre', 'archiveID'], AS_BUILT_MOVES), false);
+});
+
+test('the conversion leg fails a plan that lists no moved field', () => {
+  assert.equal(conversionVerdict(AS_BUILT_DROPS, []), false);
+});
+
+test('the conversion leg fails a plan that lists a field Zotero kept as dropped', () => {
+  assert.equal(conversionVerdict([...AS_BUILT_DROPS, 'title'], AS_BUILT_MOVES), false);
+});
+
+test('the conversion leg fails a host that kept a field the seed says must be dropped', () => {
+  const item = convertedPreprint();
+  const kept = { ...item, getField: (field) => (field === 'seriesNumber' ? '17' : item.getField(field)) };
+  assert.equal(conversionVerdict(AS_BUILT_DROPS, AS_BUILT_MOVES, kept), false);
 });

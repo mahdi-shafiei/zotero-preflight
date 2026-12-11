@@ -8,6 +8,7 @@ const {
   runDisposableBench,
   startDisposableBench
 } = require('../plugin/modules/bench-driver');
+const { runningIn } = require('./helpers/disposable-host');
 
 // Paths through the benchmark driver that the other bench tests never take, each reachable from a
 // node fake. They pin what these branches return before the functions holding them are split.
@@ -195,6 +196,7 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
   };
   const host = { context, calls, quit: false, written: {} };
   context.Zotero = {
+    ...runningIn('/tmp/paper-reconciler-bench.u'),
     Libraries: { userLibraryID: 1, get: () => ({ waitForDataLoad: async () => {} }) },
     getMainWindow: () => win,
     Utilities: { Internal: { quit: () => { host.quit = true; } } },

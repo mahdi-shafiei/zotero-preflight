@@ -20,6 +20,10 @@ export PAPER_RECONCILER_E2E_PROFILE="$ZOTERO_PROFILE"
 export PAPER_RECONCILER_E2E_DATA_DIR="$zotero_data_dir"
 export PAPER_RECONCILER_E2E_RESULT="$result_path"
 
+# PAPER_RECONCILER_E2E_RESULT may name a file outside the empty profile, where an earlier run's
+# passing result can still sit. Removed before the launch, so the result read below is this one's.
+rm -f -- "$result_path"
+
 set +e
 timeout "$timeout_seconds" "${runner[@]}" \
   -profile "$ZOTERO_PROFILE" \

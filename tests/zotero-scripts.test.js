@@ -428,6 +428,26 @@ function sourceLibrary(t, files) {
 // was copied, so Zotero 10 started with an empty content index and rebuilt it for the whole
 // library in the background (fulltext.js, startQueueDrain), in transactions every timed change had
 // to wait behind. A person's library has its index; the copy must too.
+// BENCH_RESULT_DIR may be a directory an earlier run already wrote to. A launch that writes no
+// result must fail, not have the earlier run's result read as its own.
+test('the benchmark fails a launch that wrote no result, whatever an earlier run left in the result directory', (t) => {
+  const { bin } = fakeZotero(t);
+  const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
+  const results = tempDir(t);
+  const stale = JSON.stringify({ ok: true, mode: 'measure', runs: [] });
+  fs.writeFileSync(path.join(results, 'measure.json'), stale);
+  fs.writeFileSync(path.join(results, 'measure.progress'), 'an earlier run\'s last step\n');
+  const run = runBenchmark({
+    ZOTERO_BIN: bin,
+    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.stale'),
+    BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'),
+    BENCH_RESULT_DIR: results
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /wrote no measure result/);
+  assert.match(run.stderr, /No progress file was written/, 'the earlier run\'s progress is not shown as this one\'s');
+});
+
 test('the benchmark copies the full-text index that sits beside the source database', (t) => {
   const { bin } = fakeZotero(t);
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database', 'fulltext.sqlite': 'content index' });
