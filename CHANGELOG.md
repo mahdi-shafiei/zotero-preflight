@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-11
+
 ### Added
 
 - **The preview lists the file renames a fix causes, and the apply makes them.** Zotero renames a
