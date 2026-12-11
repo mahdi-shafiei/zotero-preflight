@@ -13,9 +13,14 @@ All notable project changes are tracked here. The project is still pre-release a
   own rename, and read back; Zotero's Undo for the change renames the file back, and keeps an
   automatic title the rename gave it, as the row says. A rename never uses a name the row did not
   show: a file of the new name that appears before the rename, or a file that goes missing, stops
-  it rather than making a " 2" file or a record naming no file. A listed rename the apply could not
-  make -- refused when it is checked again or by Zotero's rename, renamed to another name, or left
-  when Stop was pressed -- is listed in the progress window against the record whose file it is
+  it rather than making a " 2" file or a record naming no file. (One race is Zotero's own: a rename
+  that changes only capital letters replaces a file spelled exactly so that appears in the moment
+  between the check and the move, because Zotero's rename overwrites for such a change.) Nor does a
+  rename give or withhold a title other than the row said: a file whose title changed since the
+  preview, which changes whether the rename gives it Zotero's automatic title, is not renamed. A
+  listed rename the apply could not make -- refused when it is checked again or by Zotero's rename,
+  renamed to another name, or left when Stop was pressed or the apply stopped on a failed change it
+  could not put back -- is listed in the progress window against the record whose file it is
   (for a merge, the record kept), with why, and the run's last line counts it with each reason; a
   Stop during the renames ends the run as stopped. A rename is held back, with the reason on the
   row, when the change moves or merges attachments, the file is missing or not editable, another

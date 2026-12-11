@@ -149,3 +149,26 @@ test('CONTROL: a run nobody stopped makes every listed rename and is not stopped
   assert.deepEqual(events.filter((e) => e.startsWith('rename')), ['rename A', 'rename B']);
   assert.equal(summary.stopped, false);
 });
+
+// A change that fails and cannot be put back stops the apply as Stop does: nothing after it is
+// attempted, and a listed rename of an earlier change is a write after it.
+test('a failed change that cannot be put back stops the renames too: none is made, each says why, and the run is stopped', async () => {
+  const events = [];
+  const runtime = runtimeFor(['A', 'C'], events);
+  runtime.discardUnsavedChanges = async () => { throw new Error('reload failed'); };
+  const broken = { ...fix('B'), changes: [{ kind: 'setFields', itemRef: ref('MISSING'), fields: { title: 'x' } }] };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), broken, fix('C')]), selectedActionIDs: ['fix-A', 'fix-B', 'fix-C'], runtime });
+  assert.deepEqual(summary.results.map((r) => r.status), ['applied', 'failed', 'skipped']);
+  assert.deepEqual(events.filter((e) => e.startsWith('rename')), [], 'no file is renamed after the apply stopped');
+  assert.deepEqual([summary.results[0].fileRenames[0].renamed, summary.results[0].fileRenames[0].reason], [false, STOPPED_RENAME]);
+  assert.equal(summary.stopped, true);
+});
+
+test('CONTROL: a failed change that is put back stops nothing, and the earlier change\'s rename is made', async () => {
+  const events = [];
+  const broken = { ...fix('B'), changes: [{ kind: 'setFields', itemRef: ref('MISSING'), fields: { title: 'x' } }] };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), broken, fix('C')]), selectedActionIDs: ['fix-A', 'fix-B', 'fix-C'], runtime: runtimeFor(['A', 'C'], events) });
+  assert.deepEqual(summary.results.map((r) => r.status), ['applied', 'failed', 'applied']);
+  assert.deepEqual(events.filter((e) => e.startsWith('rename')), ['rename A', 'rename C']);
+  assert.equal(summary.stopped, false);
+});

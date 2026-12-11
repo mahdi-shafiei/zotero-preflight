@@ -94,12 +94,16 @@ A rename Zotero would make is held back, and the row says why, when:
 - more than one change in the preview would rename the same file, whether or not you tick both.
 
 A listed rename is checked again just before it is made, after its change is written. If it can
-no longer be made -- the file has gone, or a file of the new name has appeared -- or Zotero renames
+no longer be made -- the file has gone, a file of the new name has appeared, or the file's title has
+changed so that the rename would give or withhold the automatic title differently from the row -- or Zotero renames
 the file to another name, the change stays applied and the rename is reported: the progress window
 lists it under *N files not renamed* with the record and why, and the run's last line ends *Files not
 renamed: N* with each reason. A file is never given a name the row did not show, and a record never
-names a file that is not there. Pressing **Stop** also stops the renames: those not yet made are
-reported the same way, including those of the change that was running when you pressed it.
+names a file that is not there. One race is Zotero's own: a rename that changes only capital
+letters replaces a file spelled exactly so if one appears in the moment between the check and the
+move, because Zotero's rename overwrites for such a change. Pressing **Stop** also stops the renames:
+those not yet made are reported the same way, including those of the change that was running when
+you pressed it. So does an apply that stops because a failed change could not be put back.
 
 Use **Rename File from Parent Metadata** to rename such a file yourself. Undo is Zotero's: it
 holds the last 100 changes and is cleared when a sync brings in changes from elsewhere. **Redo** is

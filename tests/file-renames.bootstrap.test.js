@@ -84,3 +84,14 @@ test('renames are listed only where Zotero renames on a metadata change, read fr
   assert.equal(off.fileRenameHost(() => null).renamesOnMetadataChange, false);
   assert.equal(contextWithPrefs({}).fileRenameHost(() => null).renamesOnMetadataChange, false, 'unset reads as off: nothing listed, nothing renamed');
 });
+
+// Zotero's IOUtils.getChildren gives full paths; a case-only rename compares the new name with
+// the folder's entry NAMES, so the host must hand back names (PathUtils.filename of each).
+test('the host lists a file\'s folder by entry name, not by full path', async () => {
+  const context = makeBootstrapContext();
+  runScript(context, 'plugin/bootstrap.js');
+  context.PathUtils = { parent: (path) => path.replace(/\/[^/]+$/, ''), filename: (path) => path.replace(/^.*\//, ''), join: (...parts) => parts.join('/') };
+  context.IOUtils = { getChildren: async (dir) => (dir === '/storage/K' ? ['/storage/K/a.pdf', '/storage/K/B.pdf'] : []) };
+  const host = context.PaperReconciler.fileRenameHost(() => null);
+  assert.deepEqual(await host.siblingNames('/storage/K/a.pdf'), ['a.pdf', 'B.pdf']);
+});

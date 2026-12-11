@@ -134,6 +134,10 @@ function extensionOf({ extension, filename }) {
 
 const withExtension = (base, extension) => (extension ? `${base}.${extension}` : base);
 
+// A title changed since the preview can change whether the rename retitles the file, and the row
+// said which; the rename is then not made rather than made differently from the row.
+const TITLE_CHANGED = 'the file\'s title changed since the preview, which changes whether the rename gives it Zotero\'s automatic title';
+
 /**
  * Whether renaming a file gives it Zotero's automatic title: as renameFileFromParent decides, when
  * its title is the old file name, with or without extension, ignoring case (renameFiles.mjs:181-185).
@@ -214,12 +218,13 @@ function withFileRenames(plan = {}, decisions = []) {
  * Why a listed rename must not be made now, or null when everything the preview showed holds.
  *
  * Read after the action is committed: the record's best file is still the one listed, still
- * bears the listed name, and the record's metadata now builds the listed new name; and the guards
- * that held at preview still hold.
+ * bears the listed name, and the record's metadata now builds the listed new name; its title still
+ * decides the automatic title as the row showed; and the guards that held at preview still hold.
  *
  * @param {object} rename one entry of an action's fileRenames
  * @param {object} now attachmentRef (the record's best file now) or null, filename, extension (as
- *   for fileRenameCandidate), nameNow (the record's template name now, without extension),
+ *   for fileRenameCandidate), nameNow (the record's template name now, without extension), title
+ *   (the file's title now),
  *   fileExists, isEditable, nameTaken
  * @returns {string|null}
  */
@@ -230,6 +235,7 @@ function fileRenameRecheck(rename, now) {
   if (now.filename !== rename.from) return `the file is now named "${now.filename}", not "${rename.from}"`;
   const willBe = withExtension(now.nameNow, extensionOf(now));
   if (willBe !== rename.to) return `Zotero would name it "${willBe}" now, not "${rename.to}"`;
+  if (renameRetitles(now.title, rename.from) !== Boolean(rename.retitles)) return TITLE_CHANGED;
   return guardReason({ movesAttachments: false, fileExists: now.fileExists, isEditable: now.isEditable, nameTaken: now.nameTaken });
 }
 
@@ -267,7 +273,6 @@ const fileRenamesApi = {
   fileRenameDecision,
   withFileRenames,
   fileRenameRecheck,
-  renameRetitles,
   describeFileRename,
   describeFileRenameSkip
 };

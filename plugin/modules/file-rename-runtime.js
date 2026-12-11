@@ -8,7 +8,7 @@ const { previewRecordChanges } = typeof require === 'function' && typeof module 
   : root;
 const {
   itemRef, maybeYield, fileRenameTargets, mergedAwayRefs, movesAttachments,
-  fileRenameCandidate, fileRenameDecision, withFileRenames, fileRenameRecheck, renameRetitles,
+  fileRenameCandidate, fileRenameDecision, withFileRenames, fileRenameRecheck,
   FILE_RENAME_SKIP
 } = core;
 
@@ -184,6 +184,7 @@ async function factsNow(rename, host) {
       filename: read.facts.filename,
       extension: read.facts.extension,
       nameNow: templateName(host, record, read.title),
+      title: read.title,
       ...(await fileFacts(host, attachment, read.path, rename.to))
     }
   };
@@ -223,13 +224,14 @@ async function renameListedFile(rename, host) {
   }
 }
 
-// The rename, then the title renameFileFromParent would give the file (renameFiles.mjs:181-189),
-// then the name read back: Zotero cleans a name before using it (file.js:606), so what the file is
+// The rename, then the title renameFileFromParent would give the file (renameFiles.mjs:181-189) when
+// the row said so -- the recheck has confirmed the title still decides it that way -- then the
+// name read back: Zotero cleans a name before using it (file.js:606), so what the file is
 // called afterwards is the evidence, not the name asked for.
 async function renameAndRetitle(attachment, rename) {
   const result = await attachment.renameAttachmentFile(rename.to, { overwrite: false, unique: false, updateTitle: false });
   if (result !== true) return notRenamed(rename, RENAME_REFUSED.get(result) || 'Zotero could not rename the file');
-  if (renameRetitles(attachment.getField('title'), rename.from)) {
+  if (rename.retitles) {
     attachment.setAutoAttachmentTitle();
     await attachment.saveTx();
   }

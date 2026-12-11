@@ -263,7 +263,6 @@ var PaperReconciler = {
     'fileRenameDecision',
     'withFileRenames',
     'fileRenameRecheck',
-    'renameRetitles',
     'describeFileRename',
     'describeFileRenameSkip',
     'FILE_RENAME_SKIP',

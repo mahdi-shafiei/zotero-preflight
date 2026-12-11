@@ -300,6 +300,30 @@ test('CONTROL: a file with a title of its own keeps it, and nothing more is save
   assert.deepEqual([host.writes.retitled, host.writes.saved, pdf.fields.title], [[], [], 'Full Text']);
 });
 
+// Whether the rename also gives the file Zotero's automatic title is decided at the preview and
+// shown on the row. A title changed since (a sync, an edit in Zotero) can change that decision, and
+// then the rename is not made, as for any other change since the preview: the apply never makes a
+// write the row did not show, nor skips one it did.
+test('a file retitled to its old name since the preview is not renamed, rather than given a title the row did not show', async () => {
+  const { pdf, host, rename } = await appliedAndListed({ title: 'Full Text' });
+  assert.equal(rename.retitles, false);
+  pdf.fields.title = 'Lovelace - 2025 - Old - ProQuest';
+  const outcome = await renameListedFile(rename, host);
+  assert.equal(outcome.renamed, false);
+  assert.match(outcome.reason, /title/);
+  assert.deepEqual([host.renamed, host.writes.retitled, host.writes.saved, pdf.fields.title], [[], [], [], 'Lovelace - 2025 - Old - ProQuest']);
+});
+
+test('a file given a title of its own since the preview is not renamed, rather than renamed without the title the row showed', async () => {
+  const { pdf, host, rename } = await appliedAndListed({ title: 'lovelace - 2025 - old - proquest' });
+  assert.equal(rename.retitles, true);
+  pdf.fields.title = 'My annotated copy';
+  const outcome = await renameListedFile(rename, host);
+  assert.equal(outcome.renamed, false);
+  assert.match(outcome.reason, /title/);
+  assert.deepEqual([host.renamed, host.writes.retitled, pdf.fields.title], [[], [], 'My annotated copy']);
+});
+
 // A rename that changes only letter case: on a case-insensitive file system (Windows, macOS) the
 // new name finds the file itself, which Zotero renames anyway (file.js:615-617); on a
 // case-sensitive one a different file can bear exactly the new name, and Zotero would overwrite it.
@@ -325,6 +349,19 @@ test('CONTROL: a case-only rename onto a different file spelled exactly so is he
   const out = await annotateFileRenames(plan, host);
   assert.deepEqual(out.actions[0].fileRenames, []);
   assert.equal(out.actions[0].fileRenameSkips[0].reason, FILE_RENAME_SKIP.NAME_TAKEN);
+});
+
+test('a folder that cannot be listed at the apply: the case-only rename is not made, and says why', async () => {
+  const { record, pdf, plan } = caseOnlyRecord();
+  const host = fakeHost({ items: [record, pdf] });
+  const out = await annotateFileRenames(plan, host);
+  const [listed] = out.actions[0].fileRenames;
+  assert.equal(listed.to, 'Lovelace - 2025 - Old.pdf', 'listed while the folder could be read');
+  record.fields.title = 'Old';
+  host.siblingNames = async () => { throw new Error('folder not readable'); };
+  const outcome = await renameListedFile(listed, host);
+  assert.deepEqual([outcome.renamed, host.renamed], [false, []]);
+  assert.match(outcome.reason, /folder not readable/);
 });
 
 // Three facts the preview reads from Zotero, each of which decides a rename on its own.

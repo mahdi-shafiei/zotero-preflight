@@ -518,8 +518,8 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
  * The progress window has already heard the change as applied, so it is told again, as `renamed`,
  * once the change's renames have run: a rename not made is an outcome the user must hear.
  *
- * Stop is read before each rename, as before each change: once read, no rename is made, and each
- * one left is reported with why.
+ * Stop is read before each rename, as before each change: once read, or once a failed change could
+ * not be put back, no rename is made, and each one left is reported with why.
  *
  * @param {object} run the apply's state: runtime, results, and the renames waiting to be made
  * @returns {Promise<void>}
@@ -535,7 +535,7 @@ async function makeListedRenames(run) {
 
 async function makeListedRename(run, rename) {
   const renameFile = run.runtime.renameListedFile;
-  if (stopRequested(run)) return { ...rename, renamed: false, reason: 'the apply was stopped before this rename' };
+  if (run.stopReason || stopRequested(run)) return { ...rename, renamed: false, reason: 'the apply was stopped before this rename' };
   if (typeof renameFile !== 'function') return { ...rename, renamed: false, reason: 'this host cannot rename files' };
   return renameFile(rename);
 }
