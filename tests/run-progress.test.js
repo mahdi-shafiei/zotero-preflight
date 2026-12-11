@@ -62,6 +62,22 @@ test('only failed changes are listed, each with its record and its reason, in or
   ]);
 });
 
+// A file rename the preview listed and the apply did not make: listed with its record and why,
+// apart from the changes -- its change applied, so it is not a failure and is not counted again.
+test('a listed rename not made is listed with its record and its reason, and changes no count', () => {
+  const { run, change } = progress();
+  change('review', 'applied', 100);
+  run.renameNotMade({ title: 'Deep Residual Learning', reason: 'the file "a.pdf" is not renamed to "b.pdf": Zotero left it named "a.pdf"' });
+
+  const view = run.view();
+  assert.deepEqual(view.renamesNotMade, [
+    { title: 'Deep Residual Learning', reason: 'the file "a.pdf" is not renamed to "b.pdf": Zotero left it named "a.pdf"' }
+  ]);
+  assert.deepEqual({ done: view.done, applied: view.applied, failed: view.failed }, { done: 1, applied: 1, failed: 0 });
+  assert.deepEqual(view.failures, []);
+  assert.deepEqual(progress().run.view().renamesNotMade, [], 'CONTROL: a run with none lists none');
+});
+
 // Time left: each rule's remaining changes times that rule's mean so far -- rules differ
 // several-fold (838 ms against 2.5 s per change on a real library copy). Hidden until every rule
 // still to run has a measured change, so the window never shows a number with nothing behind it.

@@ -9,8 +9,8 @@
  *   is not the sum of the groups' (one lookup per item, whatever its outcome bar); describe(view),
  *   the summary line, an apply's count of changes when absent; estimate, false for a run whose
  *   time left would be a guess; phased, true when the groups run one after another; now, the clock
- * @returns {object} started(groupID), finished(groupID, outcome), requestStop(), stopRequested(),
- *   setMessage(text), finish(summary), view()
+ * @returns {object} started(groupID), finished(groupID, outcome), renameNotMade(outcome),
+ *   requestStop(), stopRequested(), setMessage(text), finish(summary), view()
  */
 function createRunProgress({ title, groups = [], total: runTotal = null, describe = describeApply, estimate = true, phased = false, now = Date.now }) {
   const counts = { applied: 0, failed: 0, skipped: 0 };
@@ -19,6 +19,7 @@ function createRunProgress({ title, groups = [], total: runTotal = null, describ
   const byID = new Map(groups.map((group) => [group.id, groupProgress(group)]));
   const order = groups.map((group) => group.id);
   const failures = [];
+  const renamesNotMade = [];
   let stopRequested = false;
   let finished = false;
   let message = '';
@@ -53,8 +54,13 @@ function createRunProgress({ title, groups = [], total: runTotal = null, describ
       if (group) finishGroupChange(group, status, now);
       if (status === 'failed') failures.push({ title: recordTitle, reason });
     },
+    // A file rename the preview listed that the apply did not make. Its change applied, and was
+    // counted then; this is listed apart, with its record and why.
+    renameNotMade({ title: recordTitle = '', reason = '' } = {}) {
+      renamesNotMade.push({ title: recordTitle, reason });
+    },
     view() {
-      return progressView({ title, done, total, counts, byID, failures, finished, estimate, phased, stopRequested, message, describe });
+      return progressView({ title, done, total, counts, byID, failures, renamesNotMade, finished, estimate, phased, stopRequested, message, describe });
     }
   };
 }
@@ -120,7 +126,7 @@ function groupViews(byID) {
 }
 
 // What the window shows, as plain values, with the summary line built from it.
-function progressView({ title, done, total, counts, byID, failures, finished, estimate, phased, stopRequested, message, describe }) {
+function progressView({ title, done, total, counts, byID, failures, renamesNotMade, finished, estimate, phased, stopRequested, message, describe }) {
   const view = {
     title,
     done,
@@ -128,6 +134,7 @@ function progressView({ title, done, total, counts, byID, failures, finished, es
     ...counts,
     groups: groupViews(byID),
     failures: failures.map((failure) => ({ ...failure })),
+    renamesNotMade: renamesNotMade.map((rename) => ({ ...rename })),
     etaMs: finished || !estimate ? null : etaMsOf(byID),
     // Phases run one after another, so one still to come shows no count; rules run interleaved.
     phased,
@@ -159,8 +166,8 @@ function dialogUtils() {
  *
  * @param {object} options title, groups, total, describe, estimate, phased (as createRunProgress
  *   takes them), rootURI, chromeURI, windowServices, now
- * @returns {object} io, opened, progress, started, finished, setMessage, finish, isStopRequested,
- *   close, view
+ * @returns {object} io, opened, progress, started, finished, renameNotMade, setMessage, finish,
+ *   isStopRequested, close, view
  */
 function openRunProgressWindow({
   title, groups = [], total = null, describe, estimate, phased, rootURI = '', chromeURI = '', windowServices = null, now = Date.now
@@ -181,6 +188,7 @@ function openRunProgressWindow({
     progress(groupID, done) { run.progress(groupID, done); refresh(); },
     started(groupID) { run.started(groupID); refresh(); },
     finished(groupID, outcome) { run.finished(groupID, outcome); refresh(); },
+    renameNotMade(outcome) { run.renameNotMade(outcome); refresh(); },
     setMessage(text) { run.setMessage(text); refresh(); },
     finish(summary) { run.finish(summary); refresh(); },
     isStopRequested: () => io.stopRequested === true || run.stopRequested(),

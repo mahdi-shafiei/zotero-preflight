@@ -1298,24 +1298,23 @@ var PaperReconciler = {
       const item = action?.itemRefs?.[0] ? runtime.getItemByRef(action.itemRefs[0]) : null;
       return (typeof item?.getDisplayTitle === 'function' && item.getDisplayTitle()) || 'Untitled record';
     };
+    const describeRename = (rename) => this.PaperReconcilerCore.describeFileRenameSkip(rename);
     const summary = await this.applyRepairPlan({
       plan,
       selectedActionIDs,
       runtime: progress
         ? {
           ...runtime,
-          reportProgress: ({ phase, action, result }) => {
-            if (phase === 'started') progress.started(ruleOf(action));
-            else progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action), reason: result.error || result.reason || '' });
-          },
+          reportProgress: applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }),
           isStopRequested: () => progress.isStopRequested()
         }
         : runtime
     });
     const stopped = (summary.results || []).some((result) => /stopped/.test(result.reason || ''));
-    this.endRun(progress, stopped
+    this.endRun(progress, (stopped
       ? `Stopped. Updated: ${summary.applied}; not applied: ${summary.skipped}; failed: ${summary.failed}.`
-      : `${done}. Updated: ${summary.applied}; skipped: ${summary.skipped}; failed: ${summary.failed}.`);
+      : `${done}. Updated: ${summary.applied}; skipped: ${summary.skipped}; failed: ${summary.failed}.`)
+      + renamesNotMadeLine(summary));
     return summary;
   },
 
@@ -2065,6 +2064,45 @@ function progressGroups(plan, selectedActionIDs, ruleOf) {
     groups.set(group.id, group);
   }
   return [...groups.values()];
+}
+
+/**
+ * An apply's outcomes, onto its progress window: a change started, a change finished, and -- once
+ * the apply is over -- each file rename a change listed that was not made, against the change's
+ * record with why. That change was counted when it finished; a rename is listed, never counted.
+ *
+ * @param {object} progress openRunProgressWindow's handle
+ * @param {object} describers ruleOf(action), recordTitle(action), describeRename(rename)
+ * @returns {function(object): void} the runtime's reportProgress
+ */
+function applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }) {
+  return ({ phase, action, result }) => {
+    if (phase === 'started') progress.started(ruleOf(action));
+    if (phase === 'finished') {
+      progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action), reason: result.error || result.reason || '' });
+    }
+    if (phase !== 'renamed') return;
+    for (const rename of (result.fileRenames || []).filter((made) => !made.renamed)) {
+      progress.renameNotMade({ title: recordTitle(action), reason: describeRename(rename) });
+    }
+  };
+}
+
+/**
+ * What a run's last line adds about the file renames the preview listed and the apply did not
+ * make: how many, and each reason once, with how many it held when more than one. Nothing when
+ * every listed rename was made.
+ *
+ * @param {object} summary applyRepairPlan's summary
+ * @returns {string}
+ */
+function renamesNotMadeLine(summary) {
+  const notMade = summary.renamesNotMade || [];
+  if (!notMade.length) return '';
+  const byReason = new Map();
+  for (const { reason } of notMade) byReason.set(reason, (byReason.get(reason) || 0) + 1);
+  const reasons = [...byReason].map(([reason, n]) => (n > 1 ? `${reason}: ${n}` : reason));
+  return ` Files not renamed: ${notMade.length} (${reasons.join('; ')}).`;
 }
 
 function promptPreviewLine(view, index) {

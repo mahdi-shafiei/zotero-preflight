@@ -783,6 +783,22 @@ test('the apply can run with the progress window the product opens, so its redra
   assert.equal(applied.timing.valid, true, 'the timing still pairs');
 });
 
+test('a change\'s listed renames, reported after the apply, are not counted again in the bench window', async () => {
+  const { context, clock, run } = timedApplyHost();
+  const events = [];
+  context.openRunProgressWindow = () => ({
+    started: () => {},
+    finished: (group, detail) => events.push(`finished:${detail.status}`),
+    renameNotMade: () => events.push('renameNotMade'),
+    isStopRequested: () => false,
+    close: () => {}
+  });
+  run.plan.actions[0].fileRenames = [{ recordRef: { libraryID: 1, key: 'A' }, from: 'a.pdf', to: 'b.pdf' }];
+  const applied = await applyDefaultSelection(context, run, { now: clock.now, withProgressWindow: true });
+  assert.equal(applied.summary.applied, 3);
+  assert.deepEqual(events, ['finished:applied', 'finished:applied', 'finished:applied'], 'one finished per change, and nothing for a rename that was made');
+});
+
 test('CONTROL: without the flag the apply runs the path it always did, and opens nothing', async () => {
   const { context, clock, run } = timedApplyHost();
   let opened = 0;
@@ -1074,8 +1090,9 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
     const actionByID = new Map((shown.actions || []).map((action) => [action.id, action]));
     for (const [index, id] of selectedActionIDs.entries()) {
       clock.advance(5); // between transactions: the yield and the bookkeeping
-      // As applyRepairPlan does, so a runtime carrying a progress window hears the same two
-      // phases here as it does in the product (bootstrap.js:1216-1219).
+      // As applyRepairPlan does, so a runtime carrying a progress window hears the same phases
+      // here as it does in the product: started and finished per change, then `renamed` for each
+      // applied change that listed renames, once the apply is over.
       runtime.reportProgress?.({ phase: 'started', action: actionByID.get(id) });
       try {
         await runtime.runTx(async () => {
@@ -1094,6 +1111,12 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
         const queues = Array.from({ length: delivering.changes ?? 1 }, () => runtime.createNotifierQueue());
         await runtime.deliverNotices(queues, delivering.trigger);
       }
+    }
+    for (const result of out) {
+      const action = actionByID.get(result.actionID);
+      if (result.status !== 'applied' || !action?.fileRenames?.length) continue;
+      result.fileRenames = action.fileRenames.map((rename) => ({ ...rename, renamed: true }));
+      runtime.reportProgress?.({ phase: 'renamed', action, result });
     }
     return { applied: out.filter((r) => r.status === 'applied').length, skipped: 0, failed: out.filter((r) => r.status === 'failed').length, results: results || out, plan: shown };
   };

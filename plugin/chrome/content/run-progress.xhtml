@@ -18,8 +18,8 @@
   <script type="application/javascript"><![CDATA[
     // The progress window of an apply, in the shape of Zotero's own window for long
     // per-item jobs (progressQueueDialog.xhtml): a heading with the time left, one bar for the
-    // whole run and one per repair rule, the failures alone with their reasons, and Stop and
-    // Minimize. Everything it shows is the view the plugin side writes on `io`; the rules behind
+    // whole run and one per repair rule, the failures alone with their reasons, the file renames
+    // the preview listed that were not made, each with why, and Stop and Minimize. Everything it shows is the view the plugin side writes on `io`; the rules behind
     // it live in modules/run-progress.js. Stop only sets a flag the apply reads between changes.
     var PaperReconcilerRunProgress = {
       HTML: 'http://www.w3.org/1999/xhtml',
@@ -67,6 +67,22 @@
         return `${tree.count(group.done)} / ${tree.count(group.total)}`;
       },
 
+      // A list of records, each with why -- the failures, or the listed renames not made -- under
+      // its heading; hidden when there are none.
+      outcomeList(id, rows, heading) {
+        const tree = PaperReconcilerDialogTree;
+        document.getElementById(`${id}-section`).hidden = rows.length === 0;
+        document.getElementById(`${id}-heading`).setAttribute('value', heading);
+        const list = document.getElementById(id);
+        tree.clear(list);
+        for (const outcome of rows) {
+          const row = tree.node('hbox', { class: 'rp-outcome', align: 'center' });
+          row.appendChild(tree.node('label', { class: 'rp-outcome-title', crop: 'end', flex: '1' }, outcome.title || 'Untitled record'));
+          row.appendChild(tree.node('label', { class: 'pr-muted rp-outcome-reason', crop: 'end' }, outcome.reason || ''));
+          list.appendChild(row);
+        }
+      },
+
       render() {
         const tree = PaperReconcilerDialogTree;
         const view = this.io?.view || {};
@@ -99,16 +115,9 @@
         }
 
         const failures = view.failures || [];
-        document.getElementById('failures-section').hidden = failures.length === 0;
-        document.getElementById('failures-heading').setAttribute('value', `${tree.count(failures.length)} failed`);
-        const list = document.getElementById('failures');
-        tree.clear(list);
-        for (const failure of failures) {
-          const row = tree.node('hbox', { class: 'rp-failure', align: 'center' });
-          row.appendChild(tree.node('label', { class: 'rp-failure-title', crop: 'end', flex: '1' }, failure.title || 'Untitled record'));
-          row.appendChild(tree.node('label', { class: 'pr-muted rp-failure-reason', crop: 'end' }, failure.reason || ''));
-          list.appendChild(row);
-        }
+        this.outcomeList('failures', failures, `${tree.count(failures.length)} failed`);
+        const renames = view.renamesNotMade || [];
+        this.outcomeList('renames', renames, `${tree.count(renames.length)} ${renames.length === 1 ? 'file' : 'files'} not renamed`);
 
         document.getElementById('stop').hidden = Boolean(view.finished);
         document.getElementById('close').hidden = !view.finished;
@@ -139,8 +148,12 @@
     <vbox id="groups" class="rp-groups"/>
     <label id="message" class="pr-muted pp-message" value=""/>
     <vbox id="failures-section" flex="1" style="min-height: 0;" hidden="true">
-      <label id="failures-heading" class="rp-failures-heading" value=""/>
-      <vbox id="failures" class="rp-failures" flex="1" style="overflow: auto; min-height: 0;"/>
+      <label id="failures-heading" class="rp-outcomes-heading" value=""/>
+      <vbox id="failures" class="rp-outcomes" flex="1" style="overflow: auto; min-height: 0;"/>
+    </vbox>
+    <vbox id="renames-section" flex="1" style="min-height: 0;" hidden="true">
+      <label id="renames-heading" class="rp-outcomes-heading" value=""/>
+      <vbox id="renames" class="rp-outcomes" flex="1" style="overflow: auto; min-height: 0;"/>
     </vbox>
     <spacer flex="1"/>
     <hbox class="pr-footer" align="center">

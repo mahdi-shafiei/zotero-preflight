@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const IDS = ['title', 'eta', 'bar', 'summary', 'message', 'groups', 'failures-section', 'failures-heading', 'failures', 'stop', 'minimize', 'close'];
+const IDS = ['title', 'eta', 'bar', 'summary', 'message', 'groups', 'failures-section', 'failures-heading', 'failures', 'renames-section', 'renames-heading', 'renames', 'stop', 'minimize', 'close'];
 // The buttons' labels are markup; the fake document does not parse it, so they are set as it says.
 const BUTTON_LABELS = { stop: 'Stop after this change', minimize: 'Minimize', close: 'Close' };
 

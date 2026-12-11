@@ -2792,13 +2792,14 @@ function openApplyProgress(rootContext, plan, selected, withProgressWindow) {
   });
 }
 
-// The runtime with the progress window's two hooks wired in, as the command wires them.
+// The runtime with the progress window's two hooks wired in, as the command wires them. A change's
+// `renamed` report comes after it finished and is not another change.
 function withProgressHooks(runtime, progress) {
   return {
     ...runtime,
     reportProgress: ({ phase, action, result }) => {
       if (phase === 'started') progress.started(progressRuleOf(action));
-      else progress.finished(progressRuleOf(action), { status: result?.status, title: 'Benchmark record', reason: result?.error || result?.reason || '' });
+      else if (phase === 'finished') progress.finished(progressRuleOf(action), { status: result?.status, title: 'Benchmark record', reason: result?.error || result?.reason || '' });
     },
     isStopRequested: () => progress.isStopRequested()
   };

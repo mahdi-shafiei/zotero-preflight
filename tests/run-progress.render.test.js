@@ -74,6 +74,19 @@ test('only failures are listed, each record with its reason, and the list hides 
   assert.equal(clean.byID('failures-section').hidden, true);
 });
 
+test('listed renames not made are listed apart from failures, each record with why, and hide when there are none', () => {
+  const reason = 'the file "a.pdf" is not renamed to "b.pdf": Zotero left it named "a.pdf"';
+  const one = runWindow({ ...runningView(), renamesNotMade: [{ title: 'Deep Residual Learning', reason }] });
+  assert.equal(one.byID('renames-section').hidden, false);
+  assert.equal(value(one.byID('renames-heading')), '1 file not renamed');
+  const texts = flatten(one.byID('renames')).map(value).filter(Boolean);
+  assert.deepEqual(texts, ['Deep Residual Learning', reason]);
+  const two = runWindow({ ...runningView(), renamesNotMade: [{ title: 'A', reason }, { title: 'B', reason }] });
+  assert.equal(value(two.byID('renames-heading')), '2 files not renamed');
+
+  assert.equal(runWindow(runningView()).byID('renames-section').hidden, true, 'CONTROL: none, so the list hides');
+});
+
 test('Stop asks the apply to stop after the change in progress, and says so', () => {
   const { byID, io, dialog } = runWindow(runningView());
   // The label is markup, which the fake document does not parse: read it there.

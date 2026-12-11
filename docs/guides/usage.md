@@ -91,6 +91,12 @@ A rename Zotero would make is held back, and the row says why, when:
 - a file of the new name is already in its folder, where Zotero would add " 2" to the name;
 - more than one selected change would rename the same file.
 
+A listed rename is checked again just before it is made, after its change is written. If it can
+no longer be made -- the file has gone, or a file of the new name has appeared -- or Zotero leaves
+the file under another name, the change stays applied and the rename is reported: the progress
+window lists it under *N files not renamed* with the record and why, and the run's last line ends
+*Files not renamed: N* with each reason.
+
 Use **Rename File from Parent Metadata** to rename such a file yourself. Undo is Zotero's: it
 holds the last 100 changes and is cleared when a sync brings in changes from elsewhere. Other
 add-ons that rename files when a record changes are not covered by this.

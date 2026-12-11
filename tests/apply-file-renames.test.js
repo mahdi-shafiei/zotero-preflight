@@ -77,3 +77,33 @@ test('CONTROL: a change with no listed rename calls nothing and reports no renam
   assert.equal(summary.results[0].fileRenames, undefined);
   assert.equal(summary.renamedFiles, 0);
 });
+
+// A rename the preview listed and the apply did not make is an outcome the user must hear: the
+// change already reads "applied" when its renames run, so the summary lists each one not made, and
+// the progress window is told after the renames of each change, with that change's result.
+test('a listed rename not made is on the summary with its reason, and reported with its change once its renames ran', async () => {
+  const events = [];
+  const notMade = async (listed) => (listed.recordRef.key === 'A'
+    ? { ...listed, renamed: false, reason: 'Zotero left it named "x.pdf"' }
+    : { ...listed, renamed: true });
+  const runtime = {
+    ...runtimeFor(['A', 'B'], [], notMade),
+    reportProgress: ({ phase, action, result }) => events.push([phase, action.id, (result?.fileRenames || []).map((f) => f.renamed)])
+  };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), fix('B')]), selectedActionIDs: ['fix-A', 'fix-B'], runtime });
+  assert.deepEqual(summary.renamesNotMade, [
+    { actionID: 'fix-A', from: 'A old.pdf', to: 'A new.pdf', reason: 'Zotero left it named "x.pdf"' }
+  ]);
+  assert.equal(summary.renamedFiles, 1);
+  assert.deepEqual(events, [
+    ['started', 'fix-A', []], ['finished', 'fix-A', []],
+    ['started', 'fix-B', []], ['finished', 'fix-B', []],
+    ['renamed', 'fix-A', [false]], ['renamed', 'fix-B', [true]]
+  ]);
+});
+
+test('CONTROL: an apply whose listed renames were all made lists none as not made', async () => {
+  const summary = await applyRepairPlan({ plan: planOf([fix('A')]), selectedActionIDs: ['fix-A'], runtime: runtimeFor(['A'], []) });
+  assert.deepEqual(summary.renamesNotMade, []);
+  assert.equal(summary.renamedFiles, 1);
+});

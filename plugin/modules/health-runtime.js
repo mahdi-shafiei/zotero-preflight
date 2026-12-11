@@ -484,7 +484,8 @@ async function putBackFailedChange(runtime, items) {
  * does not abandon the rest of a scan.
  *
  * @param {object} [options] plan, selectedActionIDs, runtime
- * @returns {Promise<object>} applied, skipped, failed, and a result per action
+ * @returns {Promise<object>} applied, skipped, failed, renamedFiles, renamesNotMade (each listed
+ *   rename not made, with why), and a result per action
  */
 async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = {}) {
   validateRepairPlan(plan);
@@ -518,6 +519,8 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
  * (renameAttachmentFile saves the attachment alone), so it cannot join the change's, and making
  * it once the change is committed means a rename can never be the reason a change failed. Each
  * outcome is kept on its change's result; a host without renameListedFile makes none and says so.
+ * The progress window has already heard the change as applied, so it is told again, as `renamed`,
+ * once the change's renames have run: a rename not made is an outcome the user must hear.
  *
  * @param {object} run the apply's state: runtime, results, and the renames waiting to be made
  * @returns {Promise<void>}
@@ -532,6 +535,7 @@ async function makeListedRenames(run) {
         : { ...rename, renamed: false, reason: 'this host cannot rename files' });
     }
     run.results[index] = { ...run.results[index], fileRenames };
+    run.runtime.reportProgress?.({ phase: 'renamed', action, result: run.results[index] });
   }
 }
 
@@ -611,12 +615,20 @@ function stageActionUndo(runtime, applied) {
   );
 }
 
+// Each listed rename the apply did not make, with its change and why.
+function renamesNotMade(results) {
+  return results.flatMap((result) => (result.fileRenames || [])
+    .filter((rename) => !rename.renamed)
+    .map(({ from, to, reason }) => ({ actionID: result.actionID, from, to, reason })));
+}
+
 function applySummary(results, selectedCount, foundCount) {
   return {
     applied: results.filter((result) => result.status === 'applied').length,
     skipped: results.filter((result) => result.status === 'skipped').length + Math.max(0, selectedCount - foundCount),
     failed: results.filter((result) => result.status === 'failed').length,
     renamedFiles: results.flatMap((result) => result.fileRenames || []).filter((rename) => rename.renamed).length,
+    renamesNotMade: renamesNotMade(results),
     results
   };
 }

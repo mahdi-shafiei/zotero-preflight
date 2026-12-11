@@ -10,7 +10,10 @@ All notable project changes are tracked here. The project is still pre-release a
   record's file when its metadata changes and the file is still named from that metadata; since the
   plugin tells Zotero not to do that for its own writes, a fixed title left the file under the old
   name. Each such rename is now on the change's row, made after the change is written with Zotero's
-  own rename, and read back; Zotero's Undo for the change renames the file back. A rename is held
+  own rename, and read back; Zotero's Undo for the change renames the file back. A listed rename the
+  apply could not make -- refused when it is checked again, or left under another name -- is listed
+  in the progress window against its record, with why, and the run's last line counts it with each
+  reason, so a run never reads "failed: 0" over a rename that was agreed to and not made. A rename is held
   back, with the reason on the row, when the change moves or merges attachments, the file is missing
   or not editable, the new name is already taken, or two selected changes would rename the same
   file. A scratch probe of these rules (not this code) over a full library copy, with each file

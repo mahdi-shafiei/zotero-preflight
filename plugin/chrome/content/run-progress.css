@@ -40,22 +40,22 @@
   margin: 0 0 0 8px;
 }
 
-.rp-failures-heading {
+.rp-outcomes-heading {
   margin: 6px 8px 4px;
   font-weight: 600;
 }
 
-.rp-failures {
+.rp-outcomes {
   margin: 0 8px;
   border-top: 1px solid var(--fill-quinary, rgba(0, 0, 0, 0.1));
 }
 
-.rp-failure {
+.rp-outcome {
   padding: 3px 0;
   border-bottom: 1px solid var(--fill-quinary, rgba(0, 0, 0, 0.1));
 }
 
-.rp-failure-reason {
+.rp-outcome-reason {
   max-width: 50%;
 }
 
