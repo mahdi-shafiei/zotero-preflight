@@ -844,11 +844,21 @@ test('stageUndoOfCreation stages the new item\'s deleted flag from true to false
   assert.deepEqual(context.undoChanges, [{ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE', fields: { deleted: { old: true, new: false } } }]);
 });
 
-test('stageUndoOfCreation is a no-op when Zotero.UndoHistory is absent', async () => {
+// A host with transactions and no Undo. The call is made inside a transaction, so only the
+// UndoHistory guard can turn it down: outside one, the transaction guard answers first and the test
+// would pass with the UndoHistory guard deleted.
+async function startedWithoutUndoHistory() {
   const context = makeBootstrapContext();
+  context.Zotero.DB = makeZoteroDB();
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.equal(context.PaperReconciler.stageUndoOfCreation({ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE' }), false);
+  return context;
+}
+
+test('stageUndoOfCreation is a no-op when Zotero.UndoHistory is absent, even inside a transaction', async () => {
+  const context = await startedWithoutUndoHistory();
+  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoOfCreation({ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE' }));
+  assert.equal(staged, false);
 });
 
 // A collection takes `deleted` through Undo as an item does: Zotero stages a trashed subcollection
@@ -888,12 +898,10 @@ test('the repair apply runtime offers stageUndoOfCreation, so a merge that keeps
   assert.equal(typeof runtime.stageUndoOfCreation, 'function');
 });
 
-test('stageUndoAction is a no-op when Zotero.UndoHistory is absent', async () => {
-  const context = makeBootstrapContext();
-  runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-
-  assert.equal(context.PaperReconciler.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 }), false);
+test('stageUndoAction is a no-op when Zotero.UndoHistory is absent, even inside a transaction', async () => {
+  const context = await startedWithoutUndoHistory();
+  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 }));
+  assert.equal(staged, false);
 });
 
 test('onReconcileSelectedItems hands applyMergePlans a runtime that can stage undo actions', async () => {

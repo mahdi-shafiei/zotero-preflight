@@ -60,14 +60,19 @@ The buttons:
 | Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
 | Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
 
-Each applied change is its own entry in Zotero's **Undo**. The first change that files a record
-into the review collection, "Paper Reconciler Review", creates the collection when the library has
-none; undoing that change puts the collection in the Trash, since Zotero can undo a change to a
-collection but not its creation, and the Trash empties it after 30 days unless you changed that
-setting. A subcollection you made inside it goes to the Trash with it, and **Redo** does not take
-that subcollection out: restore it from the Trash. If a later scan creates the collection again
-before you restore the first one, the library holds two of that name, and the review change then
-asks you to rename one.
+Each applied change is its own entry in Zotero's **Undo**. Zotero keeps the last 100 entries by
+default (its `undoHistory.steps` preference, in the Config Editor), so after an apply of more
+changes than that, the earliest of them can no longer be undone.
+
+The first change that files a record into the review collection, "Paper Reconciler Review", creates
+the collection when the library has none. While that change can still be undone, undoing it puts the
+collection in the Trash, since Zotero can undo a change to a collection but not its creation, and the
+Trash empties it after 30 days unless you changed that setting. A subcollection you made inside it
+goes to the Trash with it, and **Redo** does not take that subcollection out: restore it from the
+Trash. A record you created while the collection was selected is filed into it with no Undo entry of
+its own; the record stays in your library, but that filing is lost when the Trash empties. If a later
+scan creates the collection again before you restore the first one, the library holds two of that
+name, and the review change then asks you to rename one.
 
 Applying renames only the files the preview lists. By default Zotero renames a record's file when
 the record's metadata changes and the file is still named from that metadata. Where a change would

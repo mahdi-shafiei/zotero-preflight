@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { assessRecordMerge, RECORD_MERGE_SEED } = require('../plugin/modules/e2e-driver');
+const { assessRecordMerge, RECORD_MERGE_SEED, mergeNoteAcrossUndo } = require('../plugin/modules/e2e-driver');
+const { fakeUndoHistory } = require('./helpers/fake-undo-history');
 const { MERGE_NOTE_HEADING } = require('../plugin/core/duplicates');
 const { CITED_FIELDS } = require('../plugin/core/cited-fields');
 
@@ -105,4 +106,31 @@ for (const [what, overrides] of [
 
 test('the leg fails open where the host cannot seed it, which the e2e script refuses', () => {
   assert.equal(assessRecordMerge({ ran: false, reason: 'no host' }), true);
+});
+
+// The merge's note under a fake Undo whose one entry is the merge. With `undoTrashes` false, Undo
+// leaves the note out of the Trash; Redo leaves it out either way, so only a reading taken between
+// Undo and Redo can tell that host from one that held.
+function mergeNoteUndoHost({ undoTrashes = true } = {}) {
+  const note = { deleted: false };
+  const UndoHistory = fakeUndoHistory([{
+    action: 'paper-reconciler-undo-merge-duplicates',
+    undo: () => { note.deleted = undoTrashes; },
+    redo: () => { note.deleted = false; }
+  }]);
+  return { Zotero: { UndoHistory }, note };
+}
+
+test('the merge-note Undo reading reads the note between Undo and Redo', async () => {
+  const { Zotero, note } = mergeNoteUndoHost();
+  const undo = await mergeNoteAcrossUndo(Zotero, note);
+  assert.deepEqual(undo, passing().mergeNoteUndo);
+  assert.equal(assessRecordMerge(passing({ mergeNoteUndo: undo })), true);
+});
+
+test('CONTROL: the merge-note Undo reading fails the leg when Undo leaves the note out of the Trash', async () => {
+  const { Zotero, note } = mergeNoteUndoHost({ undoTrashes: false });
+  const undo = await mergeNoteAcrossUndo(Zotero, note);
+  assert.equal(undo.trashedAfterRedo, false, 'Redo left the note out of the Trash either way');
+  assert.equal(assessRecordMerge(passing({ mergeNoteUndo: undo })), false);
 });

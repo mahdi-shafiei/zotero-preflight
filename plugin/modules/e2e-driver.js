@@ -893,12 +893,23 @@ function filedCount(items, collectionID) {
   return items.filter((item) => collectionID !== null && (item.getCollections?.(true) || []).includes(collectionID)).length;
 }
 
-// The created collection across Zotero's Undo and Redo of the filings. Undo records only changes to
-// objects that existed before (undoHistory.js:26-43, 10.0.10), so the collection the first filing
-// created survived its Undo; the lookup stages the creation (bootstrap.js stageUndoOfCreation), and
-// this is the host saying whether that worked. One undo step per applied action, the last first,
-// each step's action read before it is taken back; Redo runs last, so the filed records are what
-// stays. Not run where the host has no Undo (the node fakes); run-zotero-e2e.sh insists on it.
+/**
+ * The created collection across Zotero's Undo and Redo of the filings. Undo records only changes to
+ * objects that existed before (undoHistory.js:26-43, 10.0.10), so the collection the first filing
+ * created survived its Undo; the lookup stages the creation (bootstrap.js stageUndoOfCreation), and
+ * this is the host saying whether that worked. One undo step per applied action, the last first,
+ * each step's action read before it is taken back; the collection and the filings are read between
+ * the last Undo and the first Redo, because Redo puts both back. Redo runs last, so the filed
+ * records are what stays. Not run where the host has no Redo; legsNotRun names a host result
+ * without it.
+ *
+ * @param {object} rootContext the e2e host
+ * @param {object[]} items the filed Zotero items
+ * @param {number|null} collectionID the created collection, or null where none was found
+ * @param {number} steps how many filings were applied, one undo step each
+ * @returns {Promise<object>} `ran`, and where it ran each step's action, Undo's and Redo's results,
+ *   and the collection's place in the Trash and the records' filing after each
+ */
 async function reviewCollectionAcrossUndo(rootContext, items, collectionID, steps) {
   const Zotero = getZotero(rootContext);
   if (collectionID === null || typeof Zotero?.UndoHistory?.redo !== 'function') return { ran: false };
@@ -2366,10 +2377,18 @@ function mergeNoteItemOf(Zotero, survivor) {
     .find((item) => (item?.getNote() || '').includes(core.MERGE_NOTE_HEADING)) || null;
 }
 
-// The merge's note across Zotero's Undo and Redo of the merge. Undo records only changes to objects
-// that existed before (undoHistory.js:26-43, 10.0.10), so a note the merge simply created survived
-// Undo; the merge stages the note's creation for Undo, and this is the host saying whether that
-// worked. Redo runs last, so the merged pair the rest of the leg read is what stays.
+/**
+ * The merge's note across Zotero's Undo and Redo of the merge. Undo records only changes to objects
+ * that existed before (undoHistory.js:26-43, 10.0.10), so a note the merge simply created survived
+ * Undo; the merge stages the note's creation for Undo, and this is the host saying whether that
+ * worked. The note is read between Undo and Redo, because Redo takes it out of the Trash either way.
+ * Redo runs last, so the merged pair the rest of the leg read is what stays.
+ *
+ * @param {object} Zotero the host's Zotero
+ * @param {object|null} note the merge's note, or null where none was found
+ * @returns {Promise<object>} `noteFound`, and where Undo ran, its and Redo's results and the note's
+ *   place in the Trash after each
+ */
 async function mergeNoteAcrossUndo(Zotero, note) {
   if (!note || typeof Zotero.UndoHistory?.undo !== 'function') return { noteFound: Boolean(note) };
   const undone = await Zotero.UndoHistory.undo();
@@ -3674,6 +3693,7 @@ const api = {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
   reviewCollectionLegOk,
+  reviewCollectionAcrossUndo,
   filedCount,
   REVIEW_COLLECTION_RECORDS,
   legsNotRun,
@@ -3693,6 +3713,7 @@ const api = {
   readPdfMergeOutcome,
   assessPdfMerge,
   assessRecordMerge,
+  mergeNoteAcrossUndo,
   RECORD_MERGE_SEED,
   assessCrossTypeMerge,
   CROSS_TYPE_MERGE_SEED,

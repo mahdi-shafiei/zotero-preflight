@@ -1241,10 +1241,12 @@ const {
   seedDisposableUnfiledRecords,
   readReviewCollectionOutcome,
   reviewCollectionLegOk,
+  reviewCollectionAcrossUndo,
   filedCount,
   REVIEW_COLLECTION_RECORDS
 } = require('../plugin/modules/e2e-driver');
 const { makeCollectionStore, withCollectionMembership } = require('./helpers/zotero-collections');
+const { fakeUndoHistory } = require('./helpers/fake-undo-history');
 
 // Dates a save as Zotero does (item.js:1643-1651, 10.0.6): the seeding save at one time, any later
 // save at the apply's transaction time unless it asks to skip the date. The stored value is what
@@ -1406,6 +1408,50 @@ for (const [name, undo] of [
   ['fewer undo steps than filings', heldReviewUndo({ actions: ['paper-reconciler-undo-repair-metadata'], undone: [true], redone: [true] })]
 ]) {
   test(`the review-collection leg fails when ${name}`, () => {
+    assert.equal(reviewCollectionLegOk(filedReviewOutcome(undo)), false);
+  });
+}
+
+// The created collection and two filed records under a fake Undo with one entry per filing, the
+// first filing's (which created the collection) oldest. `undoTrashes` and `undoUnfiles` break one
+// half of what Undo of the filings does, so a reading taken at the wrong moment reads a host that
+// failed as one that held.
+function reviewUndoHost({ undoTrashes = true, undoUnfiles = true } = {}) {
+  const action = 'paper-reconciler-undo-repair-metadata';
+  const collection = { id: 7, deleted: false };
+  const filed = [true, true];
+  const items = filed.map((_, index) => ({ getCollections: (includeTrashed) => (filed[index] && (includeTrashed || !collection.deleted) ? [collection.id] : []) }));
+  const filing = (index, extra = () => {}) => ({
+    action,
+    undo: () => { filed[index] = !undoUnfiles; extra(true); },
+    redo: () => { filed[index] = true; extra(false); }
+  });
+  const UndoHistory = fakeUndoHistory([
+    filing(0, (undoing) => { collection.deleted = undoing && undoTrashes; }),
+    filing(1)
+  ]);
+  const Zotero = { UndoHistory, Collections: { get: (id) => (id === collection.id ? collection : null) } };
+  return { rootContext: { Zotero, UNDO_ACTION_REPAIR_METADATA: action }, items, collectionID: collection.id };
+}
+
+test('the review-collection Undo reading reads the collection and the filings between Undo and Redo', async () => {
+  const { rootContext, items, collectionID } = reviewUndoHost();
+  const undo = await reviewCollectionAcrossUndo(rootContext, items, collectionID, REVIEW_COLLECTION_RECORDS);
+  assert.deepEqual(undo, heldReviewUndo());
+  assert.equal(reviewCollectionLegOk(filedReviewOutcome(undo)), true);
+});
+
+// Redo puts back what Undo took, so a reading taken after Redo cannot tell these hosts from one that
+// held. Each must fail the leg.
+for (const [name, broken] of [
+  ['Undo leaves the created collection out of the Trash', { undoTrashes: false }],
+  ['Undo leaves the records filed', { undoUnfiles: false }]
+]) {
+  test(`CONTROL: the review-collection Undo reading fails the leg when ${name}`, async () => {
+    const { rootContext, items, collectionID } = reviewUndoHost(broken);
+    const undo = await reviewCollectionAcrossUndo(rootContext, items, collectionID, REVIEW_COLLECTION_RECORDS);
+    assert.equal(undo.trashedAfterRedo, false, 'Redo put the collection back either way');
+    assert.equal(undo.filedAfterRedo, REVIEW_COLLECTION_RECORDS, 'and refiled both records');
     assert.equal(reviewCollectionLegOk(filedReviewOutcome(undo)), false);
   });
 }
