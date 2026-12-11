@@ -79,7 +79,7 @@ function action(changes) {
   };
 }
 
-const mergeChange = { kind: 'mergeDuplicateItems', survivor: ref('A'), mergeFrom: [ref('B')], updates: {} };
+const mergeChange = { kind: 'mergeDuplicateItems', survivor: ref('A'), mergeFrom: [ref('B')], updates: {}, plan: { survivor: ref('A'), mergeFrom: [ref('B')], updates: {} } };
 
 // The two host capabilities the PDF change needs, modelled on what bootstrap supplies: the content
 // fingerprint of a live attachment, and Zotero.Items.moveChildItems plus relations

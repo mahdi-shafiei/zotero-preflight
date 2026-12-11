@@ -1617,9 +1617,17 @@ function validateRepairChange(change, actionID) {
     if (change[field] === undefined) continue;
     for (const ref of change[field]) assertRefHasKey(ref, `${change.kind}.${field}`);
   }
+  assertChangeHasContent(change, actionID);
+}
+
+function assertChangeHasContent(change, actionID) {
   // A removal with nothing to remove would apply as a successful write of nothing.
   if (change.kind === 'removeExtraLines' && !hasLinesToRemove(change)) {
     throw new Error(`removeExtraLines requires lines in action ${actionID}`);
+  }
+  // Every planner sends a merge with its plan, and the appliers read nothing else.
+  if (change.kind === 'mergeDuplicateItems' && !change.plan) {
+    throw new Error(`mergeDuplicateItems requires its plan in action ${actionID}`);
   }
 }
 

@@ -46,10 +46,8 @@ const NAME_CHANGE_KINDS = Object.freeze(['setFields', 'setItemType', 'setCreator
 // The kinds that move or merge attachments whatever records they name.
 const ATTACHMENT_MOVING_KINDS = Object.freeze(['reparentChildren', 'mergeAttachmentMetadata']);
 
-const mergePlanOf = (change) => change.plan || change;
-
 function changeTargetRef(change) {
-  if (change.kind === 'mergeDuplicateItems') return mergePlanOf(change).survivor || null;
+  if (change.kind === 'mergeDuplicateItems') return change.plan.survivor || null;
   return NAME_CHANGE_KINDS.includes(change.kind) ? change.itemRef || null : null;
 }
 
@@ -70,7 +68,7 @@ function fileRenameTargets(action = {}) {
 
 // Every item a change names, whatever the field it is named in.
 function refsNamedBy(change) {
-  const plan = change.kind === 'mergeDuplicateItems' ? mergePlanOf(change) : {};
+  const plan = change.kind === 'mergeDuplicateItems' ? change.plan : {};
   return [change.itemRef, change.keep, ...(change.itemRefs || []), ...(change.trash || []), ...(change.childRefs || []), plan.survivor]
     .filter(Boolean);
 }
@@ -85,7 +83,7 @@ function refsNamedBy(change) {
 function mergedAwayRefs(action = {}) {
   return (action.changes || [])
     .filter((change) => change.kind === 'mergeDuplicateItems')
-    .flatMap((change) => mergePlanOf(change).mergeFrom || []);
+    .flatMap((change) => change.plan.mergeFrom || []);
 }
 
 /**

@@ -83,7 +83,7 @@ test('a change the item or the host cannot carry out fails its action with the r
   assert.equal(noCreators.failed, 1);
   assert.match(noCreators.results[0].error, /does not expose setCreators\(\)/);
 
-  const noMerge = await applyOne([{ kind: 'mergeDuplicateItems', survivor: ref('A'), mergeFrom: [ref('B')] }], { A: liveItem('A', calls) });
+  const noMerge = await applyOne([{ kind: 'mergeDuplicateItems', survivor: ref('A'), mergeFrom: [ref('B')], plan: { survivor: ref('A'), mergeFrom: [ref('B')], updates: {} } }], { A: liveItem('A', calls) });
   assert.equal(noMerge.failed, 1);
   assert.match(noMerge.results[0].error, /mergeDuplicateItems requires runtime\.applyMergePlans/);
 });

@@ -193,8 +193,8 @@ function previewRecordChanges(action, recordRef, item, runtime = {}) {
   for (const change of action.changes || []) {
     if (RECORD_FIELD_KINDS.has(change.kind) && onRecord(change.itemRef)) {
       CHANGE_APPLIERS.get(change.kind)(change, previewRuntime, new Map());
-    } else if (change.kind === 'mergeDuplicateItems' && onRecord(mergePlanOfChange(change).survivor)) {
-      runtime.writeSurvivorFields(item, mergePlanOfChange(change));
+    } else if (change.kind === 'mergeDuplicateItems' && onRecord(change.plan.survivor)) {
+      runtime.writeSurvivorFields(item, change.plan);
     }
   }
   return item;
@@ -206,14 +206,9 @@ async function applyChange(change, runtime, touched, tally) {
   return applier(change, runtime, touched, tally);
 }
 
-// A merge change carries its plan, or, from older planners, the plan's three fields on itself.
-function mergePlanOfChange(change) {
-  return change.plan || { survivor: change.survivor, mergeFrom: change.mergeFrom, updates: change.updates || {} };
-}
-
 async function applyMergeDuplicateItems(change, runtime, touched, tally) {
   if (typeof runtime.applyMergePlans !== 'function') throw new Error('mergeDuplicateItems requires runtime.applyMergePlans');
-  const merged = await runtime.applyMergePlans([mergePlanOfChange(change)], runtime);
+  const merged = await runtime.applyMergePlans([change.plan], runtime);
   // The merge writes its own items and does not add them to `touched`, so what it wrote has to
   // come back from applyMergePlans to be counted in this action's undo label. Prefer the
   // identities: a duplicates action carries a mergeAttachmentMetadata change alongside the

@@ -44,10 +44,10 @@ test('the records whose name a change can move: field, type, creator and Extra w
   assert.deepEqual(targets.map((target) => target.key), ['REC', 'OTHER', 'X', 'KEPT'], 'each once, in order; tags never rename');
 });
 
-test('the records a merge sends to the Trash, from either shape of merge change', () => {
-  const nested = { kind: 'mergeDuplicateItems', plan: { survivor: ref('K'), mergeFrom: [ref('G1'), ref('G2')] } };
-  const flat = { kind: 'mergeDuplicateItems', survivor: ref('K2'), mergeFrom: [ref('G3')] };
-  assert.deepEqual(mergedAwayRefs(action('a', [nested, setTitle(), flat])).map((r) => r.key), ['G1', 'G2', 'G3']);
+test('the records an action\'s merges send to the Trash, from each merge\'s plan', () => {
+  const first = { kind: 'mergeDuplicateItems', plan: { survivor: ref('K'), mergeFrom: [ref('G1'), ref('G2')] } };
+  const second = { kind: 'mergeDuplicateItems', plan: { survivor: ref('K2'), mergeFrom: [ref('G3')] } };
+  assert.deepEqual(mergedAwayRefs(action('a', [first, setTitle(), second])).map((r) => r.key), ['G1', 'G2', 'G3']);
 });
 
 test('a change moves attachments when it reparents or merges files, writes an attachment, or merges a record that has files', () => {

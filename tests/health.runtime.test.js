@@ -3,6 +3,12 @@ const assert = require('node:assert/strict');
 
 const { applyRepairPlan, runBoundedTasks } = require('../plugin/modules/health-runtime');
 
+// A merge change as the planners build it (core/health.js, modules/duplicates.js): its plan, with
+// the plan's fields also on the change, where the preview reads them.
+const mergeChange = (survivor, mergeFrom, updates = {}) => ({
+  kind: 'mergeDuplicateItems', survivor, mergeFrom, updates, plan: { survivor, mergeFrom, updates }
+});
+
 function makeItem(key, calls, fields = {}) {
   return {
     key,
@@ -315,12 +321,7 @@ test('applyRepairPlan opens one transaction per action and a delegated merge joi
       risk: 'review',
       label: 'Merge duplicate records',
       itemRefs: [{ key: `A${suffix}`, libraryID: 1 }, { key: `B${suffix}`, libraryID: 1 }],
-      changes: [{
-        kind: 'mergeDuplicateItems',
-        survivor: { key: `A${suffix}`, libraryID: 1 },
-        mergeFrom: [{ key: `B${suffix}`, libraryID: 1 }],
-        updates: {}
-      }]
+      changes: [mergeChange({ key: `A${suffix}`, libraryID: 1 }, [{ key: `B${suffix}`, libraryID: 1 }])]
     }))
   };
 
@@ -368,12 +369,7 @@ test('applyRepairPlan labels a merge that also writes attachments as a duplicate
       label: 'Merge duplicate records',
       itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
       changes: [
-        {
-          kind: 'mergeDuplicateItems',
-          survivor: { key: 'A', libraryID: 1 },
-          mergeFrom: [{ key: 'B', libraryID: 1 }, { key: 'C', libraryID: 1 }],
-          updates: {}
-        },
+        mergeChange({ key: 'A', libraryID: 1 }, [{ key: 'B', libraryID: 1 }, { key: 'C', libraryID: 1 }]),
         {
           kind: 'mergeAttachmentMetadata',
           keep: { key: 'PDFKEEP', libraryID: 1 },
@@ -422,12 +418,7 @@ test('applyRepairPlan keeps the merge label for a merge-only action', async () =
       risk: 'review',
       label: 'Merge duplicate records',
       itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
-      changes: [{
-        kind: 'mergeDuplicateItems',
-        survivor: { key: 'A', libraryID: 1 },
-        mergeFrom: [{ key: 'B', libraryID: 1 }],
-        updates: {}
-      }]
+      changes: [mergeChange({ key: 'A', libraryID: 1 }, [{ key: 'B', libraryID: 1 }])]
     }]
   };
 
@@ -467,12 +458,7 @@ test('applyRepairPlan does not invent a repair label when a merge reports no cou
       risk: 'review',
       label: 'Merge duplicates',
       itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
-      changes: [{
-        kind: 'mergeDuplicateItems',
-        survivor: { key: 'A', libraryID: 1 },
-        mergeFrom: [{ key: 'B', libraryID: 1 }],
-        updates: {}
-      }]
+      changes: [mergeChange({ key: 'A', libraryID: 1 }, [{ key: 'B', libraryID: 1 }])]
     }]
   };
 
@@ -599,12 +585,7 @@ test('applyRepairPlan counts items written by both the merge and its sibling cha
       label: 'Merge duplicate records',
       itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
       changes: [
-        {
-          kind: 'mergeDuplicateItems',
-          survivor: { key: 'A', libraryID: 1 },
-          mergeFrom: [{ key: 'B', libraryID: 1 }],
-          updates: {}
-        },
+        mergeChange({ key: 'A', libraryID: 1 }, [{ key: 'B', libraryID: 1 }]),
         {
           kind: 'mergeAttachmentMetadata',
           keep: { key: 'PDFKEEP', libraryID: 1 },
@@ -650,7 +631,7 @@ test('applyRepairPlan falls back to the reported count when a merge reports no i
       label: 'Merge duplicate records',
       itemRefs: [{ key: 'A', libraryID: 1 }],
       changes: [
-        { kind: 'mergeDuplicateItems', survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} },
+        mergeChange({ key: 'A', libraryID: 1 }, [{ key: 'B', libraryID: 1 }]),
         { kind: 'mergeAttachmentMetadata', keep: { key: 'PDFKEEP', libraryID: 1 }, trash: [] }
       ]
     }]
@@ -670,4 +651,26 @@ test('applyRepairPlan falls back to the reported count when a merge reports no i
 
   // No keys to compare, so the two cannot be de-duplicated; 2 merged plus the kept attachment.
   assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 3 }]);
+});
+
+// Every planner builds a merge change with its plan (core/health.js, modules/duplicates.js), and
+// the appliers read only that plan; a merge change without one is refused at the plan boundary,
+// before anything is written, rather than read some other way.
+test('a merge change without its plan is refused before anything is written', async () => {
+  const saved = [];
+  const plan = {
+    id: 'flat-merge',
+    scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
+    issues: [],
+    actions: [{
+      id: 'merge-1', category: 'duplicates', risk: 'review', label: 'Merge duplicate records',
+      itemRefs: [{ key: 'A', libraryID: 1 }, { key: 'B', libraryID: 1 }],
+      changes: [{ kind: 'mergeDuplicateItems', survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }]
+    }]
+  };
+  await assert.rejects(
+    applyRepairPlan({ plan, selectedActionIDs: ['merge-1'], runtime: { getItemByRef: () => null, applyMergePlans: async (plans) => { saved.push(plans); return { merged: 1 }; } } }),
+    /mergeDuplicateItems requires its plan in action merge-1/
+  );
+  assert.deepEqual(saved, []);
 });
