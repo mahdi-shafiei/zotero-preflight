@@ -11,7 +11,7 @@ const { itemRefKey } = core;
 // renameFiles.mjs:213-300 in Zotero 10.0.6). Every plugin save tells that observer to skip the
 // record (core/common.js saveInsideTransaction), because the preview is the only place a write may
 // be agreed to. So the plugin decides here which of Zotero's renames to list, and makes exactly
-// those after the change is committed, with Zotero's own renameFileFromParent.
+// those after the change is committed, with Zotero's own renameAttachmentFile.
 //
 // Searched before writing: Zotero offers renameFilesFromParent({ pretend }) and
 // canRenameFileFromParent, both about the metadata as it is now, and no way to ask what a pending
@@ -35,8 +35,9 @@ const FILE_RENAME_SKIP = Object.freeze({
   // Zotero's rename would add " 2" to the name, which its undo does not take back (measured).
   NAME_TAKEN: 'a file of that name is already in its folder',
   // The second change would start from a name the first one changed, so the preview could not show
-  // the name the file ends with.
-  SEVERAL_CHANGES: 'more than one selected change would rename it, so its final name is not known until they are applied'
+  // the name the file ends with. Counted over every change the preview offers, ticked or not: the
+  // renames are listed before anything is ticked.
+  SEVERAL_CHANGES: 'more than one change in this preview would rename it, so its final name is not known until they are applied'
 });
 
 // The change kinds that write a record's own fields, and so can move its file name.
@@ -135,8 +136,14 @@ function extensionOf({ extension, filename }) {
 
 const withExtension = (base, extension) => (extension ? `${base}.${extension}` : base);
 
-// renameFileFromParent gives the file Zotero's automatic title when its title was the old file
-// name, with or without extension, ignoring case (renameFiles.mjs:181-185).
+/**
+ * Whether renaming a file gives it Zotero's automatic title: as renameFileFromParent decides, when
+ * its title is the old file name, with or without extension, ignoring case (renameFiles.mjs:181-185).
+ *
+ * @param {string} title the file's title
+ * @param {string} from its name before the rename
+ * @returns {boolean}
+ */
 function renameRetitles(title, from) {
   const lower = `${title || ''}`.toLowerCase();
   return lower === from.toLowerCase() || lower === splitFileName(from).base.toLowerCase();
@@ -229,14 +236,18 @@ function fileRenameRecheck(rename, now) {
 }
 
 /**
- * One listed rename, as the preview row says it.
+ * One listed rename, as the preview row says it. Zotero's Undo for the change puts the file's name
+ * back through Zotero's own rename; a title the rename gave the file was saved outside that Undo
+ * entry (undoHistory.js:289-300, 10.0.10), so the row says it stays.
  *
  * @param {object} rename one entry of an action's fileRenames
  * @returns {string}
  */
 function describeFileRename(rename) {
-  const retitle = rename.retitles ? ', and give the file Zotero\'s automatic title' : '';
-  return `rename the file "${rename.from}" to "${rename.to}" as Zotero names files${retitle}; Zotero's Undo for this change renames it back`;
+  const renamed = `rename the file "${rename.from}" to "${rename.to}" as Zotero names files`;
+  return rename.retitles
+    ? `${renamed}, and give the file Zotero's automatic title; Zotero's Undo for this change renames it back but keeps that title`
+    : `${renamed}; Zotero's Undo for this change renames it back`;
 }
 
 /**
@@ -258,6 +269,7 @@ const fileRenamesApi = {
   fileRenameDecision,
   withFileRenames,
   fileRenameRecheck,
+  renameRetitles,
   describeFileRename,
   describeFileRenameSkip
 };

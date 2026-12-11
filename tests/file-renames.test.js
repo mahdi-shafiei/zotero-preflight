@@ -176,3 +176,26 @@ test('the preview says what is renamed, to what, and that Zotero\'s Undo takes i
   assert.match(held, /"Lovelace - 2025 - Old\.pdf"/);
   assert.ok(held.endsWith(FILE_RENAME_SKIP.NAME_TAKEN));
 });
+
+// Zotero's Undo for the change re-saves the record, and Zotero's own rename puts the file's name
+// back; the title the rename gave it was saved outside that Undo entry (undoHistory.js:289-300,
+// 10.0.10), so it stays. The row says so before the user agrees to it.
+test('a rename that gives the file Zotero\'s automatic title says Undo keeps that title', () => {
+  assert.equal(
+    describeFileRename({ ...listed, retitles: true }),
+    'rename the file "Lovelace - 2025 - Old.pdf" to "Lovelace - 2025 - New.pdf" as Zotero names files, and give the file'
+      + ' Zotero\'s automatic title; Zotero\'s Undo for this change renames it back but keeps that title'
+  );
+  assert.equal(
+    describeFileRename(listed),
+    'rename the file "Lovelace - 2025 - Old.pdf" to "Lovelace - 2025 - New.pdf" as Zotero names files;'
+      + ' Zotero\'s Undo for this change renames it back'
+  );
+});
+
+// Two renames of one file are found across every change the preview offers, before any is ticked:
+// the reason must not say the user selected both.
+test('a rename held back for being renamed twice names the changes in the preview, not a selection', () => {
+  assert.equal(FILE_RENAME_SKIP.SEVERAL_CHANGES,
+    'more than one change in this preview would rename it, so its final name is not known until they are applied');
+});

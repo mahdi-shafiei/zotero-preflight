@@ -84,6 +84,8 @@ test('applyRepairPlan applies selected write actions inside transactions and use
     // (tests/apply-file-renames.test.js).
     renamedFiles: 0,
     renamesNotMade: [],
+    // Nobody pressed Stop, and nothing failed to be put back.
+    stopped: false,
     results: [{ actionID: 'metadata-A', status: 'applied', appliedChanges: 2 }]
   });
 });

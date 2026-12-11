@@ -10,13 +10,17 @@ All notable project changes are tracked here. The project is still pre-release a
   record's file when its metadata changes and the file is still named from that metadata; since the
   plugin tells Zotero not to do that for its own writes, a fixed title left the file under the old
   name. Each such rename is now on the change's row, made after the change is written with Zotero's
-  own rename, and read back; Zotero's Undo for the change renames the file back. A listed rename the
-  apply could not make -- refused when it is checked again, or left under another name -- is listed
-  in the progress window against the record whose file it is (for a merge, the record kept), with
-  why, and the run's last line counts it with each reason. A rename is held
-  back, with the reason on the row, when the change moves or merges attachments, the file is missing
-  or not editable, the new name is already taken, or two selected changes would rename the same
-  file. A scratch probe of these rules (not this code) over a full library copy, with each file
+  own rename, and read back; Zotero's Undo for the change renames the file back, and keeps an
+  automatic title the rename gave it, as the row says. A rename never uses a name the row did not
+  show: a file of the new name that appears before the rename, or a file that goes missing, stops
+  it rather than making a " 2" file or a record naming no file. A listed rename the apply could not
+  make -- refused when it is checked again or by Zotero's rename, renamed to another name, or left
+  when Stop was pressed -- is listed in the progress window against the record whose file it is
+  (for a merge, the record kept), with why, and the run's last line counts it with each reason; a
+  Stop during the renames ends the run as stopped. A rename is held back, with the reason on the
+  row, when the change moves or merges attachments, the file is missing or not editable, another
+  file already has the new name (a change of capital letters alone does not count), or two changes
+  in the preview would rename the same file. A scratch probe of these rules (not this code) over a full library copy, with each file
   checked on disk, counted 146 renames Zotero's rule would make across every change the scan offers:
   24 would be listed (23 title-site-name fixes, 1 merge) and 122 held back because their merge moves
   attachments.

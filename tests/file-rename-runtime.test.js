@@ -6,10 +6,13 @@ const { FILE_RENAME_SKIP } = require('../plugin/core/file-renames');
 const { writeSurvivorFields } = require('../plugin/modules/duplicates-runtime');
 
 // The host half of previewed renames: reading what Zotero would rename after a change, and making
-// a listed rename after the change commits. Zotero here is a fake that does what Zotero 10.0.6
+// a listed rename after the change commits. Zotero here is a fake that does what Zotero 10.0.10
 // does where it matters: a file name is built from creator, year and title
 // (DEFAULT_ATTACHMENT_RENAME_TEMPLATE, renameFiles.mjs:31), an unsaved clone carries the record's
-// fields (item.js clone), and renameFileFromParent renames the best file to the record's name.
+// fields (item.js clone), and an attachment's renameAttachmentFile renames its file as
+// item.js:3225-3279 and Zotero.File.rename (file.js:599-664) do: false without a file, -1 when
+// the name is taken and neither overwrite nor unique was asked for, " 2" added under unique, and
+// a case-only change always allowed.
 
 const ref = (key) => ({ libraryID: 1, key });
 
@@ -45,24 +48,67 @@ function fakeRecord(key, fields, attachment = null) {
   return record;
 }
 
+const folderOf = (key) => `/storage/${key}`;
+
 function fakeAttachment(key, filename, { title = 'PDF', onDisk = true } = {}) {
   return {
     key,
     libraryID: 1,
     attachmentFilename: filename,
+    present: onDisk,
     fields: { title },
     isAttachment: () => true,
     isEditable: () => true,
     getField(field) { return this.fields[field] ?? ''; },
     async loadDataType() {},
-    async getFilePathAsync() { return onDisk ? `/storage/${key}/${this.attachmentFilename}` : false; }
+    async getFilePathAsync() { return this.present ? `${folderOf(key)}/${this.attachmentFilename}` : false; }
   };
 }
 
-function fakeHost({ items, onDisk = new Set(), renamesOnMetadataChange = true, rename = null } = {}) {
+const splitName = (name) => /^(.*?)(\.[^.]+)?$/.exec(name).slice(1);
+const fileNameOf = (path) => path.replace(/^.*\//, '');
+const parentOf = (path) => path.replace(/\/[^/]+$/, '');
+
+// The files on disk: the attachments' own, while present, and the other names a test puts there.
+function fakeDisk(attachments, others, caseInsensitive) {
+  const fold = (path) => (caseInsensitive ? path.toLowerCase() : path);
+  const paths = () => [...others, ...attachments.filter((a) => a.present).map((a) => `${folderOf(a.key)}/${a.attachmentFilename}`)];
+  return {
+    exists: (path) => paths().some((onDisk) => fold(onDisk) === fold(path)),
+    namesIn: (folder) => paths().filter((onDisk) => parentOf(onDisk) === folder).map(fileNameOf)
+  };
+}
+
+// renameAttachmentFile, setAutoAttachmentTitle and saveTx on one attachment, recording what they
+// write.
+function installFileWrites(attachment, disk, writes) {
+  attachment.isStoredFileAttachment = () => true;
+  attachment.renameAttachmentFile = async function renameAttachmentFile(newName, { overwrite = false, unique = false } = {}) {
+    const path = await this.getFilePathAsync();
+    if (!path) return false;
+    if (this.attachmentFilename === newName) return true;
+    const caseOnly = this.attachmentFilename.toLowerCase() === newName.toLowerCase();
+    const [base, extension = ''] = splitName(newName);
+    let name = newName;
+    for (let n = 2; !(overwrite || caseOnly) && disk.exists(`${parentOf(path)}/${name}`); n += 1) {
+      if (!unique) return -1;
+      name = `${base} ${n}${extension}`;
+    }
+    writes.renamed.push(name);
+    this.attachmentFilename = name;
+    return true;
+  };
+  attachment.setAutoAttachmentTitle = function setAutoAttachmentTitle() { this.fields.title = 'PDF'; writes.retitled.push(this.key); };
+  attachment.saveTx = async function saveTx() { writes.saved.push(this.key); };
+}
+
+function fakeHost({ items, onDisk = new Set(), renamesOnMetadataChange = true, caseInsensitive = false } = {}) {
   const byKey = new Map(items.map((item) => [item.key, item]));
+  const attachments = items.filter((item) => item.isAttachment());
+  const disk = fakeDisk(attachments, onDisk, caseInsensitive);
   const logged = [];
-  const renamed = [];
+  const writes = { renamed: [], retitled: [], saved: [] };
+  for (const attachment of attachments) installFileWrites(attachment, disk, writes);
   const Zotero = {
     Attachments: {
       getFileBaseNameFromItem: (item) => templateName(item),
@@ -75,17 +121,16 @@ function fakeHost({ items, onDisk = new Set(), renamesOnMetadataChange = true, r
   };
   return {
     logged,
-    renamed,
+    writes,
+    files: onDisk,
+    get renamed() { return writes.renamed; },
     Zotero,
     getItemByRef: (r) => byKey.get(r.key) || null,
     renamesOnMetadataChange,
     previewRuntime: { resolveField: (_item, field) => field, resolveItemTypeID: () => 2, writeSurvivorFields },
-    pathExists: async (path) => onDisk.has(path),
-    siblingPath: (path, name) => path.replace(/[^/]+$/, name),
-    renameFileFromParent: rename || (async (attachment) => {
-      renamed.push(attachment.key);
-      attachment.attachmentFilename = `${templateName(attachment.parent)}.pdf`;
-    })
+    pathExists: async (path) => disk.exists(path),
+    siblingPath: (path, name) => `${parentOf(path)}/${name}`,
+    siblingNames: async (path) => disk.namesIn(parentOf(path))
   };
 }
 
@@ -165,18 +210,30 @@ test('a record whose name cannot be worked out gets no rename, the error is logg
   assert.match(`${host.logged[0].message}`, /clone failed/);
 });
 
-async function appliedAndListed() {
+async function appliedAndListed({ title } = {}) {
   const { record, pdf } = namedRecord();
+  if (title !== undefined) pdf.fields.title = title;
   const host = fakeHost({ items: [record, pdf] });
   const out = await annotateFileRenames(planOf([titleFix('REC', 'Old')]), host);
   record.fields.title = 'Old';
   return { record, pdf, host, rename: out.actions[0].fileRenames[0] };
 }
 
-test('after the change commits, a listed rename is made with Zotero\'s own rename and read back', async () => {
+// The recheck reads the disk once, through pathExists; what happens after it is what the rename
+// meets.
+function afterTheRecheck(host, then) {
+  const exists = host.pathExists;
+  host.pathExists = async (path) => {
+    const answer = await exists(path);
+    then();
+    return answer;
+  };
+}
+
+test('after the change commits, a listed rename is made by Zotero\'s rename and read back', async () => {
   const { pdf, host, rename } = await appliedAndListed();
   assert.deepEqual(await renameListedFile(rename, host), { ...rename, renamed: true });
-  assert.deepEqual(host.renamed, ['REC-PDF']);
+  assert.deepEqual(host.renamed, ['Lovelace - 2025 - Old.pdf']);
   assert.equal(pdf.attachmentFilename, 'Lovelace - 2025 - Old.pdf');
 });
 
@@ -189,18 +246,116 @@ test('a listed rename whose file changed since the preview is not made, and says
   assert.deepEqual(host.renamed, []);
 });
 
-test('a rename Zotero did not carry out to the listed name is reported as not renamed', async () => {
-  const { host, rename } = await appliedAndListed();
-  host.renameFileFromParent = async () => {};
+test('a file of the listed name that appears after the recheck: no other name is used, and it is reported as taken', async () => {
+  const { pdf, host, rename } = await appliedAndListed();
+  afterTheRecheck(host, () => host.files.add('/storage/REC-PDF/Lovelace - 2025 - Old.pdf'));
+  const outcome = await renameListedFile(rename, host);
+  assert.deepEqual(host.renamed, [], 'no "Lovelace - 2025 - Old 2.pdf" was made');
+  assert.equal(pdf.attachmentFilename, 'Lovelace - 2025 - Old - ProQuest.pdf');
+  assert.deepEqual([outcome.renamed, outcome.reason], [false, FILE_RENAME_SKIP.NAME_TAKEN]);
+});
+
+test('a file that goes missing after the recheck: its stored name is not changed, and it is reported as missing', async () => {
+  const { pdf, host, rename } = await appliedAndListed();
+  afterTheRecheck(host, () => { pdf.present = false; });
+  const outcome = await renameListedFile(rename, host);
+  assert.equal(pdf.attachmentFilename, 'Lovelace - 2025 - Old - ProQuest.pdf', 'the record still names the file it had');
+  assert.deepEqual(host.writes.saved, []);
+  assert.deepEqual([outcome.renamed, outcome.reason], [false, FILE_RENAME_SKIP.FILE_MISSING]);
+});
+
+test('a rename Zotero reports as failed is not renamed, and says so', async () => {
+  const { pdf, host, rename } = await appliedAndListed();
+  pdf.renameAttachmentFile = async () => -2;
+  const outcome = await renameListedFile(rename, host);
+  assert.deepEqual([outcome.renamed, outcome.reason], [false, 'Zotero could not rename the file']);
+});
+
+test('a rename Zotero made under another name says which, not that the file was left as it was', async () => {
+  const { pdf, host, rename } = await appliedAndListed();
+  pdf.renameAttachmentFile = async function renameAttachmentFile() { this.attachmentFilename = 'Lovelace - 2025 - Old_.pdf'; return true; };
   const outcome = await renameListedFile(rename, host);
   assert.equal(outcome.renamed, false);
-  assert.match(outcome.reason, /Zotero left it named "Lovelace - 2025 - Old - ProQuest\.pdf"/);
+  assert.equal(outcome.reason, 'Zotero renamed it to "Lovelace - 2025 - Old_.pdf" instead');
 });
 
 test('a rename that throws is reported as not renamed, never thrown on', async () => {
-  const { host, rename } = await appliedAndListed();
-  host.renameFileFromParent = async () => { throw new Error('disk full'); };
+  const { pdf, host, rename } = await appliedAndListed();
+  pdf.renameAttachmentFile = async () => { throw new Error('disk full'); };
   const outcome = await renameListedFile(rename, host);
   assert.equal(outcome.renamed, false);
   assert.match(outcome.reason, /disk full/);
+});
+
+test('a file titled with its old name gets Zotero\'s automatic title, as Zotero\'s own rename gives it', async () => {
+  const { pdf, host, rename } = await appliedAndListed({ title: 'lovelace - 2025 - old - proquest' });
+  assert.equal(rename.retitles, true);
+  assert.equal((await renameListedFile(rename, host)).renamed, true);
+  assert.deepEqual([host.writes.retitled, host.writes.saved, pdf.fields.title], [['REC-PDF'], ['REC-PDF'], 'PDF']);
+});
+
+test('CONTROL: a file with a title of its own keeps it, and nothing more is saved', async () => {
+  const { pdf, host, rename } = await appliedAndListed({ title: 'Full Text' });
+  assert.equal((await renameListedFile(rename, host)).renamed, true);
+  assert.deepEqual([host.writes.retitled, host.writes.saved, pdf.fields.title], [[], [], 'Full Text']);
+});
+
+// A rename that changes only letter case: on a case-insensitive file system (Windows, macOS) the
+// new name finds the file itself, which Zotero renames anyway (file.js:615-617); on a
+// case-sensitive one a different file can bear exactly the new name, and Zotero would overwrite it.
+// As git's mv decides (builtin/mv.c:428-429): only a different entry is a taken name.
+function caseOnlyRecord() {
+  const { record, pdf } = namedRecord('REC', 'old');
+  return { record, pdf, plan: planOf([titleFix('REC', 'Old')]) };
+}
+
+test('a case-only rename on a case-insensitive file system is listed, and made', async () => {
+  const { record, pdf, plan } = caseOnlyRecord();
+  const host = fakeHost({ items: [record, pdf], caseInsensitive: true });
+  const out = await annotateFileRenames(plan, host);
+  assert.deepEqual(out.actions[0].fileRenames.map((r) => [r.from, r.to]), [['Lovelace - 2025 - old.pdf', 'Lovelace - 2025 - Old.pdf']]);
+  record.fields.title = 'Old';
+  assert.equal((await renameListedFile(out.actions[0].fileRenames[0], host)).renamed, true);
+  assert.equal(pdf.attachmentFilename, 'Lovelace - 2025 - Old.pdf');
+});
+
+test('CONTROL: a case-only rename onto a different file spelled exactly so is held back', async () => {
+  const { record, pdf, plan } = caseOnlyRecord();
+  const host = fakeHost({ items: [record, pdf], onDisk: new Set(['/storage/REC-PDF/Lovelace - 2025 - Old.pdf']) });
+  const out = await annotateFileRenames(plan, host);
+  assert.deepEqual(out.actions[0].fileRenames, []);
+  assert.equal(out.actions[0].fileRenameSkips[0].reason, FILE_RENAME_SKIP.NAME_TAKEN);
+});
+
+// Three facts the preview reads from Zotero, each of which decides a rename on its own.
+test('a file Zotero does not rename automatically (its file type, or a linked file) gets no rename listed', async () => {
+  const { record, pdf } = namedRecord();
+  const host = fakeHost({ items: [record, pdf] });
+  host.Zotero.Attachments.shouldAutoRenameAttachment = (attachment) => attachment !== pdf;
+  const out = await annotateFileRenames(planOf([titleFix('REC', 'Old')]), host);
+  assert.equal(out.actions[0].fileRenames, undefined);
+  assert.equal(out.actions[0].fileRenameSkips, undefined);
+});
+
+test('a file that cannot be edited, in its library or by its own permissions, is held back', async () => {
+  for (const lockDown of [
+    (host) => { host.Zotero.Libraries.get = () => ({ filesEditable: false }); },
+    (_host, pdf) => { pdf.isEditable = () => false; }
+  ]) {
+    const { record, pdf } = namedRecord();
+    const host = fakeHost({ items: [record, pdf] });
+    lockDown(host, pdf);
+    const out = await annotateFileRenames(planOf([titleFix('REC', 'Old')]), host);
+    assert.deepEqual(out.actions[0].fileRenames, []);
+    assert.equal(out.actions[0].fileRenameSkips[0].reason, FILE_RENAME_SKIP.NOT_EDITABLE);
+  }
+});
+
+test('the new name takes the extension Zotero corrects the file to, not the one it has', async () => {
+  const { record, pdf } = namedRecord();
+  pdf.attachmentFilename = 'Lovelace - 2025 - Old - ProQuest.bin';
+  const host = fakeHost({ items: [record, pdf] });
+  host.Zotero.Attachments.getCorrectFileExtension = () => 'pdf';
+  const out = await annotateFileRenames(planOf([titleFix('REC', 'Old')]), host);
+  assert.deepEqual(out.actions[0].fileRenames.map((r) => [r.from, r.to]), [['Lovelace - 2025 - Old - ProQuest.bin', 'Lovelace - 2025 - Old.pdf']]);
 });

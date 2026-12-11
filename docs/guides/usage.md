@@ -77,9 +77,10 @@ name, and the review change then asks you to rename one.
 Applying renames only the files the preview lists. By default Zotero renames a record's file when
 the record's metadata changes and the file is still named from that metadata. Where a change would
 do that, its row says so: *rename the file "Smith - 2024 - Title - ProQuest.pdf" to "Smith - 2024 -
-Title.pdf" as Zotero names files*. The plugin makes that rename with Zotero's own **Rename File from
-Parent Metadata** after the change is written, and Zotero's **Undo** for the change renames the file
-back. A file you named yourself is never renamed, and nothing is renamed when **Automatically rename
+Title.pdf" as Zotero names files*. The plugin makes that rename with Zotero's own file rename after
+the change is written, and Zotero's **Undo** for the change renames the file back. Where the rename
+also gives the file Zotero's automatic title, because its title was its old name, the row says so,
+and Undo keeps that title. A file you named yourself is never renamed, and nothing is renamed when **Automatically rename
 files** is off in Zotero's file renaming settings, or when Zotero's hidden
 `autoRenameFiles.onMetadataChange` preference is.
 
@@ -88,17 +89,22 @@ A rename Zotero would make is held back, and the row says why, when:
 - the change moves, merges or edits attachments, so which file is the record's main one is only
   known once the change is applied (most merges of a record that has its own files);
 - the file is not on this computer, or cannot be edited in its library;
-- a file of the new name is already in its folder, where Zotero would add " 2" to the name;
-- more than one selected change would rename the same file.
+- another file of the new name is already in its folder, where Zotero would add " 2" to the name
+  (a new name that differs from the file's own only in capital letters is not another file);
+- more than one change in the preview would rename the same file, whether or not you tick both.
 
 A listed rename is checked again just before it is made, after its change is written. If it can
-no longer be made -- the file has gone, or a file of the new name has appeared -- or Zotero leaves
-the file under another name, the change stays applied and the rename is reported: the progress
-window lists it under *N files not renamed* with the record and why, and the run's last line ends
-*Files not renamed: N* with each reason.
+no longer be made -- the file has gone, or a file of the new name has appeared -- or Zotero renames
+the file to another name, the change stays applied and the rename is reported: the progress window
+lists it under *N files not renamed* with the record and why, and the run's last line ends *Files not
+renamed: N* with each reason. A file is never given a name the row did not show, and a record never
+names a file that is not there. Pressing **Stop** also stops the renames: those not yet made are
+reported the same way, including those of the change that was running when you pressed it.
 
 Use **Rename File from Parent Metadata** to rename such a file yourself. Undo is Zotero's: it
-holds the last 100 changes and is cleared when a sync brings in changes from elsewhere. Other
+holds the last 100 changes and is cleared when a sync brings in changes from elsewhere. **Redo** is
+Zotero's too, and it applies Zotero's own renaming rule, not the preview's: redoing a change whose
+rename was held back can rename the file, and where the new name is taken Zotero adds " 2" to it. Other
 add-ons that rename files when a record changes are not covered by this.
 
 A rule the scan cut lists its first rows and says *"The scan found 14,286; the preview lists the

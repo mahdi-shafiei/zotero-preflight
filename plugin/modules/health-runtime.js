@@ -485,7 +485,8 @@ async function putBackFailedChange(runtime, items) {
  *
  * @param {object} [options] plan, selectedActionIDs, runtime
  * @returns {Promise<object>} applied, skipped, failed, renamedFiles, renamesNotMade (each listed
- *   rename not made, with why), and a result per action
+ *   rename not made, with why), stopped (the apply ended early: Stop was pressed, or a failed
+ *   change could not be put back), and a result per action
  */
 async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = {}) {
   validateRepairPlan(plan);
@@ -493,9 +494,9 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   const runTx = typeof runtime.runTx === 'function' ? runtime.runTx : defaultRunTx;
   const actions = actionByID(plan);
   const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
-  // `stopReason` is set once a failed change's items could not be put back; nothing after it is
-  // attempted.
-  const run = { runtime, runTx, results: [], stopReason: null, notices: noticeBatching(runtime), renames: [] };
+  // `stopReason` is set once a failed change's items could not be put back, or Stop is read;
+  // nothing after it is attempted. `stopped` is Stop's own reading (see stopRequested).
+  const run = { runtime, runTx, results: [], stopReason: null, stopped: false, notices: noticeBatching(runtime), renames: [] };
 
   try {
     for (let actionIndex = 0; actionIndex < selected.length; actionIndex += 1) {
@@ -508,7 +509,7 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
   }
   await makeListedRenames(run);
 
-  return applySummary(run.results, selectedActionIDs.length, selected.length);
+  return { ...applySummary(run.results, selectedActionIDs.length, selected.length), stopped: Boolean(run.stopReason) || run.stopped };
 }
 
 /**
@@ -522,21 +523,33 @@ async function applyRepairPlan({ plan, selectedActionIDs = [], runtime = {} } = 
  * The progress window has already heard the change as applied, so it is told again, as `renamed`,
  * once the change's renames have run: a rename not made is an outcome the user must hear.
  *
+ * Stop is read before each rename, as before each change: once read, no rename is made, and each
+ * one left is reported with why.
+ *
  * @param {object} run the apply's state: runtime, results, and the renames waiting to be made
  * @returns {Promise<void>}
  */
 async function makeListedRenames(run) {
-  const renameFile = run.runtime.renameListedFile;
   for (const { action, index } of run.renames) {
     const fileRenames = [];
-    for (const rename of action.fileRenames) {
-      fileRenames.push(typeof renameFile === 'function'
-        ? await renameFile(rename)
-        : { ...rename, renamed: false, reason: 'this host cannot rename files' });
-    }
+    for (const rename of action.fileRenames) fileRenames.push(await makeListedRename(run, rename));
     run.results[index] = { ...run.results[index], fileRenames };
     run.runtime.reportProgress?.({ phase: 'renamed', action, result: run.results[index] });
   }
+}
+
+async function makeListedRename(run, rename) {
+  const renameFile = run.runtime.renameListedFile;
+  if (stopRequested(run)) return { ...rename, renamed: false, reason: 'the apply was stopped before this rename' };
+  if (typeof renameFile !== 'function') return { ...rename, renamed: false, reason: 'this host cannot rename files' };
+  return renameFile(rename);
+}
+
+// Whether Stop has been pressed, read only between steps -- before a change or a rename, never
+// inside one -- and remembered once read.
+function stopRequested(run) {
+  if (!run.stopped && run.runtime.isStopRequested?.() === true) run.stopped = true;
+  return run.stopped;
 }
 
 // One place a result is kept, so the progress window hears every outcome the summary counts.
@@ -551,7 +564,7 @@ async function applySelectedAction(action, run) {
   // yield here the UI gets no turn for the whole apply.
   // "Stop after this change": read only between changes, so the one in progress always
   // completes with its own transaction and undo entry; what is left is not applied, not failed.
-  if (!run.stopReason && runtime.isStopRequested?.() === true) {
+  if (!run.stopReason && stopRequested(run)) {
     run.stopReason = 'not applied: the apply was stopped before this change';
   }
   runtime.reportProgress?.({ phase: 'started', action });

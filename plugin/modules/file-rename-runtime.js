@@ -8,7 +8,8 @@ const { previewRecordChanges } = typeof require === 'function' && typeof module 
   : root;
 const {
   itemRef, maybeYield, fileRenameTargets, mergedAwayRefs, movesAttachments,
-  fileRenameCandidate, fileRenameDecision, withFileRenames, fileRenameRecheck
+  fileRenameCandidate, fileRenameDecision, withFileRenames, fileRenameRecheck, renameRetitles,
+  FILE_RENAME_SKIP
 } = core;
 
 // The host half of previewed file renames (core/file-renames.js holds the decisions): what Zotero
@@ -53,15 +54,23 @@ async function readAttachment(host, attachment) {
   };
 }
 
-// Whether the file is there, may be edited, and whether its new name is free. On a case-insensitive
-// file system a case-only rename finds its own file, and counts as taken -- the safe reading.
+// Whether the file is there, may be edited, and whether its new name is free.
 async function fileFacts(host, attachment, path, toName) {
   const library = host.Zotero.Libraries.get(attachment.libraryID);
   return {
     fileExists: Boolean(path),
     isEditable: Boolean(library?.filesEditable) && attachment.isEditable(),
-    nameTaken: path ? await host.pathExists(host.siblingPath(path, toName)) : false
+    nameTaken: path ? await isNameTaken(host, path, attachment.attachmentFilename, toName) : false
   };
+}
+
+// Whether another file already bears the new name. A rename that changes only letter case finds
+// the file itself on a case-insensitive file system, and Zotero renames it anyway, overwriting what
+// is there (file.js:615-617, 10.0.10); so, as git's mv decides (builtin/mv.c:428-429), only a
+// different entry of the folder spelled exactly so is a taken name.
+async function isNameTaken(host, path, fromName, toName) {
+  if (fromName.toLowerCase() !== toName.toLowerCase()) return host.pathExists(host.siblingPath(path, toName));
+  return (await host.siblingNames(path)).includes(toName);
 }
 
 // The records a merge trashes are checked for files only once a rename is in question: loading a
@@ -180,31 +189,52 @@ async function factsNow(rename, host) {
   };
 }
 
+// Why Zotero's renameAttachmentFile did not rename, by what it returned (item.js:3212-3222,
+// 10.0.10): false, the file is not there; -1, the name is taken. Anything else is an error Zotero
+// has logged (-2).
+const RENAME_REFUSED = new Map([[false, FILE_RENAME_SKIP.FILE_MISSING], [-1, FILE_RENAME_SKIP.NAME_TAKEN]]);
+
+const notRenamed = (rename, reason) => ({ ...rename, renamed: false, reason });
+
 /**
  * Make one listed rename, after its change has committed, and report what happened.
  *
- * Re-checked first (core's fileRenameRecheck), then made by Zotero's own renameFileFromParent, and
- * read back: that function returns nothing and its inner rename reports failure as a truthy number
- * (renameFiles.mjs:159-190, item.js:3225-3279), so the file's name afterwards is the only
- * evidence. A rename that fails is reported, never thrown: its change is already committed, and
- * the other renames still run -- as ZotFile reports each file it could not rename.
+ * Re-checked first (core's fileRenameRecheck), then made as Zotero's own batch rename makes it
+ * (renameFilesFromParent, renameFiles.mjs:59-150): renameAttachmentFile without `unique`, whose
+ * result says whether the file was renamed. Not renameFileFromParent, which renames under
+ * `unique` and writes the new name into the record when the file is gone (renameFiles.mjs:170-179):
+ * a file appearing or vanishing between the recheck and the rename would then end with a name, or
+ * a record, the preview never showed. A rename that fails is reported, never thrown: its change is
+ * already committed, and the other renames still run -- as ZotFile reports each file it could not
+ * rename.
  *
  * @param {object} rename one entry of an action's fileRenames
- * @param {object} host see the module note; also renameFileFromParent
+ * @param {object} host see the module note
  * @returns {Promise<object>} the rename, with renamed and, when false, reason
  */
 async function renameListedFile(rename, host) {
   try {
     const { attachment, now } = await factsNow(rename, host);
     const reason = fileRenameRecheck(rename, now);
-    if (reason) return { ...rename, renamed: false, reason };
-    await host.renameFileFromParent(attachment);
-    return attachment.attachmentFilename === rename.to
-      ? { ...rename, renamed: true }
-      : { ...rename, renamed: false, reason: `Zotero left it named "${attachment.attachmentFilename}"` };
+    if (reason) return notRenamed(rename, reason);
+    return await renameAndRetitle(attachment, rename);
   } catch (error) {
-    return { ...rename, renamed: false, reason: error?.message || String(error) };
+    return notRenamed(rename, error?.message || String(error));
   }
+}
+
+// The rename, then the title renameFileFromParent would give the file (renameFiles.mjs:181-189),
+// then the name read back: Zotero cleans a name before using it (file.js:606), so what the file is
+// called afterwards is the evidence, not the name asked for.
+async function renameAndRetitle(attachment, rename) {
+  const result = await attachment.renameAttachmentFile(rename.to, { overwrite: false, unique: false, updateTitle: false });
+  if (result !== true) return notRenamed(rename, RENAME_REFUSED.get(result) || 'Zotero could not rename the file');
+  if (renameRetitles(attachment.getField('title'), rename.from)) {
+    attachment.setAutoAttachmentTitle();
+    await attachment.saveTx();
+  }
+  const named = attachment.attachmentFilename;
+  return named === rename.to ? { ...rename, renamed: true } : notRenamed(rename, `Zotero renamed it to "${named}" instead`);
 }
 
 const fileRenameRuntimeApi = { annotateFileRenames, renameListedFile };

@@ -2692,7 +2692,7 @@ async function applyDefaultSelection(rootContext, run, { now, onProgress = null,
   const runtime = rootContext.repairApplyRuntime(getItemByRef);
   const probes = instrumentApply(rootContext, runtime, { now, onProgress, selected, sampler, frames });
   const progress = openApplyProgress(rootContext, plan, selected, withProgressWindow);
-  const applyRuntime = progress ? withProgressHooks(runtime, progress) : runtime;
+  const applyRuntime = progress ? withProgressHooks(rootContext, runtime, progress) : runtime;
   const { summary, totalMs } = await timedApply(rootContext, { now, plan, selected, runtime: applyRuntime, progress });
   return {
     selected: selected.length,
@@ -2792,15 +2792,17 @@ function openApplyProgress(rootContext, plan, selected, withProgressWindow) {
   });
 }
 
-// The runtime with the progress window's two hooks wired in, as the command wires them. A change's
-// `renamed` report comes after it finished and is not another change.
-function withProgressHooks(runtime, progress) {
+// The runtime with the progress window's two hooks wired in, as the command wires them: the
+// command's own reporter, with every record titled alike, as reading each title is no part of the
+// apply being measured.
+function withProgressHooks(rootContext, runtime, progress) {
   return {
     ...runtime,
-    reportProgress: ({ phase, action, result }) => {
-      if (phase === 'started') progress.started(progressRuleOf(action));
-      else if (phase === 'finished') progress.finished(progressRuleOf(action), { status: result?.status, title: 'Benchmark record', reason: result?.error || result?.reason || '' });
-    },
+    reportProgress: rootContext.applyProgressReporter(progress, {
+      ruleOf: progressRuleOf,
+      recordTitle: () => 'Benchmark record',
+      describeRename: (rename) => rootContext.PaperReconcilerCore.describeFileRenameSkip(rename)
+    }),
     isStopRequested: () => progress.isStopRequested()
   };
 }

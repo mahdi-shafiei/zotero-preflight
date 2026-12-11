@@ -2777,7 +2777,7 @@ async function runFileRenameLeg(rootContext, applyPlan) {
 // the same way whose new name already exists in its folder, which the plan holds back; one named by
 // hand, which Zotero's rule never renames and the plan never lists. The plan goes through the
 // commands' own listing step (bootstrap partitionForPreview) and their apply runtime, so a real
-// Zotero's clone, file naming, file system and renameFileFromParent are what is exercised. The
+// Zotero's clone, file naming, file system and renameAttachmentFile are what is exercised. The
 // first record's change is applied last, so Zotero's Undo of it is the top of the stack, and Undo
 // renames its file back through Zotero's own observer (measured on 10.0.6 before this was built).
 const LISTED_RENAME_SEED = Object.freeze({
@@ -2785,6 +2785,10 @@ const LISTED_RENAME_SEED = Object.freeze({
   probeCorrected: 'Paper Reconciler Disposable E2E Listed Rename Corrected',
   takenTitle: 'Paper Reconciler Disposable E2E Rename Whose New Name Is Taken',
   takenCorrected: 'Paper Reconciler Disposable E2E Rename Whose New Name Is Taken Corrected',
+  // Corrected in letter case alone, so the file's new name differs from its own only in case: the
+  // one rename whose free name is read from the folder's listing (file-rename-runtime isNameTaken).
+  caseOnlyTitle: 'Paper Reconciler Disposable E2E Case Only Rename',
+  caseOnlyCorrected: 'PAPER RECONCILER DISPOSABLE E2E CASE ONLY RENAME',
   manualTitle: 'Paper Reconciler Disposable E2E Hand Named File',
   manualCorrected: 'Paper Reconciler Disposable E2E Hand Named File Corrected',
   manualFilename: 'my reading copy.pdf'
@@ -2799,12 +2803,13 @@ function listedRenamePlan(seeds) {
   const ref = itemRef(seeds.probe.record);
   return {
     id: 'e2e-listed-rename',
-    scope: { kind: 'selection', libraryID: ref.libraryID, itemCount: 3 },
-    summary: { issueCount: 0, actionCount: 3, byCategory: { metadata: 3 } },
+    scope: { kind: 'selection', libraryID: ref.libraryID, itemCount: 4 },
+    summary: { issueCount: 0, actionCount: 4, byCategory: { metadata: 4 } },
     issues: [],
     actions: [
       titleFixAction('listed-rename-taken', seeds.taken.record, LISTED_RENAME_SEED.takenCorrected),
       titleFixAction('listed-rename-manual', seeds.manual.record, LISTED_RENAME_SEED.manualCorrected),
+      titleFixAction('listed-rename-case-only', seeds.caseOnly.record, LISTED_RENAME_SEED.caseOnlyCorrected),
       titleFixAction('listed-rename-probe', seeds.probe.record, LISTED_RENAME_SEED.probeCorrected)
     ]
   };
@@ -2847,6 +2852,7 @@ async function readListedRenameOutcome(rootContext, applyPlan) {
   const seeds = {
     taken: await seedTakenRecord(Zotero),
     manual: await seedHandNamedRecord(Zotero),
+    caseOnly: await seedAutoNamedRecord(Zotero, LISTED_RENAME_SEED.caseOnlyTitle),
     probe: await seedAutoNamedRecord(Zotero, LISTED_RENAME_SEED.probeTitle)
   };
   const byRef = new Map(Object.values(seeds).map((seed) => [itemRefKey(itemRef(seed.record)), seed.record]));
@@ -2860,13 +2866,15 @@ async function readListedRenameOutcome(rootContext, applyPlan) {
     summary: { applied: summary.applied, failed: summary.failed, renamedFiles: summary.renamedFiles },
     probe: { seededName: seeds.probe.filename, listed: (probe.fileRenames || []).map(({ from, to }) => ({ from, to })), nameAfterApply, ...(await undoAndHear(Zotero, seeds.probe.pdf)) },
     taken: { seededName: seeds.taken.filename, held: (renamesOf(plan, 'listed-rename-taken').fileRenameSkips || []).map((skip) => skip.reason), nameAfterApply: seeds.taken.pdf.attachmentFilename },
+    caseOnly: { seededName: seeds.caseOnly.filename, listed: (renamesOf(plan, 'listed-rename-case-only').fileRenames || []).map(({ from, to }) => ({ from, to })), nameAfterApply: seeds.caseOnly.pdf.attachmentFilename },
     manual: { seededName: seeds.manual.filename, listedCount: (renamesOf(plan, 'listed-rename-manual').fileRenames || []).length, nameAfterApply: seeds.manual.pdf.attachmentFilename }
   };
 }
 
 /**
  * Did the plan list exactly the rename Zotero's rule makes, did the apply make it to the listed
- * name, did Zotero's Undo rename it back -- and were the held-back and hand-named files untouched?
+ * name, did Zotero's Undo rename it back -- was the case-only rename listed and made, and were the
+ * held-back and hand-named files untouched?
  *
  * @param {object} outcome readListedRenameOutcome's result
  * @returns {boolean} whether the leg passed; true where it could not run (the node fakes), which
@@ -2877,13 +2885,22 @@ function assessListedRename(outcome = {}) {
   const { summary, probe, taken, manual } = outcome;
   const listed = probe?.listed?.[0];
   return allHold([
-    () => summary?.applied === 3 && summary?.failed === 0 && summary?.renamedFiles === 1,
+    () => summary?.applied === 4 && summary?.failed === 0 && summary?.renamedFiles === 2,
     () => probe.listed.length === 1 && listed.from === probe.seededName && listed.to !== probe.seededName,
     () => probe.nameAfterApply === listed.to,
     () => probe.undone === true && probe.nameAfterUndo === probe.seededName,
     () => taken.held.length === 1 && taken.held[0] === FILE_RENAME_SKIP.NAME_TAKEN && taken.nameAfterApply === taken.seededName,
-    () => manual.listedCount === 0 && manual.nameAfterApply === manual.seededName
+    () => manual.listedCount === 0 && manual.nameAfterApply === manual.seededName,
+    () => caseOnlyRenameMade(outcome.caseOnly)
   ]);
+}
+
+// Listed once, to a name differing from the seeded one in letter case alone, and made.
+function caseOnlyRenameMade(caseOnly) {
+  const listed = caseOnly?.listed;
+  if (listed?.length !== 1 || listed[0].from !== caseOnly.seededName) return false;
+  const { to } = listed[0];
+  return to !== caseOnly.seededName && to.toLowerCase() === caseOnly.seededName.toLowerCase() && caseOnly.nameAfterApply === to;
 }
 
 async function runListedRenameLeg(rootContext, applyPlan) {

@@ -799,6 +799,23 @@ test('a change\'s listed renames, reported after the apply, are not counted agai
   assert.deepEqual(events, ['finished:applied', 'finished:applied', 'finished:applied'], 'one finished per change, and nothing for a rename that was made');
 });
 
+// The bench window is the command's window, fed by the command's reporter: a rename the apply did
+// not make is listed there with why, as a user's apply lists it.
+test('a listed rename not made is listed in the bench window, with the row the command shows', async () => {
+  const { context, clock, run } = timedApplyHost({ renameOutcome: (rename) => ({ ...rename, renamed: false, reason: 'the file is not on this computer' }) });
+  const notMade = [];
+  context.openRunProgressWindow = () => ({
+    started: () => {},
+    finished: () => {},
+    renameNotMade: (outcome) => notMade.push(outcome),
+    isStopRequested: () => false,
+    close: () => {}
+  });
+  run.plan.actions[0].fileRenames = [{ recordRef: { libraryID: 1, key: 'A' }, from: 'a.pdf', to: 'b.pdf' }];
+  await applyDefaultSelection(context, run, { now: clock.now, withProgressWindow: true });
+  assert.deepEqual(notMade, [{ title: 'Benchmark record', reason: 'the file "a.pdf" is not renamed to "b.pdf": the file is not on this computer' }]);
+});
+
 test('CONTROL: without the flag the apply runs the path it always did, and opens nothing', async () => {
   const { context, clock, run } = timedApplyHost();
   let opened = 0;
@@ -1032,8 +1049,11 @@ test('CONTROL: a runtime with no transaction runner is applied through untouched
 // The first apply over a real library copy took 838 s for 7,092 changes and reported only that 75
 // failed. The rule each change belongs to, the time inside each change against the time its
 // transaction added, and each failure's error are what say where that time went and why.
-function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliveries = null, unsafeRule = null } = {}) {
+function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliveries = null, unsafeRule = null, renameOutcome = (rename) => ({ ...rename, renamed: true }) } = {}) {
   const { context, clock } = fakePlugin();
+  // The progress window's reporter and the row text the command uses, as the plugin loads them.
+  context.applyProgressReporter = require('../plugin/modules/run-progress').applyProgressReporter;
+  context.PaperReconcilerCore.describeFileRenameSkip = require('../plugin/core/file-renames').describeFileRenameSkip;
   const plan = {
     summary: { actionCount: 3, byRule: [] },
     actions: [
@@ -1115,7 +1135,7 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
     for (const result of out) {
       const action = actionByID.get(result.actionID);
       if (result.status !== 'applied' || !action?.fileRenames?.length) continue;
-      result.fileRenames = action.fileRenames.map((rename) => ({ ...rename, renamed: true }));
+      result.fileRenames = action.fileRenames.map(renameOutcome);
       runtime.reportProgress?.({ phase: 'renamed', action, result });
     }
     return { applied: out.filter((r) => r.status === 'applied').length, skipped: 0, failed: out.filter((r) => r.status === 'failed').length, results: results || out, plan: shown };

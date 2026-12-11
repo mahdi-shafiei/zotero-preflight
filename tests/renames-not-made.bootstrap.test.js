@@ -46,7 +46,8 @@ function fixOf(key) {
 const listed = (key) => ({ recordRef: ref(key), attachmentRef: ref(`${key}-PDF`), from: `${key} old.pdf`, to: `${key} new.pdf`, retitles: false });
 
 // A health apply, by default of A and B, each listing one rename of its first record's file;
-// `outcome` decides what the host's rename did, and `onSave(key, io)` runs as a record is saved.
+// `outcome(rename, io)` decides what the host's rename did, and `onSave(key, io)` runs as a record
+// is saved.
 async function healthApply({ outcome, windowOpens = true, keys = ['A', 'B'], actions, renamedRecord = (action) => action.itemRefs[0].key, onSave = () => {} }) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
@@ -63,7 +64,7 @@ async function healthApply({ outcome, windowOpens = true, keys = ['A', 'B'], act
     actions: scanned.actions.map((action) => ({ ...action, fileRenames: [listed(renamedRecord(action))], fileRenameSkips: [] }))
   });
   reconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
-  reconciler.renameListedFile = async (rename) => outcome(rename);
+  reconciler.renameListedFile = async (rename) => outcome(rename, window());
   await reconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: keys.length } });
   return { io: window(), alerts };
 }
@@ -134,6 +135,8 @@ test('a rename not made is listed against the record whose file it is, not the c
   assert.deepEqual(notMadeRows(io).map((row) => row.title), ['Paper KEPT']);
 });
 
+// Stop is read before each rename as before each change, so A's rename, waiting for the changes
+// to finish, is not made once Stop was pressed during A.
 test('a stopped run\'s last line also says how many listed renames were not made, and why', async () => {
   const { io } = await healthApply({
     outcome: refusedForA,
@@ -141,6 +144,19 @@ test('a stopped run\'s last line also says how many listed renames were not made
   });
   assert.equal(
     io.view.message,
-    'Stopped. Updated: 1; not applied: 1; failed: 0. Files not renamed: 1 (Zotero left it named "A old.pdf").'
+    'Stopped. Updated: 1; not applied: 1; failed: 0. Files not renamed: 1 (the apply was stopped before this rename).'
   );
+});
+
+test('Stop pressed while the renames run ends the run as stopped, and the renames left say why', async () => {
+  const stopAfterRenaming = (rename, window) => {
+    window.stopRequested = true;
+    return { ...rename, renamed: true };
+  };
+  const { io } = await healthApply({ outcome: stopAfterRenaming });
+  assert.equal(
+    io.view.message,
+    'Stopped. Updated: 2; not applied: 0; failed: 0. Files not renamed: 1 (the apply was stopped before this rename).'
+  );
+  assert.deepEqual(notMadeRows(io).map((row) => row.title), ['Paper B']);
 });

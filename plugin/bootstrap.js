@@ -202,6 +202,7 @@ var PaperReconciler = {
     'enrichArxivMetadata',
     'findDuplicateGroups',
     'openRunProgressWindow',
+    'applyProgressReporter',
     'createRepairPlanDialogModel',
     'forgetDeclinedKeys',
     'readDeclinedKeys',
@@ -262,6 +263,7 @@ var PaperReconciler = {
     'fileRenameDecision',
     'withFileRenames',
     'fileRenameRecheck',
+    'renameRetitles',
     'describeFileRename',
     'describeFileRenameSkip',
     'FILE_RENAME_SKIP',
@@ -685,8 +687,7 @@ var PaperReconciler = {
 
   /**
    * What file-rename-runtime.js needs from Zotero: its rename preference and template, the plan's
-   * item lookup, the apply's own field writers for previewing a change, the file system, and
-   * Zotero's renameFileFromParent.
+   * item lookup, the apply's own field writers for previewing a change, and the file system.
    *
    * @param {Function} getItemByRef the live Zotero item for a plan's item ref
    * @returns {object}
@@ -703,7 +704,7 @@ var PaperReconciler = {
       },
       pathExists: (path) => IOUtils.exists(path),
       siblingPath: (path, name) => PathUtils.join(PathUtils.parent(path), name),
-      renameFileFromParent: (attachment) => zoteroRenameFiles().renameFileFromParent(attachment),
+      siblingNames: async (path) => (await IOUtils.getChildren(PathUtils.parent(path))).map((child) => PathUtils.filename(child)),
       yieldOptions: this.readApplyYieldOptions()
     };
   },
@@ -1305,13 +1306,12 @@ var PaperReconciler = {
       runtime: progress
         ? {
           ...runtime,
-          reportProgress: applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }),
+          reportProgress: this.applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }),
           isStopRequested: () => progress.isStopRequested()
         }
         : runtime
     });
-    const stopped = (summary.results || []).some((result) => /stopped/.test(result.reason || ''));
-    this.endRun(progress, (stopped
+    this.endRun(progress, (summary.stopped
       ? `Stopped. Updated: ${summary.applied}; not applied: ${summary.skipped}; failed: ${summary.failed}.`
       : `${done}. Updated: ${summary.applied}; skipped: ${summary.skipped}; failed: ${summary.failed}.`)
       + renamesNotMadeLine(summary));
@@ -2067,30 +2067,6 @@ function progressGroups(plan, selectedActionIDs, ruleOf) {
 }
 
 /**
- * An apply's outcomes, onto its progress window: a change started, a change finished, and -- once
- * the apply is over -- each file rename a change listed that was not made, with why. A change is
- * named by its first record; a rename by the record whose file it is, which for a merge is the
- * record kept, and need not be the first. That change was counted when it finished; a rename is
- * listed, never counted.
- *
- * @param {object} progress openRunProgressWindow's handle
- * @param {object} describers ruleOf(action), recordTitle(itemRef), describeRename(rename)
- * @returns {function(object): void} the runtime's reportProgress
- */
-function applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }) {
-  return ({ phase, action, result }) => {
-    if (phase === 'started') progress.started(ruleOf(action));
-    if (phase === 'finished') {
-      progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action?.itemRefs?.[0]), reason: result.error || result.reason || '' });
-    }
-    if (phase !== 'renamed') return;
-    for (const rename of (result.fileRenames || []).filter((made) => !made.renamed)) {
-      progress.renameNotMade({ title: recordTitle(rename.recordRef), reason: describeRename(rename) });
-    }
-  };
-}
-
-/**
  * What a run's last line adds about the file renames the preview listed and the apply did not
  * make: how many, and each reason once, with how many it held when more than one. Nothing when
  * every listed rename was made.
@@ -2206,13 +2182,6 @@ function selectedItemsOrAlert() {
     return null;
   }
   return items;
-}
-
-// Zotero's own rename module, read when a rename is made (renameFiles.mjs, Zotero 10.0.6). A plugin
-// scope may lack ChromeUtils, so the main window's is the fallback, as Zotero's own windows have it.
-function zoteroRenameFiles() {
-  const chromeUtils = typeof ChromeUtils !== 'undefined' ? ChromeUtils : Zotero.getMainWindow()?.ChromeUtils;
-  return chromeUtils.importESModule('chrome://zotero/content/renameFiles.mjs');
 }
 
 function selectionScope(items) {

@@ -210,7 +210,31 @@ function openProgressDialog({ rootURI, chromeURI, windowServices }, io) {
   }) || { url: '', window: null, opener: null };
 }
 
-const runProgressApi = { createRunProgress, openRunProgressWindow };
+/**
+ * An apply's outcomes, onto its progress window: a change started, a change finished, and -- once
+ * the apply is over -- each file rename a change listed that was not made, with why. A change is
+ * named by its first record; a rename by the record whose file it is, which for a merge is the
+ * record kept, and need not be the first. That change was counted when it finished; a rename is
+ * listed, never counted.
+ *
+ * @param {object} progress openRunProgressWindow's handle
+ * @param {object} describers ruleOf(action), recordTitle(itemRef), describeRename(rename)
+ * @returns {function(object): void} the runtime's reportProgress
+ */
+function applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }) {
+  return ({ phase, action, result }) => {
+    if (phase === 'started') progress.started(ruleOf(action));
+    if (phase === 'finished') {
+      progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action?.itemRefs?.[0]), reason: result.error || result.reason || '' });
+    }
+    if (phase !== 'renamed') return;
+    for (const rename of (result.fileRenames || []).filter((made) => !made.renamed)) {
+      progress.renameNotMade({ title: recordTitle(rename.recordRef), reason: describeRename(rename) });
+    }
+  };
+}
+
+const runProgressApi = { createRunProgress, openRunProgressWindow, applyProgressReporter };
 Object.assign(root, runProgressApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = runProgressApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given; see

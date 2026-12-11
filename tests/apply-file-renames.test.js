@@ -107,3 +107,45 @@ test('CONTROL: an apply whose listed renames were all made lists none as not mad
   assert.deepEqual(summary.renamesNotMade, []);
   assert.equal(summary.renamedFiles, 1);
 });
+
+// Stop is read between steps, and once read no further write is made: a rename the preview listed
+// and the apply has not yet made is one of them.
+const STOPPED_RENAME = 'the apply was stopped before this rename';
+
+test('Stop asked while the renames run: the renames after it are not made, each says why, and the run is stopped', async () => {
+  const events = [];
+  let stop = false;
+  const runtime = {
+    ...runtimeFor(['A', 'B'], events, async (listed) => { events.push(`rename ${listed.recordRef.key}`); stop = true; return { ...listed, renamed: true }; }),
+    isStopRequested: () => stop
+  };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), fix('B')]), selectedActionIDs: ['fix-A', 'fix-B'], runtime });
+  assert.deepEqual(events.filter((e) => e.startsWith('rename')), ['rename A']);
+  assert.deepEqual(summary.results.map((r) => [r.status, r.fileRenames[0].renamed, r.fileRenames[0].reason]),
+    [['applied', true, undefined], ['applied', false, STOPPED_RENAME]]);
+  assert.equal(summary.stopped, true);
+  assert.deepEqual(summary.renamesNotMade.map((r) => r.reason), [STOPPED_RENAME]);
+});
+
+test('Stop asked during a change: the change finishes, and its listed rename is not made', async () => {
+  const events = [];
+  let stop = false;
+  const runtime = {
+    ...runtimeFor(['A', 'B'], events),
+    reportProgress: ({ phase, action }) => { if (phase === 'started' && action.id === 'fix-A') stop = true; },
+    isStopRequested: () => stop
+  };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), fix('B')]), selectedActionIDs: ['fix-A', 'fix-B'], runtime });
+  assert.deepEqual(summary.results.map((r) => r.status), ['applied', 'skipped']);
+  assert.deepEqual(events.filter((e) => e.startsWith('rename')), []);
+  assert.deepEqual([summary.results[0].fileRenames[0].renamed, summary.results[0].fileRenames[0].reason], [false, STOPPED_RENAME]);
+  assert.equal(summary.stopped, true);
+});
+
+test('CONTROL: a run nobody stopped makes every listed rename and is not stopped', async () => {
+  const events = [];
+  const runtime = { ...runtimeFor(['A', 'B'], events), isStopRequested: () => false };
+  const summary = await applyRepairPlan({ plan: planOf([fix('A'), fix('B')]), selectedActionIDs: ['fix-A', 'fix-B'], runtime });
+  assert.deepEqual(events.filter((e) => e.startsWith('rename')), ['rename A', 'rename B']);
+  assert.equal(summary.stopped, false);
+});
