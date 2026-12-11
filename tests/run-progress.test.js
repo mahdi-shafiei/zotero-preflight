@@ -139,6 +139,16 @@ test('the opened window\'s io carries a fresh view after every update, and its S
   assert.equal(handle.io.view.finished, true);
 });
 
+test('a rename not made, reported to the opened window, reaches its io with a new stamp', () => {
+  const { openRunProgressWindow } = require('../plugin/modules/run-progress');
+  const windowServices = { Zotero: { getMainWindow: () => ({ openDialog: (url, name, features, io) => ({ io }) }) } };
+  const handle = openRunProgressWindow({ title: 'Applying repairs', groups: RULES, rootURI: 'resource://paper-reconciler/', windowServices });
+  const stamp = handle.io.updatedAt;
+  handle.renameNotMade({ title: 'Paper A', reason: 'why' });
+  assert.notEqual(handle.io.updatedAt, stamp, 'a new stamp, so the window redraws');
+  assert.deepEqual(handle.io.view.renamesNotMade, [{ title: 'Paper A', reason: 'why' }]);
+});
+
 // The summary line is the model's, so each command says what it counts: an apply its changes
 // (applied, failed, and skipped when there are any), OpenAlex its lookups by outcome.
 test('the summary line is an apply\'s count by default, and a command may describe its own', () => {

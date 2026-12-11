@@ -10,7 +10,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 
 const ref = (key) => ({ libraryID: 1, key });
 
-function item(key) {
+function item(key, onSave = () => {}) {
   return {
     key,
     libraryID: 1,
@@ -18,19 +18,11 @@ function item(key) {
     getDisplayTitle() { return `Paper ${key}`; },
     setField(field, value) { this.fields[field] = value; },
     getField(field) { return this.fields[field] || ''; },
-    async save() {}
+    async save() { onSave(key); }
   };
 }
 
-function plan(keys) {
-  const actions = keys.map((key) => ({
-    id: `doi-${key}`,
-    category: 'metadata',
-    risk: 'safe',
-    label: 'Normalize DOI',
-    itemRefs: [ref(key)],
-    changes: [{ kind: 'setFields', itemRef: ref(key), fields: { DOI: `10.1/${key}` } }]
-  }));
+function plan(keys, actions = keys.map(fixOf)) {
   return {
     id: 'renames-not-made',
     scope: { kind: 'selection', libraryID: 1, itemCount: keys.length },
@@ -40,10 +32,22 @@ function plan(keys) {
   };
 }
 
+function fixOf(key) {
+  return {
+    id: `doi-${key}`,
+    category: 'metadata',
+    risk: 'safe',
+    label: 'Normalize DOI',
+    itemRefs: [ref(key)],
+    changes: [{ kind: 'setFields', itemRef: ref(key), fields: { DOI: `10.1/${key}` } }]
+  };
+}
+
 const listed = (key) => ({ recordRef: ref(key), attachmentRef: ref(`${key}-PDF`), from: `${key} old.pdf`, to: `${key} new.pdf`, retitles: false });
 
-// A health apply of A and B, each listing one rename; `outcome` decides what the host's rename did.
-async function healthApply({ outcome, windowOpens = true }) {
+// A health apply, by default of A and B, each listing one rename of its first record's file;
+// `outcome` decides what the host's rename did, and `onSave(key, io)` runs as a record is saved.
+async function healthApply({ outcome, windowOpens = true, keys = ['A', 'B'], actions, renamedRecord = (action) => action.itemRefs[0].key, onSave = () => {} }) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
@@ -51,17 +55,17 @@ async function healthApply({ outcome, windowOpens = true }) {
   const alerts = [];
   context.Zotero.alert = (_window, _title, message) => alerts.push(message);
   if (!windowOpens) context.mockWindow.openDialog = () => null;
-  const items = new Map(['A', 'B'].map((key) => [`1:${key}`, item(key)]));
-  reconciler.PaperReconcilerCore.createHealthScan = async () => plan(['A', 'B']);
+  const window = () => context.menuCalls.filter((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url)).at(-1)?.[1].io;
+  const items = new Map(keys.map((key) => [`1:${key}`, item(key, (saved) => onSave(saved, window()))]));
+  reconciler.PaperReconcilerCore.createHealthScan = async () => plan(keys, actions);
   reconciler.annotateFileRenames = async (scanned) => ({
     ...scanned,
-    actions: scanned.actions.map((action) => ({ ...action, fileRenames: [listed(action.itemRefs[0].key)], fileRenameSkips: [] }))
+    actions: scanned.actions.map((action) => ({ ...action, fileRenames: [listed(renamedRecord(action))], fileRenameSkips: [] }))
   });
   reconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
   reconciler.renameListedFile = async (rename) => outcome(rename);
-  await reconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: 2 } });
-  const io = context.menuCalls.filter((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url)).at(-1)?.[1].io;
-  return { io, alerts };
+  await reconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: keys.length } });
+  return { io: window(), alerts };
 }
 
 // The view is built inside the plugin's script context, so its arrays are another realm's: read
@@ -110,4 +114,33 @@ test('CONTROL: an apply whose listed renames were all made says nothing about re
   const { io } = await healthApply({ outcome: (rename) => ({ ...rename, renamed: true }) });
   assert.equal(io.view.message, 'Library health repairs complete. Updated: 2; skipped: 0; failed: 0.');
   assert.equal(io.view.renamesNotMade.length, 0);
+});
+
+// A merge names both records, and its first ref need not be the one kept: under the "latest added"
+// rule the scan's offer lists the older record first and keeps the newer. The file renamed is the
+// kept record's, so that is the record the row names -- not the one that went to the Trash.
+test('a rename not made is listed against the record whose file it is, not the change\'s first record', async () => {
+  const merge = {
+    id: 'merge-OLD-KEPT', category: 'metadata', risk: 'safe', label: 'Merge duplicates',
+    itemRefs: [ref('OLD'), ref('KEPT')],
+    changes: [{ kind: 'setFields', itemRef: ref('KEPT'), fields: { DOI: '10.1/kept' } }]
+  };
+  const { io } = await healthApply({
+    keys: ['OLD', 'KEPT'],
+    actions: [merge],
+    renamedRecord: () => 'KEPT',
+    outcome: (rename) => ({ ...rename, renamed: false, reason: 'a file of that name is already in its folder' })
+  });
+  assert.deepEqual(notMadeRows(io).map((row) => row.title), ['Paper KEPT']);
+});
+
+test('a stopped run\'s last line also says how many listed renames were not made, and why', async () => {
+  const { io } = await healthApply({
+    outcome: refusedForA,
+    onSave: (key, window) => { if (key === 'A') window.stopRequested = true; }
+  });
+  assert.equal(
+    io.view.message,
+    'Stopped. Updated: 1; not applied: 1; failed: 0. Files not renamed: 1 (Zotero left it named "A old.pdf").'
+  );
 });

@@ -1294,8 +1294,8 @@ var PaperReconciler = {
         windowServices: { Services: typeof Services !== 'undefined' ? Services : null, Zotero }
       })
       : null;
-    const recordTitle = (action) => {
-      const item = action?.itemRefs?.[0] ? runtime.getItemByRef(action.itemRefs[0]) : null;
+    const recordTitle = (ref) => {
+      const item = ref ? runtime.getItemByRef(ref) : null;
       return (typeof item?.getDisplayTitle === 'function' && item.getDisplayTitle()) || 'Untitled record';
     };
     const describeRename = (rename) => this.PaperReconcilerCore.describeFileRenameSkip(rename);
@@ -2068,22 +2068,24 @@ function progressGroups(plan, selectedActionIDs, ruleOf) {
 
 /**
  * An apply's outcomes, onto its progress window: a change started, a change finished, and -- once
- * the apply is over -- each file rename a change listed that was not made, against the change's
- * record with why. That change was counted when it finished; a rename is listed, never counted.
+ * the apply is over -- each file rename a change listed that was not made, with why. A change is
+ * named by its first record; a rename by the record whose file it is, which for a merge is the
+ * record kept, and need not be the first. That change was counted when it finished; a rename is
+ * listed, never counted.
  *
  * @param {object} progress openRunProgressWindow's handle
- * @param {object} describers ruleOf(action), recordTitle(action), describeRename(rename)
+ * @param {object} describers ruleOf(action), recordTitle(itemRef), describeRename(rename)
  * @returns {function(object): void} the runtime's reportProgress
  */
 function applyProgressReporter(progress, { ruleOf, recordTitle, describeRename }) {
   return ({ phase, action, result }) => {
     if (phase === 'started') progress.started(ruleOf(action));
     if (phase === 'finished') {
-      progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action), reason: result.error || result.reason || '' });
+      progress.finished(ruleOf(action), { status: result.status, title: recordTitle(action?.itemRefs?.[0]), reason: result.error || result.reason || '' });
     }
     if (phase !== 'renamed') return;
     for (const rename of (result.fileRenames || []).filter((made) => !made.renamed)) {
-      progress.renameNotMade({ title: recordTitle(action), reason: describeRename(rename) });
+      progress.renameNotMade({ title: recordTitle(rename.recordRef), reason: describeRename(rename) });
     }
   };
 }
