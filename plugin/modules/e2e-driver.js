@@ -3658,15 +3658,15 @@ function stopAndCloseState(read) {
   };
 }
 
-// Every check in order, stopping at the first that fails: the && chain a leg's verdict was, with each
-// condition its own function so a later one may rely on an earlier one having held. It returns what
-// the chain returned -- the first falsy value, or the last -- because that value is the result's.
 // Whether two lists of strings hold the same members, in any order.
 function sameMembers(actual, expected) {
   const sorted = (list) => [...new Set(list)].sort().join('\n');
   return actual.length === expected.length && sorted(actual) === sorted(expected);
 }
 
+// Every check in order, stopping at the first that fails: the && chain a leg's verdict was, with each
+// condition its own function so a later one may rely on an earlier one having held. It returns what
+// the chain returned -- the first falsy value, or the last -- because that value is the result's.
 function allHold(checks) {
   let held = true;
   for (const check of checks) {
