@@ -17,7 +17,11 @@ Every command ends in the same preview, and only what you select there is writte
 scan -> repair plan -> preview: you select changes -> apply the selected ones -> summary
 ```
 
-- Each row shows the record, what the change would write, and why the scan proposes it.
+- Each row shows the record, what the change would write, any attachment file rename it would
+  trigger (or why a rename is held back, such as a merge that moves attachments, a missing or
+  non-editable file, a target name already on disk, or two changes targeting the same file), and
+  why the scan proposes it. Applying never performs a rename the preview did not list; any listed
+  rename refused at apply time is reported against its record in the progress window.
 - **safe** changes that write something arrive selected, and **Select Safe** selects them again.
   **review** changes are selected one by one. A merge is safe only when the DOI's registrar shows
   the records are one paper and nothing identifying disagrees; every other merge is for review, and
@@ -29,6 +33,9 @@ scan -> repair plan -> preview: you select changes -> apply the selected ones ->
 - **Cancel** writes nothing. **Dismiss Selected** stops the selected findings being reported again;
   dismissals are kept in a file in Zotero's data directory and are not synced.
 - Each applied change is its own entry in Zotero's **Edit → Undo**; a duplicate merge is one entry.
+  Undoing a duplicate merge moves its "Values from merged records" note to the Trash, and undoing
+  the filing that created the "Paper Reconciler Review" collection moves that collection to the
+  Trash; Redo restores either.
 - Merged duplicate records and duplicate PDFs go to the Trash. Nothing is erased.
 
 ## Compatibility and installation
@@ -41,12 +48,15 @@ To install:
 
 1. Download `paper-reconciler.xpi` from the
    [latest release](https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/paper-reconciler.xpi).
-   In Firefox, right-click the link and choose **Save Link As…**, or Firefox tries to install it.
+   While this repository is private, downloading release assets requires repository access (signed
+   in to GitHub in your browser, or via `gh release download`). In Firefox, right-click the link
+   and choose **Save Link As…**, or Firefox tries to install it.
 2. In Zotero, open **Tools → Plugins**, then the gear menu → **Install Plugin From File…**, and pick
    that file.
 3. Right-click any record and open **Paper Reconciler**.
 
-To build the file from source instead, run `npm run package:xpi`; it writes the plugin to `dist/`.
+To build the file locally from a checkout instead (no release download required), run
+`npm run package:xpi`; it writes the plugin to `dist/`.
 
 The [setup guide](docs/guides/setup.md) walks through each step with screenshots and explains every
 setting.
@@ -110,8 +120,11 @@ while it runs:
   counts what was updated, skipped and failed.
 - The preview lists at most a set number of rows per rule, and says how many the scan found.
 
-Thresholds, score weights, timeouts, batch size, yield interval, preview limits and API keys are
-settings, under **Edit → Settings → Paper Reconciler**. The
+Thresholds, score weights, which record a duplicate merge keeps (**Merging** / `keptRecord`:
+**Latest Correct Version** by default, or **Earliest Added**, **Latest Added**, **Latest Modified**,
+and **Most Detailed**; preprint-into-published merges always keep the published record), timeouts,
+batch size, yield interval, preview limits and API keys are settings, under
+**Edit → Settings → Paper Reconciler**. The
 [setup guide](docs/guides/setup.md#3-find-its-settings) describes each one.
 
 ## Guides
@@ -124,6 +137,8 @@ settings, under **Edit → Settings → Paper Reconciler**. The
 ## Development
 
 ```bash
+npm ci --prefix tools/lint      # once: installs the pinned linter outside the root package
+npm run lint                    # checks function complexity (<= 10) and length (<= 50 lines)
 npm test                        # Node test suite; never launches Zotero
 npm run package:xpi             # dist/: the XPI (versioned and fixed-name), .sha256, update.json
 bash scripts/verify-xpi.sh      # checks the built XPI, not just the source
@@ -151,8 +166,9 @@ Layout:
 ## CI/CD
 
 - `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`. It tests on Node 22 and
-  24, then builds and verifies the XPI and keeps it, its checksum and the update manifest as
-  workflow artifacts for 14 days. It never launches Zotero.
+  24, runs the `lint` job (`npm run lint`, enforcing function complexity and length limits on Node
+  24 via `tools/lint`), then builds and verifies the XPI (`scripts/verify-xpi.sh`) and keeps it, its
+  checksum and the update manifest as workflow artifacts for 14 days. It never launches Zotero.
 - `.github/workflows/release.yml` runs only for `v*` tags. It checks that the tag, `package.json`
   and `plugin/manifest.json` versions match, builds and verifies the XPI, and publishes it with its
   checksum and update manifest as a GitHub Release. The XPI is attached twice: under its versioned
@@ -164,14 +180,14 @@ Layout:
 - `.github/workflows/zotero-smoke.yml` (**Zotero Smoke**) and `.github/workflows/zotero-e2e.yml`
   (**Zotero E2E**) run only when started by hand. Each downloads the current Zotero release onto a
   GitHub-hosted Linux runner, records the version, and runs the matching script against a fresh
-  disposable profile. The e2e run seeds a library and checks the metadata repair, duplicate merge,
-  a preprint merged into its published version, preprint conversion, citation keys, undo entries, and that the preview dialog opens and fits its
-  window. Start them from the Actions tab, or with `gh workflow run "Zotero Smoke"` and
-  `gh workflow run "Zotero E2E"`.
-
-## Known gaps
-
-- The seeded e2e run does not yet cover duplicate-PDF cleanup.
+  disposable profile. The e2e run (`scripts/run-zotero-e2e.sh` driving `plugin/modules/e2e-driver.js`)
+  seeds a library and checks the top-level metadata repair and duplicate merge plus all 22
+  host-enforced legs (`pdfMerge` duplicate-PDF cleanup, `recordMerge`, `crossTypeMerge`,
+  `fileRename`, `listedRename`, `attachmentSize`, `preprintConversion`, `venue`, `titleCreator`,
+  `sharedValue`, `contradiction`, `publishedLinkage`, `citationKey`, `reviewCollection`, `rollback`,
+  `noticeBatching`, `extraMigration`, `undo`, `previewDialog`, `applyProgress`, `scanProgress`, and
+  `preferencesPane`), refusing any host result where a required leg did not run. Start them from
+  the Actions tab, or with `gh workflow run "Zotero Smoke"` and `gh workflow run "Zotero E2E"`.
 
 ## Changelog
 
