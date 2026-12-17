@@ -20,13 +20,13 @@ const {
 // They are one author's optimal-transport bibliography, every entry stamped with one arXiv DOI.
 // The classifier reads that DOI as tier-1 REGISTRAR evidence about each record -- correctly, in
 // isolation -- and the plan proposed **112 type changes**, every one `conferencePaper -> preprint`.
-// The venue safeguard, that published evidence outranks a captured identifier, could not fire, because
+// The safeguard that published evidence outranks a captured identifier could not fire, because
 // none of the 113 records carries a venue. Library-wide, 220 of 1,114 type-change proposals came
 // from this group and its 109-record twin.
 //
 // The signal is LOCAL: classifyDuplicateGroup already holds every member, so it can see "113
 // members, one DOI between them" with no corpus statistic, and recordVerdict stays a pure function
-// of one record. That is why the proposed frequency plumbing was dropped.
+// of one record. That is why no library-wide frequency count is needed.
 //
 // The bound is a DECISION about duplicate sets, not a fit to this library -- a library holds a
 // handful of copies of one work, not eleven. The measured distribution corroborates it rather than
@@ -148,7 +148,7 @@ test('CONTROL: an abstract too short to discriminate is not a shared key', () =>
 
 const { createDuplicateRepairPlan } = require('../plugin/modules/duplicates');
 
-// A schema covering every type in the fixture, because the first measurement reported "0 writes"
+// A schema covering every type in the fixture, because an earlier measurement reported "0 writes"
 // for the real 113-record group purely because the schema passed to it lacked the group's types --
 // typeCorrectionChange returned null and the reassuring answer came from the fixture.
 const TYPES = ['preprint', 'journalArticle', 'conferencePaper', 'book', 'bookSection'];
@@ -225,12 +225,12 @@ test('CONTROL: a two-record mis-typed group still proposes its correction', asyn
 
 // ------------------------------------------------------------- the arXiv id key
 
-// Settled. The health scan's arXiv ids created a bucket key `sharedKeyOf`
-// could not explain: a group held together by one shared arXiv id would fall through to the
-// same-type branch and come back MERGEABLE, which is the one outcome the data-defect verdict exists to prevent.
+// Giving the health scan its arXiv ids created a bucket key `sharedKeyOf` could not explain: a
+// group held together by one shared arXiv id would fall through to the same-type branch and come
+// back MERGEABLE, which is the one outcome the shared-key bound exists to prevent.
 //
 // The evidence that it is the same defect, read rather than assumed. The two arXiv ids that were
-// held by more than ten candidates on the measured library when this check was written:
+// held by more than ten candidates on the measured library when this rule was written:
 //
 //   arxiv 2505.06589 -- 528 records, 454 DISTINCT titles, across conferencePaper, bookSection,
 //                       journalArticle, book, preprint and thesis. "Generative modeling by
@@ -243,9 +243,10 @@ test('CONTROL: a two-record mis-typed group still proposes its correction', asyn
 //                       Protocol servers", "Agent Development Kit (ADK) 2.0". A link collection.
 //
 // 454 distinct titles among 528 records sharing one identifier is the clearest possible instance of
-// the data-defect rule's own sentence: the shared value is wrong on all but one of them.
+// the shared-key rule: the shared value is wrong on all but one of them.
 //
-// Both of those populations came from prose, and the provenance rule removed them. Measured at
+// Both of those populations came from prose, and reading an arXiv id only from a record's own url
+// or a structured `extra` line removed them. Measured at
 // `08fb641`: `2505.06589` is held by 75 candidates with 75 distinct titles across five item types,
 // `2602.12430` by one, no arXiv bucket reaches `maxBucketSize` any more, and no group on that
 // library is keyed on `arxivId` at all -- its 7 `dataDefect` groups are every one of them keyed on
@@ -278,8 +279,8 @@ test('CONTROL: ten records sharing one arXiv id are still a duplicate set', () =
   assert.equal(group.mergeable, true, 'the bound is what separates the two, not the key');
 });
 
-// The lesson of the arXiv id key: the id is on the health scan's snapshot and NOT on a live Zotero item, so a
-// rule that reads only the field would catch one command and not the other. An earlier defect was exactly that
+// The id is on the health scan's snapshot and NOT on a live Zotero item, so a rule that reads only
+// the field would catch one command and not the other. The arXiv-bucket defect was exactly that
 // asymmetry, and repeating it here would be the same defect one layer down.
 test('the id is derived from url or extra, so both commands see the same defect', () => {
   const fromUrl = Array.from({ length: 11 }, (_, i) =>

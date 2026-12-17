@@ -17,8 +17,8 @@ const { ITEM_TYPE_SCHEMA } = require('./helpers/item-type-schema');
 //   * the OpenAlex update put the item key in its label, so every record was a rule of its own,
 //     with its own header in the preview and its own bar in the progress window.
 //
-// And the type correction's "Why" named each record by database key, which the labelling rule
-// is about: a key is not a record a person can recognise.
+// And the type correction's "Why" named each record by database key, which user-facing text must
+// not do: a key is not a record a person can recognise.
 
 const TITLE_A = 'Are Transformers Effective for Time Series Forecasting?';
 const TITLE_B = 'Attention Is All You Need';

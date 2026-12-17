@@ -4,11 +4,12 @@ const assert = require('node:assert/strict');
 const { checkDoiRegistration, createDoiRegistrationPlan } = require('../plugin/modules/doi-registration');
 const { resetCircuitBreakers } = require('../plugin/core/common');
 
-// Whether a DOI is registered is a question a registry answers, not a heuristic, so it is
-// asked of doi.org's handle API rather than guessed from the DOI's shape. Measured 2026-11-29: a
-// cut DOI (`10.1038/nmeth`, `10.1103/physreve`), an ACM `10.5555` id, a Centre Mersenne item id
-// and a 2026 Nature Machine Intelligence DOI that was never deposited all pass every DOI pattern
-// tried -- Crossref's own regex, Zotero's cleanDOI -- and every one answers 404 / responseCode 100.
+// Whether a DOI is registered is a question a registry answers, and where a registry can answer a
+// heuristic must not decide, so it is asked of doi.org's handle API rather than guessed from the
+// DOI's shape. Measured 2026-11-29: a cut DOI (`10.1038/nmeth`, `10.1103/physreve`), an ACM
+// `10.5555` id, a Centre Mersenne item id and a 2026 Nature Machine Intelligence DOI that was
+// never deposited all pass every DOI pattern tried -- Crossref's own regex, Zotero's cleanDOI --
+// and every one answers 404 / responseCode 100.
 //
 // The verdict logic is Zotero DOI Manager's (bwiernik/zotero-shortdoi, MPL-2.0,
 // zoteroshortdoi.js L724-760 at bf70d0b): HTTP 404, or HTTP 200 with responseCode 200, is a DOI

@@ -56,7 +56,7 @@ test('a journal or conference DOI is not a preprint DOI', () => {
 // The trap this measurement surfaced before the code was written. Zenodo is a general-purpose
 // repository: the library's own `computerProgram` records carry 10.5281 DOIs, and treating that
 // prefix as preprint evidence would relabel genuine software as a mis-typed preprint -- turning
-// the classifier's class C (never merge) into class B (fix the type and merge). Zenodo stays host-detected.
+// a never-merge class into a fix-the-type-and-merge one. Zenodo stays host-detected.
 test('CONTROL: a Zenodo DOI is not evidence of a preprint', () => {
   assert.equal(isPreprintDoi('10.5281/zenodo.21703792'), false);
   assert.equal(isPreprintDoi('10.5281/zenodo.19702877'), false);
@@ -136,7 +136,7 @@ test('every registered source still declares whether it is DOI-backed', () => {
   for (const [name, entry] of Object.entries(PREPRINT_SOURCES)) {
     assert.equal(typeof entry.doiBacked, 'boolean', name);
   }
-  // The servers an earlier audit named as missing are now registered.
+  // The servers once missing are now registered.
   for (const added of ['preprintsorg', 'qeios', 'peerj', 'scielopreprints']) {
     assert.ok(PREPRINT_SOURCES[added], `${added} should be registered`);
   }

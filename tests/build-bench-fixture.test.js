@@ -9,7 +9,7 @@ const { planAttachment, buildLibraryCopyFixture, publishSyntheticFixture, copyVe
 // A real library's fixture keeps what a scan reads and nothing it does not: each attachment's text
 // cache, the file itself where the text getter reads it (a PDF Zotero would re-extract, a plain-text
 // file), and a zero-byte placeholder for every other file, so Zotero's existence check answers as
-// it does for the owner.
+// it does in the library it was built from.
 
 const row = (over = {}) => ({
   key: 'ABCD1234', linkMode: 1, contentType: 'application/pdf', path: 'storage:Paper.pdf',

@@ -9,14 +9,13 @@ const {
 } = require('../plugin/core/health');
 const { MAX_DUPLICATE_SET_SIZE } = require('../plugin/core/duplicate-classes');
 
-// An earlier review's first proposal, the half later narrowed away: an identifier or abstract shared by implausibly many
-// records identifies none of them, so it is not a bucket key. An earlier change shipped the verdict half of that
-// one concept -- a group held together by such a value is a data defect -- and a later change made the health
-// scan honour it. This is the other call site: the group is not formed at all, and the key is
+// An identifier or abstract shared by implausibly many records identifies none of them, so it is
+// not a bucket key. The verdict half of that one concept -- a group held together by such a value
+// is a data defect -- already ships, and the health scan honours it. This is the other call site: the group is not formed at all, and the key is
 // reported in its own right.
 //
-// The bound is MAX_DUPLICATE_SET_SIZE, the same decision the data-defect verdict already states: a library holds a
-// handful of copies of one work, not eleven. One number, one belief, two call sites.
+// The bound is MAX_DUPLICATE_SET_SIZE, the same bound the shared-value verdict uses: a library
+// holds a handful of copies of one work, not eleven. One number, one belief, two call sites.
 //
 // Scope is identity claims only -- DOI, arXiv id and abstract, the three values `sharedKeyOf`
 // weighs. A title is not one: it carries 6 against a threshold of 10, so a shared title cannot
@@ -61,7 +60,7 @@ const sharingDoi = (n, doi) => Array.from({ length: n }, (_, i) => record(`D${i 
 
 const keysOf = (group) => group.map((item) => item.key).sort();
 
-test('CONTROL: the fixtures really share one bucket key, and the bound is the one the data-defect verdict states', () => {
+test('CONTROL: the fixtures really share one bucket key, and the bound is the shared-value verdict one', () => {
   assert.equal(MAX_DUPLICATE_SET_SIZE, 10);
 
   const abstracts = sharingAbstract(11);

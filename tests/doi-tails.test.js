@@ -15,8 +15,8 @@ const { createHealthScan, normalizeDoi, isDuplicateMergeCandidate, doiTailParent
 //   pubs.acs.org/doi/suppl/10.1021/acs.jproteome.7b00595/suppl_file/pr7b00595_si_001.pdf
 //     -> 10.1021/acs.jproteome.7b00595/suppl_file/pr7b00595_si_001
 //
-// None of the three is a registered DOI. The same three values sat in bare DOI fields in the
-// 2026-11-29 audit (records 3JUFAKE2, A9AFAKE2, NLSFAKE2), where the scan said nothing at all.
+// None of the three is a registered DOI. The same three values sat in bare DOI fields in a
+// 2026-11-29 review (records 3JUFAKE2, A9AFAKE2, NLSFAKE2), where the scan said nothing at all.
 //
 // The rules are anchored to the registrant that mints the shape, and kept out of normalizeDoi,
 // because 1c93a44 had to stop the DOI rules cutting real DOIs short. A looser rule measured on

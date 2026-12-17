@@ -8,10 +8,9 @@ const {
   ServiceUnavailableError
 } = require('../plugin/core/common');
 
-// The last of four items still open. A host that hangs rather than refusing
-// costs about 30 s per item serially at the shipped retries: 3 / timeoutMs: 10000 / concurrency: 1
-// -- roughly 50 minutes for a 100-item selection -- and every item reports its own "lookup failed"
-// row where one would say more.
+// A host that hangs rather than refusing costs about 30 s per item serially at the shipped
+// retries: 3 / timeoutMs: 10000 / concurrency: 1 -- roughly 50 minutes for a 100-item selection --
+// and every item reports its own "lookup failed" row where one would say more.
 //
 // Three constraints, each with tests below, and each of them a measured hazard rather than a
 // preference:
@@ -20,8 +19,8 @@ const {
 //      them means one expired USPTO key (ODP deletes a key unused for 90 days) opens the breaker
 //      and the plugin reports EVERY patent as unavailable when the cause is one credential.
 //   2. An open breaker must throw the same class, never return null. Returning null would make an
-//      open breaker read as "no record", which is exactly the unavailable-as-absent defect this repository spent a
-//      change removing.
+//      open breaker read as "no record", which is exactly the defect this repository spent a
+//      change removing: an unreachable service read as an absence.
 //   3. A reset hook, because the state is module-level. `node --test` gives each test file its own
 //      process -- measured, two files printed different pids -- so state cannot leak between
 //      files, but it leaks freely between tests in one file.

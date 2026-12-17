@@ -213,8 +213,8 @@ test('an apply that ends early still delivers every committed change', async () 
   assert.deepEqual(host.heard, ['A', 'B']);
 });
 
-// The property batching must keep: batching moves when the UI hears, and nothing else. For
-// random plans over five records, where some changes make a record refuse its save, the results,
+// The property batching must keep: it moves when the UI hears, and nothing else. For random
+// plans over five records, where some changes make a record refuse its save, the results,
 // the stored library and the order changes are heard in are the same with notice batching as
 // without it -- where each commit notifies, as it always did.
 function seededRandom(seed) {

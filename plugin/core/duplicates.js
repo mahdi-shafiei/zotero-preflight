@@ -29,8 +29,8 @@ const CONTINUA_MIN_ABSTRACT_LENGTH = 12;
 const DEFAULT_DUPLICATE_THRESHOLD = 10;
 // Carried onto the survivor whatever the two item types are, because every regular type has them.
 // The DOI is not among them: a DOI names one version, and filled across types it wrote an arXiv
-// preprint's DOI onto its conference paper (decided 2026-12-01: a DOI fills only between records of
-// one type; across types it is kept in the merge's note).
+// preprint's DOI onto its conference paper (decided 2026-12-01: a DOI fills only between records
+// of one type; across types it is kept in the merge's note).
 const MERGE_UPDATE_ALWAYS_FIELDS = Object.freeze(['title', 'abstractNote']);
 // Carried only between records of the SAME item type. A non-blank value read off the donor proves
 // the field exists for the donor's type, and equal types then prove it exists for the survivor's --
@@ -131,8 +131,8 @@ function creatorInitial(creator) {
  * entered by hand. Two empty lists do NOT agree: the rule is that a shared creator is the
  * EVIDENCE a title match rests on, and absent creators are the absence of it. Zotero is
  * permissive here and groups a pair neither side of which has creators -- 33 pairs on the
- * measured library -- and this is deliberately stricter, because a title on its own is what an audit
- * measured merging records that were not duplicates.
+ * measured library -- and this is deliberately stricter, because a title on its own, measured on
+ * the same library, merged records that were not duplicates.
  *
  * @param {string[]} a keys from creatorMatchKeys
  * @param {string[]} b keys from creatorMatchKeys
@@ -149,10 +149,8 @@ function creatorsAgree(a = [], b = []) {
  *
  * A differing pair of DOIs is the host's largest rejection class and it is measurably the wrong
  * test on its own. Of 3,771 equal-title pairs rejected for it: 2,916 are a preprint beside its
- * published version, 209 are two preprint DOIs, and only 646 are two published DOIs -- the three
- * rows of the measured table, which sum to the 3,771. The 209 was dropped when the table was compressed
- * into this sentence, leaving a partition that did not close and a complement of 855 for any
- * reader who subtracted. A preprint and its published record are
+ * published version, 209 are two preprint DOIs, and only 646 are two published DOIs -- three counts
+ * that sum to the 3,771. A preprint and its published record are
  * SUPPOSED to carry different DOIs -- that is the class core/duplicate-classes.js exists to
  * repair -- so a conflict counts only when neither DOI came from a preprint registrar.
  *
@@ -231,8 +229,8 @@ function twoDepositsAtOneRegistrar(a = {}, b = {}) {
  * A shared arXiv id overrides it. That is a statement that the two records are one work, and it
  * outranks a difference of title. This read "no pair on the measured library has the shape, so it
  * is a correctness guard rather than a measured population" until the health scan was given its
- * arXiv ids, which made it **5 pairs** -- and ignoring ids written in prose took it back to **1**,
- * measured at `08fb641` in the arxiv buckets the scan actually processes.
+ * arXiv ids, which made it **5 pairs** -- and reading an arXiv id only from the record's own url
+ * or a structured `extra` line, never from prose, took it back to **1**, measured at `08fb641` in the arxiv buckets the scan actually processes.
  *
  * Counting every such pair instead of only the ones the scan reaches gave **53,306** against that
  * 5, because 528 records carried one bibliography's id and their bucket exceeded `maxBucketSize`,
@@ -282,8 +280,8 @@ function restsOnTheAbstractAlone(a = {}, b = {}, score = 0, threshold = DEFAULT_
  * The title route: equal discriminating title, one agreeing creator, and no contradiction.
  *
  * This is NOT a weight, and that is the point. The score is additive with no rejection step, so
- * buying reach with weight buys false merges with it -- an earlier measurement found a title-year bucket scoring
- * 12 and merging records that were not duplicates. Zotero's own detector is not a score either:
+ * buying reach with weight buys false merges with it -- a title-year bucket scoring 12 was
+ * measured merging records that were not duplicates. Zotero's own detector is not a score either:
  * it matches on one signal and vetoes on contradictions, and this is that shape with the DOI and
  * year vetoes corrected for preprints.
  *
@@ -295,13 +293,13 @@ function restsOnTheAbstractAlone(a = {}, b = {}, score = 0, threshold = DEFAULT_
  *
  * An earlier figure of 6,028 / 5,451 / 577 had no instrument recorded -- so it cannot be
  * re-derived and is NOT the baseline for the drift below; the same instrument held constant across
- * three trees is. One change moved it: 5,983 on the two earlier trees, **6,082 from `5207f28`** onward, so
- * recognising openRxiv's prefix added **+99 pairs and +43 the classifier calls mergeable**.
+ * three trees is. Recognising openRxiv's prefix moved it: 5,983 on the two earlier trees,
+ * **6,082 from `5207f28`** onward, so the prefix added **+99 pairs and +43 the classifier calls
+ * mergeable**.
  *
- * A group-level measurement of the same change named this mechanism there -- groups 6,782 ->
- * 6,845, same-type mergeable 1,147 -> 1,164. Read it for the fuller account; what it did not do is
- * carry the result back to this sentence. Its +63 is groups gained and is NOT the 63 below, which
- * counts same-type pairs: two different quantities that happen to share a number.
+ * At GROUP level the same change took groups 6,782 -> 6,845 and same-type mergeable 1,147 ->
+ * 1,164. That +63 is groups gained and is NOT the 63 below, which counts same-type pairs: two
+ * different quantities that happen to share a number.
  *
  * The mechanism, because it generalises to the next prefix anybody adds: `isPreprintDoi` is read
  * by `conflictsOnPublishedIdentifier` and by `yearsTooFarApart`, and this function consults both,
@@ -426,7 +424,8 @@ function normalizeDuplicateOptions(options) {
  * abstract weights are gated on their discrimination floors, so a generic title earns nothing.
  *
  * This is ADDITIVE with no rejection step, which is why reach was never bought with weight --
- * a separate title route and a veto were added instead of touching these numbers.
+ * the title route (isTitleAndCreatorMatch) and the title-and-identifier veto were added beside
+ * it rather than by touching these numbers.
  *
  * @param {object} a fingerprint
  * @param {object} b fingerprint
@@ -508,9 +507,10 @@ function buildAdjacency(fingerprints, threshold, weights = WEIGHTS) {
  * Connected components means a chain can form a group: A beside B and B beside C puts all three
  * together even where A and C share nothing. `dedupe` avoids that with centroid linkage because
  * pairwise scores are not transitive, and Zotero's own detector has the same property. It is
- * left as it is deliberately -- a measurement found that this library's pathological groups are
- * CLIQUES, every pair joined by one shared value, which no linkage criterion would split. The duplicate-set bound
- * acts on them where the evidence actually is.
+ * left as it is deliberately -- on the measured library the pathological groups are CLIQUES,
+ * every pair joined by one shared value, which no linkage criterion would split. The shared-key
+ * guard (MAX_DUPLICATE_SET_SIZE in core/duplicate-classes.js) acts on them where the evidence
+ * actually is.
  *
  * Singletons are dropped, so every returned group holds at least two records.
  *
@@ -1168,8 +1168,8 @@ function riskByConditions(conditions, context, safeReason) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The "Merges" category: a preprint merged into its published version (decided 2026-11-30: a new
-// category, split into safe and review). The published record is kept and no record changes type.
+// The "Merges" category: a preprint merged into its published version (decided 2026-11-30: a
+// new category, split into safe and review). The published record is kept and no record changes type.
 // Measured 2026-12-01 over 1,488 preprint-beside-published groups of a 5,891-record collection:
 // 360 hold two DOIs a registrar links (DataCite IsVersionOf 355, Crossref has-preprint 34 and
 // is-preprint-of 7, overlapping).
@@ -1280,10 +1280,10 @@ function mergeFills(survivor, donors, filledDate, versionOfRecordFirst) {
   return versionOfRecordFirst ? withArxivLine(survivor, donors, filled) : filled;
 }
 
-// A Merges merge gives the kept record Zotero's own arXiv line in Extra, as Zotero's arXiv translator
-// writes it on a journal article (decided 2026-12-01). The preprint's line is copied as it stands, so
-// the note, which compares against the kept record as merged, does not keep it twice; failing that,
-// it is built from the preprint's arXiv id or arXiv DOI. Never a second line.
+// A Merges merge gives the kept record Zotero's own arXiv line in Extra, as Zotero's arXiv
+// translator writes it on a journal article (decided 2026-12-01). The preprint's line is copied as
+// it stands, so the note, which compares against the kept record as merged, does not keep it twice;
+// failing that, it is built from the preprint's arXiv id or arXiv DOI. Never a second line.
 function withArxivLine(survivor, donors, updates) {
   const extra = updates.extra ?? survivor.extra ?? '';
   if (arxivExtraLine(extra)) return updates;

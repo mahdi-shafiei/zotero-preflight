@@ -11,14 +11,14 @@ const { applyRepairPlan } = require('../plugin/modules/health-runtime');
 //
 //     const selected = selectedActionIDs.map((id) => actions.get(id)).filter(Boolean);
 //
-// Every write in the product goes through it, and it was held by NOTHING. Measured in an audit: replacing
+// Every write in the product goes through it, and it was held by NOTHING. Measured: replacing
 // that line with `[...actions.values()]` -- apply every action in the plan whatever the user ticked
 // -- left all 885 tests passing. An instrumented probe over the whole suite then showed why: of 42
 // applyRepairPlan calls, 42 passed `selectedActionIDs.length === plan.actions.length` (39 at 1/1,
 // two at 2/2, one at 12/12). Not one exercised partial selection, so the filter was untestable by
 // construction and the break could not be noticed.
 //
-// A later change made partial selection the normal case in the UI -- a dismiss tick and a restore tick per row
+// The UI makes partial selection the normal case -- a dismiss tick and a restore tick per row
 // -- so the gap widened exactly as the mechanism started to matter. On the measured library a
 // broken filter turns one Apply into 1,164 attempted merges and 1,114 type changes.
 //

@@ -7,7 +7,7 @@ const { extractDoi, isPreprintDoi, isTestPrefixDoi, doiIdentityKey, extractArxiv
 // Does a record's DOI name the same work as the record's OWN link?
 //
 // Two witnesses to which paper a record is, and nothing compared them: the url and extra were read
-// for a DOI only when the DOI field was blank (core/health.js recoverableDoi). The 2026-11-29 audit
+// for a DOI only when the DOI field was blank (core/health.js recoverableDoi). A 2026-11-29 review
 // of 1,870 library records a pipeline had resolved by title found 75 holding another paper's DOI,
 // and the record's own link exposed them where a title check could not, because the resolver had
 // written the wrong paper's title too. EYGFAKE2 held Gribov 2010's BMC DOI where its list linked

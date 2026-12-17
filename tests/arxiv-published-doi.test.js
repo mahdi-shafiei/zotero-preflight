@@ -21,8 +21,8 @@ const { parseArxivAtomMetadata, enrichMetadataFromResolvers } = require('../plug
 //    finds a DOI inside either form, lowercases it, and yields null when there is no DOI at all.
 // 2. COVERAGE IS PARTIAL. 1512.03385 (ResNet, published at CVPR 2016) and 2505.17595 return no
 //    arxiv:doi at all -- only an arxiv:comment. The field is author-supplied. So the absence of
-//    a DOI here is NOT evidence that there is no published version, which is the unavailable-is-absent trap
-//    one level in, and nothing may report it as one.
+//    a DOI here is NOT evidence that there is no published version, which is the
+//    "unavailable is not absent" trap one level in, and nothing may report it as one.
 // 3. journal_ref IS NOT A VENUE. "Phys.Rev.D76:013009,2007" is a citation string with no field
 //    to map it to, and nothing would read it, so it is deliberately not carried.
 
@@ -159,7 +159,7 @@ test('CONTROL: a preprint arXiv has no DOI for keeps the blank it had', async ()
 
 const { findDuplicateGroups, buildMergePlans } = require('../plugin/modules/duplicates');
 
-// This is the pair the published-DOI change exists for, and the reason it was held back until the merge planner was
+// This is the pair the published-DOI wiring exists for, and the reason it was held back until the merge planner was
 // fixed. Wiring an arXiv-declared published DOI into the comparison lets a preprint group with
 // its published article -- the first time this plugin could propose that pair -- and until the
 // previous change the survivor was whichever record came first in the selection, with the venue

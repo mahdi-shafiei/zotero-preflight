@@ -11,11 +11,11 @@ const {
   groupDuplicates
 } = require('../plugin/core/duplicates');
 
-// A reach gap. Of the 2,545 duplicate sets Zotero flags on this library, only 981 agree on an
+// The reach gap. Of the 2,545 duplicate sets Zotero flags on this library, only 981 agree on an
 // identifier; the rest are TITLE-matched and this plugin's scoring never sees them, because
 // title 6 + year 2 = 8 against a threshold of 10.
 //
-// The threshold is not the fix. An earlier measurement found that a title-year bucket scoring 12 merged records
+// The threshold is not the fix. A title-year bucket scoring 12 was measured merging records
 // that were not duplicates, and the reason is structural: the score is ADDITIVE with no rejection
 // step, so more weight anywhere buys false merges everywhere. Zotero's own detector is not a
 // score at all -- it matches on a signal and then VETOES on contradictions.
@@ -36,7 +36,7 @@ const {
 // But Zotero's biggest veto is measurably WRONG for this plugin's subject. Of those 3,771
 // DOI-conflict rejections, 2,916 are a preprint beside its published version (2,858 with
 // agreeing creators) and only 646 are two published DOIs. A preprint and its published record
-// are SUPPOSED to carry different DOIs -- that is the preprint-and-published class, the thing the classifier exists
+// are SUPPOSED to carry different DOIs -- that is the preprint class, the thing the classifier exists
 // for -- so a differing DOI is evidence against identity only when neither side's DOI came from
 // a preprint registrar. The same reasoning applies to the year veto: 227 of those pairs are more
 // than one year apart, which is what a preprint-to-publication delay looks like.
@@ -106,7 +106,7 @@ test('CONTROL: one side with no creators does not group, and neither side does n
   assert.equal(grouped(rec('AAAAAAAA'), rec('BBBBBBBB', { creators: [] })), false, 'the 725 one-sided pairs');
   // Zotero groups this case -- 33 pairs on this library. This is deliberately stricter: the rule
   // is that creator agreement is the EVIDENCE, and two records with no creators at all supply
-  // none. A title alone is what an earlier measurement found merging non-duplicates.
+  // none. A title alone was measured merging non-duplicates.
   assert.equal(grouped(rec('AAAAAAAA', { creators: [] }), rec('BBBBBBBB', { creators: [] })), false);
 });
 
@@ -188,7 +188,7 @@ test('CONTROL: a veto is reported by its own predicate, so the reason is inspect
 // ------------------------------------------------------------------ nothing existing may move
 
 test('CONTROL: the threshold and every weight are untouched', () => {
-  assert.equal(DEFAULT_DUPLICATE_THRESHOLD, 10, 'measured: raising this merged non-duplicates');
+  assert.equal(DEFAULT_DUPLICATE_THRESHOLD, 10, 'raising this merged non-duplicates');
   assert.deepEqual({ ...WEIGHTS }, { doi: 10, arxivId: 9, title: 6, year: 2, abstract: 10 });
 });
 

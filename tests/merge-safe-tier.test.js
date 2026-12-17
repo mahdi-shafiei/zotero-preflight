@@ -25,7 +25,7 @@ async function offerOf(items, resolve = resolver().resolve, keptRecord) {
 
 // ------------------------------------------------------------------ safe
 
-// One label for every merge offer: the recorded decision that the safe tier needs no UI change
+// One label for every merge offer: the decision that the safe tier needs no UI change
 // (2026-11-30). Safe and review differ in risk only.
 test('two records the registrar confirms as one paper make a safe offer, under the merge offer\'s one label', async () => {
   const { action, issue } = await offerOf([kept(), other()]);

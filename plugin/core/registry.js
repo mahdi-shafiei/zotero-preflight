@@ -73,7 +73,7 @@ function acceptsIncomingCreators(currentCreators = [], incomingCreators = []) {
  *
  * Every field an update offers is another work's value, so the update is a repair only if that
  * work IS the record's paper. The title route asked: an equal title, a compatible year and a shared
- * author. The DOI route never did -- it trusted the record's DOI -- and the 2026-11-29 audit of
+ * author. The DOI route never did -- it trusted the record's DOI -- and a 2026-11-29 review of
  * 1,870 records a pipeline had resolved by title found 75 holding another paper's DOI. A record
  * that kept its own title shows the error plainly, so the titles are compared here:
  *
@@ -85,7 +85,7 @@ function acceptsIncomingCreators(currentCreators = [], incomingCreators = []) {
  *   'undecided'    -- everything between: a retitled or reworded version, a typo, a title too
  *                     generic to tell, or an author-year label such as "Camerer 2017".
  *
- * Measured by replaying the DOI route over the audit's 1,870 records, each answered with the
+ * Measured by replaying the DOI route over the 1,870 reviewed records, each answered with the
  * registry record of its DOI: of 1,115 whose DOI their own link confirmed, 9 are reported -- and 7
  * of those 9 hold a DOI that is not the paper their title names, because the list they came from
  * linked another paper's DOI. Of the 75 holding another paper's DOI, 20 are reported, and 3 are
@@ -579,8 +579,8 @@ function isSamePaper(entry, record) {
  * this DOI's paper, and not a placeholder), the authors (read, not garbled, the same people), the
  * year (within one: an online date and an issue date straddle a year end), and the journal, volume,
  * issue and pages the registrar keeps for a journal record. A field the record leaves blank is not
- * wrong, so it does not count against it (decided 2026-12-01: the latest record "while accuracy of
- * all fields are verified"). The registrar holds the LATEST version's title, so holding it is what
+ * wrong, so it does not count against it (decided 2026-12-01: the kept record is the latest one
+ * whose every field is verified). The registrar holds the LATEST version's title, so holding it is what
  * marks the latest version among confirmed records.
  *
  * @param {object} entry a record's merge entry

@@ -101,6 +101,16 @@ A group is offered as a merge only when nothing in it contradicts the identifier
 record's own link names a different work than its DOI, the group is reported instead, under "A
 record's own link names another work".
 
+### Merging
+
+| setting | default | what it does |
+| --- | --- | --- |
+| Kept record | Latest Correct Version | which record of a duplicate group a merge keeps. The others go to the Trash, and their tags, collections, notes, attachments and the fields the kept record lacks are carried onto it |
+
+Latest Correct Version checks each record against Crossref or DataCite; without a DOI, or when
+they cannot be reached, it keeps the published record, then the most recently added. A record
+carrying an identifier found on more records than one work can have is never kept.
+
 ### OpenAlex
 
 Both keys are optional and are stored in your Zotero profile.
@@ -121,6 +131,7 @@ Both keys are optional and are stored in your Zotero profile.
 | UI yield interval | 10 | how often a scan pauses so Zotero stays responsive |
 | Findings listed per rule | 5000 | the most findings each rule lists in the preview |
 | Actions listed per rule | 5000 | the most changes each rule lists in the preview |
+| Simultaneous arXiv requests | 1 | how many arXiv lookups run at once |
 
 The two preview caps apply to **each rule separately**, so a rule that fires on every record
 cannot crowd out the rest. A rule with more than the cap lists its first rows and says how many

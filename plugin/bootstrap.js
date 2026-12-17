@@ -1485,6 +1485,10 @@ var PaperReconciler = {
    * carry its notice options; an item re-pointed at the kept one is saved here with the same
    * options, through saveInsideTransaction, so it too says skipRenameFile.
    *
+   * Derived from Zotero, Copyright (c) Corporation for Digital Scholarship, Vienna, Virginia, USA,
+   * licensed under the GNU Affero General Public License, version 3 or later -- the license this
+   * plugin is under.
+   *
    * @param {object} from the item to be trashed
    * @param {object} to the item that is kept
    * @param {object|null} [saveOptions] the applier's save options, e.g. { notifierQueue }

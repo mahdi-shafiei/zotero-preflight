@@ -1,4 +1,4 @@
-// Rule 2 of the engineering standard: no function above complexity 10, and none longer than 50
+// Rule 2, the function-size gate: no function above complexity 10, and none longer than 50
 // lines once blank lines and comments are left out. scripts/lint.sh runs this over every tracked
 // JavaScript file outside tests/, and CI fails on any finding.
 //

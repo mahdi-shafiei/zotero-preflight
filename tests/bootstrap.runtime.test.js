@@ -1795,7 +1795,7 @@ test('dismissing a finding records it, and the next scan does not offer it', asy
 
   await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.deepEqual([...shown[0]], [DECLINABLE_ACTION.id], 'offered the first time');
-  // The promise the declined-findings store makes is that a dismissed finding is not OFFERED again, and it is not: the
+  // The promise declining makes is that a dismissed finding is not OFFERED again, and it is not: the
   // second scan's plan is empty.
   //
   // The dialog does still open, which it did not before restores existed. A preview that opened

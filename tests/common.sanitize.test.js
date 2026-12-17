@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 
 const { sanitizeFieldText } = require('../plugin/core/common');
 
-// A block tag must become a SPACE. Measured in the corpus of the maintainer's earlier DOI pipeline: structured
-// abstracts carry '<h4>Background</h4>The genetic architecture...' and removing the tag
-// outright produced 'BackgroundThe genetic architecture' in 24 records.
+// A block tag must become a SPACE. Measured over the corpus of the maintainer's earlier DOI
+// pipeline: structured abstracts carry '<h4>Background</h4>The genetic architecture...' and
+// removing the tag outright produced 'BackgroundThe genetic architecture' in 24 records.
 test('sanitizeFieldText replaces a block tag with a space', () => {
   assert.equal(
     sanitizeFieldText('<h4>Background</h4>The genetic architecture of X.'),

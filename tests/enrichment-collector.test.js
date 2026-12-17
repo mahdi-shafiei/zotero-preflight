@@ -9,7 +9,7 @@ const path = require('node:path');
 const { itemRef, itemRefKey } = require('../plugin/core/duplicates');
 const arxivModule = require('../plugin/modules/arxiv');
 
-// The published-DOI supplier -- the loop that fills `confirmedPublishedDois` -- lived inline in bootstrap's
+// The supplier -- the loop that fills `confirmedPublishedDois` -- lived inline in bootstrap's
 // duplicate command, which is why it had no host coverage and no unit coverage either: the e2e
 // driver calls createDuplicateRepairPlan directly and never reaches a command handler. Nothing
 // measured whether the set it builds is keyed the way the classifier reads it.

@@ -1155,8 +1155,8 @@ function instrumentNoticeObservers(rootContext, { now, observers = NOTICE_OBSERV
   const restore = [];
   const found = [];
   const missing = [];
-  // A call per notify, because a per-observer TOTAL cannot say what froze the window. One run
-  // measured a dispatch 1,267 ms shorter moving the worst frame gap by 46 ms, so the freeze is one
+  // A call per notify, because a per-observer TOTAL cannot say what froze the window. A
+  // dispatch measured 1,267 ms shorter moved the worst frame gap by 46 ms, so the freeze is one
   // contiguous block; a sum over a delivery and the longest uninterrupted stretch inside it are
   // different quantities, and the one a person feels is the second.
   const calls = [];
@@ -1752,7 +1752,7 @@ function summarizeDeliveries(collected, betweenMs) {
     // redraws and the apply's own bookkeeping, still together.
     unaccountedMs: betweenMs === null ? null : betweenMs - noticeMs,
     // The delivery happens after the transactions, so it cannot cost more than the gap between
-    // them. If it does, it ran while one was open -- which is not allowed and a test asserts
+    // them. If it does, it ran while one was open -- which is not allowed, and a test asserts
     // against. A quietly negative number here would read as rounding.
     overlapsTransaction: betweenMs !== null && betweenMs - noticeMs < 0,
     // How many commits the whole apply made. One per delivery, and one delivery per apply, is the

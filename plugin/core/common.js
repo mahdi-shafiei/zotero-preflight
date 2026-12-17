@@ -37,8 +37,8 @@ function mergeNonBlank(target, source, { skipKeys = [] } = {}) {
 }
 
 // Publisher titles and abstracts arrive carrying the source's own markup -- measured in the
-// maintainer's earlier DOI pipeline at 10 of 100 sampled Europe PMC titles. Every comparison key in this
-// plugin reduces non-alphanumeric runs to a space, so a tag does not vanish: it leaves its
+// maintainer's earlier DOI pipeline at 10 of 100 sampled Europe PMC titles. Every comparison key
+// in this plugin reduces non-alphanumeric runs to a space, so a tag does not vanish: it leaves its
 // letters behind ("<i>X</i>" -> "i x i") and the item stops matching its own clean twin.
 //
 // A BLOCK tag becomes a space: structured abstracts carry "<h4>Background</h4>The genetic
@@ -639,8 +639,8 @@ function circuitBreakerState(host) {
   return { host, open: Boolean(circuit?.openedAt), failures: circuit?.failures || 0 };
 }
 
-// The host only. A query string here can carry the user's mailto, and an error message travels
-// into a preview row and the debug log.
+// The host only. A url's path and query carry what was looked up -- a record's DOI or title -- and
+// an error message travels into a preview row and the debug log.
 function requestHost(url) {
   const match = `${url}`.match(/^[a-z]+:\/\/([^/?#]+)/i);
   return match ? match[1] : 'the service';

@@ -14,7 +14,7 @@ const { classifyDuplicateGroup, duplicateClassWording } = require('../plugin/cor
 //
 // THE FIXTURE CHANGED, and the reason is worth more than the fixture. It was twelve theses sharing
 // one database's boilerplate abstract -- the real 124-record case, at the smallest size that
-// reproduced it. The frequency guard then stopped that group forming at all: a value carried by
+// reproduced it. The over-frequent-value guard then stopped that group forming at all: a value carried by
 // more records than a duplicate set can hold is no longer a bucket key, so the shape this file
 // used to build is now unreachable, and the CONTROL below said so by failing. That route is
 // asserted in tests/over-frequent-key.test.js now. What this file holds is the rule that survives
@@ -114,7 +114,7 @@ test('the health scan does not offer to merge a group the classifier refuses', a
   assert.deepEqual(
     mergeActions(plan).map(refKeys),
     [],
-    'the classifier refusing the group and the scan offering the merge is the disagreement a review found'
+    'the classifier refusing the group and the scan offering the merge is the disagreement this guards'
   );
 });
 

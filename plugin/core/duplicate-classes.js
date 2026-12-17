@@ -179,8 +179,8 @@ function sharedKeyOf(items = []) {
   // DOI case was the two ids then held by more than ten candidates: one covered **528 records with
   // 454 distinct titles** across six item types -- the same optimal-transport bibliography the
   // 113-record DOI group came from, every entry stamped with the citing paper's identifier -- and
-  // the other 61 records with 60 titles. The shared value is wrong on all but one of them, which
-  // is true of the DOI case as well.
+  // the other 61 records with 60 titles. The shared value is wrong on all but one of them, as
+  // in the DOI case.
   //
   // Both populations came from prose, so ignoring ids written in prose took them away. Measured at
   // `08fb641` -- `classifyDuplicateGroup` over every group `findDuplicateCandidateGroups` forms
@@ -191,12 +191,12 @@ function sharedKeyOf(items = []) {
   // 113-, 109- and 75-member groups the same bibliography still forms through
   // `10.48550/arxiv.2505.06589`, which is the DOI branch above doing this branch's job.
   //
-  // A guard with no live instance in this library is a guard still waiting for its population, and
-  // it is not a reason to drop the branch: those ids are still being written into libraries, and
+  // Having no live instance in this library is not a reason to drop the branch, and there is a
+  // reason to keep it: those ids are still being written into libraries, and
   // MERGEABLE is the one outcome that must never come back here. It does mean the branch is held
   // by its tests rather than by this library, which is where to look when it changes.
   //
-  // DERIVED, not just read, for the reason the arXiv id key taught one layer down: the id is a field on
+  // DERIVED, not just read: the id is a field on
   // the health scan's snapshot and is absent from a live Zotero item, so a rule reading only the
   // field would catch one command and not the other.
   //
@@ -281,8 +281,8 @@ function classifySameType(items, members, result) {
 }
 
 // A member whose OWN link names a different work than its DOI (core/link-identity.js). A shared
-// DOI groups two records on sight, and an earlier decision recorded the pair-sized case -- two different
-// papers carrying one DOI -- as an upstream problem with nothing to do here. The 2026-11-29 audit
+// DOI groups two records on sight, and the pair-sized case -- two different papers carrying
+// one DOI -- was once left as an upstream problem with nothing to do here. A 2026-11-29 review
 // of 1,870 records a pipeline had resolved by title is that case at scale: 75 held another paper's
 // DOI, and the scan offered to merge such a record into the genuine record of the paper whose DOI
 // it carried, in a row identical to a real duplicate's. So such a group is now
@@ -298,10 +298,10 @@ function hasConflictingLinkEvidence(items) {
 
 // Every member carries one published DOI, and their years lie two or more apart. A DOI names one
 // paper with one year, so two years that far apart on it mean one record holds another paper's
-// identifier -- the audit's "Seurat" list record (2019, its list's link cut to an uninformative
+// identifier -- the reviewed "Seurat" list record (2019, its list's link cut to an uninformative
 // cell.com url) beside the 2010 paper whose DOI it held. One year apart is the online-first year
 // beside the issue year and is not counted; a preprint DOI is exempt, as yearsTooFarApart exempts it,
-// since a posting and its revisions share one. An earlier measurement found that a single contradiction fires on the
+// since a posting and its revisions share one. A single contradiction was found to fire on the
 // data's own noise for the abstract route; for this one it measured nothing: of 861 merge offers on a
 // 185,189-record library, the only one it refused was that planted pair. It is read only for a
 // group of one item type: read for every group, it relabelled 32 mixed-type preprint and journal

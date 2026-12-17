@@ -4,10 +4,9 @@ const assert = require('node:assert/strict');
 const { referringRecordKind, isReferringRecord, isDuplicateMergeCandidate } = require('../plugin/core/health');
 const { isComparableZoteroItem } = require('../plugin/modules/duplicates');
 
-// An early survey listed fifteen conventions and a later target kept six, dropping the seven REFERRING ones with
-// no reason recorded. They are a different class from a correction notice: a peer review report,
-// a decision letter, a recommendation and a comment are records ABOUT another work rather than
-// corrections to it, so they get their own recogniser and their own finding. Routing them through
+// Six title conventions are correction labels; the seven REFERRING ones are a different class
+// from a correction notice: a peer review report, a decision letter, a recommendation and a
+// comment are records ABOUT another work rather than corrections to it, so they get their own recogniser and their own finding. Routing them through
 // isCorrectionNotice would make the scan tell the user that "Comment on ..." is an erratum.
 //
 // Why it matters, measured on the library copy rather than argued. One pair: an F1000 peer review
@@ -61,8 +60,8 @@ test('every referring convention is recognised, and names which one it is', () =
 // does not. Measured: a bare `^review of` rule matches 28 titles, of which 23 are real review
 // ARTICLES -- so the phrase has an ordinary sense and the rule must see a quoted title or an
 // author list. "Comment on" and "Reply to" have no such sense: all 23 matches of those two
-// patterns were referring records (14 + 9). This read "22 of 22" until a correction -- a figure no run
-// produced, typed between a 20 and a 23.
+// patterns were referring records (14 + 9). An earlier "22 of 22" here came from no run -- it
+// was typed between a 20 and a 23.
 test('CONTROL: a real review article is not a referring record', () => {
   for (const title of [
     'Review of Industrial Robot Stiffness Identification and Modelling',
@@ -147,7 +146,7 @@ test('CONTROL: both commands still accept a real review article', () => {
 
 // The measured pair, reduced to the shape that made it dangerous. A peer review report sharing its
 // parent's abstract reaches the threshold; the recogniser is why it never gets there now, instead
-// of the identifier veto being the only thing standing between it and a merge.
+// of the double-contradiction veto being the only thing standing between it and a merge.
 test('a peer review report never reaches the comparison, with or without a DOI to contradict on', () => {
   const report = (doi) => ({
     key: 'R',

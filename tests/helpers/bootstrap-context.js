@@ -376,7 +376,7 @@ function contextWithPrefs(stored) {
   return context.PaperReconciler;
 }
 
-// The promise the declined-findings store makes is about the SECOND scan, so these drive the command twice against a
+// The promise declining makes is about the SECOND scan, so these drive the command twice against a
 // store that persists between the two.
 function contextWithDeclinedStore(files = {}) {
   const context = makeBootstrapContext();

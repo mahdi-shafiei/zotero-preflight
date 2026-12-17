@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { buildPreviewFieldChanges } = require('../plugin/modules/openalex-update');
 const { acceptsIncomingCreators } = require('../plugin/core/registry');
 
-// The updater had one rule for every field -- fill it when the item's is blank, or
+// Per-field update rules. The updater had one rule for every field -- fill it when the item's is blank, or
 // replace everything if the user turned on showReplacements -- and a two-level risk flag. That is
 // conservative in the sense that it changes little, and wrong in the two cases that matter:
 //
@@ -136,11 +136,11 @@ test('year, volume, issue, pages and abstract are filled only when missing', () 
   assert.equal(build(held, incoming).risk, 'safe', 'nothing is replaced, so nothing to review');
 });
 
-// The field policy names title, authors, venue, year, volume, issue, pages and abstract. The remaining fields
+// The per-field rules name title, authors, venue, year, volume, issue, pages and abstract. The remaining fields
 // have no rule of their own and keep the behaviour they had, which is already the conservative
-// one. The policy's URL rule -- an unpublished preprint keeps its arXiv URL, and only a real publisher
+// one. The cited pipeline's URL rule -- an unpublished preprint keeps its arXiv URL, and only a real publisher
 // DOI earns a doi.org URL -- is NOT implemented here; url stays fill-when-missing.
-test('the fields the policy gives no rule keep fill-when-missing', () => {
+test('the fields with no rule of their own keep fill-when-missing', () => {
   const incoming = { DOI: '10.1/new', url: 'https://example.org/new', journalAbbreviation: 'Phys. Rev. D', publisher: 'APS', language: 'en' };
   const filled = build({}, incoming).fields;
   for (const field of Object.keys(incoming)) assert.equal(filled[field], incoming[field]);

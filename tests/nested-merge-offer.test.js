@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createHealthScan, findDuplicateCandidateGroups } = require('../plugin/core/health');
 const { classifyDuplicateGroup } = require('../plugin/core/duplicate-classes');
 
-// A finding that survived review. A record sits in several buckets, `findDuplicateCandidateGroups`
+// Overlapping merge offers. A record sits in several buckets, `findDuplicateCandidateGroups`
 // dedupes on an EXACT signature, and `{A,B}` and `{A,B,C}` have different signatures -- so both
 // survive and the preview offers two merges over overlapping records.
 //
@@ -15,11 +15,11 @@ const { classifyDuplicateGroup } = require('../plugin/core/duplicate-classes');
 // `assertRegularTopLevelItem` refuses a deleted item, but the preview offered something that
 // cannot succeed.
 //
-// SCOPE, and the retraction below is why it is this narrow. Only the pair where BOTH groups are mergeable is
+// SCOPE, and why it is this narrow. Only the pair where BOTH groups are mergeable is
 // collapsed: the superset merge already does everything the subset would. A mergeable subset whose
 // superset is NOT mergeable is left exactly as it is -- 89 of those on the library copy, and most
 // are right, a same-type pair inside a three-record group that mixes a preprint with its published
-// version. A review filed two of them as a finding and then retracted it after reading the records:
+// version. Two of them were once filed as a finding and retracted after reading the records:
 // they were two copies of one thesis inside a 124-record data defect, and suppressing them would
 // have deleted a real merge.
 //
@@ -59,8 +59,8 @@ const NESTED_VERSIONS = () => [
   record('V3', { title: `${TITLE} with extended benchmarks`, DOI: '10.26434/chemrxiv-2025-abcde-v3', abstractNote: ABSTRACT })
 ];
 
-// The cohort this scope protects: a same-type pair inside a group that also holds a distinct artifact,
-// so the superset is report-only and the pair must keep its own merge offer.
+// The cohort the narrow scope protects: a same-type pair inside a group that also holds a
+// distinct artifact, so the superset is report-only and the pair must keep its own merge offer.
 const PAIR_INSIDE_A_REPORT = () => [
   record('P1', { itemType: 'journalArticle', title: 'Complex valued Kolmogorov Arnold networks', DOI: '10.1000/cvkan', abstractNote: ABSTRACT }),
   record('P2', { itemType: 'journalArticle', title: 'Complex valued Kolmogorov Arnold networks', DOI: '10.1000/cvkan-published', abstractNote: ABSTRACT }),

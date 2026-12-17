@@ -34,8 +34,8 @@ const { comparableFromItem, mergeableFromItem } = require('../plugin/core/health
 //
 // 1. A published record beats a preprint. Losing the published record is the expensive error -- it
 //    is the citable one -- and the preprint's identifiers are carried onto it.
-// 2. The more recently added record beats the older one (decided 2026-12-01). Its DOI and fields are
-//    not lost: `updates` carries whatever it lacks from the others.
+// 2. The more recently added record beats the older one (decided 2026-12-01). Its DOI and fields
+//    are not lost: `updates` carries whatever it lacks from the others.
 // 3. Lexicographic item reference, so the outcome is stable rather than merely different. A field
 //    count is not consulted: more fields filled is no evidence that a record's values are right.
 //
@@ -118,7 +118,7 @@ test('equal on every rule, the first by key survives, whatever its field count',
   assert.equal(survivorInEveryOrder([sparse, full]), 'ASPARSE');
 });
 
-// Stability is the minimum the survivor rule owes: two records that are equally good must not swap survivors
+// Stability is the minimum a survivor rule owes: two records that are equally good must not swap survivors
 // because the user clicked them in a different order.
 test('records of equal quality still yield one stable survivor', () => {
   const a = entry('AAAA', { title: 'T', DOI: '10.1/x' });

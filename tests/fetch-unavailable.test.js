@@ -12,7 +12,7 @@ const { createOpenAlexUpdateRepairPlan } = require('../plugin/modules/openalex-u
 // `node --test` isolates files from each other, so only within-file state needs clearing.
 test.beforeEach(() => resetCircuitBreakers());
 
-// fetchBodyWithRetry never looked at the status: `if (res.ok) return body`, and
+// Unavailable is not absent. fetchBodyWithRetry never looked at the status: `if (res.ok) return body`, and
 // anything else fell through the retry loop to null. So an offline, rate-limited or erroring
 // OpenAlex returned exactly what a reachable-but-empty OpenAlex returns, and
 // fetchOpenAlexMetadataForItem mapped both to null -- whereupon the updater reported "No OpenAlex
@@ -88,7 +88,7 @@ test('a transient status is retried and then reported as unavailable', async () 
   }
 });
 
-// A 429 is unavailability that retrying makes worse: measured against
+// Rate limits. A 429 is unavailability that retrying makes worse: measured against
 // export.arxiv.org on 2026-11-08, the throttle answers with a 14-byte HTML body, from the CDN
 // rather than the API, and carries NO Retry-After -- so there is nothing to wait for and no stated
 // time to wait. The plugin issues these requests one at a time (the OpenAlex updater awaits each
@@ -97,7 +97,7 @@ test('a transient status is retried and then reported as unavailable', async () 
 // Across a library-sized scan the retries are what hold the throttle open.
 //
 // It is NOT terminal in the sense a 404 is. Returning null here would re-create exactly the defect
-// an earlier change fixed: the user would be told their library needs nothing.
+// this fixed: the user would be told their library needs nothing.
 test('a rate limit is reported as unavailable on the first attempt, without retrying', async () => {
   const fetcher = countingFetch(429);
   await assert.rejects(

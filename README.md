@@ -30,8 +30,11 @@ scan -> repair plan -> preview: you select changes -> apply the selected ones ->
   applied. Fix them by hand, or dismiss them.
 - Filters by category, risk and text narrow the list. A filter only hides rows: a selected row it
   hides stays selected, is counted, and is applied.
-- **Cancel** writes nothing. **Dismiss Selected** stops the selected findings being reported again;
-  dismissals are kept in a file in Zotero's data directory and are not synced.
+- **Cancel** writes nothing. To stop a finding being proposed again, select a row and tick
+  **Dismiss this finding** in its detail pane; **Dismiss Selected** records those dismissals and
+  applies nothing, and **Apply Selected** records them along with the changes. Dismissed findings
+  reappear under **Previously dismissed**, where **Restore this finding** brings one back.
+  Dismissals are kept in a file in Zotero's data directory and are not synced.
 - Each applied change is its own entry in Zotero's **Edit → Undo**; a duplicate merge is one entry.
   Undoing a duplicate merge moves its "Values from merged records" note to the Trash, and undoing
   the filing that created the "Paper Reconciler Review" collection moves that collection to the
@@ -41,16 +44,14 @@ scan -> repair plan -> preview: you select changes -> apply the selected ones ->
 ## Compatibility and installation
 
 Paper Reconciler supports **Zotero 10.0** (`strict_min_version` 10.0, `strict_max_version`
-10.0.\*). Zotero 9 is not supported; [v0.1.1](https://github.com/mahdi-shafiei/paper-reconciler/releases/tag/v0.1.1)
-is the last release built for it.
+10.0.\*). Zotero 9 is not supported; [v0.1.1](https://github.com/mahdi-shafiei/paper-reconciler/tree/v0.1.1)
+is the last version built for it.
 
 To install:
 
 1. Download `paper-reconciler.xpi` from the
    [latest release](https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/paper-reconciler.xpi).
-   While this repository is private, downloading release assets requires repository access (signed
-   in to GitHub in your browser, or via `gh release download`). In Firefox, right-click the link
-   and choose **Save Link As…**, or Firefox tries to install it.
+   In Firefox, right-click the link and choose **Save Link As…**, or Firefox tries to install it.
 2. In Zotero, open **Tools → Plugins**, then the gear menu → **Install Plugin From File…**, and pick
    that file.
 3. Right-click any record and open **Paper Reconciler**.
@@ -84,28 +85,57 @@ The [usage guide](docs/guides/usage.md) shows each command and the preview.
 A health scan reports findings in seven categories, and proposes a repair where one is safe to offer:
 
 - **Metadata:** DOIs that need normalising or can be recovered from a URL, missing DOIs for item
-  types that carry one, `doi.org` links to an arXiv DOI (repaired to the arXiv page), and preprints
-  that have a published version. Reported only: DOIs that carry the tail of a publisher URL, DOIs
-  that disagree with the record's own link (a Nature article link included), DOIs under Crossref's
-  test prefix `10.5555`, which name no real work, records that share one link but carry DOIs of
-  different works, and titles that start with a year left by a list ("2017. ...").
+  types that carry one, an ISBN or patent number that can be recovered from the record, a site
+  name left at the end of a title, and `doi.org` links to an arXiv DOI (repaired to the arXiv
+  page). Reported only: malformed DOIs and ISBNs; DOIs that carry the tail of a publisher URL;
+  DOIs that disagree with the record's own link (a Nature article link included); DOIs under
+  Crossref's test prefix `10.5555`, which name no real work; records that share one link but carry
+  DOIs of different works; a stored OpenAlex DOI that differs from the record's; missing titles,
+  dates and venues; incomplete patent records; titles that start with a year left by a list
+  ("2017. ..."); and a published record whose URL or DOI still points at a preprint server.
 - **Duplicates:** records that share a DOI, an arXiv id, a title and year, or a long abstract,
-  scored and grouped. Correction notices and supplementary deposits share a title with their
-  article, so they are reported and never merged, and so is a group in which a record's own link
-  names a different work than its DOI.
+  scored and grouped. Some records share a title or abstract with another work without being a
+  copy of it, so they are reported and never merged: correction notices, supplementary deposits,
+  and records about another work, such as a review report or a comment. A group is also reported
+  instead of offered as a merge when its records are different artifacts of one work (a paper and
+  its software or dataset), when one record's item type is wrong or the types differ, when one
+  identifier is shared by more records than any set of duplicates could hold, when the groups that
+  share records add up to more than one merge can hold, or when a record's own link names a
+  different work than its DOI. **Reconcile Duplicates** offers to correct an item type that a
+  record's own identifier contradicts, so the group can be merged on the next run.
 - **Merges:** a preprint beside its published version, offered as the preprint merged into the
   published record, which keeps its type. It is safe only when a registrar states the preprint is
   a version of the published record and each record is its own DOI's paper.
-- **Attachments:** missing files, missing or short full-text indexes, and duplicate PDFs.
-- **Tags:** tags that differ only in case or spacing, and noisy tags.
-- **Citation keys:** missing keys, and records whose Citation Key field and `Citation Key:` line
-  in Extra disagree. Keys are read from and written to Zotero 10's native Citation Key field.
-- **Organization:** unfiled items, import-inbox candidates and standalone attachments.
+- **Attachments:** missing files, missing or short full-text indexes, duplicate PDFs, records with
+  no PDF, and records with several PDFs that are not duplicates.
+- **Tags:** empty tags, tags that differ only in case or spacing, near-duplicate variants that
+  differ in punctuation, tags that look like a URL or DOI, and automatic tags.
+- **Citation keys:** missing, malformed and duplicate keys, and records whose Citation Key field
+  and `Citation Key:` line in Extra disagree or repeat each other. Keys are read from and written
+  to Zotero 10's native Citation Key field.
+- **Organization:** unfiled items, import-inbox candidates, standalone PDFs and other standalone
+  attachments.
 
 Preprints are recognised from 15 servers: arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research
 Square, Authorea, HAL, Zenodo, OSF, SSRN, Preprints.org, Qeios, PeerJ Preprints and SciELO
-Preprints. Metadata comes from the arXiv API, Crossref and OpenAlex, and from USPTO for US patents
-when its API key is set.
+Preprints. Metadata comes from the arXiv API, Crossref, DataCite and OpenAlex, and from USPTO for
+US patents when its API key is set.
+
+## What leaves your computer
+
+There is no telemetry. The plugin sends a request only to the services below, and only to look a
+record up:
+
+| Service | What is sent | When |
+| --- | --- | --- |
+| Crossref and DataCite | the DOIs of the records in each duplicate group offered as a merge | a scan or **Reconcile Duplicates**, to decide which record a merge keeps and whether it is safe |
+| arXiv API, Crossref and OpenAlex | each selected record's arXiv id or DOI | **Reconcile Duplicates**, before grouping |
+| OpenAlex | each selected record's DOI, or its title and year when it has none | **Update Metadata from OpenAlex** |
+| USPTO | a US patent's number | **Update Metadata from OpenAlex**, only when a USPTO API key is set |
+| doi.org | each selected record's DOI | **Check DOI Registration** |
+
+The OpenAlex and USPTO API keys are stored in Zotero's settings and sent only to their own service,
+in a request header.
 
 ## Built for large libraries
 
@@ -147,20 +177,27 @@ bash scripts/run-zotero-e2e.sh  # seeded end-to-end run in a real Zotero (dispos
 ```
 
 The smoke and e2e scripts launch Zotero Desktop. **Never point them at your own profile or
-library.** They refuse a profile that is not empty and a data directory outside it, and the e2e
-script also requires a profile named `paper-reconciler-e2e.*` or `paper-reconciler-e2e-*`. The
-hosted workflows below run them on a throwaway runner.
+library.** Before launching, each refuses a profile that is not empty or not named for it
+(`paper-reconciler-smoke.*` or `paper-reconciler-e2e.*`, with `-` also accepted after the prefix),
+a data directory outside that profile, and any running Zotero from the same installation, so
+close Zotero first. They run headless under `xvfb-run` when it is installed. The hosted workflows
+below run them on a throwaway runner.
 
 Layout:
 
+- `plugin/manifest.json` — the add-on id, version and supported Zotero versions
 - `plugin/core/` — pure, testable domain logic, independent of Zotero
 - `plugin/modules/` — Zotero adapters around the core logic, including the e2e driver
 - `plugin/bootstrap.js` — plugin lifecycle, menus and command orchestration
 - `plugin/prefs.js` and `plugin/preferences.xhtml` — setting defaults and the settings pane
 - `plugin/chrome/content/` — the progress and repair-plan preview dialogs
 - `plugin/locale/` — Fluent strings for menus and undo labels
-- `scripts/` — packaging, XPI verification, smoke and e2e drivers
+- `plugin/icons/` — the plugin icon
+- `scripts/` — packaging, XPI verification, smoke and e2e drivers; `scripts/lib/` holds the
+  disposable-profile checks they share
 - `tests/` — the Node test suite
+- `tools/lint/` — the pinned linter, kept outside the root package so nothing reaches the XPI
+- `.github/workflows/` — the CI, release, smoke and e2e workflows below
 - `docs/guides/` — the setup and usage guides
 
 ## CI/CD
@@ -192,3 +229,22 @@ Layout:
 ## Changelog
 
 Project history is in [CHANGELOG.md](CHANGELOG.md). This README describes the plugin as it is now.
+
+## Reporting a problem
+
+Open an [issue](https://github.com/mahdi-shafiei/paper-reconciler/issues) with your Zotero version,
+the plugin version, the command you ran, and what the preview or progress window showed. A Zotero
+debug log (**Help → Debug Output Logging**) helps; check it for anything private before attaching
+it.
+
+## License
+
+Copyright © 2026 Mahdi Shafiei.
+
+Paper Reconciler is free software: you can redistribute it and/or modify it under the terms of the
+[GNU Affero General Public License](LICENSE), version 3 or (at your option) any later version.
+
+Two functions are derived from Zotero, which is Copyright © Corporation for Digital Scholarship
+and distributed under the same license: the ISBN check in `plugin/core/health.js` (from
+`Zotero.Utilities.cleanISBN`) and `moveRelations` in `plugin/bootstrap.js` (from Zotero's
+`mergeItems.mjs`). Each carries a notice where it is defined.

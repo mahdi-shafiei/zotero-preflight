@@ -52,7 +52,7 @@ test('every preference the code reads is declared', () => {
   assert.deepEqual(undeclared, [], `read by bootstrap with no default: ${undeclared.join(', ')}`);
 });
 
-// An earlier defect, stated as a check: a preference nobody reads and nobody can set is a control
+// The dead-preference defect, stated as a check: a preference nobody reads and nobody can set is a control
 // that does nothing, and the pane is where a user goes to believe otherwise.
 test('no preference is declared that nothing reads and nothing exposes', () => {
   const pane = panePrefs();
@@ -61,7 +61,7 @@ test('no preference is declared that nothing reads and nothing exposes', () => {
   assert.deepEqual(dead, [], `declared but neither read nor exposed: ${dead.join(', ')}`);
 });
 
-// The remaining direction, and the one a review found open: the three existing checks are subset
+// The remaining direction, and the one that was found open: the three existing checks are subset
 // relations, and `no preference is declared that nothing reads and nothing exposes` is an OR -- so
 // a preference that is READ but absent from the pane satisfies every one of them. `arxivConcurrency`
 // did exactly that: declared, read by onReconcileSelectedItems, and settable nowhere a user looks,

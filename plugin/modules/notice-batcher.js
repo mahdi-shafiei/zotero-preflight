@@ -22,8 +22,7 @@
  *
  * Each of them paid one full re-sort of all 184,918 rows per item it announced, so the lever was
  * never *when* the notices went out but *how many* there were. The cost of delivering once is that
- * the list does not update until the apply ends; the progress window is the feedback during it
- * as it runs.
+ * the list does not update until the apply ends; the progress window is the feedback during it.
  *
  * @param {object} options deliver, async (queues, trigger) => void, which hands the held queues to
  *   the host

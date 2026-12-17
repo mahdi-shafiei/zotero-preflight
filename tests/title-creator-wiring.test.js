@@ -6,7 +6,7 @@ const { findDuplicateGroups } = require('../plugin/modules/duplicates');
 const { fingerprintItem } = require('../plugin/core/duplicates');
 
 // The title route reads creators and an ISBN off the comparable, and the comparable did not carry
-// either. Without this the route is reachable only from a test -- an earlier defect exactly: a
+// either. Without this the route is reachable only from a test -- exactly the defect of a
 // capability with no caller, which reads from the outside as the evidence never being there.
 
 const creator = (lastName, firstName = '', fieldMode = 0) => ({ lastName, firstName, fieldMode, creatorType: 'author' });

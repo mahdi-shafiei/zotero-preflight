@@ -109,12 +109,12 @@ async function seedDisposableDuplicatePair(rootContext) {
   return seeded;
 }
 
-// A pair that groups ONLY on title and an agreeing creator, with no identifier
-// anywhere -- the one shape no unit test can establish.
+// A pair that groups ONLY on title and an agreeing creator, with no identifier anywhere -- the
+// one shape no unit test can establish.
 //
-// Neither of the other host legs reaches that route: the duplicates leg seeds
-// two items carrying the same DOI, so the group forms on the DOI route and the titles and creators
-// are never load-bearing. Every creator in every unit test is a hand-written fake.
+// Neither of the other host legs reaches that route: the duplicates leg seeds two items carrying
+// the same DOI, so the group forms on the DOI route and the titles and creators are never
+// load-bearing. Every creator in every unit test is a hand-written fake.
 //
 // What only the host can answer is the ROUND TRIP. `setCreators` is given API JSON here --
 // `{firstName, lastName, creatorType}` -- and Zotero stores it internally, where
@@ -212,9 +212,10 @@ async function readTitleCreatorScan(rootContext, items) {
   };
 }
 
-// The duplicate-set bound in the host. MAX_DUPLICATE_SET_SIZE is 10, so eleven is the first size a shared value cannot
-// explain -- and the group one record smaller comes back MERGEABLE from the same seed, through the
-// same route, which is what makes this leg's report meaningful rather than merely empty.
+// A value shared by implausibly many records is not a duplicate key, checked in the host.
+// MAX_DUPLICATE_SET_SIZE is 10, so eleven is the first size a shared value cannot explain -- and
+// the group one record smaller comes back MERGEABLE from the same seed, through the same route,
+// which is what makes this leg's report meaningful rather than merely empty.
 //
 // Measured: 113 of this library's records carry one arXiv DOI and produced 112 tier-1 proposals
 // before the rule existed. Nothing in the host had ever grouped more than two seeded items.
@@ -282,10 +283,11 @@ function sharedKeyEvidenceOf(issue) {
   };
 }
 
-// The abstract rule in the host. The pair reaches the threshold on an identical abstract alone while contradicting
-// on BOTH title and identifier -- the shape measured 27 times on the library, 24 of them false
-// merges. The abstract must clear the 80-character discriminating floor: below it the route is not
-// taken at all and the leg would be measuring nothing. Measured normalized length: 120.
+// An abstract match contradicted by title and identifier is withheld, checked in the host. The
+// pair reaches the threshold on an identical abstract alone while contradicting on BOTH title and
+// identifier -- the shape measured 27 times on the library, 24 of them false merges. The abstract
+// must clear the 80-character discriminating floor: below it the route is not taken at all and
+// the leg would be measuring nothing. Measured normalized length: 120.
 const CONTRADICTION_ABSTRACT = 'A boilerplate abstract, long enough to be discriminating, reused '
   + 'verbatim on two records that are not the same work at all.';
 const CONTRADICTION_TITLES = Object.freeze([
@@ -359,13 +361,14 @@ async function readContradictionOutcome(rootContext, items, createDuplicatePlan)
   };
 }
 
-// Preprint linkage, in the host, in one seed. The preprint carries openRxiv's 10.64898 prefix and NO
-// venue and no locator, so its own DOI is the only thing that can make it read as a preprint;
-// measured, an unrecognised prefix means the pair does not group at all, because both sides then
-// read as published and their conflicting DOIs veto the title route.
+// Preprint-to-published linkage and openRxiv's prefix, both in the host, in one seed. The preprint
+// carries openRxiv's 10.64898 prefix and NO venue and no locator, so its own DOI is the only thing
+// that can make it read as a preprint; measured, an unrecognised prefix means the pair does not
+// group at all, because both sides then read as published and their conflicting DOIs veto the
+// title route.
 //
-// They group on title and an agreeing creator -- the title route -- since their DOIs necessarily
-// differ: a preprint and its published version are SUPPOSED to carry different identifiers.
+// They group on title and an agreeing creator, since their DOIs necessarily differ: a preprint
+// and its published version are SUPPOSED to carry different identifiers.
 const LINKAGE_TITLE = 'Paper Reconciler Disposable E2E Preprint Beside Its Published Version';
 const LINKAGE_AUTHOR = { firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' };
 const LINKAGE_PREPRINT_DOI = '10.64898/paper-reconciler-e2e-openrxiv';

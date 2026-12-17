@@ -25,7 +25,7 @@ function item(fields) {
 
 const groupCount = (...items) => findDuplicateCandidateGroups(items).length;
 
-// The defect this change exists to fix, measured in the audit: markup in an abstract broke
+// The defect this change exists to fix, measured on a real library: markup in an abstract broke
 // duplicate detection twice over -- the `abstract:` bucket key is built from the normalized
 // length plus its hash, so the pair never shared a bucket, and the abstract weight would not
 // have matched if it had. Structured abstracts are where the markup is.
@@ -56,8 +56,8 @@ test('inline markup in an abstract groups with its unmarked twin', () => {
 // The guard on the fix itself. Stripping markup makes two titles compare equal that did not
 // before, so it must not become a new route to a merge on its own.
 //
-// `item()` above gives every record the same creator, and the title route made an equal discriminating title
-// plus one agreeing creator a route to a group. These two tests are about MARKUP, so they now
+// `item()` above gives every record the same creator, and an equal discriminating title plus
+// one agreeing creator is a route to a group. These two tests are about MARKUP, so they now
 // withhold the creator agreement: otherwise they measure the title route and say nothing about
 // markup, which is what they are for. The arithmetic they used to rest on -- title (6) plus year
 // (2) is 8, under the threshold of 10 -- still holds and is still the only thing markup can
@@ -113,7 +113,7 @@ test('two items titled only "Preface" do not group on title and year', () => {
   assert.equal(groupCount(first, second), 0);
 });
 
-// The length thresholds the audit flagged. An abstract that is mostly markup falls below
+// The length thresholds a review flagged. An abstract that is mostly markup falls below
 // ABSTRACT_INDEX_MIN_LENGTH once stripped and loses its bucket key -- which is the threshold
 // doing its job, not a regression: a 30-character abstract is not a safe merge fingerprint.
 test('a short abstract padded with markup does not become a merge fingerprint', () => {

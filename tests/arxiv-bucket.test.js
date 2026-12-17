@@ -23,8 +23,8 @@ const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context
 // gained, 0 genuinely lost (4 absorbed whole into a larger group, 1 split across several), coverage
 // 13,411 -> 13,627 records. Of the 159, 90 are mergeable; the other 69 are report-only.
 //
-// This read 7,302 / 462 / 14,232 / 95 / 367 until the arXiv-id provenance rule landed, measured on the
-// same library before prose-derived ids were dropped. The instrument, and why "before" is this
+// This read 7,302 / 462 / 14,232 / 95 / 367 until arXiv ids written in prose stopped being read
+// as a record's own, measured on the same library before prose-derived ids were dropped. The instrument, and why "before" is this
 // tree minus one line rather than an earlier commit, is beside the field itself in
 // plugin/bootstrap.js -- stated once there rather than twice, since a figure copied into two files
 // is a figure that will be corrected in one.
@@ -101,8 +101,8 @@ test('CONTROL: the same pair with the id withheld is not grouped at all', () => 
   );
 });
 
-// The contract the defect actually broke. Two commands over one library disagreeing is the class
-// earlier fixes closed elsewhere, so the fix is stated as agreement rather than as a bucket key.
+// The contract the defect actually broke. Two commands over one library disagreeing is a class
+// of defect fixed elsewhere too, so the fix is stated as agreement rather than as a bucket key.
 test('both commands now see the same arXiv id, which is the disagreement that was the defect', () => {
   const live = (one) => ({
     ...one,

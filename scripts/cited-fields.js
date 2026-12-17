@@ -31,10 +31,10 @@ const EVENT_PLACE_TYPES = new Set(['audioRecording', 'presentation', 'videoRecor
 
 // Required by a majority of the standards that cover the type and could be read, while a minority
 // of the styles prints them (two have no CSL mapping, so no style can). Sources: ANSI/NISO
-// Z39.29-2005 (R2010) sections 4.2.3.2 and 4.2.7, the IEEE Reference Guide V 3.28.2025 sections II.C, II.L and
-// II.O, NLM's formatted samples #25 and #28, FORCE11 Software Citation Principles Table 2, Cite
-// Them Right (Newcastle 2025 sheet), ISO 690:2021 as read through ČSN ISO 690:2022 (citace.com) and
-// MLA's patent guidance.
+// Z39.29-2005 (R2010) sections 4.2.3.2 and 4.2.7, the IEEE Reference Guide V 3.28.2025 sections
+// II.C, II.L and II.O, NLM's formatted samples #25 and #28, FORCE11 Software Citation Principles
+// Table 2, Cite Them Right (Newcastle 2025 sheet), ISO 690:2021 as read through ČSN ISO 690:2022
+// (citace.com) and MLA's patent guidance.
 const STANDARDS_REQUIRED = Object.freeze({
   conferencePaper: Object.freeze({ conferenceName: 'NISO, NLM, IEEE and Cite Them Right; ISO when not in the title' }),
   computerProgram: Object.freeze({ versionNumber: 'NISO, NLM, IEEE and FORCE11; APA and DataCite if applicable' }),

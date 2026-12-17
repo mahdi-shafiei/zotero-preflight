@@ -16,8 +16,8 @@ const {
 // only merging is not -- so these sets are shown to the user and cannot be acted on.
 //
 // This module says what a group IS. It does not decide what to write: the TIER it reports is what
-// the plan builder gates a write on, which is the requirement that an authority settle a
-// question the registries can answer rather than a heuristic guessing it.
+// the plan builder gates a write on: where a registry can answer, a heuristic must not decide, so
+// an authority settles a question the registries can answer rather than a heuristic guessing it.
 //
 //   tier 1 REGISTRAR  the record's own DOI prefix was minted by a preprint server's registrar.
 //                     That is the registrar stating what the identifier is, not an inference.
@@ -39,7 +39,7 @@ test('a registrar DOI prefix is tier 1, whatever the declared type says', () => 
   assert.match(verdict.why.join(' '), /registrar/i);
 });
 
-// The distinction the audit forced. Library-wide, 3,654 records typed journalArticle or
+// The distinction that decides the repair. Library-wide, 3,654 records typed journalArticle or
 // conferencePaper carry a preprint-registrar DOI -- but 2,017 of them also carry a real venue,
 // volume or pages. Those are published papers holding the arXiv DOI the user captured: the TYPE is
 // right and the DOI is the preprint's, which is the opposite repair. Only the 1,637 with no
@@ -238,8 +238,8 @@ test('CONTROL: no type change is proposed that targets the declared type', () =>
 // supplier handed over. Zotero stores a DOI in several forms -- bare, `doi:`-prefixed, or as a
 // doi.org URL, in any case -- and a registry answers in its own. So BOTH sides have to go through
 // one key function, or the set silently never matches and tier 2 reports instead of proposing,
-// which is the defect this work exists to fix. A mismatch here is invisible: it looks exactly
-// like "no registry knew".
+// which is the defect this work exists to fix: a registry-linked pair reported, never offered. A
+// mismatch here is invisible: it looks exactly like "no registry knew".
 const linkedPair = (itemDoi, setDoi) => classifyDuplicateGroup([
   item('preprint', { key: 'A', DOI: '10.48550/arXiv.2009.04544' }),
   item('journalArticle', { key: 'B', DOI: itemDoi, publicationTitle: 'Journal of Computational Physics' })

@@ -9,7 +9,7 @@ const { runSubScript } = require('./helpers/bootstrap-context');
 // A record's own link and its DOI are two witnesses to which paper it is, and nothing compared
 // them: the url and extra were read for a DOI only when the DOI field was blank (recoverableDoi).
 //
-// The 2026-11-29 audit of 1,870 library records a pipeline had resolved by title found 75 holding
+// A 2026-11-29 review of 1,870 library records a pipeline had resolved by title found 75 holding
 // another paper's DOI, and the record's own link was the evidence that exposed them -- it
 // confirmed 1,115 records and contradicted the wrong ones where a title check, by construction,
 // could not: the resolver had written the wrong paper's title too. Two of them, as they stood
@@ -50,7 +50,7 @@ test('an arXiv id in the link that differs from the record\'s arXiv DOI is a con
   assert.equal(conflict.kind, 'arxiv');
 });
 
-// The noise an earlier review listed, and the shapes the audit confirmed, all read as agreement.
+// The noise seen in real records, and the shapes confirmed as agreeing, all read as agreement.
 const AGREEING = [
   ['the DOI\'s own doi.org link', { DOI: '10.1038/s41586-021-03819-2', url: 'https://doi.org/10.1038/s41586-021-03819-2' }],
   ['a publisher url embedding the DOI with a viewer tail', { DOI: '10.1101/2020.01.14.905760', url: 'https://www.biorxiv.org/content/10.1101/2020.01.14.905760v1.full' }],

@@ -13,8 +13,8 @@ const path = require('node:path');
 //
 // The rule enforced here is NOT "every exported function is documented". That was measured first
 // and rejected: 88 of 157 exported functions have no docstring, so the rule would have to ship with
-// a baseline of 88 exceptions -- and a baseline equal to today's measurement is the snapshot
-// wearing a cap's clothes that a real limit must never be, fixable only by ratcheting.
+// a baseline of 88 exceptions -- and a baseline equal to today's measurement is a snapshot, not a
+// limit, fixable only by ratcheting.
 //
 // What IS enforced is the defect's own class, which needs no baseline: **a block that documents
 // parameters must document the function it sits above.** Two ways it can fail, and the first draft
@@ -164,10 +164,10 @@ function undocumentedExports(files) {
   return { missing, located };
 }
 
-// An audit found 88 undocumented exported functions and did not enforce the docstring rule, because the rule
-// could only have shipped with a baseline of 88 exceptions -- the snapshot wearing a cap's clothes
-// that a real limit must never be. The 91 docstrings are written now, so the rule needs no baseline
-// and this is the check that audit could not add.
+// 88 exported functions were measured undocumented, and "every exported function is documented"
+// was not enforced then, because it could only have shipped with a baseline of 88 exceptions -- a
+// snapshot, not a limit. The 91 docstrings are written now, so the rule needs no baseline and this
+// check enforces it.
 test('CONTROL: the export scan locates every exported function', () => {
   const { located } = undocumentedExports();
   assert.ok(located >= 150, `expected to locate most of the API, located ${located}`);

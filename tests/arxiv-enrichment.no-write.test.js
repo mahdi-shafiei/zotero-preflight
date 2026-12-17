@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { enrichArxivMetadata } = require('../plugin/modules/arxiv');
 const { findDuplicateGroups, buildMergePlans, zoteroItemToComparable } = require('../plugin/modules/duplicates');
 
-// Found while tracing the published-DOI change's blast radius, and it is why that change waited for this.
+// Found while tracing what wiring arXiv's published DOI into the comparison would touch, and it is
+// why that change could not land before this.
 //
 // The arXiv enrichment ran `item.setField(field, value)` for every field it resolved, on the live
 // Zotero item, BEFORE any preview existed. Reconcile Duplicates then showed a merge preview listing

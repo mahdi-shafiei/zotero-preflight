@@ -5,7 +5,7 @@ const { isPreprintDoi, preprintSourceFromDoi, PREPRINT_SOURCES } = require('../p
 const { recordVerdict, EVIDENCE_TIERS, classifyDuplicateGroup } = require('../plugin/core/duplicate-classes');
 const { conflictsOnPublishedIdentifier, isTitleAndCreatorMatch } = require('../plugin/core/duplicates');
 
-// The identifier veto left two registrars unsettled and refused to guess them. They were checked at the registrar,
+// These prefixes were left unsettled rather than guessed. They were checked at the registrar,
 // and the answers decided three of them against being added.
 //
 //   10.64898   openRxiv (Crossref member 54368). 60 sampled works are all `posted-content` /
@@ -16,11 +16,11 @@ const { conflictsOnPublishedIdentifier, isTitleAndCreatorMatch } = require('../p
 //              PREFIX cannot say which. Not added -- and only 1 record in the library carries it,
 //              which is not enough to justify a suffix mechanism the model does not have.
 //   10.25934   Vivli. resourceTypeGeneral `Project`, resourceType `Data Request`. Not a preprint
-//              server at all, so the identifier veto splitting its two same-titled records was right.
+//              server at all, so splitting its two same-titled records was right.
 //   10.25949   Macquarie University. `Dissertation` / `Thesis` -- an institutional repository.
 //   10.57844   Astera Institute. `Other` / `Article`, not a preprint. 124 of its 137 records here
 //              are TYPED preprint, which is the Zotero Connector guessing, not the registrar
-//              saying so -- exactly the signal an earlier audit showed cannot be trusted.
+//              saying so -- and a record's own item type is not evidence of what the work is.
 //
 // The library's own itemType is what nominated these; the registrar is what settled them. Four of
 // the five nominations were wrong, which is the whole reason the rule is to ask the registrar.
@@ -100,7 +100,7 @@ test('an openRxiv preprint beside its published record is now the preprintAndPub
   assert.equal(group.mergeable, false);
 });
 
-// An earlier measurement found this pair shape the commonest thing a DOI veto would have broken. With the
+// This pair shape was measured as the commonest thing a DOI veto would have broken. With the
 // prefix recognised they do not conflict at all, so neither veto can reach them.
 test('two openRxiv DOIs, one a full-text variant, no longer read as conflicting publications', () => {
   const fp = (doi) => ({ doi, isbn: '', year: '', title: 'a discriminating title here', arxivId: '' });
@@ -110,14 +110,14 @@ test('two openRxiv DOIs, one a full-text variant, no longer read as conflicting 
   );
 });
 
-// The consequence the prefix change shipped and did not record: recognising a prefix WIDENS the title
+// The consequence of recognising a prefix, unrecorded when it shipped: it WIDENS the title
 // route, because `isPreprintDoi` is read by `conflictsOnPublishedIdentifier` and by
 // `yearsTooFarApart`, and `isTitleAndCreatorMatch` consults both. So every pair carrying such a
 // DOI loses two vetoes at once.
 //
 // Measured on the library copy, one instrument held constant across three trees: the title route
-// groups 5,983 pairs at the two earlier trees and 6,082 from `5207f28` -- **+99 pairs, +43 of them same-type
-// and so mergeable** -- and 185 of today's pairs have a 10.64898 DOI on one side.
+// groups 5,983 pairs before the openRxiv prefix was recognised and 6,082 from `5207f28` -- **+99
+// pairs, +43 of them same-type and so mergeable** -- and 185 of today's pairs have a 10.64898 DOI on one side.
 //
 // The existing test above covers TWO openRxiv DOIs. The shape that actually removed the veto for
 // those 185 is ONE openRxiv DOI beside a published one, and nothing covered it. This is a
@@ -160,8 +160,9 @@ test('CONTROL: two published DOIs still conflict, so the title route still vetoe
   assert.equal(isTitleAndCreatorMatch(left, right), false);
 });
 
-// And the year veto, the second of the two the prefix removed: a preprint explains a gap of more than one
-// year, so the same pair groups across a three-year gap where two published records would not.
+// And the year veto, the second of the two a recognised prefix removes: a preprint explains a gap
+// of more than one year, so the same pair groups across a three-year gap where two published
+// records would not.
 test('the year veto is the other one a recognised prefix removes', () => {
   const preprint = { ...titleRoutePair('10.64898/2026.05.20.726735'), year: '2023' };
   const published = titleRoutePair('10.1038/s41586-025-08628-5');

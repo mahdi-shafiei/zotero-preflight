@@ -6,9 +6,9 @@ const { classifyDuplicateGroup, duplicateClassWording } = require('../plugin/cor
 
 // A shared DOI is worth 10 against a threshold of 10, so it groups two records on sight,
 // and the pair-sized case -- two different papers carrying one DOI -- was once left as an
-// upstream data problem with nothing to do here. The 2026-11-29 audit of 1,870 records a DOI
+// upstream data problem with nothing to do here. A 2026-11-29 review of 1,870 records a DOI
 // pipeline resolved by title is that case at scale: 75 records held another paper's DOI. Measured
-// at 1b40743 through createHealthScan, the audit's list record "Seurat" (link: Stuart 2019, Cell)
+// at 1b40743 through createHealthScan, the reviewed list record "Seurat" (link: Stuart 2019, Cell)
 // beside the genuine SEURAT 2010 paper whose DOI it carried: one group, class sameType, MERGEABLE,
 // offered as `review: mergeDuplicateItems` -- a row identical to a real duplicate's.
 //
@@ -39,7 +39,7 @@ const MERGEABLE_PAIR = () => [
 
 const mergeActions = (plan) => plan.actions.filter((action) => action.changes.some((change) => change.kind === 'mergeDuplicateItems'));
 
-test('CONTROL: the audit pair still forms one group, so the class below is measuring something', () => {
+test('CONTROL: the reviewed pair still forms one group, so the class below is measuring something', () => {
   assert.equal(findDuplicateCandidateGroups([LIST_RECORD(), GENUINE()]).length, 1);
 });
 

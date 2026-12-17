@@ -9,8 +9,8 @@ const { normalizeComparableTitle, isHighConfidenceTitleMatch } = require('../plu
 //   1. It reduced to [a-z0-9], so a title in any non-Latin script became the empty string and the
 //      gate rejected even two IDENTICAL Chinese titles -- an item with no DOI could never be
 //      matched, and was reported as having no OpenAlex record. It fails closed, so this is a
-//      capability gap rather than a hazard, but it is the markup defect's shape for script instead of
-//      markup.
+//      capability gap rather than a hazard, but it is the markup defect's shape for script
+//      instead of markup.
 //   2. It did not fold. So even keeping every script would have left "Méthodes" failing to match
 //      "Methodes", and CO₂ failing to match CO2, in the gate -- while duplicate detection, which
 //      uses the shared normalizer, matches them. The two halves of the plugin disagreed about

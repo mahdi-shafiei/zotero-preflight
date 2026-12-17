@@ -753,10 +753,10 @@ test('CONTROL: the extractor finds the report program, and a broken one would no
 // --- the machine lock -------------------------------------------------------------------------
 //
 // A measurement needs the machine to itself and the load check cannot give it that: it reports the
-// machine's state at launch, and another session's job starting a second later is invisible to it.
+// machine's state at launch, and another job starting a second later is invisible to it.
 // An earlier leg passed that check and was still refused by its own in-run controls. So the
-// benchmark takes the kernel's advisory lock that heavy jobs take shared
-// on the machine, and exit 75 is the lock's code for "someone else has it".
+// benchmark takes an advisory lock (`flock`) that cooperating heavy jobs take shared, and exits 75
+// (EX_TEMPFAIL) when someone else holds it.
 
 test('the benchmark holds the machine lock for the whole run, not only at its start', (t) => {
   // The point of the lock is that another session's job cannot START inside the window, so a check

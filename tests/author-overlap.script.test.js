@@ -88,8 +88,8 @@ test('CONTROL: Latin behaviour is unchanged in both directions', () => {
 
 // Genuinely absent information must still not block: that rule is correct, it was only being
 // reached for the wrong reason. It holds for a title specific enough to identify a work, which
-// this one is. Below isDiscriminatingTitle's floor absent names no longer pass -- the 2026-11-29
-// audit's "SPADE" case -- and tests/title-gate-short-titles.test.js holds that half.
+// this one is. Below isDiscriminatingTitle's floor absent names no longer pass -- the "SPADE"
+// case of a 2026-11-29 review -- and tests/title-gate-short-titles.test.js holds that half.
 test('CONTROL: an item with no creators, or a work with no authorships, still matches', () => {
   const title = 'Hydrogen exchange rates in algae';
   assert.equal(isHighConfidenceTitleMatch(ITEM(title, []), WORK(title, ['Kaiming He'])), true);

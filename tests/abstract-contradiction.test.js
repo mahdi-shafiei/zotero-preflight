@@ -7,11 +7,11 @@ const {
   contradictsOnTitleAndIdentifier
 } = require('../plugin/core/duplicates');
 
-// An open item from an earlier audit, and the investigation changed what the fix is.
+// Investigating this route changed what the fix is.
 //
 // `abstract` is weighted 10 against a threshold of 10, so an identical discriminating abstract
-// groups a pair on its own, with no rejection step of any kind. The audit recorded that as "326 pairs
-// sharing an abstract while carrying two different published DOIs" and proposed applying
+// groups a pair on its own, with no rejection step of any kind. It was first recorded as "326 pairs
+// sharing an abstract while carrying two different published DOIs", with a proposal to apply
 // `conflictsOnPublishedIdentifier` to the route. Both halves of that were wrong.
 //
 // **The count was measured over the wrong corpus.** It ran `fingerprintItem` over every item,

@@ -109,8 +109,8 @@ const CORRECTION_LABEL_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:errat(
 // real article and cannot match, because the separator only ever follows one of the words above.
 const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:correction|retraction|retracted|withdrawn|addend(?:um|a))\s*(?::|\bto\b|\bregarding\b|\bnotices?\b|\bnotes?\b|$)/i;
 
-// An earlier list held fifteen conventions; its target kept the six LABEL kinds and dropped the referring
-// ones with no reason recorded. They are a different class and so they get their own recogniser:
+// The six LABEL kinds above are not the only titles that mark a record as not an article in its
+// own right. The referring ones are a different class, with their own recogniser:
 // a peer review report, a decision letter, a recommendation, a comment and a reply are records
 // ABOUT another work, not corrections to it. Putting them through isCorrectionNotice would make
 // the scan tell the user that "Comment on ..." is an erratum.
@@ -123,8 +123,8 @@ const CORRECTION_REFERRING_RX = /^\s*(?:(?:publisher|author|editorial)\s+)?(?:co
 //     all 23 matches of the two patterns as they stand here were referring records (14 for
 //     `comments? on`, 9 for `repl(y|ies) to`), including "Reply to Lesho and Clifford" and
 //     "Comment on article by chkrebtii, ...", which carry no quoted title to key on.
-//     This once read "22 of 22", a number neither run produced -- 23 is what the patterns
-//     below match, 20 was the earlier bare-singular pair, and 22 was typed between the two.
+//     An earlier "22 of 22" here came from no run -- 23 is what the patterns below match, 20
+//     was the earlier bare-singular pair, and 22 was typed between the two.
 //   * "Review of" and "Review for" DO have an ordinary sense: a bare rule matches 28 titles of
 //     which 23 are real review ARTICLES ("Review of Industrial Robot Stiffness Identification").
 //     So those require a referenced work -- a quoted title or an author list -- which keeps all 13
@@ -166,7 +166,7 @@ const REFERRING_RECORD_PATTERNS = Object.freeze([
 // ACS mints supporting information as `<doi>.s00N`, and 300 of 300 sampled 10.1021 DOIs are a
 // single segment, none containing `/suppl_file/`. That path is pubs.acs.org's URL for a supporting
 // file, `/doi/suppl/<doi>/suppl_file/<name>`, which an importer copied into the DOI field: the
-// 2026-11-29 audit's NLSFAKE2 held `10.1021/acs.jproteome.7b00595/suppl_file/pr7b00595_si_001`, and
+// 2026-11-29 review's NLSFAKE2 held `10.1021/acs.jproteome.7b00595/suppl_file/pr7b00595_si_001`, and
 // Normalize DOI offered to write it, safe, from the URL form. It is not a DOI at all, so it is
 // recognised here, with its article as the parent, rather than repaired.
 const ACS_SUPPLEMENT_FILE_RX = /^10\.1021\/[^/]+\/suppl_file\/.+$/i;
@@ -454,6 +454,10 @@ const ISBN_EXPECTED_TYPES = Object.freeze(new Set([
 // the host agree about what an ISBN is -- the same reason the tag allowlist in core/common.js was
 // taken from Zotero's utilities_internal.js. Ported rather than called because core/ holds no host
 // references and is tested outside Zotero.
+//
+// ISBN_DASHES_RX, ISBN_CANDIDATE_RX, isbnChecksumHolds and firstIsbn are derived from Zotero,
+// Copyright (c) Corporation for Digital Scholarship, Vienna, Virginia, USA, licensed under the
+// GNU Affero General Public License, version 3 or later -- the license this plugin is under.
 const ISBN_DASHES_RX = /[\x2D\xAD\u2010-\u2015\u2043\u2212]+/g;
 const ISBN_CANDIDATE_RX = /\b(?:97[89]\s*(?:\d\s*){9}\d|(?:\d\s*){9}[\dX])\b/g;
 
@@ -653,8 +657,8 @@ function missingIdentifyingFields(item) {
  *
  * Gates merge candidacy, so a false positive silently holds a real article out of merging for
  * ever -- which is why both patterns are anchored at `^` and per-convention rather than keying
- * on a word anywhere in a title. A measurement found that the seven REFERRING conventions ("Comment
- * on", "Reviewer #N", "Decision letter") are not matched; the six label conventions all are.
+ * on a word anywhere in a title. The seven REFERRING conventions ("Comment on", "Reviewer #N",
+ * "Decision letter") are measured not to match; the six label conventions all do.
  *
  * @param {object} [item] a live item or a snapshot; the title is what is read
  * @returns {boolean}
@@ -713,11 +717,11 @@ function isSupplementaryRecord(item = {}) {
   return SUPPLEMENTARY_TITLE_RX.test(`${getField(item, 'title') || item.title || ''}`);
 }
 
-// SUPP_TITLE, for attachments. The attachment checks read content type and nothing else, so a
+// The supplementary-title rule, for attachments. The attachment checks read content type and nothing else, so a
 // correctly filed paper carrying `article.pdf` and `article_supp1.pdf` was reported as having
 // "multiple PDFs that do not appear to be duplicates".
 //
-// Three signals, the ones measured on real attachments: a `_suppN` marker, the media and archive extensions, and a
+// Three signals, the ones measured on a real library: a `_suppN` marker, the media and archive extensions, and a
 // leading "Supplementary"/"Supporting Information" phrase. The phrase check REUSES
 // SUPPLEMENTARY_TITLE_RX rather than restating it, because that regex's precision was paid for --
 // it requires the noun that separates the supplement from the research, so "Supplementary motor
@@ -782,8 +786,8 @@ function preferredAttachmentKeep(entries, pick = (entry) => entry) {
  *
  * A regular top-level item that is none of the three things which share a title with a work
  * without being it: a correction notice, supporting information, or a record about another work.
- * This is the pipeline's corpus, and measuring over every item instead is what made an earlier
- * retracted "326 pairs" figure wrong.
+ * This is the pipeline's corpus, and measuring over every item instead is what produced an
+ * earlier, retracted figure of "326 pairs".
  *
  * @param {object} [item]
  * @returns {boolean}
@@ -2342,8 +2346,8 @@ function citedFieldsOfItem(item, itemType) {
  * The buckets a record belongs to, so detection compares pairs instead of everything.
  *
  * A DOI, an arXiv id, a title with its year, the title alone, and a discriminating abstract. The
- * title-only key is why the title route can fire at all: keyed with the year as well, a preprint and
- * its publication never landed in one bucket.
+ * title-only key is why the title route (which tolerates a year gap) can fire at all: keyed with
+ * the year as well, a preprint and its publication never landed in one bucket.
  *
  * @param {object} item
  * @returns {string[]} distinct keys
@@ -2376,9 +2380,9 @@ function duplicateBucketKeys(item) {
   // held by more than one item and the largest holds **17**, against a `maxBucketSize` of 500.
   //
   // That measurement also said no bucket of ANY kind reached the cap, and **this clause has now been
-  // wrong twice, which is the lesson worth keeping**. The snapshot's arXiv field made it false -- one
-  // over-cap bucket, `arxiv:2505.06589` at 528 members -- and ignoring ids written in prose made it true
-  // again, because those 528 got that id from a bibliography's prose. The bucket is **75** now and
+  // wrong twice, which is the lesson worth keeping**. Adding the arXiv bucket made it false -- one
+  // over-cap bucket, `arxiv:2505.06589` at 528 members -- and the arXiv-id provenance rule made it
+  // true again, because those 528 got that id from a bibliography's prose. The bucket is **75** now and
   // the largest of any kind is an abstract bucket of **124**, so the `> maxBucketSize` guard below
   // skips nothing.
   //
@@ -2387,8 +2391,8 @@ function duplicateBucketKeys(item) {
   //
   // Instrument, so this can be re-derived rather than trusted: `duplicateBucketKeys` over every
   // `isDuplicateMergeCandidate` in the health scan's own snapshot shape, tallied by key prefix.
-  // The corpus matters twice over -- it must be the CANDIDATES, not every item (an earlier retracted
-  // mistake), and the keys counted must be the discriminating ones this line actually pushes.
+  // The corpus matters twice over -- it must be the CANDIDATES, not every item (counting every
+  // item produced an earlier, retracted figure), and the keys counted must be the discriminating ones this line actually pushes.
   //
   // It once read 6,649 of 177,516, with no instrument recorded. That figure reproduces
   // over neither corpus at the commit that wrote it, so it is replaced rather than corrected: there
@@ -2417,9 +2421,9 @@ function identityBucketField(bucketKey = '') {
 /**
  * The identity values carried by more records than a duplicate set can hold.
  *
- * The bucket half of the duplicate-set bound: an identifier or abstract shared by implausibly many
- * records identifies none of them, so it is not a bucket key. The bound is the same
- * `MAX_DUPLICATE_SET_SIZE` the group classifier uses -- a library holds a handful of copies of one work, not
+ * An identifier or abstract shared by implausibly many records identifies none of them, so it is
+ * not a bucket key. The bound is the same `MAX_DUPLICATE_SET_SIZE` the classifier applies to a
+ * group -- a library holds a handful of copies of one work, not
  * eleven -- so one number carries the belief at both call sites rather than two numbers drifting.
  *
  * Measured on the library copy at `b4d80ec`: **8** keys qualify -- an abstract on 124 records with
@@ -2492,10 +2496,10 @@ function overFrequentInBuckets(buckets, { bound = MAX_DUPLICATE_SET_SIZE } = {})
  * the second on `duplicate is already deleted`, and in the other apply order the larger merge is
  * the one that fails, leaving a record the user asked to merge behind.
  *
- * Only a mergeable group inside another MERGEABLE group is collapsed, and a reading of the records is why that
- * clause is there: a mergeable pair inside a group that is NOT mergeable is usually right -- a
- * same-type pair beside a distinct artifact, 5 on the measured library -- and an earlier change filed two such
- * cases as a defect before reading the records, which a later reading retracted.
+ * Only a mergeable group inside another MERGEABLE group is collapsed: a mergeable pair inside a
+ * group that is NOT mergeable is usually right -- a same-type pair beside a distinct artifact, 5
+ * on the measured library -- and two such cases were once filed as a defect before the records
+ * were read, then retracted.
  *
  * Measured on the library copy at `7facd90`: **11** offers collapse, out of 1,253, and the records
  * covered by more than one remaining offer fall from 31 to 10. The 10 are a different shape --
@@ -2745,8 +2749,8 @@ async function addDuplicateIssues(items, issues, actions, options = {}) {
   const buckets = await runStepsYielding(bucketDuplicateCandidates(items), options, 'duplicate-buckets');
 
   // The keys that are not keys, reported in their own right. Without this the guard above would
-  // make the symptom invisible rather than understood, which is an earlier mistake: a group the scan
-  // stops forming and never mentions is a finding the user cannot act on.
+  // make the symptom invisible rather than understood: a group the scan stops forming and never
+  // mentions is a finding the user cannot act on.
   const overFrequent = overFrequentInBuckets(buckets);
   pushImpossibleIdentifierReports(overFrequent, issues, actions);
 

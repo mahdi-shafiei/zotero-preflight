@@ -754,8 +754,8 @@ test('the apply can be bounded to the first n of the default selection', async (
 });
 
 test('the apply can run with the progress window the product opens, so its redraws are measured', async () => {
-  // As designed: "The benchmark measures the apply with this window open (it redraws every 250 ms), so
-  // its cost is inside the measured time and stalls." The bench apply called applyRepairPlan
+  // The benchmark measures the apply with this window open (it redraws every 250 ms), so its
+  // cost is inside the measured time and stalls. The bench apply called applyRepairPlan
   // directly, which is the path WITHOUT the window -- the product opens it at bootstrap.js:1197
   // and wires reportProgress/isStopRequested into the runtime.
   const { context, clock, run } = timedApplyHost();
@@ -1199,7 +1199,7 @@ const DELIVERED = [
   { trigger: 'final', changes: 1, costMs: 30, reported: { mergedMs: 25, commits: 1 } }
 ];
 
-test('the apply step reports each notice delivery with the fields the spec names', async () => {
+test('the apply step reports each notice delivery with the fields it must name', async () => {
   const { context, clock, run } = timedApplyHost({ deliveries: DELIVERED });
   const applied = await applyDefaultSelection(context, run, { now: clock.now });
   const d = applied.timing.deliveries;

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { enrichMetadataFromResolvers, publishedDoiFromRegistries } = require('../plugin/core/arxiv');
 
-// An open item: tier 2 had no supplier. The classifier would propose converting a preprint to
+// Tier 2 had no supplier. The classifier would propose converting a preprint to
 // its published type only with a registry's confirmation, and nothing ever supplied one, so all
 // 1,111 preprint-beside-published groups reported instead.
 //
@@ -132,7 +132,7 @@ test('CONTROL: a record from no preprint server asks neither registry', async ()
   assert.equal(calls, 0, 'no preprint context, no lookup');
 });
 
-// A resolver that throws is unavailability, not absence -- reading it as absence is the trap. It must not become "there
+// A resolver that throws is unavailability, not absence. It must not become "there
 // is no published version", and it must not fail the command either.
 test('a registry that throws yields no linkage and does not propagate', async () => {
   const doi = await publishedDoiFromRegistries(
@@ -176,7 +176,7 @@ test('CONTROL: the merged metadata is unchanged for every case the old tests cov
 
 // ------------------------------------------------------------------ the shape the data takes
 
-// An earlier measurement found that a class-A group only forms when the two records SHARE an identifier -- core,
+// Measured: a class-A group only forms when the two records SHARE an identifier -- core,
 // like Zotero, refuses to group a pair whose DOIs conflict. So the preprint in such a group is
 // usually already carrying the published DOI, and that is exactly when arXiv's `arxiv:doi`
 // confirms it. A rule that required the stated DOI to DIFFER from the item's own yielded nothing

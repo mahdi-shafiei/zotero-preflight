@@ -65,7 +65,7 @@ root.enrichArxivMetadata = async function enrichArxivMetadata(item, resolvers) {
  * into an offered repair. Neither is written to an item: that is the defect enrichArxivMetadata's
  * own note records.
  *
- * This was the duplicate command's inline loop, which is why the lookup had no coverage of any kind --
+ * This was the duplicate command's inline loop, which is why this lookup had no coverage of any kind --
  * the e2e driver builds its plans directly and never enters a command handler, and a unit test
  * cannot enter one either. Extracted so both can call the one implementation.
  *

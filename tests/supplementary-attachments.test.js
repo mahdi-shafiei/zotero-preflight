@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 
 const { isSupplementaryAttachment, createHealthScan } = require('../plugin/core/health');
 
-// The supplementary-title check, SUPP_TITLE, for attachments. The attachment checks read content type and
+// The supplementary-title rule, for attachments. The attachment checks read content type and
 // nothing else, so a paper with `article.pdf` plus `article_supp1.pdf` is reported as having
 // "multiple PDFs that do not appear to be duplicates" -- noise on a correctly filed item.
 //
-// The signals are the ones measured on real attachments: a `_suppN` marker, the media and archive extensions, and a
+// The signals are the ones measured on a real library: a `_suppN` marker, the media and archive extensions, and a
 // leading "Supplementary"/"Supporting Information". The last of those reuses the item-level
 // recogniser rather than restating it, because its precision was expensive: the noun after
 // "supplementary" is what separates the supplement from the research, and "supplementary motor
@@ -200,7 +200,7 @@ test('a standalone PDF that looks supplementary says so', async () => {
 const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context');
 
 // Without this the two filename signals would be dead in production and green in every fixture that
-// set `filename` itself -- the shape of defect that once cost a whole feature.
+// set `filename` itself -- a defect of this shape once cost a whole feature.
 test('the attachment snapshot carries the filename the recogniser reads', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');

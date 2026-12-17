@@ -34,8 +34,8 @@ function decodeDoiEscapes(text = '') {
 //
 // The DOI prefixes are the addition. Detection used to read the url and `extra` only, with a
 // single prefix test for ChemRxiv, which left a record invisible whenever the Zotero Connector
-// captured a type and a venue but no preprint url -- measured on the maintainer's library as 325 records
-// typed conferencePaper or journalArticle that are really preprints.
+// captured a type and a venue but no preprint url -- measured on the maintainer's library as 325
+// records typed conferencePaper or journalArticle that are really preprints.
 //
 // `hosts` ORDER IS THE ORIGINAL CASCADE'S ORDER and must stay that way: it is what decides between
 // two servers when a url mentions both.
@@ -58,7 +58,7 @@ function decodeDoiEscapes(text = '') {
 // the `opticaopen.*` preprints, so the prefix cannot say which (and one record here uses it);
 // 10.25934 is Vivli, resourceType `Data Request`; 10.25949 is Macquarie University, a thesis
 // repository; 10.57844 is the Astera Institute, `Other`/`Article`, though 124 of its 137 records
-// here are TYPED preprint -- the Connector guessing, which is exactly the signal a measurement showed cannot
+// here are TYPED preprint -- the Connector guessing, which is exactly the signal that cannot
 // be trusted. Four of five nominations were wrong, which is why the rule is to ask the registrar.
 const PREPRINT_SOURCES = Object.freeze({
   arxiv: { doiBacked: false, hosts: ['arxiv.org', 'arxiv:'], doiPrefixes: ['10.48550'] },

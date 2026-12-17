@@ -349,7 +349,7 @@ function hasAuthorOverlap(queryCreators = [], authorships = [], { requireNames =
  *
  * The author check fails OPEN when either side has no creators, but only for a title specific
  * enough to identify a work (isDiscriminatingTitle). 8ffc3ab chose "no information, so do not
- * block" for every title; the 2026-11-29 audit of 1,870 records a DOI pipeline resolved by title
+ * block" for every title; a 2026-11-29 review of 1,870 records a DOI pipeline resolved by title
  * showed what that does below the floor. A list record titled "SPADE" (the cytometry tool) took
  * the DOI, authors and abstract of SPAdes (the 2012 assembler), and "Seurat", "rakaia",
  * "abstract" and "Pro-1" were resolved the same way. Each of those titles is under the floor, and

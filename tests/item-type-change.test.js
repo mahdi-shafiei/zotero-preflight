@@ -13,7 +13,7 @@ const { createOpenAlexUpdateRepairPlan } = require('../plugin/modules/openalex-u
 const { changeDescription } = require('../plugin/modules/repair-plan-dialog');
 const { applyRepairPlan } = require('../plugin/modules/health-runtime');
 
-// The type conversion deferred earlier, built on the rule Zotero's own `setType` applies
+// The item-type conversion, built on the rule Zotero's own `setType` applies
 // (chrome/content/zotero/xpcom/data/item.js:442-545, Zotero 10.0.1):
 //
 //   a field valid in the new type is kept; otherwise its base field is looked up

@@ -34,6 +34,8 @@ On a branch from `main`:
 4. Run the gate, open the pull request, and merge it once CI passes:
 
    ```bash
+   npm ci --prefix tools/lint   # once
+   npm run lint
    npm test
    npm run package:xpi
    bash scripts/verify-xpi.sh
@@ -93,7 +95,7 @@ confirm the plugin's menu appears.
 - **A published release is wrong.** Do not move or reuse its tag: people may have installed it, and
   Zotero compares versions to decide what to update. Publish a new PATCH version with the fix.
 
-## Before the first public release
+## The add-on ID
 
 - The add-on ID in `plugin/manifest.json` is `paper-reconciler@mahdi-shafiei.github.io`, settled
   before 0.3.1. It follows Zotero's documented convention of `myplugin@mydomain.org` — a name at a
@@ -103,6 +105,3 @@ confirm the plugin's menu appears.
   keyed by that id, and an install that finds no entry there logs a warning and silently never
   updates. v0.1.0, v0.1.1, v0.2.0 and v0.3.0 were published under the old placeholder, so installs
   of those releases cannot be updated to this id and must be reinstalled.
-- The repository is private. Release downloads and the manifest's `update_url` answer only people
-  with access to it, so the README's download link and Zotero's update check work for no one else
-  until the repository, or wherever the releases are hosted, is public.

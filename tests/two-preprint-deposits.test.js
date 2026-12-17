@@ -8,9 +8,9 @@ const { comparableFromItem } = require('../plugin/core/health');
 // Six unrelated arXiv preprints -- *Reformer*, *MLLM-FL*, *RANDONET*, *SINDybrid* and two
 // more -- each with its own DOI, all carrying one 1,709-character abstract about the
 // magnetophoresis of metal ions that belongs to none of them, were offered as a single `sameType`
-// merge. Every guard missed it for its own reason: the frequency bound and the data-defect cap both want more
-// than ten records and it has six; the scan's gate accepts what the classifier accepts; and the
-// abstract-alone veto needs `conflictsOnPublishedIdentifier`, which exempts preprint DOIs -- so a
+// merge. Every guard missed it for its own reason: the frequency bound and the data-defect rule
+// both want more than ten records and it has six; the classifier gate accepts what the classifier
+// accepts; and the abstract-alone veto needs `conflictsOnPublishedIdentifier`, which exempts preprint DOIs -- so a
 // library of preprints was the one place it could not reach.
 //
 // The exemption is right and stays: a preprint and its published version are SUPPOSED to carry
@@ -18,8 +18,8 @@ const { comparableFromItem } = require('../plugin/core/health');
 // -- two DOIs from the SAME preprint registrar that are not versions of one deposit. Two arXiv
 // deposits are two different submissions; nothing else about the veto changes.
 //
-// An earlier measurement is why this is the shape rather than something simpler, and both halves were re-measured:
-// a title-difference veto alone destroys 315 groups the abstract route exists for, and a
+// This is the shape rather than something simpler because each half alone fails, and both were
+// re-measured: a title-difference veto alone destroys 315 groups the abstract route exists for, and a
 // DOI-difference veto alone fires on `X` beside `X.full`, on versioned article DOIs, and on a
 // journal beside its own preprint. Those all have AGREEING titles, so the title clause excludes
 // them before the identifier clause is consulted.
@@ -56,7 +56,7 @@ const shapes = (items) => findDuplicateCandidateGroups(items)
   .map((group) => group.map((item) => item.key).sort().join(','))
   .sort();
 
-// The two arXiv deposits at the centre of the case above, cut to the smallest pair that reproduces it.
+// The two arXiv deposits at the centre of this defect, cut to the smallest pair that reproduces it.
 const TWO_DEPOSITS = () => [
   record('A1', { title: 'Reformer: the efficient transformer', DOI: '10.48550/arXiv.2001.04451' }),
   record('A2', { title: 'Randonet: shallow networks with random projections', DOI: '10.48550/arXiv.2406.05470' })
@@ -113,7 +113,7 @@ test('deposits at different registrars still group, which is the preprint-to-pre
   assert.deepEqual(shapes(pair), ['X1,X2']);
 });
 
-test('agreeing titles still group however the DOIs differ, which is the measured noise', () => {
+test('agreeing titles still group however the DOIs differ, which is the noise a DOI-only veto trips on', () => {
   const title = 'Screening and machine learning assisted prediction of translation';
   const pair = [
     record('N1', { title, DOI: '10.1101/2025.07.17.665026' }),
@@ -123,7 +123,7 @@ test('agreeing titles still group however the DOIs differ, which is the measured
   assert.deepEqual(shapes(pair), ['N1,N2'], 'one deposit and its full-text variant must survive');
 });
 
-test('a shared arXiv id still overrides, as the identifier veto records', () => {
+test('a shared arXiv id still overrides the title-and-identifier veto', () => {
   // `arxivId` is a FIELD on the health snapshot, derived by bootstrap -- `comparableFromItem`
   // injects no reader and falls back to `item.arxivId`. A fixture that sets only the url
   // carries no id at all, which is how the first draft of this control failed for the wrong

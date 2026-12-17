@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context');
 const { declinedKey } = require('../plugin/core/declined');
 
-// The last mile of undismissing: the declined findings have to reach the preview, and a
+// The last mile of a persistent decline: the declined findings have to reach the preview, and a
 // restore has to reach the store. Everything below drives the real bootstrap methods.
 
 const action = (id, key, fields) => ({

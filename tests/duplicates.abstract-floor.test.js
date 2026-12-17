@@ -14,9 +14,9 @@ const abstractOf = (length) => 'a'.repeat(length);
 
 // The abstract weight is 10 -- the same as a DOI match, and on its own enough to reach the
 // default threshold. It had no length floor, while the title weight has required three
-// content words since the maintainer's earlier DOI pipeline was ported. Two items sharing a 32-character abstract
-// therefore merged on that alone. The floor reuses the number core/health.js already used to
-// decide when an abstract is a reliable identity signal.
+// content words since the port from the maintainer's earlier DOI pipeline. Two items sharing a
+// 32-character abstract therefore merged on that alone. The floor reuses the number
+// core/health.js already used to decide when an abstract is a reliable identity signal.
 test('isDiscriminatingAbstract refuses an abstract below the floor', () => {
   assert.equal(isDiscriminatingAbstract(abstractOf(FLOOR - 1)), false);
   assert.equal(isDiscriminatingAbstract(''), false);

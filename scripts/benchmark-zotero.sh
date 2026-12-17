@@ -72,8 +72,8 @@
 #   BENCH_MAX_HARDWARE_CONCURRENCY=N
 #                           cap the core count the disposable Zotero reports to N, through Gecko's
 #                           dom.maxHardwareConcurrency (verified in Zotero 10.0.6: the main window
-#                           and every worker then report N). Pair it with systemd-run's
-#                           `-p CPUQuota=` to emulate a machine with N cores; neither does it alone.
+#                           and every worker then report N). Pair it with a CPU quota (for example
+#                           systemd-run's `-p CPUQuota=`) to emulate a machine with N cores; neither does it alone.
 #   BENCH_PROFILE=1         record a Gecko profile of the measure run (it slows the run: never
 #                           compare its timings with an unprofiled run)
 #   BENCH_SQL_LOG=1         log each SQL statement of the measure run and its time to sql.log
@@ -262,12 +262,11 @@ settle_machine() {
 }
 
 # ---- the machine lock ------------------------------------------------------------------------
-# Several agent sessions share this machine, and the load check above cannot give a measurement the
-# machine to itself: it reports the state at launch, and another session's job starting a second
-# later is invisible to it. One leg passed that check and was still refused by its own in-run
+# On a shared machine the load check above cannot give a measurement the machine to itself: it
+# reports the state at launch, and another user's job starting a second later is invisible to it. One leg passed that check and was still refused by its own in-run
 # controls; another was overlapped by a foreign test suite that the check never saw. So the run also
-# takes the kernel's advisory lock that heavy jobs in other sessions take SHARED
-# (`flock`): readers-writer exclusion, where many jobs may share the
+# takes an advisory lock (`flock`) that cooperating heavy jobs take SHARED: readers-writer
+# exclusion, where many jobs may share the
 # machine but a measurement excludes them. `flock` releases it when the last holder of the
 # descriptor exits, so holding it for the run means re-executing under it rather than testing it.
 #
@@ -386,7 +385,7 @@ fi
 if [[ "$building_fixture" == 1 ]]; then
   echo "Machine lock: not taken -- building a fixture is heavy work, not a measurement"
 elif [[ "$lock_file" == none ]]; then
-  echo "Machine lock: declined (BENCH_MACHINE_LOCK=none) -- nothing stops another session's job starting mid-run"
+  echo "Machine lock: declined (BENCH_MACHINE_LOCK=none) -- nothing stops another job starting mid-run"
 else
   if ! command -v flock >/dev/null 2>&1; then
     echo "flock is not installed, so this run cannot take the machine lock. Install util-linux, or set BENCH_MACHINE_LOCK=none to measure without it." >&2

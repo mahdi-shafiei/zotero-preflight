@@ -6,7 +6,7 @@ const { buildMergePlan, describeMergeCarry, mergeNoteHtml, MERGE_NOTE_HEADING } 
 // A merge keeps the kept record's value wherever two records differ, and the other value went with
 // the trashed record. Measured 2026-12-01 over a collection of 5,891 records: in 259 of 269 merge
 // offers a trashed record held a value the merge discarded -- another link (137), lines of Extra
-// (125), a date (75), an abstract (58), a title (14). The recorded decision: the merge keeps every
+// (125), a date (75), an abstract (58), a title (14). The decision: the merge keeps every
 // value it would drop, in a note on the kept record, as zoplicate keeps a cross-type merge's lost
 // fields (19f8b85, src/shared/duplicates/mergeItems.ts:54-72).
 

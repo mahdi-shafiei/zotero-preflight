@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const { patentNumberFrom, missingPatentFields, createHealthScan } = require('../plugin/core/health');
 
-// Measured before this: zero occurrences of "patent" anywhere in plugin/ or tests/,
+// Patents. Measured before this: zero occurrences of "patent" anywhere in plugin/ or tests/,
 // against a control that finds journalArticle in two files. The plugin's hygiene ignored the type
 // entirely, while the library holds 58 of them -- 39 with no inventor, 53 missing assignee,
 // country, issuingAuthority, patentNumber, applicationNumber and filingDate, 25 with no abstract,

@@ -123,9 +123,9 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
-    // The three legs added for the identifier veto, the openRxiv prefix and the DOI-set cap need the supplier and a bounded runner. The
-    // driver's contract widening again, as with the duplicate-merge collaborators above -- no
-    // assertion below is relaxed for it.
+    // The shared-DOI, shared-abstract, openRxiv-prefix and published-DOI legs need the supplier and
+    // a bounded runner. The driver's contract widening again, as with the duplicate-merge
+    // collaborators above -- no assertion below is relaxed for it.
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
     runBoundedTasks: serialBoundedRunner,
     applyMergePlans: duplicatesRuntimeModule.applyMergePlans,
@@ -865,7 +865,7 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
   assert.equal(result.venue.venueOk, true);
 });
 
-// The leg exists because a review measured that neither host leg reaches the title route:
+// The leg exists because neither other host leg reaches the title-and-creator route:
 // the duplicates leg seeds two items with the SAME DOI, so the group forms on the DOI route and the
 // titles and creators are never load-bearing. These tests cover the leg's own helpers; what only
 // the host can establish is the setCreators -> getCreators round trip, which is the leg's point.
@@ -960,7 +960,7 @@ test('the leg fails when the scan read the pair and did not group it, and skips 
 });
 
 // And that the pair carries no identifier, so the DOI route cannot be what grouped them -- the
-// defect a review found in the existing leg.
+// defect in the existing duplicates leg.
 test('the seeded pair carries no identifier, so only the title route can group it', async () => {
   const saved = [];
   class FakeItem {
@@ -986,24 +986,24 @@ test('the seeded pair carries no identifier, so only the title route can group i
   assert.notEqual(seeded[0].getField('volume'), seeded[1].getField('volume'), 'and asymmetric otherwise, so a merge has something to carry');
 });
 
-// Four changes, (1) to (4) below, that the earlier host leg did not reach. Each one's host-only content
-// is different, and only the first three are shapes a seed can establish:
+// Four behaviours the other legs do not reach. Each one's host-only content is different, and only
+// the first three are shapes a seed can establish:
 //
-//   (1)  eleven real records sharing one DOI. A unit test fakes the grouping; the host has to
-//        actually union eleven items into one group and come back with a REPORT, because the same
-//        group one record smaller comes back mergeable. Measured here: at 11 the class is
-//        dataDefect with 0 merges, at 10 it is sameType with 1.
-//   (2)  a pair whose only route above the threshold is a shared abstract, contradicting on title
-//        and identifier. The host has to withhold it -- and a leg that only asserts "nothing was
-//        proposed" would pass on a dead pipeline, so the seed carries a third record that MUST
-//        group, as the control.
-//   (3)  openRxiv's 10.64898 prefix. Measured: without the prefix the preprint-beside-published
-//        pair does not group AT ALL -- both sides read as published, their DOIs conflict, and
-//        neither is a preprint DOI, so the title route is vetoed. The prefix is what makes the
-//        pair visible, not merely what labels it.
-//   (4)  the published-DOI supplier. Its loop was inline in bootstrap's command handler, where no
-//        test of any kind could reach it; modules/arxiv.js owns it now, so this leg runs the real
-//        collector over live items with a stubbed registry answer.
+//   * Shared DOI: eleven real records sharing one DOI. A unit test fakes the grouping; the host has
+//     to actually union eleven items into one group and come back with a REPORT, because the same
+//     group one record smaller comes back mergeable. Measured here: at 11 the class is dataDefect
+//     with 0 merges, at 10 it is sameType with 1.
+//   * Shared abstract: a pair whose only route above the threshold is a shared abstract,
+//     contradicting on title and identifier. The host has to withhold it -- and a leg that only
+//     asserts "nothing was proposed" would pass on a dead pipeline, so the seed carries a third
+//     record that MUST group, as the control.
+//   * openRxiv prefix: 10.64898. Measured: without the prefix the preprint-beside-published pair
+//     does not group AT ALL -- both sides read as published, their DOIs conflict, and neither is a
+//     preprint DOI, so the title route is vetoed. The prefix is what makes the pair visible, not
+//     merely what labels it.
+//   * Published DOI: the published-DOI supplier. Its loop was inline in bootstrap's command
+//     handler, where no test of any kind could reach it; modules/arxiv.js owns it now, so this leg
+//     runs the real collector over live items with a stubbed registry answer.
 
 const {
   seedDisposableSharedValueGroup,
@@ -1044,7 +1044,7 @@ const { makeBootstrapContext, withItemTypeSchema, runScript } = require('./helpe
 const serialBoundedRunner = async (tasks, worker) => { for (const task of tasks) await worker(task); };
 
 // The host answers itemTypeSchema() from Zotero's own ItemTypes/ItemFields, and without it a type
-// correction is REPORTED rather than proposed -- the fail-closed type-change rule, not a defect. So the leg
+// correction is REPORTED rather than proposed -- the fail-closed rule, not a defect. So the leg
 // is given the same schema the rest of the suite uses, through bootstrap's real adapter, or it
 // would measure the absent schema instead of the absent linkage.
 async function linkageHost() {
@@ -1146,7 +1146,7 @@ test('the published-linkage leg seeds a preprint on openRxiv\'s prefix beside it
   assert.equal(seeded.length, 2);
   const [preprint, published] = seeded;
   assert.equal(preprint.itemType, 'preprint');
-  assert.match(preprint.getField('DOI'), /^10\.64898\//, 'openRxiv\'s prefix, now a recognised preprint prefix');
+  assert.match(preprint.getField('DOI'), /^10\.64898\//, 'openRxiv\'s prefix, recognised as a preprint DOI');
   for (const field of ['publicationTitle', 'proceedingsTitle', 'conferenceName', 'volume', 'issue', 'pages']) {
     assert.equal(preprint.getField(field), '', `a ${field} would make the preprint read as published instead`);
   }
@@ -1174,7 +1174,7 @@ test('the pair is merged into its published version, and the supplier\'s answer 
   assert.equal(linkageLegOk(outcome), true);
 });
 
-// The prefix change's control, held here rather than in the host so the e2e run stays short: an unrecognised
+// The openRxiv prefix's control, held here rather than in the host so the e2e run stays short: an unrecognised
 // prefix does not merely lose the label, it loses the GROUP.
 test('CONTROL: without a recognised preprint prefix the same pair does not group at all', async () => {
   const seeded = await seedDisposablePreprintBesidePublished(seedHost());

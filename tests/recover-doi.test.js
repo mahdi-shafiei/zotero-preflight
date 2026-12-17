@@ -3,15 +3,15 @@ const assert = require('node:assert/strict');
 
 const { createHealthScan, supplementaryParentDoi } = require('../plugin/core/health');
 
-// Two findings, both the same shape: the item already carries enough to recover an
+// Two recoveries of the same shape: the item already carries enough to recover an
 // identifier, and the scan reported the absence instead of proposing the fill.
 //
-// core/preprints.js has extractDoi and it works -- on
+// A DOI in the URL: core/preprints.js has extractDoi and it works -- on
 // https://www.nature.com/articles/10.1038/s41586-025-08628-5 it returns
 // 10.1038/s41586-025-08628-5 -- but addMetadataIssues never consulted it, so the only finding was
 // "Missing DOI" with a reportOnly action and nothing to apply.
 //
-// A supplementary DOI identifies its parent article. ACS's .s001, IEEE's /mm1 and eLife's .sa1
+// A supplementary DOI's parent: a supplementary DOI identifies its parent article. ACS's .s001, IEEE's /mm1 and eLife's .sa1
 // are suffixes ON the article's own identifier, and those records "inherit the article's title but
 // carry no authors". Detecting one and excluding it from merge candidacy, which is all that
 // happened before, leaves a dead record; deriving the parent turns it into a correct one.

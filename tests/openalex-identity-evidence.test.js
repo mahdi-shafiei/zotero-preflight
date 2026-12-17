@@ -13,7 +13,7 @@ const { createRepairPlanDialogModel } = require('../plugin/modules/repair-plan-d
 //     already held another paper's DOI was offered that paper's abstract, venue, pages and
 //     authors, pre-ticked when the record had no creators of its own.
 //
-// Measured on the 2026-11-29 audit of 1,870 library records a DOI pipeline had resolved by title:
+// Measured on a 2026-11-29 review of 1,870 library records a DOI pipeline had resolved by title:
 // 75 held the DOI of a different paper. The 57 workshop records among them kept their own correct
 // title and authors, which is exactly what makes the DOI route's lookup visibly wrong -- and what
 // it never read. Record 2CNFAKE2, "Hiding in Plain Sight: Visible Gene Correlations Undermine
@@ -105,7 +105,7 @@ test('a title too generic to judge leaves the update offered, as a review', asyn
   assert.equal(view.selectedByDefault, false);
 });
 
-// The shapes the audit's records showed a containment test getting wrong. Each is measured there.
+// The shapes the reviewed records showed a containment test getting wrong. Each is measured there.
 
 const reported = (plan) => plan.issues.some((issue) => issue.title === 'DOI record has a different title');
 

@@ -10,7 +10,7 @@ const { runSubScript } = require('./helpers/bootstrap-context');
 // identifies a paper that is the right rule. For a title that does not -- a tool name, "Preface",
 // "README" -- it accepts whichever work OpenAlex happens to file under that word.
 //
-// Measured on the 2026-11-29 audit of 1,870 library records a DOI pipeline had resolved by title:
+// Measured on a 2026-11-29 review of 1,870 library records a DOI pipeline had resolved by title:
 // a list record titled "SPADE" (the cytometry tool, Nature Protocols 2016) carried the DOI,
 // authors and abstract of SPAdes (the 2012 genome assembler); "Seurat", "rakaia", "abstract" and
 // "Pro-1" were resolved the same way. Every one of those titles fails isDiscriminatingTitle, and

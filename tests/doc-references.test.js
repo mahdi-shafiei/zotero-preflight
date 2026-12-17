@@ -4,20 +4,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-// The design documents and the sources cite each other by path and line, and those citations
-// rot: an audit found "stale status rows", and a known failure is that a
-// decision record pointing at a deleted component sends the next planner into a wall. 178 such
-// references exist across the repository and nothing checked any of them.
+// Source files cite each other by path and line, and those citations rot: a comment pointing at a
+// file or line that no longer exists sends the next reader into a wall. Nothing checked them until
+// this file.
 //
-// This checks the ones CI can see. **The authority is gitignored, so it cannot be this check's
-// corpus** -- a test that scanned `docs/` would read 118 references locally and silently nothing in
-// CI, which is the trap of a gate that silently reads less than it claims. The authority's own scan
-// stays a separate recorded command.
+// The documents under `docs/`, except the user guides, are gitignored, so they cannot be this
+// check's corpus: a test that scanned `docs/` would read references locally and silently nothing in
+// CI.
 //
-// The corpus was widened, because the first version read only `plugin/`, `tests/` and
-// `scripts/` -- and the eight references CI itself follows live outside all three: one in `ci.yml`,
-// two in each of the other three workflows, one in `package.json`. (An earlier count said seven, from the four
-// workflows alone.) Measured on `e36a293`: a reference to a verify script that is not in the tree,
+// The first version read only `plugin/`, `tests/` and `scripts/` -- and the references CI itself
+// follows live outside all three: one in `ci.yml`, two in each of the other three workflows, one in
+// `package.json`. Measured on `e36a293`: a reference to a verify script that is not in the tree,
 // planted in `.github/workflows/ci.yml`, left this file **6 pass / 0 fail**. The planted path
 // cannot be quoted here -- this file is itself in the corpus, so the quotation would be read as a
 // reference and the check would red on its own comment, which is how this was found. Every
@@ -34,15 +31,13 @@ const { execFileSync } = require('node:child_process');
 //                             YET. An index-driven corpus cannot see an unstaged new file, and a
 //                             file's first minutes are when its references are least checked.
 //
-// It is deliberately NOT a walk of the repository root. Local editor and tool directories are
-// present here and neither tracked nor ignored, so a root walk would read locally what CI cannot --
-// the same asymmetry the `docs/` exclusion above exists to avoid.
+// It is deliberately NOT a walk of the repository root: local, untracked working directories there
+// would be read locally and not in CI -- the same asymmetry the `docs/` exclusion above avoids.
 
 const REPO_ROOT = path.join(__dirname, '..');
 
 // Longest-first, with a trailing guard. `js` BEFORE `json` was a real bug: it made every
-// `manifest.json` parse as `manifest.js`, producing seven spurious findings and mis-sorting the
-// authority's corpus. The control below pins the ordering, because the injected-missing-file
+// `manifest.json` parse as `manifest.js`, producing seven spurious findings. The control below pins the ordering, because the injected-missing-file
 // control passed with the bug in place -- it exercised detection while the fault was in parsing.
 const EXTENSIONS = '(?:json|xhtml|yml|ftl|js|sh|md|svg)';
 // Owned = a directory this repository has, or `core/<name>.js` / `modules/<name>.js`, as the
@@ -127,7 +122,7 @@ const NAMED_CORPUS_MEMBERS = Object.freeze([
   '.github/workflows/zotero-e2e.yml',
   '.github/workflows/zotero-smoke.yml',
   'package.json',
-  'README.md',
+  'README.md'
 ]);
 
 function trackedSources() {
@@ -245,7 +240,7 @@ test('CONTROL: the scan reads the corpus it claims to, and finds the references 
 });
 
 // The control for the widened corpus, and the one assertion in this file that was false before it. It is
-// about corpus MEMBERSHIP rather than about any particular reference: every path these seven files
+// about corpus MEMBERSHIP rather than about any particular reference: every path these six files
 // cite is also cited from `plugin/`, `tests/` or `scripts/`, so no found-reference assertion can
 // tell the two corpora apart. What distinguishes them is which files were opened at all.
 test('CONTROL: the files whose references CI follows are in the corpus, and each supplies some', () => {
@@ -268,7 +263,6 @@ test('every repo-owned file reference in tracked source resolves, and every cite
     broken,
     [],
     `broken references in tracked files, and in untracked source under plugin/, tests/ and `
-    + `scripts/ (the authority under docs/ is gitignored and not covered `
-    + `here):\n  ${broken.join('\n  ')}`
+    + `scripts/ (docs/ outside the user guides is gitignored and not covered here):\n  ${broken.join('\n  ')}`
   );
 });

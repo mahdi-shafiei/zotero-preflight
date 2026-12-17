@@ -130,7 +130,7 @@ test('CONTROL: ten records chained together are still judged', () => {
   assert.equal(joined.classifications.at(-1).mergeable, true);
 });
 
-// ------------------------------------------------------------------ safe first (decided 2026-12-01)
+// ---------------------------------------------------------------- safe first (decided 2026-12-01)
 
 // Joining can cost a safe merge: two copies the registrar confirms are a safe offer on their own,
 // but beside a version with no DOI their union can only be reviewed. Measured over a 5,891-record

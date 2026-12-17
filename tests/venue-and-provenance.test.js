@@ -31,7 +31,7 @@ const {
 //
 // The host now answers both schema questions on the snapshot -- `publicationTitle` read with base
 // mapping, and `venueField` naming the type's own venue field -- so the core stays free of a
-// hard-coded type table, which the fail-closed type-change rule forbids.
+// hard-coded type table.
 
 const ref = { key: 'AAAAAAAA', libraryID: 1 };
 

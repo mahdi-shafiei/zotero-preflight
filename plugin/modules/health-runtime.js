@@ -470,8 +470,8 @@ async function putBackFailedChange(runtime, items) {
  * Apply exactly the actions the user ticked, and nothing else.
  *
  * THE product rule lives in one line here: the work list is built from `selectedActionIDs`, so
- * there is no route from `plan.actions` to a write except through the selection. An audit measured
- * that nothing held it -- replacing that line with every action left all 885 tests passing,
+ * there is no route from `plan.actions` to a write except through the selection. Once, nothing
+ * held it -- replacing that line with every action left all 885 tests passing,
  * because 42 of 42 calls in the suite selected everything -- and tests/preview-gate.test.js now
  * does.
  *

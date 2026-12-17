@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { patentMetadataFromUspto, fetchUsptoPatentMetadata, usptoSearchNumber } = require('../plugin/core/patents');
 const { resetCircuitBreakers } = require('../plugin/core/common');
 
-// The USPTO half of patent support, behind a key.
+// The USPTO half of patent lookups, behind a key.
 //
 // Getting a key is not "sign up": the Open Data Portal requires a USPTO.gov account AND a
 // validated ID.me identity, which for anyone outside the United States means a video call with
@@ -326,7 +326,7 @@ test('CONTROL: a non-patent item is never sent to USPTO, key or no key', async (
   assert.equal(patentAsked, 0);
 });
 
-// An earlier lesson, applied at the moment of adding to an allowlist: three of the six entries in
+// A lesson, applied at the moment of adding to an allowlist: three of the six entries in
 // MERGE_UPDATE_FIELDS were unreachable for years because nothing asserted that a listed field
 // could actually be carried. One assertion per field added here.
 test('every patent field added to the allowlist can actually be carried', async () => {

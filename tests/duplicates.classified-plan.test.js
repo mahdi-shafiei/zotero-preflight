@@ -7,9 +7,9 @@ const { EVIDENCE_TIERS, duplicateClassWording } = require('../plugin/core/duplic
 const { ITEM_TYPE_SCHEMA: SCHEMA } = require('./helpers/item-type-schema');
 
 // The duplicates plan emitted one merge action per group, for every group, whatever the item
-// types were. Measured against the maintainer's library that is wrong for a sixth of them: 405 of the 2,540
-// unmergeable sets contain a software artifact, where the code is a distinct product of the same
-// work and merging the set would take it along.
+// types were. Measured against the maintainer's library that is wrong for a sixth of them: 405 of
+// the 2,540 unmergeable sets contain a software artifact, where the code is a distinct product of
+// the same work and merging the set would take it along.
 //
 // So the plan now asks core/duplicate-classes.js what the group is, and emits per class:
 //   sameType             -> the merge action, exactly as before
@@ -50,7 +50,7 @@ const item = (key, itemType, fields = {}) => {
     attachments: fields.attachments || [],
     tags: [],
     getField: (field) => values[field] ?? '',
-    // Overridable, because every fixture here shared one creator and the title route made creator agreement
+    // Overridable, because every fixture here shared one creator and creator agreement is
     // a route to a group: a test about anything else has to be able to withhold it, or it
     // measures the title route instead of its own subject.
     getCreators: () => fields.creators || [{ lastName: 'Zeng', firstName: 'Ailing', creatorType: 'author' }],
@@ -176,7 +176,7 @@ test('CONTROL: a Cold Spring Harbor journal beside the preprint is still its pub
   assert.equal(mergesActions(p).length, 1);
 });
 
-// The fail-closed rule: without the host's schema there is no honest wording for the consequence, so nothing
+// Without the host's schema there is no honest wording for the consequence, so nothing
 // is offered rather than a preview that cannot say what it would discard.
 test('with no schema the type repair is reported, never proposed', async () => {
   const p = await createDuplicateRepairPlan([
@@ -284,7 +284,7 @@ test('CONTROL: a singleton selection still produces no actions', async () => {
 
 // The boundary worth knowing about, and it has MOVED. core/duplicates.js scores doi 10, arxivId 9,
 // title 6, year 2, abstract 10 against a threshold of 10, so a pair agreeing on title and year
-// alone scores 8 and is still never grouped by the score. The title route added a second way to be adjacent
+// alone scores 8 and is still never grouped by the score. There is a second way to be adjacent
 // that is not a score at all: an equal discriminating title plus one creator agreeing on last name
 // and first initial, vetoed by a conflicting pair of PUBLISHED identifiers. So the classifier is
 // now consulted about title-matched groups too -- which is what it was built for, since of the

@@ -22,7 +22,7 @@
 // holds 2.2 TB.
 //
 // Existence follows the source filesystem's answer, case-insensitively: Zotero's check is a plain
-// exists() (item.js:3052-3055), so on the owner's exFAT drive a name differing only in case is
+// exists() (item.js:3052-3055), so on an exFAT drive a name differing only in case is
 // present, and it is kept present here (3.0% of a 2,000-attachment random sample, 2026-11-24).
 //
 // Building is heavy I/O, not a measurement, so it takes no machine lock.
