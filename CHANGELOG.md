@@ -4,6 +4,8 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-17
+
 ### Fixed
 
 - **A scan's "Checking for duplicates" bar no longer moves before that check starts.** The check has
