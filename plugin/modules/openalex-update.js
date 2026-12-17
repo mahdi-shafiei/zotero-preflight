@@ -10,12 +10,12 @@ const core = typeof require === 'function'
     ...require('../core/duplicates'),
     ...require('../core/item-types')
   }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const health = typeof require === 'function'
   && typeof module !== 'undefined'
   && module.exports
   ? require('../core/health')
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const {
   fetchOpenAlexMetadataForItem,
   normalizeComparableTitle,
@@ -386,7 +386,7 @@ const api = {
 Object.assign(root, api);
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

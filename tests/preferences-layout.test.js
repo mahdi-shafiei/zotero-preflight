@@ -51,7 +51,7 @@ test('the numeric rows sit in an aligned grid', () => {
   });
   for (const className of new Set(classes)) {
     const styled = blocks.some(
-      (block) => block.selectors.includes(`#paper-reconciler-preferences .${className}`)
+      (block) => block.selectors.includes(`#preflight-preferences .${className}`)
         && /display:\s*grid/.test(block.body)
     );
     assert.ok(styled, `.${className} is used in the pane but no scoped rule makes it a grid`);

@@ -88,18 +88,18 @@
     return;
   }
 
-  root.PaperReconcilerPreferences = {
+  root.PreflightPreferences = {
     SCORE_INPUTS: Object.freeze({
-      doi: 'paper-reconciler-weight-doi',
-      arxivId: 'paper-reconciler-weight-arxiv',
-      title: 'paper-reconciler-weight-title',
-      year: 'paper-reconciler-weight-year',
-      abstract: 'paper-reconciler-weight-abstract'
+      doi: 'preflight-weight-doi',
+      arxivId: 'preflight-weight-arxiv',
+      title: 'preflight-weight-title',
+      year: 'preflight-weight-year',
+      abstract: 'preflight-weight-abstract'
     }),
 
     init() {
       try {
-        const root_ = document.getElementById('paper-reconciler-preferences');
+        const root_ = document.getElementById('preflight-preferences');
         if (!root_) return;
         this.wireExplainToggles(root_);
         this.wireRestoreButtons(root_);
@@ -138,7 +138,7 @@
     restore(names) {
       try {
         for (const name of `${names || ''}`.split(/\s+/).filter(Boolean)) {
-          Zotero.Prefs.clear(`extensions.paperReconciler.${name}`, true);
+          Zotero.Prefs.clear(`extensions.preflight.${name}`, true);
         }
       } catch (error) {
         this.log(error);
@@ -146,9 +146,9 @@
     },
 
     wireScoreSummary(root_) {
-      const target = root_.querySelector('#paper-reconciler-score-routes');
+      const target = root_.querySelector('#preflight-score-routes');
       if (!target) return;
-      const threshold = root_.querySelector('#paper-reconciler-duplicate-threshold');
+      const threshold = root_.querySelector('#preflight-duplicate-threshold');
       const inputs = Object.entries(this.SCORE_INPUTS)
         .map(([key, id]) => [key, root_.querySelector(`#${id}`)])
         .filter(([, element]) => element);
@@ -172,7 +172,7 @@
       if (!branch) return;
       for (const slot of root_.querySelectorAll('[data-pr-default]')) {
         const name = slot.getAttribute('data-pr-default');
-        const value = this.defaultValue(branch, `extensions.paperReconciler.${name}`);
+        const value = this.defaultValue(branch, `extensions.preflight.${name}`);
         if (value !== null) slot.textContent = `default ${value}`;
       }
     },
@@ -201,7 +201,7 @@
 
     log(error) {
       try {
-        Zotero.debug(`Paper Reconciler preferences pane: ${error}`);
+        Zotero.debug(`Preflight preferences pane: ${error}`);
       } catch (ignored) {
         // The pane is cosmetic; never let reporting a fault become one.
       }

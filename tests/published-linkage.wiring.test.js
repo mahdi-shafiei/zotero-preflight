@@ -44,13 +44,13 @@ const PAIR = () => [
 async function reconcile({ publishedDoi }) {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = PAIR();
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
   // The seam: what the registries said about this record. The real method returns the merged
   // metadata with `publishedDoi` beside it (core/arxiv.js), which is what this returns.
-  context.PaperReconciler.enrichArxivMetadata = async (selected) => ({
+  context.Preflight.enrichArxivMetadata = async (selected) => ({
     title: selected.getField('title'),
     DOI: selected.getField('DOI'),
     year: selected.getField('year'),
@@ -61,14 +61,14 @@ async function reconcile({ publishedDoi }) {
 
   // The pair is a merge offer, and Reconcile Duplicates checks an offer against its DOI's registrar
   // first. That lookup is network, so it is stubbed as a registrar that could not be reached.
-  context.PaperReconciler.lookupRegistryRecords = async (dois) => ({ records: new Map(), unchecked: new Set(dois) });
+  context.Preflight.lookupRegistryRecords = async (dois) => ({ records: new Map(), unchecked: new Set(dois) });
 
   let previewed = null;
-  context.PaperReconciler.openRepairPlanDialog = async (plan) => {
+  context.Preflight.openRepairPlanDialog = async (plan) => {
     previewed = plan;
     return { selected: [], dismissed: [], restored: [] };
   };
-  await context.PaperReconciler.onReconcileSelectedItems();
+  await context.Preflight.onReconcileSelectedItems();
   return previewed;
 }
 

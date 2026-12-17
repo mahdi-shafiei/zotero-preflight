@@ -123,7 +123,7 @@ test('the opened window\'s io carries a fresh view after every update, and its S
   const { openRunProgressWindow } = require('../plugin/modules/run-progress');
   const opened = [];
   const windowServices = { Zotero: { getMainWindow: () => ({ openDialog: (url, name, features, io) => { opened.push({ url, name, features }); return { io }; } }) } };
-  const handle = openRunProgressWindow({ title: 'Applying repairs', groups: RULES, rootURI: 'resource://paper-reconciler/', windowServices });
+  const handle = openRunProgressWindow({ title: 'Applying repairs', groups: RULES, rootURI: 'resource://preflight/', windowServices });
 
   assert.equal(opened.length, 1);
   assert.match(opened[0].url, /run-progress\.xhtml$/);
@@ -142,7 +142,7 @@ test('the opened window\'s io carries a fresh view after every update, and its S
 test('a rename not made, reported to the opened window, reaches its io with a new stamp', () => {
   const { openRunProgressWindow } = require('../plugin/modules/run-progress');
   const windowServices = { Zotero: { getMainWindow: () => ({ openDialog: (url, name, features, io) => ({ io }) }) } };
-  const handle = openRunProgressWindow({ title: 'Applying repairs', groups: RULES, rootURI: 'resource://paper-reconciler/', windowServices });
+  const handle = openRunProgressWindow({ title: 'Applying repairs', groups: RULES, rootURI: 'resource://preflight/', windowServices });
   const stamp = handle.io.updatedAt;
   handle.renameNotMade({ title: 'Paper A', reason: 'why' });
   assert.notEqual(handle.io.updatedAt, stamp, 'a new stamp, so the window redraws');

@@ -1,4 +1,4 @@
-# Using Paper Reconciler
+# Using Preflight
 
 Every command works the same way: it scans, opens a **preview**, and waits. **Nothing is written
 to your library until you select changes in the preview and press Apply Selected.** Cancel, or close
@@ -11,7 +11,7 @@ To install the plugin first, see the [setup guide](setup.md).
 
 ## The six commands
 
-Right-click any record and open **Paper Reconciler**:
+Right-click any record and open **Preflight**:
 
 | command | what it looks at |
 | --- | --- |
@@ -64,7 +64,7 @@ Each applied change is its own entry in Zotero's **Undo**. Zotero keeps the last
 default (its `undoHistory.steps` preference, in the Config Editor), so after an apply of more
 changes than that, the earliest of them can no longer be undone.
 
-The first change that files a record into the review collection, "Paper Reconciler Review", creates
+The first change that files a record into the review collection, "Preflight Review", creates
 the collection when the library has none. While that change can still be undone, undoing it puts the
 collection in the Trash, since Zotero can undo a change to a collection but not its creation, and the
 Trash empties it after 30 days unless you changed that setting. A subcollection you made inside it
@@ -123,7 +123,7 @@ them, narrow the preview to duplicates, select the merge, go back to all categor
 plays it in place; elsewhere the link opens it. The same steps follow as still images.*
 
 1. Select the records to check, right-click one, and choose
-   **Paper Reconciler → Scan Selected Items**.
+   **Preflight → Scan Selected Items**.
 
    ![The item context menu with Scan Selected Items highlighted](images/usage-menu.png)
 

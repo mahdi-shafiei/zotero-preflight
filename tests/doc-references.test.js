@@ -186,7 +186,7 @@ test('CONTROL: the shipped scan reads each extension to its real boundary', () =
     ['`plugin/core/health.js`', 'plugin/core/health.js'],
     ['`plugin/chrome/content/repair-plan-dialog.xhtml`', 'plugin/chrome/content/repair-plan-dialog.xhtml'],
     ['`.github/workflows/ci.yml`', '.github/workflows/ci.yml'],
-    ['`plugin/locale/en-US/paper-reconciler.ftl`', 'plugin/locale/en-US/paper-reconciler.ftl']
+    ['`plugin/locale/en-US/preflight.ftl`', 'plugin/locale/en-US/preflight.ftl']
   ]) {
     const [first] = referencesIn(text);
     assert.ok(first, `nothing parsed out of ${text}`);

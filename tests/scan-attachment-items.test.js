@@ -48,14 +48,14 @@ function makeLibrary() {
 async function startedPlugin(items) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const scanned = [];
   context.Zotero.ItemTypes = { getName: (itemTypeID) => ITEM_TYPES[itemTypeID] || '' };
   context.Zotero.Items = {
     get: (id) => items.get(id) || false,
     getAsync: async (ids) => ids.map((id) => items.get(id)).filter(Boolean)
   };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items: snapshots }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items: snapshots }) => {
     scanned.push(...snapshots.map((snapshot) => ({
       key: snapshot.key,
       itemType: snapshot.itemType,
@@ -79,7 +79,7 @@ test('library hydration snapshots attachment items without asking them for attac
   const items = makeLibrary();
   const { context, scanned } = await startedPlugin(items);
 
-  await context.PaperReconciler.runHealthScanForItemIDs([10, 20, 30], { kind: 'library', libraryID: 1, itemCount: 3 });
+  await context.Preflight.runHealthScanForItemIDs([10, 20, 30], { kind: 'library', libraryID: 1, itemCount: 3 });
 
   assert.deepEqual(scanned, [
     { key: 'K10', itemType: 'journalArticle', attachments: ['K20'] },
@@ -92,7 +92,7 @@ test('a selection holding a standalone attachment is scanned without error', asy
   const items = makeLibrary();
   const { context, scanned } = await startedPlugin(items);
 
-  await context.PaperReconciler.runHealthScanForItems([items.get(30)], { kind: 'selection', libraryID: 1, itemCount: 1 });
+  await context.Preflight.runHealthScanForItems([items.get(30)], { kind: 'selection', libraryID: 1, itemCount: 1 });
 
   assert.deepEqual(scanned, [{ key: 'K30', itemType: 'attachment', attachments: [] }]);
 });

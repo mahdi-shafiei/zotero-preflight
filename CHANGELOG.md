@@ -4,6 +4,17 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Changed
+
+- **The plugin is now Preflight for Zotero, formerly Paper Reconciler.** The menus, windows,
+  settings pane and review collection carry the new name, and releases are published as
+  `zotero-preflight.xpi` from the `zotero-preflight` repository. The add-on ID is now
+  `zotero-preflight@mahdi-shafiei.github.io`, so Zotero treats Preflight as a different plugin: an
+  installed Paper Reconciler does not update to it. Remove Paper Reconciler, install Preflight, and
+  enter the OpenAlex and USPTO API keys again in its settings, which are kept under
+  `extensions.preflight.*`. A "Paper Reconciler Review" collection is no longer used; rename it to
+  "Preflight Review" to keep filing into it.
+
 ## 0.5.1 - 2026-12-17
 
 ### Fixed

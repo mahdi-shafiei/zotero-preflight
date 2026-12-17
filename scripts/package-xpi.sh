@@ -37,7 +37,7 @@ NODE
 dist_dir="${DIST_DIR:-dist}"
 rm -rf "$dist_dir"
 mkdir -p "$dist_dir"
-xpi="${dist_dir}/paper-reconciler-${version}.xpi"
+xpi="${dist_dir}/zotero-preflight-${version}.xpi"
 # zip runs from plugin/, so give it a resolved target rather than a "../" prefix, which
 # silently breaks for any dist dir that is not repo-relative.
 xpi_target="$(cd "$(dirname "$xpi")" && pwd)/$(basename "$xpi")"
@@ -48,14 +48,14 @@ xpi_target="$(cd "$(dirname "$xpi")" && pwd)/$(basename "$xpi")"
 (cd "$dist_dir" && sha256sum "$(basename "$xpi")" > "$(basename "$xpi").sha256")
 hash="$(cut -d ' ' -f1 "$xpi.sha256")"
 # The same file under a name with no version in it, so a release always offers it at
-# releases/latest/download/paper-reconciler.xpi -- the link the README gives. update.json keeps
+# releases/latest/download/zotero-preflight.xpi -- the link the README gives. update.json keeps
 # pointing at the versioned file, which never changes once released.
-cp "$xpi" "${dist_dir}/paper-reconciler.xpi"
+cp "$xpi" "${dist_dir}/zotero-preflight.xpi"
 
 DIST_DIR="$dist_dir" \
 ADDON_ID="$addon_id" \
 VERSION="$version" \
-UPDATE_LINK="${release_base}/v${version}/paper-reconciler-${version}.xpi" \
+UPDATE_LINK="${release_base}/v${version}/zotero-preflight-${version}.xpi" \
 UPDATE_HASH="sha256:${hash}" \
 STRICT_MIN_VERSION="$strict_min_version" \
 STRICT_MAX_VERSION="$strict_max_version" \

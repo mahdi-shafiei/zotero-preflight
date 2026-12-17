@@ -18,27 +18,27 @@ const scanned = () => ({
 async function harness() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  const reconciler = context.PaperReconciler;
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  const preflight = context.Preflight;
   const seen = { annotated: [], previewed: [], applied: [], renamed: [] };
-  reconciler.annotateFileRenames = async (plan, host) => {
+  preflight.annotateFileRenames = async (plan, host) => {
     seen.annotated.push({ planID: plan.id, record: host.getItemByRef(ref('A')) });
     return { ...plan, id: 'listed', actions: plan.actions.map((action) => ({ ...action, fileRenames: [{ recordRef: ref('A'), from: 'a.pdf', to: 'b.pdf' }] })) };
   };
-  reconciler.selectRepairActions = async (plan) => {
+  preflight.selectRepairActions = async (plan) => {
     seen.previewed.push(plan.id);
     return { selected: plan.actions.map((action) => action.id), dismissed: [], restored: [] };
   };
-  reconciler.renameListedFile = async (rename, host) => {
+  preflight.renameListedFile = async (rename, host) => {
     seen.renamed.push({ to: rename.to, record: host.getItemByRef(ref('A')) });
     return { ...rename, renamed: true };
   };
-  reconciler.applyRepairPlan = async ({ plan, runtime }) => {
+  preflight.applyRepairPlan = async ({ plan, runtime }) => {
     seen.applied.push(plan.id);
     await runtime.renameListedFile(plan.actions[0].fileRenames[0]);
     return { applied: 1, skipped: 0, failed: 0, renamedFiles: 1, results: [] };
   };
-  return { context, reconciler, seen };
+  return { context, preflight, seen };
 }
 
 function assertListedBeforePreviewAndApplied(seen, item) {
@@ -51,29 +51,29 @@ function assertListedBeforePreviewAndApplied(seen, item) {
 }
 
 test('a health scan lists its renames before the preview and applies them', async () => {
-  const { reconciler, seen } = await harness();
+  const { preflight, seen } = await harness();
   const item = { key: 'A', libraryID: 1 };
-  reconciler.PaperReconcilerCore.createHealthScan = async () => scanned();
-  await reconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map([['1:A', item]]), scope: scanned().scope });
+  preflight.PreflightCore.createHealthScan = async () => scanned();
+  await preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map([['1:A', item]]), scope: scanned().scope });
   assertListedBeforePreviewAndApplied(seen, item);
 });
 
 test('Reconcile Duplicates lists its renames before the preview and applies them', async () => {
-  const { context, reconciler, seen } = await harness();
+  const { context, preflight, seen } = await harness();
   const item = { key: 'A', libraryID: 1 };
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  reconciler.collectDuplicateEnrichment = async () => ({ enrichment: new Map(), confirmedPublishedDois: new Set() });
-  reconciler.createDuplicateRepairPlan = async () => scanned();
-  await reconciler.onReconcileSelectedItems();
+  preflight.collectDuplicateEnrichment = async () => ({ enrichment: new Map(), confirmedPublishedDois: new Set() });
+  preflight.createDuplicateRepairPlan = async () => scanned();
+  await preflight.onReconcileSelectedItems();
   assertListedBeforePreviewAndApplied(seen, item);
 });
 
 test('Update Metadata from OpenAlex lists its renames before the preview and applies them', async () => {
-  const { context, reconciler, seen } = await harness();
+  const { context, preflight, seen } = await harness();
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  reconciler.createOpenAlexUpdateRepairPlan = async () => scanned();
-  await reconciler.onUpdateSelectedItemsFromOpenAlex();
+  preflight.createOpenAlexUpdateRepairPlan = async () => scanned();
+  await preflight.onUpdateSelectedItemsFromOpenAlex();
   assertListedBeforePreviewAndApplied(seen, item);
 });
 
@@ -92,6 +92,6 @@ test('the host lists a file\'s folder by entry name, not by full path', async ()
   runScript(context, 'plugin/bootstrap.js');
   context.PathUtils = { parent: (path) => path.replace(/\/[^/]+$/, ''), filename: (path) => path.replace(/^.*\//, ''), join: (...parts) => parts.join('/') };
   context.IOUtils = { getChildren: async (dir) => (dir === '/storage/K' ? ['/storage/K/a.pdf', '/storage/K/B.pdf'] : []) };
-  const host = context.PaperReconciler.fileRenameHost(() => null);
+  const host = context.Preflight.fileRenameHost(() => null);
   assert.deepEqual(await host.siblingNames('/storage/K/a.pdf'), ['a.pdf', 'B.pdf']);
 });

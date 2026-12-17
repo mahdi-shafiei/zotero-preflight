@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./duplicates') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { itemRefKey } = core;
 
 // Which file renames a repair plan lists, and which it holds back.
@@ -280,8 +280,8 @@ const fileRenamesApi = {
 if (typeof module !== 'undefined' && module.exports) module.exports = fileRenamesApi;
 // Extend the shared namespace in place rather than rebuilding it: modules capture this object once
 // at load time (see core/declined.js).
-root.PaperReconcilerCore = root.PaperReconcilerCore || {};
-Object.assign(root.PaperReconcilerCore, fileRenamesApi);
+root.PreflightCore = root.PreflightCore || {};
+Object.assign(root.PreflightCore, fileRenamesApi);
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given; see
 // core/declined.js for why this must not be globalThis.
 })(this);

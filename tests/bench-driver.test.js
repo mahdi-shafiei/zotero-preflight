@@ -37,8 +37,8 @@ const { runningIn } = require('./helpers/disposable-host');
 
 // --- the disposable gate --------------------------------------------------------------------
 
-test('the benchmark runs only in a paper-reconciler-bench profile with its data inside', () => {
-  const disposable = { profileDir: '/tmp/paper-reconciler-bench.abc', dataDir: '/tmp/paper-reconciler-bench.abc/zotero-data' };
+test('the benchmark runs only in a preflight-bench profile with its data inside', () => {
+  const disposable = { profileDir: '/tmp/preflight-bench.abc', dataDir: '/tmp/preflight-bench.abc/zotero-data' };
   assert.equal(assertDisposableBenchPaths(disposable, { ...disposable }), true);
   assert.throws(() => assertDisposableBenchPaths({
     profileDir: '/home/me/.zotero/zotero/abcd.default',
@@ -46,11 +46,11 @@ test('the benchmark runs only in a paper-reconciler-bench profile with its data 
   }), /disposable/);
   // An e2e profile is disposable too, but it is not this run's: the names keep the two apart.
   assert.throws(() => assertDisposableBenchPaths({
-    profileDir: '/tmp/paper-reconciler-e2e.abc',
-    dataDir: '/tmp/paper-reconciler-e2e.abc/zotero-data'
+    profileDir: '/tmp/preflight-e2e.abc',
+    dataDir: '/tmp/preflight-e2e.abc/zotero-data'
   }), /disposable/);
   assert.throws(() => assertDisposableBenchPaths({
-    profileDir: '/tmp/paper-reconciler-bench.abc',
+    profileDir: '/tmp/preflight-bench.abc',
     dataDir: '/home/me/Zotero'
   }), /inside the disposable profile/);
 });
@@ -58,7 +58,7 @@ test('the benchmark runs only in a paper-reconciler-bench profile with its data 
 // The environment names where the run SHOULD be; only Zotero knows where it is. A person's own
 // Zotero started from a shell carrying the benchmark variables must be refused.
 test('the benchmark refuses a Zotero running outside the profile and data directory it was given', () => {
-  const disposable = { profileDir: '/tmp/paper-reconciler-bench.abc', dataDir: '/tmp/paper-reconciler-bench.abc/zotero-data' };
+  const disposable = { profileDir: '/tmp/preflight-bench.abc', dataDir: '/tmp/preflight-bench.abc/zotero-data' };
   assert.throws(
     () => assertDisposableBenchPaths(disposable, { profileDir: '/home/me/.zotero/zotero/abcd.default', dataDir: '/home/me/Zotero' }),
     /Benchmark refuses: Zotero is running in profile \/home\/me\/\.zotero\/zotero\/abcd\.default/
@@ -75,7 +75,7 @@ test('a benchmark in a Zotero running in the person\'s own profile writes nothin
   const host = fakeBenchHost();
   host.context.Zotero.Profile = { dir: '/home/me/.zotero/zotero/abcd.default' };
   host.context.Zotero.DataDirectory = { dir: '/home/me/Zotero' };
-  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_MODE: 'seed', PAPER_RECONCILER_BENCH_SIZE: '10' }), /Benchmark refuses: Zotero is running in /);
+  await assert.rejects(host.run({ PREFLIGHT_BENCH_MODE: 'seed', PREFLIGHT_BENCH_SIZE: '10' }), /Benchmark refuses: Zotero is running in /);
   assert.deepEqual(host.written, {});
   assert.deepEqual(host.calls, [], 'no plugin call was made');
 });
@@ -623,7 +623,7 @@ function fakePlugin({ ids = [1, 2, 3], actions = 4, calls = [] } = {}) {
         clock.advance(30);
         return { snapshots: got.map((id) => ({ id })), itemByRef: new Map(got.map((id) => [`1/${id}`, id])) };
       },
-      PaperReconcilerCore: {
+      PreflightCore: {
         createHealthScan: async ({ items }) => { calls.push(`scan:${items.length}`); clock.advance(50); return plan; }
       },
       partitionForPreview: async (scanned) => { calls.push('partition'); return { plan: scanned, dismissed: null }; },
@@ -1053,7 +1053,7 @@ function timedApplyHost({ nestedIn = null, failing = {}, results = null, deliver
   const { context, clock } = fakePlugin();
   // The progress window's reporter and the row text the command uses, as the plugin loads them.
   context.applyProgressReporter = require('../plugin/modules/run-progress').applyProgressReporter;
-  context.PaperReconcilerCore.describeFileRenameSkip = require('../plugin/core/file-renames').describeFileRenameSkip;
+  context.PreflightCore.describeFileRenameSkip = require('../plugin/core/file-renames').describeFileRenameSkip;
   const plan = {
     summary: { actionCount: 3, byRule: [] },
     actions: [
@@ -1380,7 +1380,7 @@ test('the benchmark stays off unless the environment asks for it', () => {
   let scheduled = false;
   assert.equal(startDisposableBench({}, { env: {}, setTimeout: () => { scheduled = true; } }), false);
   assert.equal(scheduled, false);
-  assert.equal(startDisposableBench({}, { env: { PAPER_RECONCILER_BENCH: '1' }, setTimeout: () => { scheduled = true; } }), true);
+  assert.equal(startDisposableBench({}, { env: { PREFLIGHT_BENCH: '1' }, setTimeout: () => { scheduled = true; } }), true);
   assert.equal(scheduled, true);
 });
 
@@ -1406,7 +1406,7 @@ function fakeBenchHost() {
     clearTimeout: (id) => clearTimeout(id)
   };
   context.Zotero = {
-    ...runningIn('/tmp/paper-reconciler-bench.t'),
+    ...runningIn('/tmp/preflight-bench.t'),
     Libraries: { userLibraryID: 1, get: () => ({ waitForDataLoad: async (type) => { host.waitedFor = type; } }) },
     getMainWindow: () => win,
     Utilities: { Internal: { quit: () => { host.quit = true; } } },
@@ -1421,11 +1421,11 @@ function fakeBenchHost() {
   host.queues = { extraction: 0, attachmentIndex: 0, noteIndex: 0 };
   host.run = (env) => runDisposableBench(context, {
     env: {
-      PAPER_RECONCILER_BENCH_PROFILE: '/tmp/paper-reconciler-bench.t',
-      PAPER_RECONCILER_BENCH_DATA_DIR: '/tmp/paper-reconciler-bench.t/zotero-data',
-      PAPER_RECONCILER_BENCH_RESULT: '/tmp/paper-reconciler-bench.t/measure.json',
-      PAPER_RECONCILER_BENCH_MODE: 'measure',
-      PAPER_RECONCILER_BENCH_SETTLE_MS: '1',
+      PREFLIGHT_BENCH_PROFILE: '/tmp/preflight-bench.t',
+      PREFLIGHT_BENCH_DATA_DIR: '/tmp/preflight-bench.t/zotero-data',
+      PREFLIGHT_BENCH_RESULT: '/tmp/preflight-bench.t/measure.json',
+      PREFLIGHT_BENCH_MODE: 'measure',
+      PREFLIGHT_BENCH_SETTLE_MS: '1',
       ...env
     },
     controlTuning: { idleMs: 30, busyMs: 60, intervalMs: 5 },
@@ -1439,12 +1439,12 @@ function fakeBenchHost() {
 // piece's own test passed; only the run as a whole could show it.
 test('a measure run applies the plan its last warm scan produced, and quits Zotero', async () => {
   const host = fakeBenchHost();
-  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '2', PAPER_RECONCILER_BENCH_APPLY: '1' });
+  const result = await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '2', PREFLIGHT_BENCH_APPLY: '1' });
   assert.deepEqual(result.runs.map((run) => run.label), ['cold', 'warm-1', 'warm-2']);
   assert.equal(host.calls.at(-1), 'apply:2:3');
   assert.equal(result.apply.selected, 2);
   assert.equal(typeof result.runs[0].lag.maxMs, 'number');
-  assert.equal(JSON.parse(host.written['/tmp/paper-reconciler-bench.t/measure.json']).apply.selected, 2);
+  assert.equal(JSON.parse(host.written['/tmp/preflight-bench.t/measure.json']).apply.selected, 2);
   assert.equal(host.quit, true);
   // Found by the first 100K run: Zotero loads a large library's item data in the background after
   // startup, and a scan that starts before it finishes reads an item whose childItems are not
@@ -1468,7 +1468,7 @@ test('the run records the items list\'s row count, which is the N every sort cos
   // it cannot be compared with anyone else's -- the upstream sort proposal's whole argument is
   // about N.
   const host = fakeBenchHost();
-  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  const result = await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' });
   assert.equal(result.itemsViewRowCount, 123456);
   // The column decides what a sort costs: a locale-collated Title is not a numeric column. The
   // upstream draft states "sorted by Title" for its figures; ours stated nothing, and our
@@ -1479,7 +1479,7 @@ test('the run records the items list\'s row count, which is the N every sort cos
 test('CONTROL: a main window with no items view to wait on fails the run instead of skipping the wait', async () => {
   const host = fakeBenchHost();
   host.context.Zotero.getMainWindow().ZoteroPane.itemsView = false;
-  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' }), /items view/);
+  await assert.rejects(host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' }), /items view/);
 });
 
 // Found by the real-copy runs of 2026-11-13, after the run began awaiting itemsView.waitForLoad():
@@ -1491,7 +1491,7 @@ test('the run times nothing until the pane\'s in-flight collection selection has
   const host = fakeBenchHost();
   let finishStartup;
   host.startupSelection = new Promise((resolve) => { finishStartup = resolve; });
-  const run = host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  const run = host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' });
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(host.selectionSettled, undefined);
   assert.equal(host.calls.includes('ids'), false, 'no scan starts while the view is still loading');
@@ -1504,13 +1504,13 @@ test('the run times nothing until the pane\'s in-flight collection selection has
 test('CONTROL: a main window with no collection selection to queue behind fails the run', async () => {
   const host = fakeBenchHost();
   delete host.context.Zotero.getMainWindow().ZoteroPane.onCollectionSelected;
-  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' }), /collection selection/);
+  await assert.rejects(host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' }), /collection selection/);
 });
 
 test('CONTROL: an items view showing no collection once the selection settles fails the run', async () => {
   const host = fakeBenchHost();
   host.context.Zotero.getMainWindow().ZoteroPane.itemsView.collectionTreeRows = [];
-  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' }), /no collection/);
+  await assert.rejects(host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' }), /no collection/);
 });
 
 test('CONTROL: a run whose main thread never went quiet is not ok, and says so', async () => {
@@ -1518,7 +1518,7 @@ test('CONTROL: a run whose main thread never went quiet is not ok, and says so',
   const stalls = setInterval(() => blockFor(70), 15);
   let result;
   try {
-    result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS: '200' });
+    result = await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0', PREFLIGHT_BENCH_QUIET_MAX_WAIT_MS: '200' });
   } finally {
     clearInterval(stalls);
   }
@@ -1531,8 +1531,8 @@ test('CONTROL: a run whose main thread never went quiet is not ok, and says so',
 // warm-up, and the progress file names every step as it starts.
 test('a cold-only run scans once, with no warm-up, and writes each step to the progress file as it goes', async () => {
   const host = fakeBenchHost();
-  const progressPath = '/tmp/paper-reconciler-bench.t/measure.progress';
-  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_PROGRESS: progressPath });
+  const progressPath = '/tmp/preflight-bench.t/measure.progress';
+  const result = await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0', PREFLIGHT_BENCH_PROGRESS: progressPath });
   assert.deepEqual(result.runs.map((run) => run.label), ['cold']);
   assert.equal(host.calls.filter((call) => call === 'hydrate').length, 1);
   assert.equal(result.warmupTotalMs, null);
@@ -1570,7 +1570,7 @@ test('a cold-only run scans once, with no warm-up, and writes each step to the p
 test('a run over a host with full-text work queued is refused, and names the queue', async () => {
   const host = fakeBenchHost();
   host.queues.extraction = 7;
-  const result = await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
+  const result = await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' });
   assert.equal(result.ok, false);
   assert.equal(result.hostQueues.before.extraction, 7);
   assert.match(result.failures.join('; '), /extraction 7/);
@@ -1580,8 +1580,8 @@ test('a run over a host with full-text work queued is refused, and names the que
 // counts its transactions: the first, then one line every ten seconds, then the last.
 test('an apply run writes how many of its changes it has started, as it goes', async () => {
   const host = fakeBenchHost();
-  const progressPath = '/tmp/paper-reconciler-bench.t/measure.progress';
-  await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0', PAPER_RECONCILER_BENCH_APPLY: '1', PAPER_RECONCILER_BENCH_PROGRESS: progressPath });
+  const progressPath = '/tmp/preflight-bench.t/measure.progress';
+  await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0', PREFLIGHT_BENCH_APPLY: '1', PREFLIGHT_BENCH_PROGRESS: progressPath });
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
   assert.deepEqual(steps.slice(-6), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes',
     'sampler control (after the work)', 'host queues (after the work)', 'write result']);
@@ -1589,8 +1589,8 @@ test('an apply run writes how many of its changes it has started, as it goes', a
 
 test('CONTROL: a run without a progress path writes nothing but its result', async () => {
   const host = fakeBenchHost();
-  await host.run({ PAPER_RECONCILER_BENCH_WARM_RUNS: '0' });
-  assert.deepEqual(Object.keys(host.written), ['/tmp/paper-reconciler-bench.t/measure.json']);
+  await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0' });
+  assert.deepEqual(Object.keys(host.written), ['/tmp/preflight-bench.t/measure.json']);
 });
 
 // --- what a notice costs the items list, by how many items it names -------------------------

@@ -1,14 +1,14 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/duplicates') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { MERGE_UPDATE_FIELDS, citedFieldsBeyondMerge, itemRefKey, saveInsideTransaction } = core;
 const MERGE_UPDATE_FIELD_SET = new Set(MERGE_UPDATE_FIELDS);
 
 // Fluent message id for the undo stack entry a duplicate merge leaves behind.
-// Defined in plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero
+// Defined in plugin/locale/en-US/preflight.ftl and formatted by Zotero
 // through Zotero.ftl, so the two must stay in step.
-const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
+const UNDO_ACTION_MERGE_DUPLICATES = 'preflight-undo-merge-duplicates';
 
 // moveRelations is required of every caller, not only of merges whose records hold relations: the
 // relation is how Word, LibreOffice and note citations of the trashed record find the kept one
@@ -263,7 +263,7 @@ root.writeSurvivorFields = writeSurvivorFields;
 root.UNDO_ACTION_MERGE_DUPLICATES = UNDO_ACTION_MERGE_DUPLICATES;
 if (typeof module !== 'undefined' && module.exports) module.exports = { applyMergePlans, assertSafeUpdateFields, writeSurvivorFields, UNDO_ACTION_MERGE_DUPLICATES };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

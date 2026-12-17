@@ -1,7 +1,7 @@
 ((root) => {
 // Times Scan Current Library in a real Zotero, inside a disposable profile, and how long the
 // main thread goes unanswered while it runs. Started by scripts/benchmark-zotero.sh, which sets
-// PAPER_RECONCILER_BENCH=1; never otherwise. It seeds a synthetic library (seed mode) or measures
+// PREFLIGHT_BENCH=1; never otherwise. It seeds a synthetic library (seed mode) or measures
 // whatever library the profile holds (measure mode), writes a JSON result, and quits Zotero.
 //
 // What is timed is the command's own code: the same plugin methods Scan Current Library calls, in
@@ -23,12 +23,12 @@ const {
 } = shared;
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { ruleNameOf } = core;
 
 /**
  * Refuse to run unless Zotero is running in a disposable benchmark profile: named
- * `paper-reconciler-bench[._-]...`, with the Zotero data directory inside it, and both the
+ * `preflight-bench[._-]...`, with the Zotero data directory inside it, and both the
  * directories Zotero itself reports. See assertDisposablePaths in disposable-run.js.
  *
  * @param {object} [paths] profileDir, dataDir: the directories the environment names
@@ -37,12 +37,12 @@ const { ruleNameOf } = core;
  * @throws {Error} when any condition fails
  */
 function assertDisposableBenchPaths(paths = {}, running = {}) {
-  return assertDisposablePaths(paths, running, { prefix: 'paper-reconciler-bench', label: 'Benchmark' });
+  return assertDisposablePaths(paths, running, { prefix: 'preflight-bench', label: 'Benchmark' });
 }
 
 function debug(rootContext, message) {
   try {
-    getZotero(rootContext)?.debug?.(`Paper Reconciler benchmark: ${message}`);
+    getZotero(rootContext)?.debug?.(`Preflight benchmark: ${message}`);
   } catch (_error) {
     // Debug logging must never make the benchmark fail.
   }
@@ -2433,7 +2433,7 @@ async function measureLibraryScan(rootContext, {
   const rulePhases = createRulePhaseClock(now);
   const scanOptions = optionsTimedBy(options, rulePhases);
   mark('scan');
-  const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
+  const scanned = await rootContext.PreflightCore.createHealthScan({
     items: snapshots,
     scope: { kind: 'library', libraryID, itemCount: ids.length },
     options: scanOptions
@@ -2801,7 +2801,7 @@ function withProgressHooks(rootContext, runtime, progress) {
     reportProgress: rootContext.applyProgressReporter(progress, {
       ruleOf: progressRuleOf,
       recordTitle: () => 'Benchmark record',
-      describeRename: (rename) => rootContext.PaperReconcilerCore.describeFileRenameSkip(rename)
+      describeRename: (rename) => rootContext.PreflightCore.describeFileRenameSkip(rename)
     }),
     isStopRequested: () => progress.isStopRequested()
   };
@@ -2899,18 +2899,18 @@ async function sampled(clock, work) {
 }
 
 /**
- * Seed mode: build a synthetic library of PAPER_RECONCILER_BENCH_SIZE records (and attachments, when
- * PAPER_RECONCILER_BENCH_ATTACHMENTS is 1) from PAPER_RECONCILER_BENCH_SEED, and write it into Zotero.
+ * Seed mode: build a synthetic library of PREFLIGHT_BENCH_SIZE records (and attachments, when
+ * PREFLIGHT_BENCH_ATTACHMENTS is 1) from PREFLIGHT_BENCH_SEED, and write it into Zotero.
  *
  * @param {object} rootContext the plugin object
  * @param {object} run env, clock, progress and libraryID, from runDisposableBench
  * @returns {Promise<object>} the seed's result: ok, what was planted and written, and how long it took
  */
 async function runSeedMode(rootContext, { env, clock, progress, libraryID }) {
-  const size = Number(env('PAPER_RECONCILER_BENCH_SIZE'));
-  const seed = Number(env('PAPER_RECONCILER_BENCH_SEED') || 1);
-  if (!Number.isInteger(size) || size <= 0) throw new Error('PAPER_RECONCILER_BENCH_SIZE must be a positive integer');
-  const withAttachments = env('PAPER_RECONCILER_BENCH_ATTACHMENTS') === '1';
+  const size = Number(env('PREFLIGHT_BENCH_SIZE'));
+  const seed = Number(env('PREFLIGHT_BENCH_SEED') || 1);
+  if (!Number.isInteger(size) || size <= 0) throw new Error('PREFLIGHT_BENCH_SIZE must be a positive integer');
+  const withAttachments = env('PREFLIGHT_BENCH_ATTACHMENTS') === '1';
   const built = buildSyntheticLibrary(size, seed, { attachments: withAttachments });
   const started = clock.now();
   progress.note('seed records');
@@ -2954,7 +2954,7 @@ async function runDisposableBench(rootContext = root, options = {}) {
   await progress.flushed();
   await writer(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   debug(rootContext, `completed ${mode} with ok=${result.ok}`);
-  if (env('PAPER_RECONCILER_BENCH_QUIT') !== '0') Zotero.Utilities?.Internal?.quit?.();
+  if (env('PREFLIGHT_BENCH_QUIT') !== '0') Zotero.Utilities?.Internal?.quit?.();
   return result;
 }
 
@@ -2968,18 +2968,18 @@ function resultWriter(rootContext, options) {
 // progress file.
 async function openBench(rootContext, options) {
   const env = (key) => getEnv(rootContext, options, key);
-  const profileDir = env('PAPER_RECONCILER_BENCH_PROFILE');
-  const dataDir = env('PAPER_RECONCILER_BENCH_DATA_DIR');
-  const resultPath = env('PAPER_RECONCILER_BENCH_RESULT');
+  const profileDir = env('PREFLIGHT_BENCH_PROFILE');
+  const dataDir = env('PREFLIGHT_BENCH_DATA_DIR');
+  const resultPath = env('PREFLIGHT_BENCH_RESULT');
   assertDisposableBenchPaths({ profileDir, dataDir }, runningPaths(rootContext));
-  if (!resultPath) throw new Error('PAPER_RECONCILER_BENCH_RESULT is required');
+  if (!resultPath) throw new Error('PREFLIGHT_BENCH_RESULT is required');
   const Zotero = getZotero(rootContext);
   const win = await waitForMainWindow(rootContext);
   const clock = windowClock(win);
   const libraryID = Zotero.Libraries.userLibraryID;
-  const mode = env('PAPER_RECONCILER_BENCH_MODE') || 'measure';
+  const mode = env('PREFLIGHT_BENCH_MODE') || 'measure';
   const writer = resultWriter(rootContext, options);
-  const progressPath = env('PAPER_RECONCILER_BENCH_PROGRESS');
+  const progressPath = env('PREFLIGHT_BENCH_PROGRESS');
   const progress = progressPath
     ? createProgressLog({ now: clock.now, write: (text) => writer(progressPath, text) })
     : { note: () => {}, flushed: async () => {} };
@@ -2989,7 +2989,7 @@ async function openBench(rootContext, options) {
 // Measure mode: settle the host, scan cold and warm, optionally apply, and judge the run.
 async function runMeasureMode(rootContext, options, bench) {
   const { env, clock, progress, mode } = bench;
-  const warmRuns = Number(env('PAPER_RECONCILER_BENCH_WARM_RUNS') || 3);
+  const warmRuns = Number(env('PREFLIGHT_BENCH_WARM_RUNS') || 3);
   const before = await prepareMeasuredHost(rootContext, options, bench);
   const { settled } = before;
   const quietThread = settled.quietThread;
@@ -2998,7 +2998,7 @@ async function runMeasureMode(rootContext, options, bench) {
   if (sortCost.enabled) await sortCost.take('cold', 'before the scans');
   const { runs, warmup } = await measureScans(rootContext, options, { ...bench, warmRuns });
   if (sortCost.enabled) await sortCost.take('warm', 'after the scans');
-  const apply = env('PAPER_RECONCILER_BENCH_APPLY') === '1' ? await benchApply(rootContext, bench, runs) : null;
+  const apply = env('PREFLIGHT_BENCH_APPLY') === '1' ? await benchApply(rootContext, bench, runs) : null;
   // Taken AFTER the work, and it is the instrument the load peak used to stand in for: by now
   // this run's own work is finished, so a 500 ms block that does not read as ~500 ms means
   // something else is on the thread. Before the work the same control proves the sampler reads
@@ -3072,7 +3072,7 @@ async function prepareMeasuredHost(rootContext, options, bench) {
   //
   // A fixed settle does not outlast the work Zotero does once a large library has loaded (a 2.5 s
   // stall at 100K records, one second after the load ended), so wait for the thread itself.
-  const quietMaxWaitMs = Number(env('PAPER_RECONCILER_BENCH_QUIET_MAX_WAIT_MS') || 120000);
+  const quietMaxWaitMs = Number(env('PREFLIGHT_BENCH_QUIET_MAX_WAIT_MS') || 120000);
   const settled = await settleUntilControlPasses(clock, {
     controlTuning: options.controlTuning,
     maxWaitMs: quietMaxWaitMs,
@@ -3086,7 +3086,7 @@ async function prepareMeasuredHost(rootContext, options, bench) {
 async function waitForSettledHost({ env, clock, win, Zotero, libraryID, progress }) {
   // Zotero runs its own startup work for some seconds after the window appears. A person scans
   // long after startup, so the cold scan should not share the main thread with it.
-  const settleMs = Number(env('PAPER_RECONCILER_BENCH_SETTLE_MS') || 10000);
+  const settleMs = Number(env('PREFLIGHT_BENCH_SETTLE_MS') || 10000);
   progress.note('settle');
   await new Promise((resolve) => clock.setTimeout(resolve, settleMs));
   // Zotero loads a large library's item data in stages, in the background, after startup
@@ -3141,10 +3141,10 @@ function windowFocusOf(win) {
 // against has to be the one taken where the apply runs; this cold one is kept beside it
 // because the first sort after a window opens is a real cost of its own.
 function createSortCostProbe(rootContext, { env, clock, progress }) {
-  const enabled = env('PAPER_RECONCILER_BENCH_SORT_PROBE') === '1';
+  const enabled = env('PREFLIGHT_BENCH_SORT_PROBE') === '1';
   // The sizes are read once, before any probe runs, so a typo stops the run here rather than
   // after a size has been measured and the table is already half wrong.
-  const probeSizes = parseProbeSizes(env('PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES'));
+  const probeSizes = parseProbeSizes(env('PREFLIGHT_BENCH_SORT_PROBE_SIZES'));
   const probeTuning = { ...clock, sizes: probeSizes };
   const sortCost = [];
   return {
@@ -3161,7 +3161,7 @@ function createSortCostProbe(rootContext, { env, clock, progress }) {
 async function measureScans(rootContext, options, { env, clock, libraryID, progress, warmRuns }) {
   // The serial-stage ceiling: hydration without any text read. The script refuses it beside an
   // apply, because such a plan lacks every text-based finding.
-  const skipText = env('PAPER_RECONCILER_BENCH_SKIP_TEXT') === '1';
+  const skipText = env('PREFLIGHT_BENCH_SKIP_TEXT') === '1';
   const scan = (label, keepPlan) => sampled(clock, () => measureLibraryScan(rootContext, {
     libraryID, now: clock.now, keepPlan, driverOptions: options, skipText,
     onPhase: (phase) => progress.note(`${label} ${phase}`)
@@ -3184,11 +3184,11 @@ async function measureScans(rootContext, options, { env, clock, libraryID, progr
 async function benchApply(rootContext, { env, clock, progress }, runs) {
   progress.note('apply');
   const onProgress = applyProgressNotes(clock, progress);
-  const applyLimit = Number(env('PAPER_RECONCILER_BENCH_APPLY_LIMIT') || 0);
-  const applyPerRule = Number(env('PAPER_RECONCILER_BENCH_APPLY_PER_RULE') || 0);
-  const applyWithWindow = env('PAPER_RECONCILER_BENCH_APPLY_WINDOW') === '1';
+  const applyLimit = Number(env('PREFLIGHT_BENCH_APPLY_LIMIT') || 0);
+  const applyPerRule = Number(env('PREFLIGHT_BENCH_APPLY_PER_RULE') || 0);
+  const applyWithWindow = env('PREFLIGHT_BENCH_APPLY_WINDOW') === '1';
   // Semicolon-separated, because a rule name contains ' / '.
-  const applyRules = (env('PAPER_RECONCILER_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
+  const applyRules = (env('PREFLIGHT_BENCH_APPLY_RULES') || '').split(';').map((s) => s.trim()).filter(Boolean);
   const apply = await sampled(clock, (sampler, frames) => applyDefaultSelection(
     rootContext,
     runs[runs.length - 1],
@@ -3227,7 +3227,7 @@ function applyProgressNotes(clock, progress) {
  * @returns {boolean} whether a run was scheduled
  */
 function startDisposableBench(rootContext = root, options = {}) {
-  if (getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH') !== '1') return false;
+  if (getEnv(rootContext, options, 'PREFLIGHT_BENCH') !== '1') return false;
   const schedule = options.setTimeout || rootContext.setTimeout || ((fn) => fn());
   schedule(async () => {
     try {
@@ -3247,7 +3247,7 @@ function errorText(error) {
 // then Zotero quits unless told not to.
 async function reportFailedRun(rootContext, options, error) {
   debug(rootContext, errorText(error));
-  const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_RESULT');
+  const resultPath = getEnv(rootContext, options, 'PREFLIGHT_BENCH_RESULT');
   if (resultPath) {
     try {
       const writer = resultWriter(rootContext, options);
@@ -3256,7 +3256,7 @@ async function reportFailedRun(rootContext, options, error) {
       // Keep the original failure visible in the Zotero debug log.
     }
   }
-  if (getEnv(rootContext, options, 'PAPER_RECONCILER_BENCH_QUIT') !== '0') getZotero(rootContext)?.Utilities?.Internal?.quit?.();
+  if (getEnv(rootContext, options, 'PREFLIGHT_BENCH_QUIT') !== '0') getZotero(rootContext)?.Utilities?.Internal?.quit?.();
 }
 
 const api = {
@@ -3304,6 +3304,6 @@ const api = {
 Object.assign(root, api);
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given -- bootstrap
-// passes the PaperReconciler object. Do not resolve this as `globalThis` (measured on Zotero
+// passes the Preflight object. Do not resolve this as `globalThis` (measured on Zotero
 // 10.0.1: a different object, so exports landed where nothing read them).
 })(typeof module !== 'undefined' && module.exports ? module.exports : this);

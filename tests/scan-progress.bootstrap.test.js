@@ -13,19 +13,19 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 async function scanHost({ stopDuring = null } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.alert = () => {};
-  const reconciler = context.PaperReconciler;
+  const preflight = context.Preflight;
   const window = () => context.menuCalls.find((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url))?.[1];
   const seen = { previewOpened: false, closedBeforePreview: null, applied: false, phases: [] };
   const record = () => seen.phases.push(plain(window().io.view.groups.map(({ id, state }) => `${id}:${state}`)));
 
-  reconciler.hydrateHealthItems = async (items, options) => {
+  preflight.hydrateHealthItems = async (items, options) => {
     await options.onYield();
     record();
     return { snapshots: items.map((item) => ({ key: item.key })), itemByRef: new Map() };
   };
-  reconciler.PaperReconcilerCore.createHealthScan = async ({ options }) => {
+  preflight.PreflightCore.createHealthScan = async ({ options }) => {
     for (const phase of ['metadata', 'duplicate-buckets', 'duplicate-scoring', 'duplicates', 'attachments', 'tags', 'citation-keys', 'organization']) {
       if (phase === stopDuring) window().io.stopRequested = true;
       await options.onYield(1, phase);
@@ -39,15 +39,15 @@ async function scanHost({ stopDuring = null } = {}) {
       actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'Normalize DOI', itemRefs: [], changes: [{ kind: 'reportOnly' }] }]
     };
   };
-  reconciler.selectRepairActions = async () => {
+  preflight.selectRepairActions = async () => {
     seen.previewOpened = true;
     seen.closedBeforePreview = window().io.closeRequested === true;
     return { selected: [], dismissed: [] };
   };
-  reconciler.applyRepairPlan = async () => { seen.applied = true; return { applied: 0, skipped: 0, failed: 0, results: [] }; };
+  preflight.applyRepairPlan = async () => { seen.applied = true; return { applied: 0, skipped: 0, failed: 0, results: [] }; };
 
   const items = ['A', 'B', 'C'].map((key) => ({ key, libraryID: 1 }));
-  const result = await reconciler.runHealthScanForItems(items, { kind: 'library', libraryID: 1, itemCount: 3 });
+  const result = await preflight.runHealthScanForItems(items, { kind: 'library', libraryID: 1, itemCount: 3 });
   return { result, seen, io: window()?.io };
 }
 

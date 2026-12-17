@@ -41,13 +41,13 @@ function toInternalCreators(creators = []) {
 test('assertDisposableE2EPaths requires an explicitly disposable profile and nested data dir', () => {
   assert.throws(
     () => assertDisposableE2EPaths({ profileDir: '/home/user/.zotero/zotero/abc.default', dataDir: '/home/user/Zotero' }),
-    /disposable Paper Reconciler profile/
+    /disposable Preflight profile/
   );
   assert.throws(
-    () => assertDisposableE2EPaths({ profileDir: '/tmp/paper-reconciler-e2e.abc', dataDir: '/tmp/zotero-data' }),
+    () => assertDisposableE2EPaths({ profileDir: '/tmp/preflight-e2e.abc', dataDir: '/tmp/zotero-data' }),
     /inside the disposable profile/
   );
-  const disposable = { profileDir: '/tmp/paper-reconciler-e2e.abc', dataDir: '/tmp/paper-reconciler-e2e.abc/zotero-data' };
+  const disposable = { profileDir: '/tmp/preflight-e2e.abc', dataDir: '/tmp/preflight-e2e.abc/zotero-data' };
   assert.throws(
     () => assertDisposableE2EPaths(disposable, { profileDir: '/home/user/.zotero/zotero/abc.default', dataDir: '/home/user/Zotero' }),
     /E2E refuses: Zotero is running in profile \/home\/user\/\.zotero\/zotero\/abc\.default/
@@ -119,7 +119,7 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
   // This is the driver's contract widening, not an assertion being relaxed: the metadata
   // expectations below are unchanged apart from naming the item they are about.
   const result = await runDisposableE2E({
-    PaperReconcilerCore: health,
+    PreflightCore: health,
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
@@ -134,7 +134,7 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
-      ...runningIn('/tmp/paper-reconciler-e2e.abc'),
+      ...runningIn('/tmp/preflight-e2e.abc'),
       Libraries: { userLibraryID: 1 },
       Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
       DB: { executeTransaction: async (fn) => fn() },
@@ -142,9 +142,9 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
     }
   }, {
     env: {
-      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+      PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+      PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+      PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
     },
     writeTextFile: async (filePath, text) => writes.push([filePath, JSON.parse(text)])
   });
@@ -155,12 +155,12 @@ test('runDisposableE2E seeds a disposable Zotero item and applies a preview repa
   assert.equal(result.seededItems, 1);
   assert.equal(result.plannedActions, 1);
   assert.equal(result.summary.applied, 1);
-  const metadataSaves = saves.filter((save) => save.fields.DOI === '10.5555/paper-reconciler-e2e');
+  const metadataSaves = saves.filter((save) => save.fields.DOI === '10.5555/preflight-e2e');
   assert.equal(metadataSaves.length, 1);
-  assert.equal(metadataSaves[0].fields.DOI, '10.5555/paper-reconciler-e2e');
+  assert.equal(metadataSaves[0].fields.DOI, '10.5555/preflight-e2e');
   assert.equal(result.duplicates.summary.applied, 1);
   assert.equal(writes.length, 1);
-  assert.equal(writes[0][0], '/tmp/paper-reconciler-e2e.abc/result.json');
+  assert.equal(writes[0][0], '/tmp/preflight-e2e.abc/result.json');
   assert.equal(writes[0][1].ok, true);
   // `ok` is true only because these fakes cannot run most legs, and each one that cannot passes.
   // Every such leg must be named, so run-zotero-e2e.sh can refuse the same result from a host;
@@ -229,10 +229,10 @@ test('startDisposableE2E reads Zotero Services.env when loaded on the plugin obj
     env: {
       get(key) {
         return {
-          PAPER_RECONCILER_E2E: '1',
-          PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-          PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-          PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+          PREFLIGHT_E2E: '1',
+          PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+          PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+          PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
         }[key] || '';
       }
     }
@@ -307,7 +307,7 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
 
   global.Zotero = {
     Item: FakeZoteroItem,
-    ...runningIn('/tmp/paper-reconciler-e2e.abc'),
+    ...runningIn('/tmp/preflight-e2e.abc'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: { executeTransaction: async (fn) => fn() },
@@ -327,15 +327,15 @@ test('runDisposableE2E uses global Zotero when the driver is loaded on the plugi
       UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntimeModule.UNDO_ACTION_MERGE_DUPLICATES
     }, {
       env: {
-        PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-        PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-        PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+        PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+        PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+        PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
       },
       writeTextFile: async () => {}
     });
 
     assert.equal(result.ok, true);
-    assert.equal(store.get('GLOBAL1').fields.DOI, '10.5555/paper-reconciler-e2e');
+    assert.equal(store.get('GLOBAL1').fields.DOI, '10.5555/preflight-e2e');
   } finally {
     global.Zotero = previousZotero;
   }
@@ -349,10 +349,10 @@ test('startDisposableE2E reads the environment through an injected services obje
   const driver = require('../plugin/modules/e2e-driver');
   const reads = [];
   const env = {
-    PAPER_RECONCILER_E2E: '1',
-    PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-    PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-    PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+    PREFLIGHT_E2E: '1',
+    PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+    PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+    PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
   };
   const services = {
     env: {
@@ -372,7 +372,7 @@ test('startDisposableE2E reads the environment through an injected services obje
   });
 
   assert.equal(started, true);
-  assert.ok(reads.includes('PAPER_RECONCILER_E2E'), 'the gate variable was never read');
+  assert.ok(reads.includes('PREFLIGHT_E2E'), 'the gate variable was never read');
 });
 
 test('startDisposableE2E stays off when the injected environment does not request it', () => {
@@ -422,7 +422,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
 
   const Zotero = {
     Item: FakeZoteroItem,
-    ...runningIn('/tmp/paper-reconciler-e2e.abc'),
+    ...runningIn('/tmp/preflight-e2e.abc'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: {
@@ -451,7 +451,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
   };
 
   const result = await runDisposableE2E({
-    PaperReconcilerCore: health,
+    PreflightCore: health,
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
@@ -472,9 +472,9 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
     Zotero
   }, {
     env: {
-      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+      PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+      PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+      PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
     },
     writeTextFile: async (filePath, text) => writes.push([filePath, JSON.parse(text)])
   });
@@ -499,7 +499,7 @@ test('runDisposableE2E merges a seeded duplicate pair and records the merge undo
   );
 
   // The metadata scenario still stages its own, separate entry.
-  assert.equal(result.undo.metadata.action, 'paper-reconciler-undo-repair-metadata');
+  assert.equal(result.undo.metadata.action, 'preflight-undo-repair-metadata');
 
   assert.equal(writes.length, 1);
   assert.equal(writes[0][1].ok, true);
@@ -534,7 +534,7 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
   }
 
   const result = await runDisposableE2E({
-    PaperReconcilerCore: health,
+    PreflightCore: health,
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
@@ -546,7 +546,7 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
     UNDO_ACTION_MERGE_DUPLICATES: duplicatesRuntime.UNDO_ACTION_MERGE_DUPLICATES,
     Zotero: {
       Item: FakeZoteroItem,
-      ...runningIn('/tmp/paper-reconciler-e2e.abc'),
+      ...runningIn('/tmp/preflight-e2e.abc'),
       Libraries: { userLibraryID: 1 },
       Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
       DB: { executeTransaction: async (fn) => fn() },
@@ -554,9 +554,9 @@ test('runDisposableE2E still succeeds on a Zotero without UndoHistory or ftl', a
     }
   }, {
     env: {
-      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+      PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+      PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+      PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
     },
     writeTextFile: async () => {}
   });
@@ -599,7 +599,7 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
 
   const Zotero = {
     Item: FakeZoteroItem,
-    ...runningIn('/tmp/paper-reconciler-e2e.abc'),
+    ...runningIn('/tmp/preflight-e2e.abc'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: {
@@ -624,7 +624,7 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
   };
 
   return {
-    PaperReconcilerCore: health,
+    PreflightCore: health,
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicates.createDuplicateRepairPlan,
@@ -645,9 +645,9 @@ function makeUndoDriverContext({ formatValueSync, store, staged, idPrefix }) {
 }
 
 const E2E_ENV = {
-  PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-  PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-  PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+  PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+  PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+  PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
 };
 
 // A Zotero that records every item it is asked to create, running in the directories given.
@@ -672,7 +672,7 @@ function guardedHost(running) {
 // IS running, from Zotero, not where the environment says it is.
 test('runDisposableE2E seeds nothing when Zotero runs outside the named disposable profile', async () => {
   const own = { profileDir: '/home/someone/.zotero/zotero/abcd1234.default', dataDir: '/home/someone/Zotero' };
-  const named = { profileDir: E2E_ENV.PAPER_RECONCILER_E2E_PROFILE, dataDir: E2E_ENV.PAPER_RECONCILER_E2E_DATA_DIR };
+  const named = { profileDir: E2E_ENV.PREFLIGHT_E2E_PROFILE, dataDir: E2E_ENV.PREFLIGHT_E2E_DATA_DIR };
   for (const running of [
     own,
     { profileDir: named.profileDir, dataDir: own.dataDir },
@@ -690,7 +690,7 @@ test('runDisposableE2E seeds nothing when Zotero runs outside the named disposab
 });
 
 test('CONTROL: runDisposableE2E reaches its first seed when Zotero runs in the named disposable profile', async () => {
-  const host = guardedHost({ profileDir: `${E2E_ENV.PAPER_RECONCILER_E2E_PROFILE}/`, dataDir: E2E_ENV.PAPER_RECONCILER_E2E_DATA_DIR });
+  const host = guardedHost({ profileDir: `${E2E_ENV.PREFLIGHT_E2E_PROFILE}/`, dataDir: E2E_ENV.PREFLIGHT_E2E_DATA_DIR });
   await assert.rejects(runDisposableE2E(host.context, { env: E2E_ENV, writeTextFile: async () => {} }), /stopped at the first seed/);
   assert.deepEqual(host.seeded, ['journalArticle']);
 });
@@ -799,7 +799,7 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
 
   const Zotero = {
     Item: FakeZoteroItem,
-    ...runningIn('/tmp/paper-reconciler-e2e.venue'),
+    ...runningIn('/tmp/preflight-e2e.venue'),
     Libraries: { userLibraryID: 1 },
     Items: { get: (idOrKey) => store.get(idOrKey) || [...store.values()].find((item) => item.id === idOrKey) },
     DB: {
@@ -813,7 +813,7 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
   };
 
   const result = await runDisposableE2E({
-    PaperReconcilerCore: health,
+    PreflightCore: health,
     createOpenAlexUpdateRepairPlan: openAlexUpdate.createOpenAlexUpdateRepairPlan,
     applyRepairPlan: healthRuntime.applyRepairPlan,
     createDuplicateRepairPlan: duplicatesModule.createDuplicateRepairPlan,
@@ -849,15 +849,15 @@ test('runDisposableE2E checks the venue a type holds under its own name', async 
     Zotero
   }, {
     env: {
-      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.venue',
-      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.venue/zotero-data',
-      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.venue/result.json'
+      PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.venue',
+      PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.venue/zotero-data',
+      PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.venue/result.json'
     },
     writeTextFile: async (filePath, text) => writes.push([filePath, JSON.parse(text)])
   });
 
   assert.equal(result.venue.outcome.ran, true, 'the leg must actually run, not skip');
-  assert.equal(result.venue.outcome.venue, 'Paper Reconciler E2E Proceedings');
+  assert.equal(result.venue.outcome.venue, 'Preflight E2E Proceedings');
   assert.equal(result.venue.outcome.venueField, 'proceedingsTitle');
   assert.equal(result.venue.outcome.reportedMissingVenue, false, 'the venue is there, under its own name');
   assert.equal(result.venue.outcome.provenanceReported, true);
@@ -878,7 +878,7 @@ const liveLike = (key, fields, creators) => ({
   key,
   libraryID: 1,
   itemType: 'journalArticle',
-  getField: (f) => ({ title: 'Paper Reconciler Disposable E2E Title And Creator Pair', date: '2026', year: '2026', ...fields }[f] ?? ''),
+  getField: (f) => ({ title: 'Preflight Disposable E2E Title And Creator Pair', date: '2026', year: '2026', ...fields }[f] ?? ''),
   getCreators: () => creators,
   getAttachments: () => [],
   isRegularItem: () => true,
@@ -1050,8 +1050,8 @@ const serialBoundedRunner = async (tasks, worker) => { for (const task of tasks)
 async function linkageHost() {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  const schema = context.PaperReconciler.itemTypeSchema();
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  const schema = context.Preflight.itemTypeSchema();
   assert.ok(schema, 'the schema is the leg\'s input, so a host that cannot answer is a broken fixture');
   return {
     collectDuplicateEnrichment: arxivModuleForLegs.collectDuplicateEnrichment,
@@ -1191,12 +1191,12 @@ test('CONTROL: without a recognised preprint prefix the same pair does not group
 async function citationKeyHost({ dropNativeField = false } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return {
     Zotero: seedHost().Zotero,
-    PaperReconcilerCore: health,
+    PreflightCore: health,
     zoteroItemToHealthSnapshot: async (item, itemByRef, options) => {
-      const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options);
+      const snapshot = await context.Preflight.zoteroItemToHealthSnapshot(item, itemByRef, options);
       if (dropNativeField) delete snapshot.citationKey;
       return snapshot;
     }
@@ -1344,7 +1344,7 @@ async function reviewCollectionHost({ withLookup = true } = {}) {
   context.Zotero.Collections = collections.Collections;
   context.Zotero.Collection = collections.Collection;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const DB = {
     async valueQueryAsync(sql, [itemID]) {
       assert.match(sql, /^SELECT dateModified FROM items WHERE itemID=\?$/);
@@ -1353,12 +1353,12 @@ async function reviewCollectionHost({ withLookup = true } = {}) {
   };
   const host = {
     Zotero: { ...seedHost().Zotero, Item: FileableItem, Collections: collections.Collections, DB },
-    PaperReconcilerCore: health,
-    zoteroItemToHealthSnapshot: (item, itemByRef, options) => context.PaperReconciler.zoteroItemToHealthSnapshot(item, itemByRef, options),
+    PreflightCore: health,
+    zoteroItemToHealthSnapshot: (item, itemByRef, options) => context.Preflight.zoteroItemToHealthSnapshot(item, itemByRef, options),
     // The plugin object always carries it; without it a failure stops the apply.
-    discardUnsavedChanges: (items) => context.PaperReconciler.discardUnsavedChanges(items)
+    discardUnsavedChanges: (items) => context.Preflight.discardUnsavedChanges(items)
   };
-  if (withLookup) host.findOrCreateCollection = (libraryID, name) => context.PaperReconciler.findOrCreateCollection(libraryID, name);
+  if (withLookup) host.findOrCreateCollection = (libraryID, name) => context.Preflight.findOrCreateCollection(libraryID, name);
   return { host, collections };
 }
 
@@ -1376,7 +1376,7 @@ test('the unfiled records are filed into one created collection, and a second sc
 
   assert.equal(outcome.ran, true, 'the leg must actually run, not skip');
   assert.equal(outcome.offered, REVIEW_COLLECTION_RECORDS);
-  assert.deepEqual(outcome.collectionNames, ['Paper Reconciler Review']);
+  assert.deepEqual(outcome.collectionNames, ['Preflight Review']);
   assert.equal(outcome.failed, 0, outcome.errors.join('; '));
   assert.equal(outcome.applied, REVIEW_COLLECTION_RECORDS);
   assert.equal(collections.created.length, 1, 'created once, then found');
@@ -1419,8 +1419,8 @@ test('no record is counted as filed without a collection', () => {
 function heldReviewUndo(overrides = {}) {
   return {
     ran: true,
-    expectedAction: 'paper-reconciler-undo-repair-metadata',
-    actions: ['paper-reconciler-undo-repair-metadata', 'paper-reconciler-undo-repair-metadata'],
+    expectedAction: 'preflight-undo-repair-metadata',
+    actions: ['preflight-undo-repair-metadata', 'preflight-undo-repair-metadata'],
     undone: [true, true],
     trashedAfterUndo: true,
     filedAfterUndo: 0,
@@ -1435,7 +1435,7 @@ function filedReviewOutcome(undo) {
   return {
     ran: true,
     offered: REVIEW_COLLECTION_RECORDS,
-    collectionNames: ['Paper Reconciler Review'],
+    collectionNames: ['Preflight Review'],
     failed: 0,
     applied: REVIEW_COLLECTION_RECORDS,
     collectionsNamed: 1,
@@ -1460,9 +1460,9 @@ for (const [name, undo] of [
   ['Redo left the collection in the Trash', heldReviewUndo({ trashedAfterRedo: true })],
   ['Redo did not refile the records', heldReviewUndo({ filedAfterRedo: 0 })],
   ['Zotero declined a redo', heldReviewUndo({ redone: [true, false] })],
-  ['an undo step was not one of the repairs', heldReviewUndo({ actions: ['undo-action-trash', 'paper-reconciler-undo-repair-metadata'] })],
+  ['an undo step was not one of the repairs', heldReviewUndo({ actions: ['undo-action-trash', 'preflight-undo-repair-metadata'] })],
   ['the repair action was not known', heldReviewUndo({ expectedAction: null, actions: [null, null] })],
-  ['fewer undo steps than filings', heldReviewUndo({ actions: ['paper-reconciler-undo-repair-metadata'], undone: [true], redone: [true] })]
+  ['fewer undo steps than filings', heldReviewUndo({ actions: ['preflight-undo-repair-metadata'], undone: [true], redone: [true] })]
 ]) {
   test(`the review-collection leg fails when ${name}`, () => {
     assert.equal(reviewCollectionLegOk(filedReviewOutcome(undo)), false);
@@ -1474,7 +1474,7 @@ for (const [name, undo] of [
 // half of what Undo of the filings does, so a reading taken at the wrong moment reads a host that
 // failed as one that held.
 function reviewUndoHost({ undoTrashes = true, undoUnfiles = true } = {}) {
-  const action = 'paper-reconciler-undo-repair-metadata';
+  const action = 'preflight-undo-repair-metadata';
   const collection = { id: 7, deleted: false };
   const filed = [true, true];
   const items = filed.map((_, index) => ({ getCollections: (includeTrashed) => (filed[index] && (includeTrashed || !collection.deleted) ? [collection.id] : []) }));
@@ -1613,9 +1613,9 @@ function rollbackZotero() {
 async function rollbackHost({ discard = 'bootstrap' } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const host = { Zotero: rollbackZotero() };
-  if (discard === 'bootstrap') host.discardUnsavedChanges = (items) => context.PaperReconciler.discardUnsavedChanges(items);
+  if (discard === 'bootstrap') host.discardUnsavedChanges = (items) => context.Preflight.discardUnsavedChanges(items);
   if (discard === 'nothing') host.discardUnsavedChanges = async () => {};
   return host;
 }
@@ -1676,7 +1676,7 @@ async function noticeHost({ delivery = 'bootstrap' } = {}) {
   context.Zotero.Notifier = Notifier;
   context.requestIdleCallback = idleScheduler(Notifier).requestIdleCallback;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   let nextID = 0;
   let transactionQueue = null;
   const loaded = new Map();
@@ -1717,7 +1717,7 @@ async function noticeHost({ delivery = 'bootstrap' } = {}) {
     }
   };
   const host = { Zotero };
-  if (delivery === 'bootstrap') host.noticeDeliveryRuntime = () => context.PaperReconciler.noticeDeliveryRuntime();
+  if (delivery === 'bootstrap') host.noticeDeliveryRuntime = () => context.Preflight.noticeDeliveryRuntime();
   // CONTROL host: commits each held queue separately, which is the per-item split this design
   // replaced -- one full re-sort of the items list per record. It must fail the leg.
   if (delivery === 'per-change') {
@@ -1790,7 +1790,7 @@ const { openRunProgressWindow: openFakeRunProgressWindow } = require('./helpers/
 async function progressHost({ withWatcher = true } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const observers = new Set();
   const watcher = { registerNotification: (observer) => observers.add(observer), unregisterNotification: (observer) => observers.delete(observer) };
   context.Zotero.getMainWindow = () => ({
@@ -1813,8 +1813,8 @@ async function progressHost({ withWatcher = true } = {}) {
   context.Zotero.Libraries = { userLibraryID: 1 };
   const host = {
     Zotero: context.Zotero,
-    applyWithProgress: (options) => context.PaperReconciler.applyWithProgress(options),
-    discardUnsavedChanges: (items) => context.PaperReconciler.discardUnsavedChanges(items)
+    applyWithProgress: (options) => context.Preflight.applyWithProgress(options),
+    discardUnsavedChanges: (items) => context.Preflight.discardUnsavedChanges(items)
   };
   if (withWatcher) host.Services = { ww: watcher };
   host.context = context;
@@ -1864,18 +1864,18 @@ const {
 async function scanProgressHost() {
   const host = await progressHost();
   const context = host.context;
-  context.PaperReconciler.hydrateHealthItems = async (items, options) => {
+  context.Preflight.hydrateHealthItems = async (items, options) => {
     for (let index = 10; index < items.length; index += 10) await options.onYield(index, 'load');
     return { snapshots: items.map((item) => ({ key: item.key })), itemByRef: new Map() };
   };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ options }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ options }) => {
     for (const phase of ['metadata', 'duplicate-buckets', 'attachments', 'tags', 'citation-keys', 'organization']) await options.onYield(10, phase);
     return { id: 'scan', scope: { kind: 'selection', libraryID: 1, itemCount: SCAN_RECORDS }, summary: { issueCount: 0, actionCount: 0, byCategory: {} }, issues: [], actions: [] };
   };
   host.previewOpened = false;
-  context.PaperReconciler.selectRepairActions = async () => { host.previewOpened = true; return { selected: [], dismissed: [] }; };
-  host.scanWithProgress = (...args) => context.PaperReconciler.scanWithProgress(...args);
-  host.hydrateHealthItems = (...args) => context.PaperReconciler.hydrateHealthItems(...args);
+  context.Preflight.selectRepairActions = async () => { host.previewOpened = true; return { selected: [], dismissed: [] }; };
+  host.scanWithProgress = (...args) => context.Preflight.scanWithProgress(...args);
+  host.hydrateHealthItems = (...args) => context.Preflight.hydrateHealthItems(...args);
   return host;
 }
 
@@ -1962,13 +1962,13 @@ test('the e2e run waits for the migration before it seeds anything', async () =>
     async saveTx() { this.id = 1; this.key = 'SEEDED01'; }
   };
   host.context.Zotero.debug = () => {};
-  Object.assign(host.context.Zotero, runningIn('/tmp/paper-reconciler-e2e.abc'));
+  Object.assign(host.context.Zotero, runningIn('/tmp/preflight-e2e.abc'));
   // No plan builders: the run stops right after its first seed, which is all this test needs.
   await assert.rejects(runDisposableE2E(host.context, {
     env: {
-      PAPER_RECONCILER_E2E_PROFILE: '/tmp/paper-reconciler-e2e.abc',
-      PAPER_RECONCILER_E2E_DATA_DIR: '/tmp/paper-reconciler-e2e.abc/zotero-data',
-      PAPER_RECONCILER_E2E_RESULT: '/tmp/paper-reconciler-e2e.abc/result.json'
+      PREFLIGHT_E2E_PROFILE: '/tmp/preflight-e2e.abc',
+      PREFLIGHT_E2E_DATA_DIR: '/tmp/preflight-e2e.abc/zotero-data',
+      PREFLIGHT_E2E_RESULT: '/tmp/preflight-e2e.abc/result.json'
     },
     writeTextFile: async () => {}
   }), /unavailable/);
@@ -1984,7 +1984,7 @@ test('the e2e run waits for the migration before it seeds anything', async () =>
 // shows it (preferences.js _loadPane and _showPane, 10.0.6 and 10.0.10); a hidden pane's controls
 // measure 0 wide. The fake shows the pane after `showAfterPolls` polls, never with Infinity.
 function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['pane-1'], showAfterPolls = 2, userValueSeen = true } = {}) {
-  const PREF = 'extensions.paperReconciler.keptRecord';
+  const PREF = 'extensions.preflight.keptRecord';
   const store = new Map();
   const Prefs = {
     get: (name) => (store.has(name) ? store.get(name) : (name === PREF ? 'latestCorrect' : undefined)),
@@ -2004,7 +2004,7 @@ function fakeSettingsHost({ restoreClears = true, rightEdge = 600, paneIDs = ['p
   const win = {
     innerWidth: 800, closed: false, close() { this.closed = true; },
     Zotero_Preferences: { panes: new Map(paneIDs.map((id) => [id, pane])) },
-    document: { getElementById: (id) => (id === 'paper-reconciler-kept-record' ? group : null), querySelector: () => restore }
+    document: { getElementById: (id) => (id === 'preflight-kept-record' ? group : null), querySelector: () => restore }
   };
   const Zotero = { Prefs, Promise: { delay: poll }, Utilities: { Internal: { openPreferences: () => win } } };
   return { rootContext: { Zotero, preferencePaneIDs: paneIDs }, win, Prefs, PREF };
@@ -2079,12 +2079,12 @@ test('the Settings leg records that it did not run where there is no pane to ope
 // seriesNumber, so those are cleared, and repository (base `publisher`) moves to publisher.
 function convertedPreprint() {
   const fields = {
-    title: 'Paper Reconciler Disposable E2E Preprint',
+    title: 'Preflight Disposable E2E Preprint',
     date: '2026',
-    DOI: '10.5555/paper-reconciler-e2e-published',
-    url: 'https://example.org/paper-reconciler-e2e-preprint',
-    publisher: 'Paper Reconciler E2E Server',
-    publicationTitle: 'Paper Reconciler E2E Journal',
+    DOI: '10.5555/preflight-e2e-published',
+    url: 'https://example.org/preflight-e2e-preprint',
+    publisher: 'Preflight E2E Server',
+    publicationTitle: 'Preflight E2E Journal',
     volume: '9',
     issue: '4',
     pages: '201-209'

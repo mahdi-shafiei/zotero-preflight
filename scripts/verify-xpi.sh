@@ -6,9 +6,9 @@ cd "$repo_root"
 
 version="$(node -p "require('./package.json').version")"
 dist_dir="${DIST_DIR:-dist}"
-xpi="${1:-${dist_dir}/paper-reconciler-${version}.xpi}"
+xpi="${1:-${dist_dir}/zotero-preflight-${version}.xpi}"
 checksum="${xpi}.sha256"
-fixed_xpi="${dist_dir}/paper-reconciler.xpi"
+fixed_xpi="${dist_dir}/zotero-preflight.xpi"
 update_manifest="${dist_dir}/update.json"
 
 # A bare `test -f` exits 1 with no output, which reads as a broken gate rather than a
@@ -34,8 +34,8 @@ required_files=(
   preferences.xhtml
   preferences.js
   preferences.css
-  locale/en-US/paper-reconciler.ftl
-  icons/paper-reconciler.svg
+  locale/en-US/preflight.ftl
+  icons/preflight.svg
   chrome/content/run-progress.xhtml
   chrome/content/repair-plan-dialog.xhtml
   chrome/content/repair-plan-dialog.css

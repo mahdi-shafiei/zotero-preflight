@@ -32,14 +32,14 @@ function makeItem({ id, itemTypeID, parentItemID = null }) {
 async function scanLibrary(items) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.ItemTypes = { getName: (itemTypeID) => ITEM_TYPES[itemTypeID] || '' };
   context.Zotero.Items = {
     get: (id) => items.get(id) || false,
     getAsync: async (ids) => ids.map((id) => items.get(id)).filter(Boolean)
   };
-  const { snapshots } = await context.PaperReconciler.hydrateHealthItemIDs([...items.keys()], {});
-  const plan = await context.PaperReconciler.PaperReconcilerCore.createHealthScan({
+  const { snapshots } = await context.Preflight.hydrateHealthItemIDs([...items.keys()], {});
+  const plan = await context.Preflight.PreflightCore.createHealthScan({
     items: snapshots,
     scope: { kind: 'library', libraryID: 1, itemCount: items.size },
     options: {}

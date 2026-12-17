@@ -19,14 +19,14 @@ function read(relativePath) {
 //   every pref the code reads is declared;
 //   every pref declared is either bound in the pane or read by the code -- nothing dead.
 
-const PREF_PREFIX = 'extensions.paperReconciler.';
+const PREF_PREFIX = 'extensions.preflight.';
 
 function declaredPrefs() {
-  return new Set([...read('plugin/prefs.js').matchAll(/pref\("extensions\.paperReconciler\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
+  return new Set([...read('plugin/prefs.js').matchAll(/pref\("extensions\.preflight\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
 }
 
 function panePrefs() {
-  return new Set([...read('plugin/preferences.xhtml').matchAll(/preference="extensions\.paperReconciler\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
+  return new Set([...read('plugin/preferences.xhtml').matchAll(/preference="extensions\.preflight\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
 }
 
 function readPrefs() {
@@ -84,8 +84,8 @@ test('a preference the pane offers is one the code actually consults', () => {
 });
 
 test('the declared defaults keep their documented values', () => {
-  assert.match(read('plugin/prefs.js'), /extensions\.paperReconciler\.scanYieldEvery", 10\)/);
-  assert.match(read('plugin/prefs.js'), /extensions\.paperReconciler\.arxivConcurrency", 1\)/);
+  assert.match(read('plugin/prefs.js'), /extensions\.preflight\.scanYieldEvery", 10\)/);
+  assert.match(read('plugin/prefs.js'), /extensions\.preflight\.arxivConcurrency", 1\)/);
 });
 
 test('preferences pane is a Zotero 10 XHTML fragment with direct preference bindings', () => {
@@ -94,8 +94,8 @@ test('preferences pane is a Zotero 10 XHTML fragment with direct preference bind
   assert.equal(pane.startsWith('<?xml'), false, 'preference panes must be fragments, not XML documents');
   assert.doesNotMatch(pane, /<!DOCTYPE/i);
   assert.match(pane, /xmlns:html="http:\/\/www\.w3\.org\/1999\/xhtml"/);
-  assert.match(pane, /<html:input\b[^>]*preference="extensions\.paperReconciler\.duplicateThreshold"/);
-  assert.match(pane, /<html:input\b[^>]*type="checkbox"[^>]*preference="extensions\.paperReconciler\.showReplacementMetadata"/);
+  assert.match(pane, /<html:input\b[^>]*preference="extensions\.preflight\.duplicateThreshold"/);
+  assert.match(pane, /<html:input\b[^>]*type="checkbox"[^>]*preference="extensions\.preflight\.showReplacementMetadata"/);
   assert.doesNotMatch(pane, /<textbox\b/);
 });
 
@@ -105,11 +105,11 @@ test('preferences pane is a Zotero 10 XHTML fragment with direct preference bind
 test('the kept-record choices in the pane are exactly the planner\'s preferences', () => {
   const { KEPT_RECORD_PREFERENCES, DEFAULT_KEPT_RECORD } = require('../plugin/core/duplicates');
   const pane = read('plugin/preferences.xhtml');
-  const group = /<radiogroup\b[^>]*preference="extensions\.paperReconciler\.keptRecord"[^>]*>([\s\S]*?)<\/radiogroup>/.exec(pane);
+  const group = /<radiogroup\b[^>]*preference="extensions\.preflight\.keptRecord"[^>]*>([\s\S]*?)<\/radiogroup>/.exec(pane);
   assert.ok(group, 'a radiogroup bound to keptRecord');
   const values = [...group[1].matchAll(/<radio\b[^>]*value="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(values, [...KEPT_RECORD_PREFERENCES]);
-  assert.match(read('plugin/prefs.js'), new RegExp(`extensions\\.paperReconciler\\.keptRecord", "${DEFAULT_KEPT_RECORD}"\\)`));
+  assert.match(read('plugin/prefs.js'), new RegExp(`extensions\\.preflight\\.keptRecord", "${DEFAULT_KEPT_RECORD}"\\)`));
 });
 
 // The labels live once, in core (zoplicate's for its four values): each radio must name its value by

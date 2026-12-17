@@ -12,7 +12,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 async function startedContext() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return context;
 }
 
@@ -35,7 +35,7 @@ const ONE_ACTION_PLAN = {
 test('the health and duplicate apply runtime reloads each item and then clears its change flags', async () => {
   const context = await startedContext();
   const calls = [];
-  const runtime = context.PaperReconciler.repairApplyRuntime(() => null);
+  const runtime = context.Preflight.repairApplyRuntime(() => null);
 
   await runtime.discardUnsavedChanges([recordingItem('A', calls), recordingItem('B', calls)]);
 
@@ -53,14 +53,14 @@ test('the OpenAlex apply runtime puts loaded items back the same way', async () 
   let runtime = null;
   context.Zotero.alert = () => {};
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => ONE_ACTION_PLAN;
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['a1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async (options) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async () => ONE_ACTION_PLAN;
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: ['a1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async (options) => {
     runtime = options.runtime;
     return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   const calls = [];
   await runtime.discardUnsavedChanges([recordingItem('A', calls)]);
@@ -69,7 +69,7 @@ test('the OpenAlex apply runtime puts loaded items back the same way', async () 
 
 test('an item without Zotero\'s reload or flag clearing cannot be put back, and says so', async () => {
   const context = await startedContext();
-  const runtime = context.PaperReconciler.repairApplyRuntime(() => null);
+  const runtime = context.Preflight.repairApplyRuntime(() => null);
 
   await assert.rejects(
     () => runtime.discardUnsavedChanges([{ key: 'A', async reload() {} }]),
@@ -88,12 +88,12 @@ test('the merge reaches children by id through the lookup it is handed', async (
   const context = await startedContext();
   const fromZotero = { key: 'Z' };
   context.Zotero.Items = { ...(context.Zotero.Items || {}), get: (id) => (id === 5 ? fromZotero : null) };
-  const runtime = context.PaperReconciler.repairApplyRuntime(() => null);
+  const runtime = context.Preflight.repairApplyRuntime(() => null);
   assert.equal(runtime.getItemByID(5), fromZotero, 'the runtime offers Zotero\'s own lookup by id');
 
   const handed = { key: 'HANDED' };
   let seenByMerge = null;
-  context.PaperReconciler.applyMergePlans = async (_plans, mergeRuntime) => {
+  context.Preflight.applyMergePlans = async (_plans, mergeRuntime) => {
     seenByMerge = await mergeRuntime.getItemByID(5);
     return { savedItemCount: 0, savedItemKeys: [] };
   };

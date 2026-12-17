@@ -114,7 +114,7 @@ test('the leg fails open where the host cannot seed it, which the e2e script ref
 function mergeNoteUndoHost({ undoTrashes = true } = {}) {
   const note = { deleted: false };
   const UndoHistory = fakeUndoHistory([{
-    action: 'paper-reconciler-undo-merge-duplicates',
+    action: 'preflight-undo-merge-duplicates',
     undo: () => { note.deleted = undoTrashes; },
     redo: () => { note.deleted = false; }
   }]);

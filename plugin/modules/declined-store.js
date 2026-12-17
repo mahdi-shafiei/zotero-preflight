@@ -1,6 +1,6 @@
 ((root) => {
 const STORE_VERSION = 1;
-const STORE_DIRECTORY = 'paper-reconciler';
+const STORE_DIRECTORY = 'preflight';
 const STORE_FILE = 'declined.json';
 
 function hostZotero(host) {
@@ -12,7 +12,7 @@ function hostIOUtils(host) {
 }
 
 function debug(host, message) {
-  try { hostZotero(host)?.debug?.(`Paper Reconciler declined store: ${message}`); } catch (_error) { /* never worth failing for */ }
+  try { hostZotero(host)?.debug?.(`Preflight declined store: ${message}`); } catch (_error) { /* never worth failing for */ }
 }
 
 /**
@@ -235,7 +235,7 @@ const declinedStoreApi = { declinedStorePath, readDeclinedKeys, recordDeclinedKe
 Object.assign(root, declinedStoreApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = declinedStoreApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

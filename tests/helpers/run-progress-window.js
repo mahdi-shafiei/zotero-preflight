@@ -33,7 +33,7 @@ function fakeDocument() {
   return {
     byID,
     readyState: 'complete',
-    documentElement: { getAttribute: (name) => (name === 'windowtype' ? 'paper-reconciler:run-progress' : null) },
+    documentElement: { getAttribute: (name) => (name === 'windowtype' ? 'preflight:run-progress' : null) },
     createXULElement: make,
     createElementNS: (_ns, tag) => make(tag),
     getElementById: (id) => byID.get(id),
@@ -76,8 +76,8 @@ function openRunProgressWindow(io) {
     },
     clearInterval: (timer) => clearInterval(timer)
   });
-  vm.runInContext(`${read('dialog-tree.js')}\n${source}\nPaperReconcilerRunProgress.init();`, context);
-  const dialog = context.PaperReconcilerRunProgress;
+  vm.runInContext(`${read('dialog-tree.js')}\n${source}\nPreflightRunProgress.init();`, context);
+  const dialog = context.PreflightRunProgress;
   // A button's command runs its oncommand, which in this window calls the script object.
   document.byID.get('stop').doCommand = () => dialog.stop();
   document.byID.get('close').doCommand = () => dialog.closeWindow();

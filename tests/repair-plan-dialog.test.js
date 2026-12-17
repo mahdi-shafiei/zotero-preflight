@@ -76,7 +76,7 @@ test('normalizeDialogSelection filters unknown ids, dedupes, and preserves plan 
 test('openRepairPlanDialog opens the chrome dialog and returns normalized accepted selections', async () => {
   const calls = [];
   const selected = await openRepairPlanDialog(makePlan(), {
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: {
       ww: {
         openWindow(_parent, url, name, features, io) {
@@ -90,8 +90,8 @@ test('openRepairPlanDialog opens the chrome dialog and returns normalized accept
   });
 
   assert.deepEqual(calls, [[
-    'resource://paper-reconciler/chrome/content/repair-plan-dialog.xhtml',
-    'paper-reconciler-repair-plan-dialog',
+    'resource://preflight/chrome/content/repair-plan-dialog.xhtml',
+    'preflight-repair-plan-dialog',
     'chrome,modal,centerscreen,resizable=yes,width=900,height=620',
     'plan-1'
   ]]);

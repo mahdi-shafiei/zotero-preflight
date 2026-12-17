@@ -18,7 +18,7 @@ const { enrichArxivMetadata } = require('../plugin/modules/arxiv');
 // `node --test` isolates files from each other, so only within-file state needs clearing.
 test.beforeEach(() => resetCircuitBreakers());
 
-// `extensions.paperReconciler.requestTimeoutMs` was declared in prefs.js, given a number input in
+// `extensions.preflight.requestTimeoutMs` was declared in prefs.js, given a number input in
 // Settings with min="1000", and read into readHealthOptions() -- and then consumed by nothing.
 // Every network call used fetchBodyWithRetry's own parameter default of 10000 instead, so a user
 // who raised the timeout for a slow connection, or lowered it to fail faster, changed nothing.
@@ -179,7 +179,7 @@ test('every registry fetcher bootstrap builds is given the request timeout', () 
 });
 
 test('readRequestTimeoutMs returns the stored preference, and the declared default without one', () => {
-  const stored = contextWithPrefs({ 'extensions.paperReconciler.requestTimeoutMs': 2500 });
+  const stored = contextWithPrefs({ 'extensions.preflight.requestTimeoutMs': 2500 });
   assert.equal(stored.readRequestTimeoutMs(), 2500);
   assert.equal(contextWithPrefs({}).readRequestTimeoutMs(), 10000);
 });

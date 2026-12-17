@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/duplicates'), ...require('../core/health'), ...require('../core/cited-fields'), ...require('../core/file-renames') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { itemRef, itemRefKey, findDuplicateCandidateGroups, FILE_RENAME_SKIP } = core;
 
 const shared = typeof require === 'function' && typeof module !== 'undefined' && module.exports
@@ -21,7 +21,7 @@ const {
 
 /**
  * Refuse to run unless Zotero is running in a disposable e2e profile: named
- * `paper-reconciler-e2e[._-]...`, with the Zotero data directory inside it, and both the
+ * `preflight-e2e[._-]...`, with the Zotero data directory inside it, and both the
  * directories Zotero itself reports. See assertDisposablePaths in disposable-run.js.
  *
  * @param {object} [paths] profileDir, dataDir: the directories the environment names
@@ -30,12 +30,12 @@ const {
  * @throws {Error} when any condition fails
  */
 function assertDisposableE2EPaths(paths = {}, running = {}) {
-  return assertDisposablePaths(paths, running, { prefix: 'paper-reconciler-e2e', label: 'E2E' });
+  return assertDisposablePaths(paths, running, { prefix: 'preflight-e2e', label: 'E2E' });
 }
 
 function debug(rootContext, message) {
   try {
-    getZotero(rootContext)?.debug?.(`Paper Reconciler E2E: ${message}`);
+    getZotero(rootContext)?.debug?.(`Preflight E2E: ${message}`);
   } catch (_error) {
     // Debug logging must never make the e2e harness fail.
   }
@@ -46,7 +46,7 @@ async function seedDisposableItem(rootContext) {
   if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
   const item = new Zotero.Item('journalArticle');
   item.libraryID = Zotero.Libraries?.userLibraryID || 1;
-  item.setField('title', 'Paper Reconciler Disposable E2E Seed');
+  item.setField('title', 'Preflight Disposable E2E Seed');
   item.setField('date', '2026');
   await item.saveTx();
   return item;
@@ -81,20 +81,20 @@ async function seedDisposableDuplicatePair(rootContext) {
   // the donor is dated earlier: saved in the same second, the two would tie on the date and the item
   // key would decide. The venue sits on the survivor-to-be and the fields it lacks on the donor.
   const SURVIVOR_FIELDS = {
-    title: 'Paper Reconciler Disposable E2E Duplicate',
+    title: 'Preflight Disposable E2E Duplicate',
     date: '2026',
-    DOI: '10.5555/paper-reconciler-e2e-duplicate',
-    publicationTitle: 'Paper Reconciler E2E Journal',
+    DOI: '10.5555/preflight-e2e-duplicate',
+    publicationTitle: 'Preflight E2E Journal',
     volume: '7',
     issue: '2',
     pages: '101-109'
   };
   const DONOR_FIELDS = {
-    title: 'Paper Reconciler Disposable E2E Duplicate',
+    title: 'Preflight Disposable E2E Duplicate',
     date: '2026',
-    DOI: '10.5555/paper-reconciler-e2e-duplicate',
+    DOI: '10.5555/preflight-e2e-duplicate',
     abstractNote: 'First line.\n\nSecond line, after a blank one.',
-    url: 'https://example.org/paper-reconciler-e2e',
+    url: 'https://example.org/preflight-e2e',
     extra: 'Citation Key: e2e2026duplicate\nPMID: 99999999'
   };
   const seeded = [];
@@ -126,7 +126,7 @@ async function seedDisposableDuplicatePair(rootContext) {
 // No DOI, no arXiv id, no shared abstract, and the same year -- so the score reaches 8 against a
 // threshold of 10 and the ONLY way these group is the title route. If creators stop reaching it,
 // this leg reports no group and the e2e fails, which is the whole point of adding it.
-const TITLE_CREATOR_TITLE = 'Paper Reconciler Disposable E2E Title And Creator Pair';
+const TITLE_CREATOR_TITLE = 'Preflight Disposable E2E Title And Creator Pair';
 const TITLE_CREATOR_AUTHOR = { firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' };
 
 /**
@@ -143,8 +143,8 @@ async function seedDisposableTitleCreatorPair(rootContext) {
   // Asymmetric in everything the pair does NOT group on, so a merge would have something to carry
   // and so neither record is a copy of the other.
   const SIDES = [
-    { title: TITLE_CREATOR_TITLE, date: '2026', publicationTitle: 'Paper Reconciler E2E Journal', volume: '3' },
-    { title: TITLE_CREATOR_TITLE, date: '2026', url: 'https://example.org/paper-reconciler-e2e-title-creator' }
+    { title: TITLE_CREATOR_TITLE, date: '2026', publicationTitle: 'Preflight E2E Journal', volume: '3' },
+    { title: TITLE_CREATOR_TITLE, date: '2026', url: 'https://example.org/preflight-e2e-title-creator' }
   ];
   const seeded = [];
   for (const fields of SIDES) {
@@ -220,7 +220,7 @@ async function readTitleCreatorScan(rootContext, items) {
 // Measured: 113 of this library's records carry one arXiv DOI and produced 112 tier-1 proposals
 // before the rule existed. Nothing in the host had ever grouped more than two seeded items.
 const SHARED_VALUE_RECORDS = 11;
-const SHARED_VALUE_DOI = '10.5555/paper-reconciler-e2e-shared-value';
+const SHARED_VALUE_DOI = '10.5555/preflight-e2e-shared-value';
 
 /**
  * Seed one more record than a set of duplicates may hold, sharing a single DOI.
@@ -240,7 +240,7 @@ async function seedDisposableSharedValueGroup(rootContext) {
   for (let n = 1; n <= SHARED_VALUE_RECORDS; n += 1) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = libraryID;
-    item.setField('title', `Paper Reconciler Disposable E2E Shared Value Record ${n}`);
+    item.setField('title', `Preflight Disposable E2E Shared Value Record ${n}`);
     item.setField('date', '2026');
     item.setField('DOI', SHARED_VALUE_DOI);
     await item.saveTx();
@@ -291,12 +291,12 @@ function sharedKeyEvidenceOf(issue) {
 const CONTRADICTION_ABSTRACT = 'A boilerplate abstract, long enough to be discriminating, reused '
   + 'verbatim on two records that are not the same work at all.';
 const CONTRADICTION_TITLES = Object.freeze([
-  'Paper Reconciler Disposable E2E Shared Abstract Left Record',
-  'Paper Reconciler Disposable E2E Shared Abstract Right Record'
+  'Preflight Disposable E2E Shared Abstract Left Record',
+  'Preflight Disposable E2E Shared Abstract Right Record'
 ]);
 const CONTRADICTION_DOIS = Object.freeze([
-  '10.5555/paper-reconciler-e2e-abstract-left',
-  '10.5555/paper-reconciler-e2e-abstract-right'
+  '10.5555/preflight-e2e-abstract-left',
+  '10.5555/preflight-e2e-abstract-right'
 ]);
 
 /**
@@ -369,10 +369,10 @@ async function readContradictionOutcome(rootContext, items, createDuplicatePlan)
 //
 // They group on title and an agreeing creator, since their DOIs necessarily differ: a preprint
 // and its published version are SUPPOSED to carry different identifiers.
-const LINKAGE_TITLE = 'Paper Reconciler Disposable E2E Preprint Beside Its Published Version';
+const LINKAGE_TITLE = 'Preflight Disposable E2E Preprint Beside Its Published Version';
 const LINKAGE_AUTHOR = { firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' };
-const LINKAGE_PREPRINT_DOI = '10.64898/paper-reconciler-e2e-openrxiv';
-const LINKAGE_PUBLISHED_DOI = '10.5555/paper-reconciler-e2e-published-version';
+const LINKAGE_PREPRINT_DOI = '10.64898/preflight-e2e-openrxiv';
+const LINKAGE_PUBLISHED_DOI = '10.5555/preflight-e2e-published-version';
 
 /**
  * Seed a preprint on openRxiv's prefix beside the journal article it became.
@@ -386,8 +386,8 @@ async function seedDisposablePreprintBesidePublished(rootContext) {
   if (typeof Zotero?.Item !== 'function') throw new Error('Zotero.Item is unavailable');
   const libraryID = Zotero.Libraries?.userLibraryID || 1;
   const SIDES = [
-    ['preprint', { title: LINKAGE_TITLE, date: '2026', DOI: LINKAGE_PREPRINT_DOI, url: 'https://example.org/paper-reconciler-e2e-openrxiv' }],
-    ['journalArticle', { title: LINKAGE_TITLE, date: '2026', DOI: LINKAGE_PUBLISHED_DOI, publicationTitle: 'Paper Reconciler E2E Journal', volume: '9' }]
+    ['preprint', { title: LINKAGE_TITLE, date: '2026', DOI: LINKAGE_PREPRINT_DOI, url: 'https://example.org/preflight-e2e-openrxiv' }],
+    ['journalArticle', { title: LINKAGE_TITLE, date: '2026', DOI: LINKAGE_PUBLISHED_DOI, publicationTitle: 'Preflight E2E Journal', volume: '9' }]
   ];
   const seeded = [];
   for (const [itemType, fields] of SIDES) {
@@ -474,14 +474,14 @@ async function readPublishedLinkageOutcome(rootContext, items, createDuplicatePl
 // actually has -- which is the point of seeding it in the host: a fake item can be given a
 // publicationTitle, and a real preprint cannot hold one, so only this leg can tell the difference.
 const PREPRINT_SEED_FIELDS = Object.freeze({
-  title: 'Paper Reconciler Disposable E2E Preprint',
+  title: 'Preflight Disposable E2E Preprint',
   date: '2026',
-  DOI: '10.5555/paper-reconciler-e2e-published',
+  DOI: '10.5555/preflight-e2e-published',
   genre: 'Preprint',
-  repository: 'Paper Reconciler E2E Server',
+  repository: 'Preflight E2E Server',
   archiveID: 'arXiv:2601.00001',
   seriesNumber: '17',
-  url: 'https://example.org/paper-reconciler-e2e-preprint'
+  url: 'https://example.org/preflight-e2e-preprint'
 });
 
 // What converting that seed to a journalArticle must do, by Zotero 10.0.6's schema
@@ -497,7 +497,7 @@ const PREPRINT_CONVERSION_MOVES = Object.freeze(['repository->publisher']);
 // transaction (xpcom/data/item.js:811) -- which is the defect the conversion exists to fix.
 const PREPRINT_INCOMING = Object.freeze({
   matchSource: 'e2e-seed',
-  publicationTitle: 'Paper Reconciler E2E Journal',
+  publicationTitle: 'Preflight E2E Journal',
   volume: '9',
   issue: '4',
   pages: '201-209'
@@ -555,10 +555,10 @@ function readConversionOutcome(plan, item) {
 // read returns '' and the scan used to report this record as having no venue while also being
 // unable to see it as published. Only the host can say whether the mapped read works.
 const CONFERENCE_SEED_FIELDS = Object.freeze({
-  title: 'Paper Reconciler Disposable E2E Conference Paper',
+  title: 'Preflight Disposable E2E Conference Paper',
   date: '2026',
-  DOI: '10.5555/paper-reconciler-e2e-conference',
-  proceedingsTitle: 'Paper Reconciler E2E Proceedings',
+  DOI: '10.5555/preflight-e2e-conference',
+  proceedingsTitle: 'Preflight E2E Proceedings',
   url: 'https://arxiv.org/abs/2601.00002'
 });
 
@@ -578,7 +578,7 @@ async function seedDisposableConferencePaper(rootContext) {
 // an item whose type Zotero -- not a fixture -- describes.
 async function readVenueOutcome(rootContext, item) {
   const snapshotFor = rootContext.zoteroItemToHealthSnapshot;
-  const createScan = rootContext.PaperReconcilerCore?.createHealthScan;
+  const createScan = rootContext.PreflightCore?.createHealthScan;
   if (typeof snapshotFor !== 'function' || typeof createScan !== 'function') {
     return { ran: false, reason: 'snapshot builder or health scan unavailable' };
   }
@@ -615,18 +615,18 @@ function provenanceEvidenceOf(provenance) {
 // Zotero accepts Extra written back without it, keeping the other lines, and that a malformed key
 // held only in Extra stays there on save rather than being moved into the field. The sixth record
 // is one 0.2.0 left behind: its replacement filled the field and kept the malformed line.
-const CITATION_KEY_SEED = 'paperReconcilerE2ENativeKey2026';
+const CITATION_KEY_SEED = 'preflightE2ENativeKey2026';
 const CITATION_KEY_CONFLICT = Object.freeze({
-  fieldKey: 'paperReconcilerE2EConflict2026a',
-  extraKey: 'paperReconcilerE2EConflict2026'
+  fieldKey: 'preflightE2EConflict2026a',
+  extraKey: 'preflightE2EConflict2026'
 });
 const CITATION_KEY_SUPERSEDED = Object.freeze({
-  redundantKey: 'paperReconcilerE2ERedundant2026',
-  malformedKey: 'paper reconciler e2e malformed!',
-  rewrittenFieldKey: 'paperReconcilerE2ERewritten2026',
+  redundantKey: 'preflightE2ERedundant2026',
+  malformedKey: 'preflight e2e malformed!',
+  rewrittenFieldKey: 'preflightE2ERewritten2026',
   // The shape of one of the two malformed Extra-only keys on the maintainer's library copy.
-  rewrittenExtraKey: 'doi:10.0000/paper-reconciler.e2e',
-  keptLine: 'Paper Reconciler E2E note: kept'
+  rewrittenExtraKey: 'doi:10.0000/preflight.e2e',
+  keptLine: 'Preflight E2E note: kept'
 });
 
 /**
@@ -653,15 +653,15 @@ async function seedDisposableCitationKeyRecords(rootContext) {
     return item;
   };
   return [
-    await seed('Paper Reconciler E2E Natively Keyed Record', CITATION_KEY_SEED),
-    await seed('Paper Reconciler E2E Keyless Record', ''),
-    await seed('Paper Reconciler E2E Conflicting Keys Record', CITATION_KEY_CONFLICT.fieldKey,
+    await seed('Preflight E2E Natively Keyed Record', CITATION_KEY_SEED),
+    await seed('Preflight E2E Keyless Record', ''),
+    await seed('Preflight E2E Conflicting Keys Record', CITATION_KEY_CONFLICT.fieldKey,
       `Citation Key: ${CITATION_KEY_CONFLICT.extraKey}`),
-    await seed('Paper Reconciler E2E Redundant Key Line Record', CITATION_KEY_SUPERSEDED.redundantKey,
+    await seed('Preflight E2E Redundant Key Line Record', CITATION_KEY_SUPERSEDED.redundantKey,
       `${CITATION_KEY_SUPERSEDED.keptLine}\nCitation Key: ${CITATION_KEY_SUPERSEDED.redundantKey}`),
-    await seed('Paper Reconciler E2E Malformed Extra Key Record', '',
+    await seed('Preflight E2E Malformed Extra Key Record', '',
       `Citation Key: ${CITATION_KEY_SUPERSEDED.malformedKey}\n${CITATION_KEY_SUPERSEDED.keptLine}`),
-    await seed('Paper Reconciler E2E Rewritten By 0.2.0 Record', CITATION_KEY_SUPERSEDED.rewrittenFieldKey,
+    await seed('Preflight E2E Rewritten By 0.2.0 Record', CITATION_KEY_SUPERSEDED.rewrittenFieldKey,
       `Citation Key: ${CITATION_KEY_SUPERSEDED.rewrittenExtraKey}\n${CITATION_KEY_SUPERSEDED.keptLine}`)
   ];
 }
@@ -671,7 +671,7 @@ async function scanCitationKeys(rootContext, items) {
   for (const item of items) {
     snapshots.push(await rootContext.zoteroItemToHealthSnapshot.call(rootContext, item, new Map(), {}));
   }
-  const plan = await rootContext.PaperReconcilerCore.createHealthScan({
+  const plan = await rootContext.PreflightCore.createHealthScan({
     items: snapshots,
     scope: { kind: 'selection', libraryID: snapshots[0]?.libraryID ?? null, itemCount: snapshots.length }
   });
@@ -771,7 +771,7 @@ function readSupersededLines(scan, { redundant, malformed, rewritten }, after = 
  */
 async function readCitationKeyOutcome(rootContext, items, applyPlan) {
   if (typeof rootContext.zoteroItemToHealthSnapshot !== 'function'
-    || typeof rootContext.PaperReconcilerCore?.createHealthScan !== 'function') {
+    || typeof rootContext.PreflightCore?.createHealthScan !== 'function') {
     return { ran: false, reason: 'snapshot builder or health scan unavailable' };
   }
   const [keyed, keyless, conflicting, redundant, malformed, rewritten] = items;
@@ -834,7 +834,7 @@ async function seedDisposableUnfiledRecords(rootContext) {
   for (let index = 0; index < REVIEW_COLLECTION_RECORDS; index += 1) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = Zotero.Libraries?.userLibraryID || 1;
-    item.setField('title', `Paper Reconciler E2E Unfiled Record ${index + 1}`);
+    item.setField('title', `Preflight E2E Unfiled Record ${index + 1}`);
     item.setField('date', '2026');
     item.dateModified = REVIEW_COLLECTION_SEEDED_AT;
     await item.saveTx();
@@ -848,7 +848,7 @@ async function scanReviewCollection(rootContext, items) {
   for (const item of items) {
     snapshots.push(await rootContext.zoteroItemToHealthSnapshot.call(rootContext, item, new Map(), {}));
   }
-  const plan = await rootContext.PaperReconcilerCore.createHealthScan({
+  const plan = await rootContext.PreflightCore.createHealthScan({
     items: snapshots,
     scope: { kind: 'selection', libraryID: snapshots[0]?.libraryID ?? null, itemCount: snapshots.length }
   });
@@ -967,12 +967,12 @@ async function undoSteps(rootContext, steps) {
 
 // The undo action a repair stages, as the plugin object or the test host carries it.
 function repairUndoAction(rootContext) {
-  return rootContext.UNDO_ACTION_REPAIR_METADATA || rootContext.PaperReconciler?.UNDO_ACTION_REPAIR_METADATA;
+  return rootContext.UNDO_ACTION_REPAIR_METADATA || rootContext.Preflight?.UNDO_ACTION_REPAIR_METADATA;
 }
 
 function canScanForReview(rootContext) {
   return typeof rootContext.zoteroItemToHealthSnapshot === 'function'
-    && typeof rootContext.PaperReconcilerCore?.createHealthScan === 'function';
+    && typeof rootContext.PreflightCore?.createHealthScan === 'function';
 }
 
 function reviewCollectionNames(actions) {
@@ -1008,10 +1008,10 @@ function reviewDateCounts(datesReadable, datesBefore, datesAfter) {
 // live item back, so the retitle writes the title alone. The stored rows are read with SQL rather
 // than off the loaded item, which is the thing under test.
 const ROLLBACK_SEED = Object.freeze({
-  title: 'Paper Reconciler E2E Rollback Record',
-  retitle: 'Paper Reconciler E2E Rollback Record (retitled)',
-  doi: '10.5555/paper-reconciler-rollback-kept',
-  failedDOI: '10.5555/paper-reconciler-rollback-failed'
+  title: 'Preflight E2E Rollback Record',
+  retitle: 'Preflight E2E Rollback Record (retitled)',
+  doi: '10.5555/preflight-rollback-kept',
+  failedDOI: '10.5555/preflight-rollback-failed'
 });
 // A key no item can have: Zotero keys are eight characters from an alphabet without these letters.
 const ROLLBACK_MISSING_KEY = 'NOSUCHITEM';
@@ -1120,7 +1120,7 @@ async function seedDisposableNoticeRecords(rootContext) {
   for (let index = 0; index < NOTICE_RECORDS; index += 1) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = Zotero.Libraries?.userLibraryID || 1;
-    item.setField('title', `Paper Reconciler E2E Notice Record ${index + 1}`);
+    item.setField('title', `Preflight E2E Notice Record ${index + 1}`);
     await item.saveTx();
     items.push(item);
   }
@@ -1136,7 +1136,7 @@ function noticeProbePlan(items) {
       risk: 'safe',
       label: `Retitle notice record ${index + 1}`,
       itemRefs: [ref],
-      changes: [{ kind: 'setFields', itemRef: ref, fields: { title: `Paper Reconciler E2E Notice Record ${index + 1} (retitled)` } }]
+      changes: [{ kind: 'setFields', itemRef: ref, fields: { title: `Preflight E2E Notice Record ${index + 1} (retitled)` } }]
     };
   });
   return {
@@ -1176,7 +1176,7 @@ async function readNoticeBatchingOutcome(rootContext, items, applyPlan) {
       const ours = ids.filter((id) => indexByID.has(id));
       if (ours.length) heard.push({ ours, total: ids.length, insideApplyTransaction: isApplyTransactionOpen() });
     }
-  }, ['item'], 'paper-reconciler-e2e-notices');
+  }, ['item'], 'preflight-e2e-notices');
   let summary;
   try {
     const plan = noticeProbePlan(items);
@@ -1330,7 +1330,7 @@ function makeApplyRuntime(rootContext, itemsByRef) {
     // The runtime it is handed already carries a getItemByID -- applyRepairPlan's, which records
     // what the merge fetches -- so it is passed through as it is.
     applyMergePlans: (plans, runtime) => {
-      const apply = rootContext.applyMergePlans || rootContext.PaperReconciler?.applyMergePlans;
+      const apply = rootContext.applyMergePlans || rootContext.Preflight?.applyMergePlans;
       if (typeof apply !== 'function') throw new Error('applyMergePlans is unavailable');
       return apply(plans, runtime);
     },
@@ -1369,13 +1369,13 @@ function makeApplyRuntime(rootContext, itemsByRef) {
 
 // Text long enough to clear PDF_TEXT_FINGERPRINT_MIN_LENGTH (100 normalized characters), so the two
 // copies are matched by their text, which is how the scan matches them in a real library.
-const PDF_MERGE_TEXT = 'Paper Reconciler disposable end to end test. This is the extracted text of one '
+const PDF_MERGE_TEXT = 'Preflight disposable end to end test. This is the extracted text of one '
   + 'paper stored twice, once under each of two duplicate records, so that a merge has two copies '
   + 'of the same file to choose between and must keep exactly one of them.';
-const PDF_MERGE_FILENAME = 'paper-reconciler-e2e.pdf';
+const PDF_MERGE_FILENAME = 'preflight-e2e.pdf';
 const PDF_MERGE_RECORDS = 2;
 const PDF_MERGE_FULLER_FIELDS = Object.freeze({
-  publicationTitle: 'Paper Reconciler E2E Journal',
+  publicationTitle: 'Preflight E2E Journal',
   volume: '9',
   issue: '1',
   pages: '11-19'
@@ -1433,9 +1433,9 @@ async function seedDisposablePdfDuplicatePair(rootContext) {
   for (let index = 0; index < PDF_MERGE_RECORDS; index += 1) {
     const record = new Zotero.Item('journalArticle');
     record.libraryID = libraryID;
-    record.setField('title', 'Paper Reconciler Disposable E2E PDF Duplicate');
+    record.setField('title', 'Preflight Disposable E2E PDF Duplicate');
     record.setField('date', '2026');
-    record.setField('DOI', '10.5555/paper-reconciler-e2e-pdf-duplicate');
+    record.setField('DOI', '10.5555/preflight-e2e-pdf-duplicate');
     // The second record is the one the merge keeps, and the first goes to the Trash, while the
     // preview, with the two copies tied, keeps the copy it meets first: the FIRST record's. That
     // is the shape that lost both copies, when the merge kept the survivor's own copy on the same
@@ -1494,7 +1494,7 @@ function canSeedPdfMerge(rootContext) {
 async function scanSeededRecords(rootContext, records, changeKind) {
   const options = rootContext.readHealthOptions();
   const { snapshots, itemByRef } = await rootContext.hydrateHealthItems(records, options);
-  const scanned = await rootContext.PaperReconcilerCore.createHealthScan({
+  const scanned = await rootContext.PreflightCore.createHealthScan({
     items: snapshots,
     scope: { kind: 'selection', libraryID: records[0].libraryID, itemCount: records.length },
     options
@@ -1634,7 +1634,7 @@ function assessPdfMerge(outcome = {}) {
 const PREVIEW_PROBE_ROWS = 60;
 // Long enough after `load` for the stylesheets to apply and the first layout to settle.
 const PREVIEW_SETTLE_MS = 750;
-const PREVIEW_WINDOW_TYPE = 'paper-reconciler:repair-plan';
+const PREVIEW_WINDOW_TYPE = 'preflight:repair-plan';
 // Gecko lays out in app units of 1/60 px, and a box flush with the window edge can measure a hair
 // past it: an Apply button ending at the right edge of a 900px window read 900.0000152 live. One
 // app unit of slack tells that apart from a button actually pushed out, which is pixels away.
@@ -1874,7 +1874,7 @@ async function probePreviewDialog(rootContext, options, item, { settleMs = PREVI
 // completes and the two after it are not applied. What only a host can settle: that the window
 // opens, draws its bars and its count from the apply, honours Stop, and offers Close at the end.
 const PROGRESS_RECORDS = 4;
-const RUN_PROGRESS_WINDOW_TYPE = 'paper-reconciler:run-progress';
+const RUN_PROGRESS_WINDOW_TYPE = 'preflight:run-progress';
 // Two of the window's 250 ms polls, so what the apply last wrote is drawn before it is read.
 const PROGRESS_REDRAW_MS = 600;
 
@@ -1891,7 +1891,7 @@ async function seedDisposableProgressRecords(rootContext) {
   for (let index = 0; index < PROGRESS_RECORDS; index += 1) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = Zotero.Libraries?.userLibraryID || 1;
-    item.setField('title', `Paper Reconciler E2E Progress Record ${index + 1}`);
+    item.setField('title', `Preflight E2E Progress Record ${index + 1}`);
     await item.saveTx();
     items.push(item);
   }
@@ -1907,7 +1907,7 @@ function progressProbePlan(items) {
       risk: 'safe',
       label: 'Retitle progress record',
       itemRefs: [ref],
-      changes: [{ kind: 'setFields', itemRef: ref, fields: { title: `Paper Reconciler E2E Progress Record ${index + 1} (retitled)` } }]
+      changes: [{ kind: 'setFields', itemRef: ref, fields: { title: `Preflight E2E Progress Record ${index + 1} (retitled)` } }]
     };
   });
   return {
@@ -2020,7 +2020,7 @@ function progressBarState(read) {
 // and presses its real Stop button. The scan then stops at its first phase yield. What only a host
 // settles: the window opens and draws the phases, and Stop ends the scan with no preview.
 const SCAN_RECORDS = 25;
-const REPAIR_PLAN_WINDOW_TYPE = 'paper-reconciler:repair-plan';
+const REPAIR_PLAN_WINDOW_TYPE = 'preflight:repair-plan';
 
 /**
  * Seed the records the scan-progress leg scans: enough that each phase yields at least once.
@@ -2035,7 +2035,7 @@ async function seedDisposableScanRecords(rootContext) {
   for (let index = 0; index < SCAN_RECORDS; index += 1) {
     const item = new Zotero.Item('journalArticle');
     item.libraryID = Zotero.Libraries?.userLibraryID || 1;
-    item.setField('title', `Paper Reconciler E2E Scan Record ${index + 1}`);
+    item.setField('title', `Preflight E2E Scan Record ${index + 1}`);
     await item.saveTx();
     items.push(item);
   }
@@ -2161,11 +2161,11 @@ async function waitForExtraMigration(rootContext, { pollMs = 100, timeoutMs = 60
  * @returns {Promise<object>} the result, with `ok` and one section per leg
  */
 async function runDisposableE2E(rootContext = root, options = {}) {
-  const profileDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_PROFILE');
-  const dataDir = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_DATA_DIR');
-  const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_RESULT');
+  const profileDir = getEnv(rootContext, options, 'PREFLIGHT_E2E_PROFILE');
+  const dataDir = getEnv(rootContext, options, 'PREFLIGHT_E2E_DATA_DIR');
+  const resultPath = getEnv(rootContext, options, 'PREFLIGHT_E2E_RESULT');
   assertDisposableE2EPaths({ profileDir, dataDir }, runningPaths(rootContext));
-  if (!resultPath) throw new Error('PAPER_RECONCILER_E2E_RESULT is required');
+  if (!resultPath) throw new Error('PREFLIGHT_E2E_RESULT is required');
 
   // Before the first seed: a migration that lands later rewrites the seeded citation keys.
   const extraMigration = await waitForExtraMigration(rootContext);
@@ -2192,8 +2192,8 @@ async function runDisposableE2E(rootContext = root, options = {}) {
 async function runMetadataLeg(rootContext) {
   const item = await seedDisposableItem(rootContext);
   const itemsByRef = new Map([[itemRefKey(itemRef(item)), item]]);
-  const createPlan = rootContext.createOpenAlexUpdateRepairPlan || rootContext.PaperReconciler?.createOpenAlexUpdateRepairPlan;
-  const applyPlan = rootContext.applyRepairPlan || rootContext.PaperReconciler?.applyRepairPlan;
+  const createPlan = rootContext.createOpenAlexUpdateRepairPlan || rootContext.Preflight?.createOpenAlexUpdateRepairPlan;
+  const applyPlan = rootContext.applyRepairPlan || rootContext.Preflight?.applyRepairPlan;
   if (typeof createPlan !== 'function') throw new Error('createOpenAlexUpdateRepairPlan is unavailable');
   if (typeof applyPlan !== 'function') throw new Error('applyRepairPlan is unavailable');
 
@@ -2201,8 +2201,8 @@ async function runMetadataLeg(rootContext) {
     showReplacements: false,
     fetchOpenAlexMetadataForItem: async () => ({
       matchSource: 'e2e-seed',
-      DOI: '10.5555/paper-reconciler-e2e',
-      publicationTitle: 'Paper Reconciler E2E Journal',
+      DOI: '10.5555/preflight-e2e',
+      publicationTitle: 'Preflight E2E Journal',
       creators: [{ firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' }]
     })
   });
@@ -2222,7 +2222,7 @@ async function runDuplicatesLeg(rootContext, applyPlan) {
   // The duplicate-merge path is the one whose undo entry depends on stageAction ordering inside
   // a transaction shared with applyMergePlans, so it needs exercising separately.
   const createDuplicatePlan = rootContext.createDuplicateRepairPlan
-    || rootContext.PaperReconciler?.createDuplicateRepairPlan;
+    || rootContext.Preflight?.createDuplicateRepairPlan;
   if (typeof createDuplicatePlan !== 'function') throw new Error('createDuplicateRepairPlan is unavailable');
   const duplicateItems = await seedDisposableDuplicatePair(rootContext);
   const duplicatesByRef = new Map(duplicateItems.map((seeded) => [itemRefKey(itemRef(seeded)), seeded]));
@@ -2263,20 +2263,20 @@ async function runPdfMergeLeg(rootContext, applyPlan) {
 // It also holds the kept record's year to the day, which fills the kept date, and another link,
 // which the merge keeps in a note on the kept record (core/duplicates.js droppedValues).
 const RECORD_MERGE_SEED = Object.freeze({
-  title: 'Paper Reconciler Disposable E2E Record Merge',
-  DOI: '10.5555/paper-reconciler-e2e-record-merge',
-  donorTag: 'paper-reconciler-e2e-carried-tag',
+  title: 'Preflight Disposable E2E Record Merge',
+  DOI: '10.5555/preflight-e2e-record-merge',
+  donorTag: 'preflight-e2e-carried-tag',
   donorDateAdded: '2020-02-03 04:05:06',
-  collectionName: 'Paper Reconciler E2E Record Merge',
+  collectionName: 'Preflight E2E Record Merge',
   keptDate: '2026',
   donorDate: '2026-05-14',
-  keptUrl: 'https://example.org/paper-reconciler-e2e/kept',
-  donorUrl: 'https://example.org/paper-reconciler-e2e/donor.pdf',
+  keptUrl: 'https://example.org/preflight-e2e/kept',
+  donorUrl: 'https://example.org/preflight-e2e/donor.pdf',
   // Cited fields of an article (core/cited-fields.js): the kept record has no archive, which the
   // donor's fills, and another place in it, which the merge keeps in the note.
-  keptArchiveLocation: 'Paper Reconciler E2E shelf A',
-  donorArchive: 'Paper Reconciler E2E Archive',
-  donorArchiveLocation: 'Paper Reconciler E2E shelf B'
+  keptArchiveLocation: 'Preflight E2E shelf A',
+  donorArchive: 'Preflight E2E Archive',
+  donorArchiveLocation: 'Preflight E2E shelf B'
 });
 
 // The host APIs a record merge writes through, which the node fakes do not have.
@@ -2309,7 +2309,7 @@ async function seedRecordMergePair(rootContext) {
   const shared = { title: RECORD_MERGE_SEED.title, DOI: RECORD_MERGE_SEED.DOI };
   const keptFields = {
     ...shared, date: RECORD_MERGE_SEED.keptDate, url: RECORD_MERGE_SEED.keptUrl, archiveLocation: RECORD_MERGE_SEED.keptArchiveLocation,
-    publicationTitle: 'Paper Reconciler E2E Journal', volume: '3', pages: '1-9'
+    publicationTitle: 'Preflight E2E Journal', volume: '3', pages: '1-9'
   };
   const kept = await seedRecord(Zotero, keptFields, { tag: 'kept tag' });
   const donorFields = {
@@ -2320,10 +2320,10 @@ async function seedRecordMergePair(rootContext) {
   const collection = await rootContext.findOrCreateCollection(donor.libraryID, RECORD_MERGE_SEED.collectionName);
   donor.addToCollection(collection.id);
   await donor.saveTx();
-  const note = await seedChildNote(Zotero, donor, '<p>Paper Reconciler E2E note on the record a merge trashes.</p>');
+  const note = await seedChildNote(Zotero, donor, '<p>Preflight E2E note on the record a merge trashes.</p>');
   // Zotero opens a record's row only when it has a child (itemTree.jsx _toggleOpenState, 10.0.6),
   // so the kept record carries one for the items-list reading to expand.
-  await seedChildNote(Zotero, kept, '<p>Paper Reconciler E2E note on the record a merge keeps.</p>');
+  await seedChildNote(Zotero, kept, '<p>Preflight E2E note on the record a merge keeps.</p>');
   return { records: [kept, donor], kept, donor, note, collection };
 }
 
@@ -2553,17 +2553,17 @@ async function runRecordMergeLeg(rootContext, applyPlan) {
 // real paper resolves under: the preprint's on openRxiv's, so it reads as a preprint, as the
 // published-linkage leg seeds it.
 const CROSS_TYPE_MERGE_SEED = Object.freeze({
-  title: 'Paper Reconciler Disposable E2E Preprint Merged Into Its Published Version',
+  title: 'Preflight Disposable E2E Preprint Merged Into Its Published Version',
   creator: Object.freeze({ firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' }),
-  publishedDoi: '10.5555/paper-reconciler-e2e-cross-type-published',
-  preprintDoi: '10.64898/paper-reconciler-e2e-cross-type-preprint',
-  archiveID: 'Paper Reconciler E2E 42',
-  preprintTag: 'paper-reconciler-e2e-preprint-tag',
+  publishedDoi: '10.5555/preflight-e2e-cross-type-published',
+  preprintDoi: '10.64898/preflight-e2e-cross-type-preprint',
+  archiveID: 'Preflight E2E 42',
+  preprintTag: 'preflight-e2e-preprint-tag',
   // Zotero's own arXiv line, as its arXiv translator writes it; the merge copies it to the kept record.
   arxivLine: 'arXiv:2601.00042 [cs.LG]',
   // Two different texts, so the two PDFs are not one file the merge would collapse.
-  publishedPdfText: 'Paper Reconciler disposable end to end test: the published article\'s own PDF, as set by the journal.',
-  preprintPdfText: 'Paper Reconciler disposable end to end test: the preprint\'s PDF, as first posted to the server.'
+  publishedPdfText: 'Preflight disposable end to end test: the published article\'s own PDF, as set by the journal.',
+  preprintPdfText: 'Preflight disposable end to end test: the preprint\'s PDF, as first posted to the server.'
 });
 
 async function seedCrossTypeMergePair(rootContext) {
@@ -2571,11 +2571,11 @@ async function seedCrossTypeMergePair(rootContext) {
   const creators = [CROSS_TYPE_MERGE_SEED.creator];
   const published = await seedRecord(Zotero, {
     title: CROSS_TYPE_MERGE_SEED.title, date: '2026', DOI: CROSS_TYPE_MERGE_SEED.publishedDoi,
-    publicationTitle: 'Paper Reconciler E2E Journal', volume: '4', pages: '10-19'
+    publicationTitle: 'Preflight E2E Journal', volume: '4', pages: '10-19'
   }, { creators });
   const preprint = await seedRecord(Zotero, {
     title: CROSS_TYPE_MERGE_SEED.title, date: '2026', DOI: CROSS_TYPE_MERGE_SEED.preprintDoi,
-    repository: 'Paper Reconciler E2E Server', archiveID: CROSS_TYPE_MERGE_SEED.archiveID, extra: CROSS_TYPE_MERGE_SEED.arxivLine
+    repository: 'Preflight E2E Server', archiveID: CROSS_TYPE_MERGE_SEED.archiveID, extra: CROSS_TYPE_MERGE_SEED.arxivLine
   }, { itemType: 'preprint', creators, tag: CROSS_TYPE_MERGE_SEED.preprintTag });
   // Each record's only PDF, titled as Zotero titles one: its own "PDF", localised.
   const generic = Zotero.getString('file-type-pdf');
@@ -2677,10 +2677,10 @@ async function runCrossTypeMergeLeg(rootContext, applyPlan) {
 // half: a rename the plan does list. A control record retitled by a plain host save shows the observer is
 // armed in this profile -- without it, an unchanged name would prove nothing.
 const FILE_RENAME_SEED = Object.freeze({
-  title: 'Paper Reconciler Disposable E2E Record Whose PDF Is Named From Its Metadata',
-  correctedTitle: 'Paper Reconciler Disposable E2E Record With Its Title Corrected',
-  controlTitle: 'Paper Reconciler Disposable E2E Control Record Zotero Renames',
-  controlRetitle: 'Paper Reconciler Disposable E2E Control Record Retitled By A Plain Save',
+  title: 'Preflight Disposable E2E Record Whose PDF Is Named From Its Metadata',
+  correctedTitle: 'Preflight Disposable E2E Record With Its Title Corrected',
+  controlTitle: 'Preflight Disposable E2E Control Record Zotero Renames',
+  controlRetitle: 'Preflight Disposable E2E Control Record Retitled By A Plain Save',
   creator: Object.freeze({ firstName: 'Ada', lastName: 'Lovelace', creatorType: 'author' }),
   // Far longer than the control's own rename takes; the probe is watched for the whole window.
   waitMs: 10000
@@ -2691,7 +2691,7 @@ async function seedAutoNamedRecord(Zotero, title) {
   const record = await seedRecord(Zotero, { title, date: '2026' }, { creators: [FILE_RENAME_SEED.creator] });
   const pdfTitle = Zotero.getString('file-type-pdf');
   const filename = `${Zotero.Attachments.getFileBaseNameFromItem(record, { attachmentTitle: pdfTitle })}.pdf`;
-  const pdf = await seedIndexedPdf(Zotero, record, { title: pdfTitle, filename, text: `Paper Reconciler e2e file-rename leg: ${title}.` });
+  const pdf = await seedIndexedPdf(Zotero, record, { title: pdfTitle, filename, text: `Preflight e2e file-rename leg: ${title}.` });
   return { record, pdf, filename };
 }
 
@@ -2715,7 +2715,7 @@ function attachmentModified(Zotero, attachment) {
   const heard = new Promise((resolve) => {
     observerID = Zotero.Notifier.registerObserver({
       notify(event, type, ids) { if (event === 'modify' && ids.includes(attachment.id)) resolve(true); }
-    }, ['item'], `paper-reconciler-e2e-file-rename-${attachment.key}`);
+    }, ['item'], `preflight-e2e-file-rename-${attachment.key}`);
   });
   return Promise.race([heard, Zotero.Promise.delay(FILE_RENAME_SEED.waitMs).then(() => false)])
     .finally(() => Zotero.Notifier.unregisterObserver(observerID));
@@ -2784,16 +2784,16 @@ async function runFileRenameLeg(rootContext, applyPlan) {
 // first record's change is applied last, so Zotero's Undo of it is the top of the stack, and Undo
 // renames its file back through Zotero's own observer (measured on 10.0.6 before this was built).
 const LISTED_RENAME_SEED = Object.freeze({
-  probeTitle: 'Paper Reconciler Disposable E2E Listed Rename',
-  probeCorrected: 'Paper Reconciler Disposable E2E Listed Rename Corrected',
-  takenTitle: 'Paper Reconciler Disposable E2E Rename Whose New Name Is Taken',
-  takenCorrected: 'Paper Reconciler Disposable E2E Rename Whose New Name Is Taken Corrected',
+  probeTitle: 'Preflight Disposable E2E Listed Rename',
+  probeCorrected: 'Preflight Disposable E2E Listed Rename Corrected',
+  takenTitle: 'Preflight Disposable E2E Rename Whose New Name Is Taken',
+  takenCorrected: 'Preflight Disposable E2E Rename Whose New Name Is Taken Corrected',
   // Corrected in letter case alone, so the file's new name differs from its own only in case: the
   // one rename whose free name is read from the folder's listing (file-rename-runtime isNameTaken).
-  caseOnlyTitle: 'Paper Reconciler Disposable E2E Case Only Rename',
-  caseOnlyCorrected: 'PAPER RECONCILER DISPOSABLE E2E CASE ONLY RENAME',
-  manualTitle: 'Paper Reconciler Disposable E2E Hand Named File',
-  manualCorrected: 'Paper Reconciler Disposable E2E Hand Named File Corrected',
+  caseOnlyTitle: 'Preflight Disposable E2E Case Only Rename',
+  caseOnlyCorrected: 'PREFLIGHT DISPOSABLE E2E CASE ONLY RENAME',
+  manualTitle: 'Preflight Disposable E2E Hand Named File',
+  manualCorrected: 'Preflight Disposable E2E Hand Named File Corrected',
   manualFilename: 'my reading copy.pdf'
 });
 
@@ -2830,7 +2830,7 @@ async function seedTakenRecord(Zotero) {
 
 async function seedHandNamedRecord(Zotero) {
   const record = await seedRecord(Zotero, { title: LISTED_RENAME_SEED.manualTitle, date: '2026' }, { creators: [FILE_RENAME_SEED.creator] });
-  const pdf = await seedIndexedPdf(Zotero, record, { title: Zotero.getString('file-type-pdf'), filename: LISTED_RENAME_SEED.manualFilename, text: 'Paper Reconciler e2e listed-rename leg: a hand-named file.' });
+  const pdf = await seedIndexedPdf(Zotero, record, { title: Zotero.getString('file-type-pdf'), filename: LISTED_RENAME_SEED.manualFilename, text: 'Preflight e2e listed-rename leg: a hand-named file.' });
   return { record, pdf, filename: LISTED_RENAME_SEED.manualFilename };
 }
 
@@ -2919,14 +2919,14 @@ async function runListedRenameLeg(rootContext, applyPlan) {
 // of known length is written, and a linked URL -- which has no file -- must come back with none.
 
 // ASCII only, so its length in characters is its length in bytes.
-const ATTACHMENT_SIZE_CONTENT = 'Paper Reconciler disposable end to end test: a file of known length.\n';
-const ATTACHMENT_SIZE_FILENAME = 'paper-reconciler-e2e-size.txt';
+const ATTACHMENT_SIZE_CONTENT = 'Preflight disposable end to end test: a file of known length.\n';
+const ATTACHMENT_SIZE_FILENAME = 'preflight-e2e-size.txt';
 
 async function seedSizedAttachments(rootContext) {
   const Zotero = getZotero(rootContext);
   const record = new Zotero.Item('journalArticle');
   record.libraryID = Zotero.Libraries.userLibraryID;
-  record.setField('title', 'Paper Reconciler Disposable E2E Attachment Size');
+  record.setField('title', 'Preflight Disposable E2E Attachment Size');
   await record.saveTx();
   const stored = new Zotero.Item('attachment');
   stored.libraryID = record.libraryID;
@@ -2941,7 +2941,7 @@ async function seedSizedAttachments(rootContext) {
   linked.libraryID = record.libraryID;
   linked.parentID = record.id;
   linked.attachmentLinkMode = Zotero.Attachments.LINK_MODE_LINKED_URL;
-  linked.setField('url', 'https://example.org/paper-reconciler-e2e-size');
+  linked.setField('url', 'https://example.org/preflight-e2e-size');
   await linked.saveTx();
   return { stored, linked };
 }
@@ -3028,7 +3028,7 @@ function undoLegOk(rootContext, metadataUndo, duplicatesUndo) {
   // which is the same recorded-but-unasserted gap that let this leg report a working undo path
   // while stageAction was never called.
   const expectedMergeAction = rootContext.UNDO_ACTION_MERGE_DUPLICATES
-    || rootContext.PaperReconciler?.UNDO_ACTION_MERGE_DUPLICATES;
+    || rootContext.Preflight?.UNDO_ACTION_MERGE_DUPLICATES;
   const expectedRepairAction = repairUndoAction(rootContext);
   return !undoAvailableIn(rootContext)
     || (undoEntryMatches(metadataUndo, expectedRepairAction)
@@ -3485,8 +3485,8 @@ function progressLegOk(progressOutcome) {
 // values; only a real Zotero binds them (Zotero_Preferences._syncFromPref and _syncToPrefOnModify,
 // preferences/preferences.js:446-475 at 10.0.9), the way its own panes bind a radiogroup
 // (preferences_general.xhtml:41-45).
-const KEPT_RECORD_PREF = 'extensions.paperReconciler.keptRecord';
-const KEPT_RECORD_GROUP_ID = 'paper-reconciler-kept-record';
+const KEPT_RECORD_PREF = 'extensions.preflight.keptRecord';
+const KEPT_RECORD_GROUP_ID = 'preflight-kept-record';
 const SETTINGS_WAIT_MS = 20000;
 
 // What the Merging section shows right now, read off the open Settings window.
@@ -3603,7 +3603,7 @@ function scanProgressLegOk(scanOutcome) {
 /**
  * Start the e2e run when the environment asks for it, and never otherwise.
  *
- * Called from startup, so the gate is `PAPER_RECONCILER_E2E=1` plus the disposable-path
+ * Called from startup, so the gate is `PREFLIGHT_E2E=1` plus the disposable-path
  * assertions. A failure writes `ok: false` with the message to the result file rather than
  * throwing into startup, because a driver that takes the plugin down with it reports nothing.
  *
@@ -3612,14 +3612,14 @@ function scanProgressLegOk(scanOutcome) {
  * @returns {boolean} whether a run was scheduled
  */
 function startDisposableE2E(rootContext = root, options = {}) {
-  if (getEnv(rootContext, options, 'PAPER_RECONCILER_E2E') !== '1') return false;
+  if (getEnv(rootContext, options, 'PREFLIGHT_E2E') !== '1') return false;
   const schedule = options.setTimeout || rootContext.setTimeout || ((fn) => fn());
   schedule(async () => {
     try {
       await runDisposableE2E(rootContext, options);
     } catch (error) {
       debug(rootContext, error?.message || String(error));
-      const resultPath = getEnv(rootContext, options, 'PAPER_RECONCILER_E2E_RESULT');
+      const resultPath = getEnv(rootContext, options, 'PREFLIGHT_E2E_RESULT');
       if (resultPath) {
         try {
           const writer = options.writeTextFile || ((filePath, text) => defaultWriteTextFile(rootContext, filePath, text));
@@ -3790,7 +3790,7 @@ const api = {
 Object.assign(root, api);
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

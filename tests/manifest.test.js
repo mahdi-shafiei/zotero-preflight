@@ -19,7 +19,7 @@ test('manifest targets Zotero 10 plugin runtime', () => {
 test('manifest points Zotero at the GitHub update manifest', () => {
   assert.equal(
     manifest.applications.zotero.update_url,
-    'https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/update.json',
+    'https://github.com/mahdi-shafiei/zotero-preflight/releases/latest/download/update.json',
   );
 });
 
@@ -29,8 +29,8 @@ test('manifest exposes representative add-on metadata and bundled icons', () => 
   assert.match(manifest.description, /OpenAlex/i);
   assert.match(manifest.description, /duplicate/i);
   assert.match(manifest.description, /library hygiene/i);
-  assert.equal(manifest.icons['48'], 'icons/paper-reconciler.svg');
-  assert.equal(manifest.icons['96'], 'icons/paper-reconciler.svg');
+  assert.equal(manifest.icons['48'], 'icons/preflight.svg');
+  assert.equal(manifest.icons['96'], 'icons/preflight.svg');
   assert.equal(fs.existsSync(path.join(repoRoot, 'plugin', manifest.icons['48'])), true);
 });
 

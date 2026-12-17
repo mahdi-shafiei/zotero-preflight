@@ -1,55 +1,55 @@
 <vbox
-  id="paper-reconciler-preferences"
+  id="preflight-preferences"
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
   xmlns:html="http://www.w3.org/1999/xhtml"
-  onload="PaperReconcilerPreferences.init()">
+  onload="PreflightPreferences.init()">
   <groupbox>
     <label><html:h2>Duplicate Detection</html:h2></label>
     <html:div class="pr-section-controls">
-      <html:label class="pr-explain-label" for="paper-reconciler-explain-duplicate-detection">
-        <html:input id="paper-reconciler-explain-duplicate-detection" type="checkbox" data-pr-explain="true"/>
+      <html:label class="pr-explain-label" for="preflight-explain-duplicate-detection">
+        <html:input id="preflight-explain-duplicate-detection" type="checkbox" data-pr-explain="true"/>
         Explain these settings
       </html:label>
       <html:button class="pr-restore" data-pr-restore="duplicateThreshold weightDoi weightArxivId weightTitle weightYear weightAbstract maxDuplicateBucketSize">Restore defaults</html:button>
     </html:div>
     <description>Records are offered as duplicates when the signals they share add up to the threshold. Each weight is what one matching signal adds. A bucket of records sharing one value is skipped, not compared, once it is larger than the cap.</description>
     <html:div class="pr-grid">
-      <html:label for="paper-reconciler-duplicate-threshold">Duplicate threshold</html:label>
-      <html:input id="paper-reconciler-duplicate-threshold" type="number" min="0" preference="extensions.paperReconciler.duplicateThreshold"/>
+      <html:label for="preflight-duplicate-threshold">Duplicate threshold</html:label>
+      <html:input id="preflight-duplicate-threshold" type="number" min="0" preference="extensions.preflight.duplicateThreshold"/>
       <html:div class="pr-hint">The score a pair must reach. Lower offers more pairs, and more wrong ones. <html:span class="pr-default" data-pr-default="duplicateThreshold"/></html:div>
-      <html:label for="paper-reconciler-weight-doi">DOI score weight</html:label>
-      <html:input id="paper-reconciler-weight-doi" type="number" min="0" preference="extensions.paperReconciler.weightDoi"/>
+      <html:label for="preflight-weight-doi">DOI score weight</html:label>
+      <html:input id="preflight-weight-doi" type="number" min="0" preference="extensions.preflight.weightDoi"/>
       <html:div class="pr-hint">Added when both records carry the same DOI. <html:span class="pr-default" data-pr-default="weightDoi"/></html:div>
-      <html:label for="paper-reconciler-weight-arxiv">arXiv score weight</html:label>
-      <html:input id="paper-reconciler-weight-arxiv" type="number" min="0" preference="extensions.paperReconciler.weightArxivId"/>
+      <html:label for="preflight-weight-arxiv">arXiv score weight</html:label>
+      <html:input id="preflight-weight-arxiv" type="number" min="0" preference="extensions.preflight.weightArxivId"/>
       <html:div class="pr-hint">Added when both carry the same arXiv ID. <html:span class="pr-default" data-pr-default="weightArxivId"/></html:div>
-      <html:label for="paper-reconciler-weight-title">Title score weight</html:label>
-      <html:input id="paper-reconciler-weight-title" type="number" min="0" preference="extensions.paperReconciler.weightTitle"/>
+      <html:label for="preflight-weight-title">Title score weight</html:label>
+      <html:input id="preflight-weight-title" type="number" min="0" preference="extensions.preflight.weightTitle"/>
       <html:div class="pr-hint">Added for identical titles, and only when the title is long enough to tell records apart. <html:span class="pr-default" data-pr-default="weightTitle"/></html:div>
-      <html:label for="paper-reconciler-weight-year">Year score weight</html:label>
-      <html:input id="paper-reconciler-weight-year" type="number" min="0" preference="extensions.paperReconciler.weightYear"/>
+      <html:label for="preflight-weight-year">Year score weight</html:label>
+      <html:input id="preflight-weight-year" type="number" min="0" preference="extensions.preflight.weightYear"/>
       <html:div class="pr-hint">Added when both carry the same year. <html:span class="pr-default" data-pr-default="weightYear"/></html:div>
-      <html:label for="paper-reconciler-weight-abstract">Abstract score weight</html:label>
-      <html:input id="paper-reconciler-weight-abstract" type="number" min="0" preference="extensions.paperReconciler.weightAbstract"/>
+      <html:label for="preflight-weight-abstract">Abstract score weight</html:label>
+      <html:input id="preflight-weight-abstract" type="number" min="0" preference="extensions.preflight.weightAbstract"/>
       <html:div class="pr-hint">Added for identical abstracts, and only when the abstract is long enough to tell records apart. <html:span class="pr-default" data-pr-default="weightAbstract"/></html:div>
-      <html:label for="paper-reconciler-max-duplicate-bucket-size">Duplicate bucket cap</html:label>
-      <html:input id="paper-reconciler-max-duplicate-bucket-size" type="number" min="1" preference="extensions.paperReconciler.maxDuplicateBucketSize"/>
+      <html:label for="preflight-max-duplicate-bucket-size">Duplicate bucket cap</html:label>
+      <html:input id="preflight-max-duplicate-bucket-size" type="number" min="1" preference="extensions.preflight.maxDuplicateBucketSize"/>
       <html:div class="pr-hint">Records sharing one value are compared with each other. Once such a group is larger than this, the scan skips it instead of comparing every pair in it. <html:span class="pr-default" data-pr-default="maxDuplicateBucketSize"/></html:div>
     </html:div>
-    <html:div id="paper-reconciler-score-routes" class="pr-routes"/>
+    <html:div id="preflight-score-routes" class="pr-routes"/>
   </groupbox>
 
   <groupbox>
     <label><html:h2>Merging</html:h2></label>
     <html:div class="pr-section-controls">
-      <html:label class="pr-explain-label" for="paper-reconciler-explain-merging">
-        <html:input id="paper-reconciler-explain-merging" type="checkbox" data-pr-explain="true"/>
+      <html:label class="pr-explain-label" for="preflight-explain-merging">
+        <html:input id="preflight-explain-merging" type="checkbox" data-pr-explain="true"/>
         Explain these settings
       </html:label>
       <html:button class="pr-restore" data-pr-restore="keptRecord">Restore defaults</html:button>
     </html:div>
     <description>Which record of a duplicate group a merge keeps; the others go to the Trash. Their tags, collections, notes, attachments and the fields the kept record lacks are carried onto it, and the preview names the record kept and why.</description>
-    <radiogroup id="paper-reconciler-kept-record" preference="extensions.paperReconciler.keptRecord">
+    <radiogroup id="preflight-kept-record" preference="extensions.preflight.keptRecord">
       <radio value="latestCorrect" label="Latest Correct Version (the record its registrar confirms field by field, then the latest version, then the most recently added)"/>
       <radio value="earliestAdded" label="Earliest Added"/>
       <radio value="latestAdded" label="Latest Added"/>
@@ -62,24 +62,24 @@
   <groupbox>
     <label><html:h2>OpenAlex</html:h2></label>
     <html:div class="pr-section-controls">
-      <html:label class="pr-explain-label" for="paper-reconciler-explain-openalex">
-        <html:input id="paper-reconciler-explain-openalex" type="checkbox" data-pr-explain="true"/>
+      <html:label class="pr-explain-label" for="preflight-explain-openalex">
+        <html:input id="preflight-explain-openalex" type="checkbox" data-pr-explain="true"/>
         Explain these settings
       </html:label>
       <html:button class="pr-restore" data-pr-restore="openAlexApiKey usptoApiKey showReplacementMetadata">Restore defaults</html:button>
     </html:div>
     <description>Used by Update Metadata from OpenAlex. Both keys are optional. Without a USPTO key, patents are looked up through OpenAlex like any other record.</description>
     <html:div class="pr-grid-wide">
-      <html:label for="paper-reconciler-openalex-api-key">OpenAlex API key</html:label>
-      <html:input id="paper-reconciler-openalex-api-key" type="password" preference="extensions.paperReconciler.openAlexApiKey"/>
+      <html:label for="preflight-openalex-api-key">OpenAlex API key</html:label>
+      <html:input id="preflight-openalex-api-key" type="password" preference="extensions.preflight.openAlexApiKey"/>
       <html:div class="pr-hint">Optional. A free key raises the daily budget tenfold and the rate limit from 10 to 30 requests a second. <html:span class="pr-default" data-pr-default="openAlexApiKey"/></html:div>
-      <html:label for="paper-reconciler-uspto-api-key">USPTO API key (patents)</html:label>
-      <html:input id="paper-reconciler-uspto-api-key" type="password" preference="extensions.paperReconciler.usptoApiKey"/>
+      <html:label for="preflight-uspto-api-key">USPTO API key (patents)</html:label>
+      <html:input id="preflight-uspto-api-key" type="password" preference="extensions.preflight.usptoApiKey"/>
       <html:div class="pr-hint">Optional. Without one, patents are looked up through OpenAlex like any other record. <html:span class="pr-default" data-pr-default="usptoApiKey"/></html:div>
     </html:div>
     <html:div class="pr-checkbox-row">
-      <html:label for="paper-reconciler-show-replacements">
-        <html:input id="paper-reconciler-show-replacements" type="checkbox" preference="extensions.paperReconciler.showReplacementMetadata"/>
+      <html:label for="preflight-show-replacements">
+        <html:input id="preflight-show-replacements" type="checkbox" preference="extensions.preflight.showReplacementMetadata"/>
         Show replacement metadata actions by default (they overwrite values a record already has, and are still previewed first)
       </html:label>
     </html:div>
@@ -88,34 +88,34 @@
   <groupbox>
     <label><html:h2>Scan Limits</html:h2></label>
     <html:div class="pr-section-controls">
-      <html:label class="pr-explain-label" for="paper-reconciler-explain-scan-limits">
-        <html:input id="paper-reconciler-explain-scan-limits" type="checkbox" data-pr-explain="true"/>
+      <html:label class="pr-explain-label" for="preflight-explain-scan-limits">
+        <html:input id="preflight-explain-scan-limits" type="checkbox" data-pr-explain="true"/>
         Explain these settings
       </html:label>
       <html:button class="pr-restore" data-pr-restore="requestTimeoutMs attachmentTextTimeoutMs scanBatchSize scanYieldEvery maxPreviewIssues maxPreviewActions arxivConcurrency">Restore defaults</html:button>
     </html:div>
     <description>How a large library is read without freezing Zotero, and how much of a scan the preview lists. The two preview caps apply to each rule separately, so one noisy rule never crowds out another; a rule with more is cut, and the preview marks the scan as truncated.</description>
     <html:div class="pr-grid">
-      <html:label for="paper-reconciler-request-timeout">Request timeout (ms)</html:label>
-      <html:input id="paper-reconciler-request-timeout" type="number" min="1000" preference="extensions.paperReconciler.requestTimeoutMs"/>
+      <html:label for="preflight-request-timeout">Request timeout (ms)</html:label>
+      <html:input id="preflight-request-timeout" type="number" min="1000" preference="extensions.preflight.requestTimeoutMs"/>
       <html:div class="pr-hint">How long one registry lookup may take before it is given up on. <html:span class="pr-default" data-pr-default="requestTimeoutMs"/></html:div>
-      <html:label for="paper-reconciler-attachment-timeout">Attachment text timeout (ms)</html:label>
-      <html:input id="paper-reconciler-attachment-timeout" type="number" min="1000" preference="extensions.paperReconciler.attachmentTextTimeoutMs"/>
+      <html:label for="preflight-attachment-timeout">Attachment text timeout (ms)</html:label>
+      <html:input id="preflight-attachment-timeout" type="number" min="1000" preference="extensions.preflight.attachmentTextTimeoutMs"/>
       <html:div class="pr-hint">How long reading one attachment's text may take before it is given up on. <html:span class="pr-default" data-pr-default="attachmentTextTimeoutMs"/></html:div>
-      <html:label for="paper-reconciler-scan-batch-size">Scan batch size</html:label>
-      <html:input id="paper-reconciler-scan-batch-size" type="number" min="1" preference="extensions.paperReconciler.scanBatchSize"/>
+      <html:label for="preflight-scan-batch-size">Scan batch size</html:label>
+      <html:input id="preflight-scan-batch-size" type="number" min="1" preference="extensions.preflight.scanBatchSize"/>
       <html:div class="pr-hint">How many records are read from the library at a time. <html:span class="pr-default" data-pr-default="scanBatchSize"/></html:div>
-      <html:label for="paper-reconciler-scan-yield-every">UI yield interval</html:label>
-      <html:input id="paper-reconciler-scan-yield-every" type="number" min="1" preference="extensions.paperReconciler.scanYieldEvery"/>
+      <html:label for="preflight-scan-yield-every">UI yield interval</html:label>
+      <html:input id="preflight-scan-yield-every" type="number" min="1" preference="extensions.preflight.scanYieldEvery"/>
       <html:div class="pr-hint">Control returns to Zotero after at most this many records, so the window keeps responding during a scan. <html:span class="pr-default" data-pr-default="scanYieldEvery"/></html:div>
-      <html:label for="paper-reconciler-max-preview-issues">Findings listed per rule</html:label>
-      <html:input id="paper-reconciler-max-preview-issues" type="number" min="1" preference="extensions.paperReconciler.maxPreviewIssues"/>
+      <html:label for="preflight-max-preview-issues">Findings listed per rule</html:label>
+      <html:input id="preflight-max-preview-issues" type="number" min="1" preference="extensions.preflight.maxPreviewIssues"/>
       <html:div class="pr-hint">Findings listed per rule. The rest are counted, and the scan is marked truncated. <html:span class="pr-default" data-pr-default="maxPreviewIssues"/></html:div>
-      <html:label for="paper-reconciler-max-preview-actions">Actions listed per rule</html:label>
-      <html:input id="paper-reconciler-max-preview-actions" type="number" min="1" preference="extensions.paperReconciler.maxPreviewActions"/>
+      <html:label for="preflight-max-preview-actions">Actions listed per rule</html:label>
+      <html:input id="preflight-max-preview-actions" type="number" min="1" preference="extensions.preflight.maxPreviewActions"/>
       <html:div class="pr-hint">Actions listed per rule. The rest are counted, and the scan is marked truncated. <html:span class="pr-default" data-pr-default="maxPreviewActions"/></html:div>
-      <html:label for="paper-reconciler-arxiv-concurrency">Simultaneous arXiv requests</html:label>
-      <html:input id="paper-reconciler-arxiv-concurrency" type="number" min="1" preference="extensions.paperReconciler.arxivConcurrency"/>
+      <html:label for="preflight-arxiv-concurrency">Simultaneous arXiv requests</html:label>
+      <html:input id="preflight-arxiv-concurrency" type="number" min="1" preference="extensions.preflight.arxivConcurrency"/>
       <html:div class="pr-hint">How many arXiv lookups run at once. <html:span class="pr-default" data-pr-default="arxivConcurrency"/></html:div>
     </html:div>
   </groupbox>

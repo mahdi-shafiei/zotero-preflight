@@ -44,11 +44,11 @@ async function booted(files = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   const stored = withStore(context, files);
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return { context, stored };
 }
 
-const STORE = '/data/paper-reconciler/declined.json';
+const STORE = '/data/preflight/declined.json';
 
 test('the declined half of a plan is handed back, not just removed', async () => {
   const live = action('a1', 'AAAAAAAA', { DOI: '10.1/a' });
@@ -57,7 +57,7 @@ test('the declined half of a plan is handed back, not just removed', async () =>
     [STORE]: JSON.stringify({ version: 1, declined: { [declinedKey(gone)]: '2026-01-01T00:00:00.000Z' } })
   });
 
-  const result = await context.PaperReconciler.partitionDeclined(planOf([live, gone]));
+  const result = await context.Preflight.partitionDeclined(planOf([live, gone]));
 
   assert.deepEqual([...result.plan.actions].map((a) => a.id), ['a1']);
   assert.deepEqual([...result.dismissed.actions].map((a) => a.id), ['a2']);
@@ -71,7 +71,7 @@ test('CONTROL: withoutDeclinedFindings still returns a plan, not a pair', async 
     [STORE]: JSON.stringify({ version: 1, declined: { [declinedKey(gone)]: '2026-01-01T00:00:00.000Z' } })
   });
 
-  const plan = await context.PaperReconciler.withoutDeclinedFindings(planOf([live, gone]));
+  const plan = await context.Preflight.withoutDeclinedFindings(planOf([live, gone]));
 
   assert.deepEqual([...plan.actions].map((a) => a.id), ['a1']);
   assert.equal(plan.summary.actionCount, 1);
@@ -85,13 +85,13 @@ test('the dismissed findings reach the dialog, so they can be shown as restorabl
   });
 
   let sawDismissed = null;
-  context.PaperReconciler.openRepairPlanDialog = async (_plan, options) => {
+  context.Preflight.openRepairPlanDialog = async (_plan, options) => {
     sawDismissed = options?.dismissed;
     return { selected: [], dismissed: [], restored: [] };
   };
 
-  const { plan, dismissed } = await context.PaperReconciler.partitionDeclined(planOf([live, gone]));
-  await context.PaperReconciler.selectRepairActions(plan, dismissed);
+  const { plan, dismissed } = await context.Preflight.partitionDeclined(planOf([live, gone]));
+  await context.Preflight.selectRepairActions(plan, dismissed);
 
   assert.ok(sawDismissed, 'the dialog was given nothing to restore');
   assert.deepEqual([...sawDismissed.actions].map((a) => a.id), ['a2']);
@@ -105,12 +105,12 @@ test('restoring a finding forgets its key, so the next scan offers it again', as
   });
   const dismissedPlan = planOf([gone]);
 
-  const forgotten = await context.PaperReconciler.restoreDismissed(dismissedPlan, ['a2']);
+  const forgotten = await context.Preflight.restoreDismissed(dismissedPlan, ['a2']);
 
   assert.equal(forgotten, 1);
   assert.deepEqual(Object.keys(JSON.parse(stored[STORE]).declined), []);
   // And the proof that matters: the finding is no longer filtered out.
-  const plan = await context.PaperReconciler.withoutDeclinedFindings(planOf([gone]));
+  const plan = await context.Preflight.withoutDeclinedFindings(planOf([gone]));
   assert.deepEqual([...plan.actions].map((a) => a.id), ['a2'], 'it is on offer again');
 });
 
@@ -122,8 +122,8 @@ test('CONTROL: restoring nothing touches the store, and restoring an unknown id 
   });
   const before = stored[STORE];
 
-  assert.equal(await context.PaperReconciler.restoreDismissed(planOf([gone]), []), 0);
-  assert.equal(await context.PaperReconciler.restoreDismissed(planOf([gone]), ['never-existed']), 0);
+  assert.equal(await context.Preflight.restoreDismissed(planOf([gone]), []), 0);
+  assert.equal(await context.Preflight.restoreDismissed(planOf([gone]), ['never-existed']), 0);
   assert.equal(stored[STORE], before, 'the file was not rewritten');
 });
 
@@ -136,5 +136,5 @@ test('CONTROL: a store that cannot be written reports no restore', async () => {
   });
   context.IOUtils.writeUTF8 = async () => { throw new Error('read-only volume'); };
 
-  assert.equal(await context.PaperReconciler.restoreDismissed(planOf([gone]), ['a2']), 0);
+  assert.equal(await context.Preflight.restoreDismissed(planOf([gone]), ['a2']), 0);
 });

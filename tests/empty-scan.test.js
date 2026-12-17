@@ -11,7 +11,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 async function startedPlugin() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   return { context, alerts };
@@ -22,15 +22,15 @@ const scope = { kind: 'selection', libraryID: 1, itemCount: 3 };
 test('a scan that finds nothing says so, and opens no preview', async () => {
   const { context, alerts } = await startedPlugin();
   let previews = 0;
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+  context.Preflight.PreflightCore.createHealthScan = async () => ({
     id: 'empty', scope, summary: { issueCount: 0, actionCount: 0, byCategory: {} }, issues: [], actions: []
   });
-  context.PaperReconciler.selectRepairActions = async () => {
+  context.Preflight.selectRepairActions = async () => {
     previews += 1;
     return { selected: [], dismissed: [], restored: [] };
   };
 
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope });
 
   assert.equal(previews, 0);
   assert.equal(alerts.length, 1);
@@ -41,19 +41,19 @@ test('a scan that finds nothing says so, and opens no preview', async () => {
 test('CONTROL: a scan that finds something opens the preview and shows no empty-scan message', async () => {
   const { context, alerts } = await startedPlugin();
   let previews = 0;
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+  context.Preflight.PreflightCore.createHealthScan = async () => ({
     id: 'one',
     scope,
     summary: { issueCount: 1, actionCount: 1, byCategory: {} },
     issues: [],
     actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'x', itemRefs: [], changes: [] }]
   });
-  context.PaperReconciler.selectRepairActions = async () => {
+  context.Preflight.selectRepairActions = async () => {
     previews += 1;
     return { selected: [], dismissed: [], restored: [] };
   };
 
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope });
 
   assert.equal(previews, 1);
   assert.equal(alerts.filter(([, message]) => /No repair actions found/.test(message)).length, 0);

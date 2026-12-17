@@ -205,7 +205,7 @@ test('the attachment snapshot carries the filename the recogniser reads', async 
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   // The snapshot derives its text signals through the core namespace, which startup wires.
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const attachment = {
     key: 'PA',
@@ -220,7 +220,7 @@ test('the attachment snapshot carries the filename the recogniser reads', async 
     getAttachments: () => []
   };
 
-  const snapshot = await context.PaperReconciler.zoteroAttachmentToHealthSnapshot(attachment);
+  const snapshot = await context.Preflight.zoteroAttachmentToHealthSnapshot(attachment);
 
   assert.equal(snapshot.filename, 'nature12373_supp1.pdf');
   assert.equal(isSupplementaryAttachment(snapshot), true, 'and the snapshot is recognised by it');
@@ -231,9 +231,9 @@ test('an attachment with no filename yields an empty string, not undefined', asy
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   // The snapshot derives its text signals through the core namespace, which startup wires.
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  const snapshot = await context.PaperReconciler.zoteroAttachmentToHealthSnapshot({
+  const snapshot = await context.Preflight.zoteroAttachmentToHealthSnapshot({
     key: 'L', id: 1, libraryID: 1, parentItemID: 2, attachmentFilename: '', getField: () => '', getAttachments: () => []
   });
   assert.equal(snapshot.filename, '');
@@ -244,13 +244,13 @@ test('a filename getter that throws is absorbed', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
   // The snapshot derives its text signals through the core namespace, which startup wires.
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const hostile = {
     key: 'H', id: 3, libraryID: 1, parentItemID: 4, getField: () => '', getAttachments: () => [],
     get attachmentFilename() { throw new Error('NS_ERROR_FILE_UNRECOGNIZED_PATH'); }
   };
 
-  const snapshot = await context.PaperReconciler.zoteroAttachmentToHealthSnapshot(hostile);
+  const snapshot = await context.Preflight.zoteroAttachmentToHealthSnapshot(hostile);
   assert.equal(snapshot.filename, '');
 });

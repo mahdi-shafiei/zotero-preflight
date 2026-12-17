@@ -154,7 +154,7 @@ function describeApply(view) {
 }
 
 function dialogUtils() {
-  return root.PaperReconcilerDialogUtils || (typeof require !== 'undefined' ? require('./dialog-utils') : {});
+  return root.PreflightDialogUtils || (typeof require !== 'undefined' ? require('./dialog-utils') : {});
 }
 
 /**
@@ -203,7 +203,7 @@ function openProgressDialog({ rootURI, chromeURI, windowServices }, io) {
     rootURI,
     chromeURI,
     fileName: 'run-progress.xhtml',
-    name: 'paper-reconciler-run-progress',
+    name: 'preflight-run-progress',
     features: 'chrome,dialog=no,centerscreen,resizable=yes',
     io,
     windowServices: windowServices || {}

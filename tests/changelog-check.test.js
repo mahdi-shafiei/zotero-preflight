@@ -14,7 +14,7 @@ const repoRoot = path.resolve(__dirname, '..');
 // Zotero 10 sat under Unreleased.
 
 function changelog(t, text) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-changelog-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-changelog-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'CHANGELOG.md');
   fs.writeFileSync(file, text);

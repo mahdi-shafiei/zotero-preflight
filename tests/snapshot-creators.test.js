@@ -20,7 +20,7 @@ const TYPE_NAMES = Object.freeze({ 8: 'author', 9: 'inventor', 10: 'attorneyAgen
 async function plugin() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.CreatorTypes = { getName: (id) => TYPE_NAMES[id] || false };
   return context;
 }
@@ -43,7 +43,7 @@ const person = (firstName, lastName, creatorTypeID = 8) => ({ firstName, lastNam
 const oneField = (name, creatorTypeID = 8) => ({ firstName: '', lastName: name, fieldMode: 1, creatorTypeID });
 
 async function snapshotOf(context, item) {
-  return context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  return context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
 }
 
 // The snapshot is built in the bootstrap's own script realm, so its objects fail a strict deep

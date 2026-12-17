@@ -67,7 +67,7 @@ jobs:
         run: bash scripts/verify-xpi.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: paper-reconciler-xpi
+          name: zotero-preflight-xpi
           path: |
             dist/*.xpi
             dist/*.sha256

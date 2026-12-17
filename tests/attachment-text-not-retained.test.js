@@ -48,10 +48,10 @@ function parentItem(attachmentID) {
 async function hydrateOne(attachment, overrides = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.Items = { get: (id) => (id === attachment.id ? attachment : null) };
-  const options = { ...context.PaperReconciler.readHealthOptions(), ...overrides };
-  const { snapshots } = await context.PaperReconciler.hydrateHealthItems([parentItem(attachment.id)], options);
+  const options = { ...context.Preflight.readHealthOptions(), ...overrides };
+  const { snapshots } = await context.Preflight.hydrateHealthItems([parentItem(attachment.id)], options);
   return snapshots[0].attachments[0];
 }
 

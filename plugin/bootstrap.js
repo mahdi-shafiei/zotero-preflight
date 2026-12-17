@@ -2,9 +2,9 @@
 // previews one scope, so a wider selection is refused rather than silently narrowed or widened:
 // a preview that does not say what it covered is the one thing this plugin must not produce.
 const MULTI_COLLECTION_SCAN_MESSAGE =
-  'Several collections are selected. Paper Reconciler scans one collection at a time, so select a single collection first.';
+  'Several collections are selected. Preflight scans one collection at a time, so select a single collection first.';
 const MULTI_LIBRARY_SCAN_MESSAGE =
-  'Several libraries are selected. Paper Reconciler scans one library at a time, so select a single library first.';
+  'Several libraries are selected. Preflight scans one library at a time, so select a single library first.';
 // How many actions the text-prompt fallback lists. It is also the most that prompt can apply.
 const PROMPT_PREVIEW_LIMIT = 50;
 
@@ -93,7 +93,7 @@ function emptyScanMessage(scope = {}) {
   return `No repair actions found for ${scanned}.`;
 }
 
-var PaperReconciler = {
+var Preflight = {
   initialized: false,
   rootURI: '',
   // The add-on id Zotero passes into startup(), which is plugin/manifest.json's
@@ -149,19 +149,19 @@ var PaperReconciler = {
   ],
   menuIDs: [],
   preferencePaneIDs: [],
-  localizationFile: 'paper-reconciler.ftl',
+  localizationFile: 'preflight.ftl',
   // One table, so a new entry cannot be added without the error guard. Zotero 10 invokes menu
   // hooks with no try/catch (pluginAPI/menuManager.js), so anything escaping one is Zotero's
   // problem, not ours to leak.
   menuCommands: [
-    { l10nID: 'paper-reconciler-menu-update-openalex', label: 'Update Metadata from OpenAlex', handler: 'onUpdateSelectedItemsFromOpenAlex' },
-    { l10nID: 'paper-reconciler-menu-check-doi-registration', label: 'Check DOI Registration', handler: 'onCheckDoiRegistration' },
-    { l10nID: 'paper-reconciler-menu-reconcile-duplicates', label: 'Reconcile Duplicates', handler: 'onReconcileSelectedItems' },
-    { l10nID: 'paper-reconciler-menu-scan-selection', label: 'Scan Selected Items', handler: 'onScanSelectedItems' },
-    { l10nID: 'paper-reconciler-menu-scan-collection', label: 'Scan Current Collection', handler: 'onScanCurrentCollection' },
-    { l10nID: 'paper-reconciler-menu-scan-library', label: 'Scan Current Library', handler: 'onScanCurrentLibrary' }
+    { l10nID: 'preflight-menu-update-openalex', label: 'Update Metadata from OpenAlex', handler: 'onUpdateSelectedItemsFromOpenAlex' },
+    { l10nID: 'preflight-menu-check-doi-registration', label: 'Check DOI Registration', handler: 'onCheckDoiRegistration' },
+    { l10nID: 'preflight-menu-reconcile-duplicates', label: 'Reconcile Duplicates', handler: 'onReconcileSelectedItems' },
+    { l10nID: 'preflight-menu-scan-selection', label: 'Scan Selected Items', handler: 'onScanSelectedItems' },
+    { l10nID: 'preflight-menu-scan-collection', label: 'Scan Current Collection', handler: 'onScanCurrentCollection' },
+    { l10nID: 'preflight-menu-scan-library', label: 'Scan Current Library', handler: 'onScanCurrentLibrary' }
   ],
-  chromeNamespace: 'paper-reconciler',
+  chromeNamespace: 'preflight',
   chromeURI: '',
   chromeHandle: null,
 
@@ -183,7 +183,7 @@ var PaperReconciler = {
     this.registerUndoLocalization();
     this.registerMenus();
     await this.registerPreferences();
-    Zotero.debug('Paper Reconciler started');
+    Zotero.debug('Preflight started');
     this.startDisposableE2EIfRequested();
     this.startDisposableBenchIfRequested();
   },
@@ -379,7 +379,7 @@ var PaperReconciler = {
       if (typeof this[name] !== 'function') missing.push(name);
     }
 
-    missing.push(...missingCoreMembers(this.PaperReconcilerCore, this.requiredCoreMembers));
+    missing.push(...missingCoreMembers(this.PreflightCore, this.requiredCoreMembers));
 
     for (const name of this.requiredUndoActions) {
       const value = this[name];
@@ -388,8 +388,8 @@ var PaperReconciler = {
 
     const report = { ok: missing.length === 0, missing };
     if (!report.ok) {
-      Zotero.debug(`Paper Reconciler wiring check failed. Missing: ${missing.join(', ')}`);
-      Zotero.debug('Paper Reconciler wiring: commands needing those will fail on use. A module most likely exported to the wrong object.');
+      Zotero.debug(`Preflight wiring check failed. Missing: ${missing.join(', ')}`);
+      Zotero.debug('Preflight wiring: commands needing those will fail on use. A module most likely exported to the wrong object.');
     }
     return report;
   },
@@ -401,7 +401,7 @@ var PaperReconciler = {
     this.unregisterPreferences();
     this.unregisterChromeResources();
     this.initialized = false;
-    Zotero.debug('Paper Reconciler stopped');
+    Zotero.debug('Preflight stopped');
   },
 
   // Undo labels are formatted through Zotero.ftl rather than a window's own
@@ -466,7 +466,7 @@ var PaperReconciler = {
       this.chromeURI = `chrome://${this.chromeNamespace}/content/`;
       return true;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler chrome registration failed: ${error}`);
+      Zotero.debug(`Preflight chrome registration failed: ${error}`);
       return false;
     }
   },
@@ -476,7 +476,7 @@ var PaperReconciler = {
     try {
       this.chromeHandle.destruct();
     } catch (error) {
-      Zotero.debug(`Paper Reconciler chrome unregistration failed: ${error}`);
+      Zotero.debug(`Preflight chrome unregistration failed: ${error}`);
     }
     this.chromeHandle = null;
     this.chromeURI = '';
@@ -486,12 +486,12 @@ var PaperReconciler = {
     if (!Zotero.MenuManager?.registerMenu || this.menuIDs.length) return;
     const menuID = Zotero.MenuManager.registerMenu({
       pluginID: this.addonID,
-      menuID: 'paper-reconciler-update-openalex',
+      menuID: 'preflight-update-openalex',
       target: 'main/library/item',
       menus: [
         {
           menuType: 'submenu',
-          l10nID: 'paper-reconciler-menu-root',
+          l10nID: 'preflight-menu-root',
           menus: this.menuCommands.map(({ l10nID, label, handler }) => ({
             menuType: 'menuitem',
             l10nID,
@@ -510,9 +510,9 @@ var PaperReconciler = {
     try {
       return await run();
     } catch (error) {
-      Zotero.debug(`Paper Reconciler "${label}" failed: ${error}`);
+      Zotero.debug(`Preflight "${label}" failed: ${error}`);
       try {
-        Zotero.alert(null, 'Paper Reconciler', `${label} failed.\n\n${error?.message || error}`);
+        Zotero.alert(null, 'Preflight', `${label} failed.\n\n${error?.message || error}`);
       } catch (_alertError) {
         // Reporting the failure must not fail into Zotero's menu machinery either.
       }
@@ -563,8 +563,8 @@ var PaperReconciler = {
     const paneID = await Zotero.PreferencePanes.register({
       pluginID: this.addonID,
       src: 'preferences.xhtml',
-      label: 'Paper Reconciler',
-      image: 'icons/paper-reconciler.svg',
+      label: 'Preflight',
+      image: 'icons/preflight.svg',
       // The pane's own behaviour and styling. Zotero loads `scripts` into a sandbox BEFORE the
       // markup exists, and injects `stylesheets` as processing instructions on the Settings
       // document -- which is why preferences.js does nothing until its onload, and why every
@@ -573,7 +573,7 @@ var PaperReconciler = {
       stylesheets: ['preferences.css'],
       // Renders a help button under the pane. It answers only for people who can reach the
       // repository, the same limitation the README's download link already carries.
-      helpURL: 'https://github.com/mahdi-shafiei/paper-reconciler#readme'
+      helpURL: 'https://github.com/mahdi-shafiei/zotero-preflight#readme'
     });
     if (paneID) this.preferencePaneIDs.push(paneID);
   },
@@ -599,7 +599,7 @@ var PaperReconciler = {
   },
 
   confirmMergePreview(message) {
-    return Services.prompt.confirm(null, 'Paper Reconciler', message);
+    return Services.prompt.confirm(null, 'Preflight', message);
   },
 
   // The preview whenever the dialog cannot open, so it carries what the dialog carries. It named
@@ -631,7 +631,7 @@ var PaperReconciler = {
       const input = { value: '' };
       const accepted = Services.prompt.prompt(
         null,
-        'Paper Reconciler',
+        'Preflight',
         `${this.previewRepairPlan(plan)}\n\nEnter the numbers of the actions to apply, separated by commas, or "all" for every action listed above. Leave blank to apply nothing.`,
         input,
         null,
@@ -642,7 +642,7 @@ var PaperReconciler = {
     }
     const accepted = Services.prompt.confirm(
       null,
-      'Paper Reconciler',
+      'Preflight',
       `${this.previewRepairPlan(plan)}\n\nApply every action listed above?`
     );
     return accepted ? shown : [];
@@ -717,9 +717,9 @@ var PaperReconciler = {
     const nothing = { ...plan, issues: [], actions: [], summary: { issueCount: 0, actionCount: 0 } };
     try {
       const declined = await this.readDeclinedKeys(this);
-      return this.PaperReconcilerCore.partitionDeclinedFromPlan(plan, declined);
+      return this.PreflightCore.partitionDeclinedFromPlan(plan, declined);
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not read the declined store: ${error?.message || error}`);
+      Zotero.debug(`Preflight could not read the declined store: ${error?.message || error}`);
       // Failing toward "nothing is declined": the plan is shown whole and nothing is offered for
       // restoring, which re-proposes at worst. The other direction hides repairs silently.
       return { plan, dismissed: nothing };
@@ -732,12 +732,12 @@ var PaperReconciler = {
   async restoreDismissed(dismissedPlan, restoredActionIDs) {
     if (!restoredActionIDs?.length) return 0;
     try {
-      const keys = this.PaperReconcilerCore.declinedKeysFor(dismissedPlan, restoredActionIDs);
+      const keys = this.PreflightCore.declinedKeysFor(dismissedPlan, restoredActionIDs);
       const forgotten = await this.forgetDeclinedKeys(this, keys);
-      Zotero.debug(`Paper Reconciler restored ${forgotten} dismissed finding${forgotten === 1 ? '' : 's'}`);
+      Zotero.debug(`Preflight restored ${forgotten} dismissed finding${forgotten === 1 ? '' : 's'}`);
       return forgotten;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not restore dismissals: ${error?.message || error}`);
+      Zotero.debug(`Preflight could not restore dismissals: ${error?.message || error}`);
       return 0;
     }
   },
@@ -748,12 +748,12 @@ var PaperReconciler = {
   async rememberDismissed(plan, dismissedActionIDs) {
     if (!dismissedActionIDs?.length) return 0;
     try {
-      const keys = this.PaperReconcilerCore.declinedKeysFor(plan, dismissedActionIDs);
+      const keys = this.PreflightCore.declinedKeysFor(plan, dismissedActionIDs);
       const added = await this.recordDeclinedKeys(this, keys);
-      Zotero.debug(`Paper Reconciler remembered ${added} dismissed finding${added === 1 ? '' : 's'}`);
+      Zotero.debug(`Preflight remembered ${added} dismissed finding${added === 1 ? '' : 's'}`);
       return added;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not record dismissals: ${error?.message || error}`);
+      Zotero.debug(`Preflight could not record dismissals: ${error?.message || error}`);
       return 0;
     }
   },
@@ -783,14 +783,14 @@ var PaperReconciler = {
   // The second argument is `global`, and it is not optional for a plugin. Zotero's Prefs.get does
   // `pref = global ? pref : ZOTERO_CONFIG.PREF_BRANCH + pref` with PREF_BRANCH 'extensions.zotero.'
   // (xpcom/prefs.js:250, resource/config.mjs:17), so passing a full key without it resolved every
-  // read to 'extensions.zotero.extensions.paperReconciler.<key>' -- which nothing writes. The
+  // read to 'extensions.zotero.extensions.preflight.<key>' -- which nothing writes. The
   // defaults in plugin/prefs.js live at the full key, because Zotero.Plugins.setDefaultPrefs loads
   // it against Services.prefs.getDefaultBranch("") (plugins.js:508), and every input in
   // preferences.xhtml binds the full key too. Measured in Zotero 10 before the fix: with the pane's
   // key set to 42 and the prefixed one to 77, the plugin read 77.
   getPref(key, fallback) {
     try {
-      const value = Zotero.Prefs?.get?.(`extensions.paperReconciler.${key}`, true);
+      const value = Zotero.Prefs?.get?.(`extensions.preflight.${key}`, true);
       return value === undefined || value === null || value === '' ? fallback : value;
     } catch (_error) {
       return fallback;
@@ -903,10 +903,10 @@ var PaperReconciler = {
       const itemFields = Zotero.ItemFields;
       if (!hasItemSchemaApi(itemTypes, itemFields)) return null;
       const schema = zoteroTypeSchema(itemTypes, itemFields);
-      const probe = this.PaperReconcilerCore?.typeChangeFieldPlan?.('preprint', 'journalArticle', schema);
+      const probe = this.PreflightCore?.typeChangeFieldPlan?.('preprint', 'journalArticle', schema);
       return probe ? schema : null;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler item-type schema unavailable: ${error}`);
+      Zotero.debug(`Preflight item-type schema unavailable: ${error}`);
       return null;
     }
   },
@@ -917,7 +917,7 @@ var PaperReconciler = {
     try {
       return Zotero.ItemTypes?.getID?.(typeName) || null;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler item type lookup failed for ${typeName}: ${error}`);
+      Zotero.debug(`Preflight item type lookup failed for ${typeName}: ${error}`);
       return null;
     }
   },
@@ -931,7 +931,7 @@ var PaperReconciler = {
         || itemFields.getFieldIDFromTypeAndBase?.(item.itemTypeID, fieldID);
       return mapped || fieldID || field;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler field mapping failed for ${field}: ${error}`);
+      Zotero.debug(`Preflight field mapping failed for ${field}: ${error}`);
       return field;
     }
   },
@@ -974,7 +974,7 @@ var PaperReconciler = {
       runTasks: (tasks, worker, options) => this.runBoundedTasks(tasks, worker, options),
       concurrency: this.getNumericPref('arxivConcurrency', 1),
       onError: (item, error) => Zotero.debug(
-        `Paper Reconciler arXiv enrichment failed for ${item?.key}: ${error?.message || error}`
+        `Preflight arXiv enrichment failed for ${item?.key}: ${error?.message || error}`
       )
     });
     // This command used to build merge plans directly and confirm them with a one-line text
@@ -994,12 +994,12 @@ var PaperReconciler = {
       itemTypeSchema: this.itemTypeSchema(),
       scope: selectionScope(items)
     });
-    const selectedByRef = new Map(items.map((item) => [this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)), item]));
-    const getItemByRef = (ref) => selectedByRef.get(this.PaperReconcilerCore.itemRefKey(ref));
+    const selectedByRef = new Map(items.map((item) => [this.PreflightCore.itemRefKey(this.PreflightCore.itemRef(item)), item]));
+    const getItemByRef = (ref) => selectedByRef.get(this.PreflightCore.itemRefKey(ref));
     const { plan, dismissed: dismissedPlan } = await this.partitionForPreview(scanned, getItemByRef);
-    Zotero.debug(`Paper Reconciler duplicate plan: ${plan.actions?.length || 0} actions over ${items.length} items`);
+    Zotero.debug(`Preflight duplicate plan: ${plan.actions?.length || 0} actions over ${items.length} items`);
     if (!plan.actions?.length && !dismissedPlan.actions?.length) {
-      Zotero.alert(null, 'Paper Reconciler', 'No duplicate groups found for the selected items.');
+      Zotero.alert(null, 'Preflight', 'No duplicate groups found for the selected items.');
       return;
     }
 
@@ -1015,7 +1015,7 @@ var PaperReconciler = {
       title: 'Applying duplicate repairs',
       done: 'Duplicate repairs complete'
     });
-    Zotero.debug(`Paper Reconciler duplicate repairs: ${JSON.stringify(summary)}`);
+    Zotero.debug(`Preflight duplicate repairs: ${JSON.stringify(summary)}`);
   },
 
   async onUpdateSelectedItemsFromOpenAlex() {
@@ -1031,7 +1031,7 @@ var PaperReconciler = {
     runtime.isCancelled = () => progress?.isStopRequested() === true;
 
     const scannedOpenAlex = await this.createOpenAlexUpdateRepairPlan(items, runtime);
-    const getItemByRef = (ref) => items.find((item) => this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)) === this.PaperReconcilerCore.itemRefKey(ref));
+    const getItemByRef = (ref) => items.find((item) => this.PreflightCore.itemRefKey(this.PreflightCore.itemRef(item)) === this.PreflightCore.itemRefKey(ref));
     const { plan, dismissed: dismissedPlan } = await this.partitionForPreview(scannedOpenAlex, getItemByRef);
     if (runtime.isCancelled()) {
       this.endRun(progress, 'OpenAlex metadata lookup cancelled.');
@@ -1055,7 +1055,7 @@ var PaperReconciler = {
       done: 'OpenAlex update complete'
     });
 
-    Zotero.debug(`Paper Reconciler OpenAlex metadata update: ${JSON.stringify(summary)}`);
+    Zotero.debug(`Preflight OpenAlex metadata update: ${JSON.stringify(summary)}`);
   },
 
   // Report-only: each record whose DOI doi.org has no record of, and each DOI it could not be asked
@@ -1144,9 +1144,9 @@ var PaperReconciler = {
   // starts one otherwise; Zotero's own items pane awaits it the same way (zoteroPane.js:1877).
   async waitForLibraryItemData(libraryID) {
     const library = Zotero.Libraries.get(libraryID);
-    if (!library) throw new Error(`Paper Reconciler: Zotero has no library ${libraryID} to scan.`);
+    if (!library) throw new Error(`Preflight: Zotero has no library ${libraryID} to scan.`);
     if (!library.getDataLoaded('item')) {
-      Zotero.debug(`Paper Reconciler: waiting for item data to load in library ${libraryID}`);
+      Zotero.debug(`Preflight: waiting for item data to load in library ${libraryID}`);
     }
     await library.waitForDataLoad('item');
   },
@@ -1154,7 +1154,7 @@ var PaperReconciler = {
   async onScanCurrentCollection() {
     const collections = this.readSelectedCollections();
     if (collections.length > 1) {
-      Zotero.alert(null, 'Paper Reconciler', MULTI_COLLECTION_SCAN_MESSAGE);
+      Zotero.alert(null, 'Preflight', MULTI_COLLECTION_SCAN_MESSAGE);
       return;
     }
     // Before the collection is read, not only before hydration: getChildItems() resolves its
@@ -1162,7 +1162,7 @@ var PaperReconciler = {
     if (collections[0]) await this.waitForLibraryItemData(collections[0].libraryID);
     const items = await this.collectCollectionItems(collections[0]);
     if (!items?.length) {
-      Zotero.alert(null, 'Paper Reconciler', 'Select a collection with items first.');
+      Zotero.alert(null, 'Preflight', 'Select a collection with items first.');
       return;
     }
     return this.runHealthScanForItems(items, { kind: 'collection', libraryID: items[0]?.libraryID ?? null, itemCount: items.length });
@@ -1171,7 +1171,7 @@ var PaperReconciler = {
   async onScanCurrentLibrary() {
     const libraryIDs = this.readSelectedLibraryIDs();
     if (libraryIDs.length > 1) {
-      Zotero.alert(null, 'Paper Reconciler', MULTI_LIBRARY_SCAN_MESSAGE);
+      Zotero.alert(null, 'Preflight', MULTI_LIBRARY_SCAN_MESSAGE);
       return;
     }
     const libraryID = libraryIDs[0] ?? null;
@@ -1179,7 +1179,7 @@ var PaperReconciler = {
     if (!itemIDs?.length) {
       Zotero.alert(
         null,
-        'Paper Reconciler',
+        'Preflight',
         'No library items were found to scan.'
       );
       return;
@@ -1246,7 +1246,7 @@ var PaperReconciler = {
   },
 
   async runHealthScanForSnapshots({ snapshots, itemByRef, scope, options = this.readHealthOptions(), beforePreview = () => {} }) {
-    const scanned = await this.PaperReconcilerCore.createHealthScan({
+    const scanned = await this.PreflightCore.createHealthScan({
       items: snapshots,
       scope,
       options: { resolveRegistryRecords: (dois) => this.resolveRegistryRecords(dois), ...options }
@@ -1258,7 +1258,7 @@ var PaperReconciler = {
     // finding was dismissed still opens, because those findings can be restored there.
     beforePreview();
     if (!plan.actions?.length && !dismissedPlan?.actions?.length) {
-      Zotero.alert(null, 'Paper Reconciler', emptyScanMessage(scope));
+      Zotero.alert(null, 'Preflight', emptyScanMessage(scope));
       return null;
     }
     const { selected: selectedActionIDs, dismissed, restored } = await this.selectRepairActions(plan, dismissedPlan);
@@ -1284,7 +1284,7 @@ var PaperReconciler = {
    * @returns {Promise<object>} applyRepairPlan's summary
    */
   async applyWithProgress({ plan, selectedActionIDs, runtime, title, done }) {
-    const ruleOf = (action) => this.PaperReconcilerCore.ruleNameOf(action || {});
+    const ruleOf = (action) => this.PreflightCore.ruleNameOf(action || {});
     const progress = typeof this.openRunProgressWindow === 'function'
       ? this.openRunProgressWindow({
         title,
@@ -1298,7 +1298,7 @@ var PaperReconciler = {
       const item = ref ? runtime.getItemByRef(ref) : null;
       return (typeof item?.getDisplayTitle === 'function' && item.getDisplayTitle()) || 'Untitled record';
     };
-    const describeRename = (rename) => this.PaperReconcilerCore.describeFileRenameSkip(rename);
+    const describeRename = (rename) => this.PreflightCore.describeFileRenameSkip(rename);
     const summary = await this.applyRepairPlan({
       plan,
       selectedActionIDs,
@@ -1329,11 +1329,11 @@ var PaperReconciler = {
   endRun(progress, message) {
     progress?.finish(message);
     const shown = progress?.opened?.window;
-    if (!shown || shown.closed === true) Zotero.alert(null, 'Paper Reconciler', message);
+    if (!shown || shown.closed === true) Zotero.alert(null, 'Preflight', message);
   },
 
   getMappedItem(itemByRef, ref) {
-    const value = itemByRef.get(this.PaperReconcilerCore.itemRefKey(ref));
+    const value = itemByRef.get(this.PreflightCore.itemRefKey(ref));
     if (value && typeof value === 'object') return value;
     if ((typeof value === 'number' || typeof value === 'string') && typeof Zotero.Items?.get === 'function') {
       return Zotero.Items.get(value);
@@ -1390,7 +1390,7 @@ var PaperReconciler = {
    */
   async attachmentFingerprintNow(item) {
     const snapshot = await this.zoteroAttachmentToHealthSnapshot(item, this.readHealthOptions());
-    return this.PaperReconcilerCore.attachmentFingerprint(snapshot) || '';
+    return this.PreflightCore.attachmentFingerprint(snapshot) || '';
   },
 
   /**
@@ -1467,7 +1467,7 @@ var PaperReconciler = {
     const note = new Zotero.Item('note');
     note.libraryID = survivor.libraryID;
     note.parentID = survivor.id;
-    note.setNote(this.PaperReconcilerCore.mergeNoteHtml(
+    note.setNote(this.PreflightCore.mergeNoteHtml(
       values.map((value) => ({ ...value, fromName: titles.get(value.from.key) || '' })),
       { label: (value) => this.mergeNoteLabel(value), escape: (text) => Zotero.Utilities.htmlSpecialChars(text) }
     ));
@@ -1513,7 +1513,7 @@ var PaperReconciler = {
       if (relation.subject.libraryID !== to.libraryID || relation.subject.id === to.id) continue;
       relation.subject.removeRelation(relation.predicate, fromURI);
       relation.subject.addRelation(relation.predicate, toURI);
-      await this.PaperReconcilerCore.saveInsideTransaction(relation.subject, undefined, saveOptions);
+      await this.PreflightCore.saveInsideTransaction(relation.subject, undefined, saveOptions);
     }
     to.addRelation(replaced, fromURI);
   },
@@ -1645,7 +1645,7 @@ var PaperReconciler = {
       const item = items[index];
       if (!item?.key) continue;
       itemByRef.set(
-        this.PaperReconcilerCore.itemRefKey(this.PaperReconcilerCore.itemRef(item)),
+        this.PreflightCore.itemRefKey(this.PreflightCore.itemRef(item)),
         options.storeLiveItems === false ? item.id : item
       );
       const snapshot = await this.zoteroItemToHealthSnapshot(item, itemByRef, options);
@@ -1726,7 +1726,7 @@ var PaperReconciler = {
     // Read off the snapshot's own url and extra rather than from the item, so it inherits the
     // safeGetField reads above instead of calling getField twice more and throwing where they
     // would not.
-    snapshot.arxivId = this.PaperReconcilerCore.extractArxivId({
+    snapshot.arxivId = this.PreflightCore.extractArxivId({
       url: snapshot.url || '',
       extra: snapshot.extra || ''
     }) || '';
@@ -1757,7 +1757,7 @@ var PaperReconciler = {
       const text = await this.awaitWithTimeout(value, Number(options.attachmentTextTimeoutMs) || 0);
       return typeof text === 'string' ? text : '';
     } catch (error) {
-      Zotero.debug(`Paper Reconciler attachment text unavailable for ${attachment?.key}: ${error}`);
+      Zotero.debug(`Preflight attachment text unavailable for ${attachment?.key}: ${error}`);
       return '';
     }
   },
@@ -1782,7 +1782,7 @@ var PaperReconciler = {
         (value) => { clear(); finish(value); },
         (error) => {
           clear();
-          Zotero.debug(`Paper Reconciler bounded wait rejected: ${error}`);
+          Zotero.debug(`Preflight bounded wait rejected: ${error}`);
           finish('');
         }
       );
@@ -1805,7 +1805,7 @@ var PaperReconciler = {
     try {
       return Boolean(await attachment.fileExists());
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not check the file of ${attachment?.key}: ${error}`);
+      Zotero.debug(`Preflight could not check the file of ${attachment?.key}: ${error}`);
       return undefined;
     }
   },
@@ -1828,7 +1828,7 @@ var PaperReconciler = {
       const { size } = await io.stat(path);
       return Number.isFinite(size) && size >= 0 ? size : undefined;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not read the size of ${attachment?.key}: ${error}`);
+      Zotero.debug(`Preflight could not read the size of ${attachment?.key}: ${error}`);
       return undefined;
     }
   },
@@ -1858,7 +1858,7 @@ var PaperReconciler = {
       // The text itself is deliberately NOT carried: a scan holds every snapshot at once, and on a
       // 390,000-record library that was 25.25 GiB of strings. Its consumers want a fingerprint and
       // a length, so hydration derives both here and drops the text.
-      textSignals: this.PaperReconcilerCore.attachmentTextSignals(attachmentText),
+      textSignals: this.PreflightCore.attachmentTextSignals(attachmentText),
       // The supplementary recogniser reads `_suppN` and the media extensions off the filename, and
       // without this the snapshot had none -- so those two signals would have been dead on a real
       // library while passing against any fixture that set the field itself.
@@ -1920,7 +1920,7 @@ var PaperReconciler = {
       const fieldID = itemFields.getFieldIDFromTypeAndBase(item.itemTypeID, 'publicationTitle');
       return fieldID ? itemFields.getName(fieldID) || '' : '';
     } catch (error) {
-      Zotero.debug(`Paper Reconciler venue field lookup failed for ${item?.key}: ${error}`);
+      Zotero.debug(`Preflight venue field lookup failed for ${item?.key}: ${error}`);
       return '';
     }
   },
@@ -1958,7 +1958,7 @@ var PaperReconciler = {
     try {
       return item.getUsedFields(false).length;
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not count the fields of ${item?.key}: ${error}`);
+      Zotero.debug(`Preflight could not count the fields of ${item?.key}: ${error}`);
       return 0;
     }
   },
@@ -1971,7 +1971,7 @@ var PaperReconciler = {
     try {
       return Zotero.Date.multipartToSQL(item.getField('date', true));
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not read the stored date of ${item?.key}: ${error}`);
+      Zotero.debug(`Preflight could not read the stored date of ${item?.key}: ${error}`);
       return '';
     }
   },
@@ -1979,7 +1979,7 @@ var PaperReconciler = {
   // Each cited field of the item's type beyond the merge's own, under the type's own name, as
   // safeGetField reads a field: '' for one that cannot be read.
   safeCitedFields(item) {
-    const fields = this.PaperReconcilerCore.citedFieldsBeyondMerge(this.safeGetItemTypeName(item));
+    const fields = this.PreflightCore.citedFieldsBeyondMerge(this.safeGetItemTypeName(item));
     return Object.fromEntries(fields.map((field) => [field, this.safeGetField(item, field)]));
   },
 
@@ -1989,7 +1989,7 @@ var PaperReconciler = {
     try {
       creators = item.getCreators() || [];
     } catch (error) {
-      Zotero.debug(`Paper Reconciler could not read the creators of ${item?.key}: ${error}`);
+      Zotero.debug(`Preflight could not read the creators of ${item?.key}: ${error}`);
       return undefined;
     }
     return creators.map((creator) => ({
@@ -2013,13 +2013,13 @@ var PaperReconciler = {
 // The shared namespace's missing members, or the namespace itself when there is none.
 function missingCoreMembers(core, requiredCoreMembers) {
   // Report the namespace once rather than every member of it.
-  if (!core || typeof core !== 'object') return ['PaperReconcilerCore'];
+  if (!core || typeof core !== 'object') return ['PreflightCore'];
   // Presence, not function-ness. The criterion is that a module destructured the name off this
   // namespace at load time, and a missing CONSTANT is just as fatal as a missing function --
   // `new Set(MERGE_UPDATE_FIELDS)` on undefined throws exactly as calling an absent function does.
   // Testing for a function could never be satisfied by the three constants the list carries, so
   // the test disagreed with the criterion it enforced.
-  return requiredCoreMembers.filter((name) => core[name] === undefined).map((name) => `PaperReconcilerCore.${name}`);
+  return requiredCoreMembers.filter((name) => core[name] === undefined).map((name) => `PreflightCore.${name}`);
 }
 
 // The undo record of an object's creation: one change of `deleted` from true to false, under the
@@ -2106,7 +2106,7 @@ function promptPreviewNotes(plan, views) {
 }
 
 function promptPreviewHeader(plan) {
-  return `Paper Reconciler repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}`;
+  return `Preflight repair preview\nIssues: ${plan.summary?.issueCount ?? 0}; Actions: ${plan.summary?.actionCount ?? 0}`;
 }
 
 // The prompt's answer as action ids, resolved against exactly the list it showed: numbers name the
@@ -2141,7 +2141,7 @@ async function repairDialogAnswer(host, plan, dismissed) {
       return { selected: selected.selected, dismissed: selected.dismissed || [], restored: selected.restored || [] };
     }
   } catch (error) {
-    Zotero.debug(`Paper Reconciler repair dialog failed; falling back to prompt: ${error}`);
+    Zotero.debug(`Preflight repair dialog failed; falling back to prompt: ${error}`);
   }
   return null;
 }
@@ -2181,7 +2181,7 @@ function selectedItemsOrAlert() {
   if (!pane) return null;
   const items = pane.getSelectedItems();
   if (!items?.length) {
-    Zotero.alert(null, 'Paper Reconciler', 'Select at least one item first.');
+    Zotero.alert(null, 'Preflight', 'Select at least one item first.');
     return null;
   }
   return items;
@@ -2200,7 +2200,7 @@ function openAlexUpdateRuntime(host) {
     showReplacements: host.readHealthOptions().showReplacements,
     // A free OpenAlex key raises the daily budget tenfold and the rate limit from 10 to 30
     // requests a second; blank is still a working, slower request.
-    fetchOpenAlexMetadataForItem: (metadata) => host.PaperReconcilerCore.fetchOpenAlexMetadataForItem(metadata, {
+    fetchOpenAlexMetadataForItem: (metadata) => host.PreflightCore.fetchOpenAlexMetadataForItem(metadata, {
       apiKey: host.getPref('openAlexApiKey', ''),
       timeoutMs: host.readRequestTimeoutMs()
     }),
@@ -2208,8 +2208,8 @@ function openAlexUpdateRuntime(host) {
     // exactly as it did before: no request to USPTO, and no finding implying one failed.
     ...(host.getPref('usptoApiKey', '')
       ? {
-        fetchPatentMetadataForItem: (item) => host.PaperReconcilerCore.fetchUsptoPatentMetadata(
-          host.PaperReconcilerCore.getField(item, 'patentNumber') || host.PaperReconcilerCore.patentNumberFrom(item),
+        fetchPatentMetadataForItem: (item) => host.PreflightCore.fetchUsptoPatentMetadata(
+          host.PreflightCore.getField(item, 'patentNumber') || host.PreflightCore.patentNumberFrom(item),
           { apiKey: host.getPref('usptoApiKey', ''), timeoutMs: host.readRequestTimeoutMs() }
         )
       }
@@ -2263,7 +2263,7 @@ async function addAttachmentSnapshots(host, snapshot, item, itemByRef, options) 
     const attachment = Zotero.Items?.get?.(attachmentID);
     if (!attachment?.key) continue;
     itemByRef.set(
-      host.PaperReconcilerCore.itemRefKey(host.PaperReconcilerCore.itemRef(attachment)),
+      host.PreflightCore.itemRefKey(host.PreflightCore.itemRef(attachment)),
       options.storeLiveItems === false ? attachment.id : attachment
     );
     snapshot.attachments.push(await host.zoteroAttachmentToHealthSnapshot(attachment, options));
@@ -2272,7 +2272,7 @@ async function addAttachmentSnapshots(host, snapshot, item, itemByRef, options) 
 
 function install() { }
 function uninstall() { }
-function startup(data, reason) { return PaperReconciler.startup(data, reason); }
-function onMainWindowLoad(data, reason) { return PaperReconciler.onMainWindowLoad(data, reason); }
-function onMainWindowUnload(data, reason) { return PaperReconciler.onMainWindowUnload(data, reason); }
-function shutdown(data, reason) { PaperReconciler.shutdown(data, reason); }
+function startup(data, reason) { return Preflight.startup(data, reason); }
+function onMainWindowLoad(data, reason) { return Preflight.onMainWindowLoad(data, reason); }
+function onMainWindowUnload(data, reason) { return Preflight.onMainWindowUnload(data, reason); }
+function shutdown(data, reason) { Preflight.shutdown(data, reason); }

@@ -1,7 +1,7 @@
 // The tree-and-detail layout shared by the plugin's two dialogs: the repair-plan preview and the
 // progress window. Each loads this with <script src> before its own script, so both build their
 // rows, section headers and counts one way, and dialog-tree.css styles both.
-var PaperReconcilerDialogTree = {
+var PreflightDialogTree = {
   // A XUL element with its attributes set. `text` becomes a label's value, or any other element's
   // text content, which is what lets a description wrap where a label would crop.
   node(tag, attributes = {}, text = null) {

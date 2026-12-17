@@ -134,7 +134,7 @@ test('both commands now see the same arXiv id, which is the disagreement that wa
 test('the snapshot carries the arXiv id its own url already contains', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = {
     key: 'AAAAAAAA',
@@ -144,14 +144,14 @@ test('the snapshot carries the arXiv id its own url already contains', async () 
     getField: (field) => ({ url: 'https://arxiv.org/abs/2608.10435', title: 'DynaPPI' }[field] || ''),
     getAttachments: () => []
   };
-  const built = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const built = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(built.arxivId, '2608.10435');
 });
 
 test('the snapshot reads the id out of extra when the url does not carry one', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = {
     key: 'BBBBBBBB',
@@ -161,14 +161,14 @@ test('the snapshot reads the id out of extra when the url does not carry one', a
     getField: (field) => ({ extra: 'arXiv:2306.15006', title: 'DNABERT-2' }[field] || ''),
     getAttachments: () => []
   };
-  const built = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const built = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(built.arxivId, '2306.15006');
 });
 
 test('an item with no arXiv identifier anywhere gets an empty string, not undefined', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = {
     key: 'CCCCCCCC',
@@ -178,6 +178,6 @@ test('an item with no arXiv identifier anywhere gets an empty string, not undefi
     getField: (field) => ({ title: 'An ordinary article', url: 'https://example.org/x' }[field] || ''),
     getAttachments: () => []
   };
-  const built = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const built = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(built.arxivId, '', 'the empty string is the answer "this record has no arXiv id"');
 });

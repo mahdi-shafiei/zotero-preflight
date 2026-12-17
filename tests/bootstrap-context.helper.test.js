@@ -67,7 +67,7 @@ test('repoRoot is the repository root, which is what every relative path is reso
   }
   // And on whose package.json it is, so a root that merely has the same layout does not pass.
   const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-  assert.equal(manifest.name, 'paper-reconciler');
+  assert.equal(manifest.name, 'zotero-preflight');
 });
 
 // ------------------------------------------------------------------ makeBootstrapContext
@@ -75,7 +75,7 @@ test('repoRoot is the repository root, which is what every relative path is reso
 test('the context carries the Zotero host surface bootstrap reads at startup', () => {
   const context = makeBootstrapContext();
 
-  assert.equal(context.rootURI, 'resource://paper-reconciler/');
+  assert.equal(context.rootURI, 'resource://preflight/');
   for (const name of ['debug', 'alert', 'getMainWindow', 'getMainWindows', 'getActiveZoteroPane']) {
     assert.equal(typeof context.Zotero[name], 'function', `Zotero.${name}`);
   }
@@ -96,11 +96,11 @@ test('the context carries the Zotero host surface bootstrap reads at startup', (
 test('Prefs.get models the prefix, so a caller that omits global:true reads nothing', () => {
   const { Prefs } = makeBootstrapContext().Zotero;
 
-  assert.equal(Prefs.get('extensions.paperReconciler.duplicateThreshold', true), 12);
-  assert.equal(Prefs.get('extensions.paperReconciler.requestTimeoutMs', true), 8000);
-  assert.equal(Prefs.get('extensions.paperReconciler.showReplacementMetadata', true), true);
+  assert.equal(Prefs.get('extensions.preflight.duplicateThreshold', true), 12);
+  assert.equal(Prefs.get('extensions.preflight.requestTimeoutMs', true), 8000);
+  assert.equal(Prefs.get('extensions.preflight.showReplacementMetadata', true), true);
   assert.equal(
-    Prefs.get('extensions.paperReconciler.duplicateThreshold'),
+    Prefs.get('extensions.preflight.duplicateThreshold'),
     undefined,
     'without global:true the key is prefixed and must miss, as it does in Zotero'
   );
@@ -134,8 +134,8 @@ test('runScript loads a repository file into the context it is given', () => {
 
   runScript(context, 'plugin/bootstrap.js');
 
-  assert.equal(typeof context.PaperReconciler, 'object');
-  assert.equal(typeof context.PaperReconciler.startup, 'function');
+  assert.equal(typeof context.Preflight, 'object');
+  assert.equal(typeof context.Preflight.startup, 'function');
 });
 
 // It accepts a plain object as well as a vm context (`vm.isContext` decides), and both suites and
@@ -249,9 +249,9 @@ test('makeZotero10UndoContext stages only inside a transaction', async () => {
 
   assert.throws(() => context.Zotero.UndoHistory.stageAction('a', {}), /Not in transaction/);
   await context.Zotero.DB.executeTransaction(async () => {
-    context.Zotero.UndoHistory.stageAction('paper-reconciler-undo', { count: 1 });
+    context.Zotero.UndoHistory.stageAction('preflight-undo', { count: 1 });
   });
-  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo', { count: 1 }]]);
+  assert.deepEqual(context.undoCalls, [['preflight-undo', { count: 1 }]]);
   assert.equal(context.Zotero.DB.inTransaction(), false);
 });
 
@@ -273,7 +273,7 @@ test('wiringContext captures the debug lines startup writes', () => {
 
 // The prefix is the behaviour: a value under the branch-prefixed key belongs to nobody.
 test('contextWithPrefs serves the pane key and refuses the branch-prefixed one', () => {
-  const key = 'extensions.paperReconciler.duplicateThreshold';
+  const key = 'extensions.preflight.duplicateThreshold';
 
   assert.equal(contextWithPrefs({ [key]: 42 }).getNumericPref('duplicateThreshold', 10), 42);
   assert.equal(

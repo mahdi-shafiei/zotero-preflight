@@ -16,7 +16,7 @@ const path = require('node:path');
 // window and the list that scrolls -- because each one, removed, reproduces a measured failure.
 // A green run here does not mean the dialog renders correctly; only a real Zotero shows that. The
 // e2e leg does now open both of them -- `openPreviewThenCancel` drives the repair-plan window
-// (`paper-reconciler:repair-plan`) and the applyProgress and scanProgress legs drive the progress
+// (`preflight:repair-plan`) and the applyProgress and scanProgress legs drive the progress
 // window -- so a structural fault that stops a window opening would be caught there. What no leg
 // asserts is how either one LOOKS, which is why the markup requirements below are pinned here.
 //

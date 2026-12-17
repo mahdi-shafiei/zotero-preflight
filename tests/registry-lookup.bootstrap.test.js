@@ -9,18 +9,18 @@ const { makeBootstrapContext, runScript } = require('./helpers/bootstrap-context
 async function plugin() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.alert = () => {};
   return context;
 }
 
 async function scanOptions(context, options) {
   let seen = null;
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async (args) => {
+  context.Preflight.PreflightCore.createHealthScan = async (args) => {
     seen = args.options;
     return { id: 'p', scope: args.scope, issues: [], actions: [], summary: {} };
   };
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 }, ...(options ? { options } : {}) });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 }, ...(options ? { options } : {}) });
   return seen;
 }
 
@@ -30,22 +30,22 @@ test('the library scan is given a resolver that asks the registrars through the 
   assert.equal(typeof options.resolveRegistryRecords, 'function');
 
   const asked = [];
-  context.PaperReconciler.lookupRegistryRecords = async (dois, lookupOptions) => {
+  context.Preflight.lookupRegistryRecords = async (dois, lookupOptions) => {
     asked.push([dois, lookupOptions.timeoutMs]);
     return { records: new Map(), unchecked: new Set() };
   };
   await options.resolveRegistryRecords(['10.1038/s41586-021-03819-2']);
-  assert.deepEqual(asked, [[['10.1038/s41586-021-03819-2'], context.PaperReconciler.readRequestTimeoutMs()]]);
+  assert.deepEqual(asked, [[['10.1038/s41586-021-03819-2'], context.Preflight.readRequestTimeoutMs()]]);
 });
 
 test('a caller\'s own resolver is kept, so a harness can check without the network', async () => {
   const context = await plugin();
   const own = async () => ({ records: new Map(), unchecked: new Set() });
-  const options = await scanOptions(context, { ...context.PaperReconciler.readHealthOptions(), resolveRegistryRecords: own });
+  const options = await scanOptions(context, { ...context.Preflight.readHealthOptions(), resolveRegistryRecords: own });
   assert.equal(options.resolveRegistryRecords, own);
 });
 
 test('the lookup module is loaded with the plugin', async () => {
   const context = await plugin();
-  assert.equal(typeof context.PaperReconciler.lookupRegistryRecords, 'function');
+  assert.equal(typeof context.Preflight.lookupRegistryRecords, 'function');
 });

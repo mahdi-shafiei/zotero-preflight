@@ -54,7 +54,7 @@ function fakeHost({ files = {}, failRead = null, failWrite = null, failMkdir = n
   };
 }
 
-const PATH = '/data/paper-reconciler/declined.json';
+const PATH = '/data/preflight/declined.json';
 
 test('the store lives beside the library, in the Zotero data directory', () => {
   assert.equal(declinedStorePath(fakeHost()), PATH);
@@ -97,7 +97,7 @@ test('a decline is written, with the directory created first', async () => {
   const host = fakeHost();
   const count = await recordDeclinedKeys(host, ['metadata|1:AAAAAAAA|abc']);
   assert.equal(count, 1);
-  assert.deepEqual(host.made, ['/data/paper-reconciler']);
+  assert.deepEqual(host.made, ['/data/preflight']);
   const stored = JSON.parse(host.written[PATH]);
   assert.equal(stored.version, 1);
   assert.ok(stored.declined['metadata|1:AAAAAAAA|abc'], 'the key is present with a timestamp');

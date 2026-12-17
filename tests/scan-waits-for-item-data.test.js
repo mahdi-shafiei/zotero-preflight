@@ -34,7 +34,7 @@ function makeItem(library, id) {
 async function startedPlugin(library) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   const scanned = [];
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
@@ -42,7 +42,7 @@ async function startedPlugin(library) {
     userLibraryID: library.libraryID,
     get: (libraryID) => (libraryID === library.libraryID ? library : false)
   };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items }) => {
     scanned.push(...items.map((item) => item.key));
     return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
   };
@@ -75,7 +75,7 @@ test('CONTROL: hydrating while item data is still loading throws the error the f
   withLibrarySearch(context, library, [10, 11]);
 
   await assert.rejects(
-    context.PaperReconciler.runHealthScanForItemIDs([10, 11], { kind: 'library', libraryID: 1, itemCount: 2 }),
+    context.Preflight.runHealthScanForItemIDs([10, 11], { kind: 'library', libraryID: 1, itemCount: 2 }),
     /'childItems' not loaded for item \(10\/1\/K10\)/
   );
 });
@@ -85,7 +85,7 @@ test('library scan waits for the library item data load before hydrating', async
   const { context, alerts, scanned } = await startedPlugin(library);
   const hydrated = withLibrarySearch(context, library, [10, 11, 12]);
 
-  const scan = context.PaperReconciler.onScanCurrentLibrary();
+  const scan = context.Preflight.onScanCurrentLibrary();
   await settle();
 
   assert.deepEqual(library.waits, ['item']);
@@ -96,7 +96,7 @@ test('library scan waits for the library item data load before hydrating', async
 
   assert.deepEqual(hydrated, [10, 11, 12]);
   assert.deepEqual(scanned, ['K10', 'K11', 'K12']);
-  assert.deepEqual(alerts, [['Paper Reconciler', 'No repair actions found for the 3 scanned items.']]);
+  assert.deepEqual(alerts, [['Preflight', 'No repair actions found for the 3 scanned items.']]);
 });
 
 test('library scan starts the item data load when Zotero has not begun it', async () => {
@@ -104,7 +104,7 @@ test('library scan starts the item data load when Zotero has not begun it', asyn
   const { context, scanned } = await startedPlugin(library);
   withLibrarySearch(context, library, [10]);
 
-  await context.PaperReconciler.onScanCurrentLibrary();
+  await context.Preflight.onScanCurrentLibrary();
 
   assert.deepEqual(library.waits, ['item']);
   assert.deepEqual(scanned, ['K10']);
@@ -116,7 +116,7 @@ test('library scan names a library Zotero does not know instead of hydrating aga
   const hydrated = withLibrarySearch(context, library, [10]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [9] });
 
-  await assert.rejects(context.PaperReconciler.onScanCurrentLibrary(), /library 9/);
+  await assert.rejects(context.Preflight.onScanCurrentLibrary(), /library 9/);
   assert.deepEqual(hydrated, []);
 });
 
@@ -137,7 +137,7 @@ test('collection scan waits for its library item data load before reading the co
   };
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ collections: [collection], libraryIDs: [1] });
 
-  const scan = context.PaperReconciler.onScanCurrentCollection();
+  const scan = context.Preflight.onScanCurrentCollection();
   await settle();
 
   assert.deepEqual(library.waits, ['item']);
@@ -147,5 +147,5 @@ test('collection scan waits for its library item data load before reading the co
   await scan;
 
   assert.deepEqual(scanned, ['K10', 'K11']);
-  assert.deepEqual(alerts, [['Paper Reconciler', 'No repair actions found for the 2 scanned items.']]);
+  assert.deepEqual(alerts, [['Preflight', 'No repair actions found for the 2 scanned items.']]);
 });

@@ -74,15 +74,15 @@ function fakeIOUtils(sizes, statCalls) {
 async function hydrateAndScan(attachments, { sizes = {}, io } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.Attachments = { ...(context.Zotero.Attachments || {}), LINK_MODE_LINKED_URL };
   const statCalls = [];
   context.IOUtils = io === null ? undefined : (io || fakeIOUtils(sizes, statCalls));
   const byID = new Map(attachments.map((a) => [a.id, a]));
   context.Zotero.Items = { get: (id) => byID.get(id) || null };
-  const options = context.PaperReconciler.readHealthOptions();
-  const { snapshots } = await context.PaperReconciler.hydrateHealthItems([parent(attachments.map((a) => a.id))], options);
-  const plan = await context.PaperReconciler.PaperReconcilerCore.createHealthScan({
+  const options = context.Preflight.readHealthOptions();
+  const { snapshots } = await context.Preflight.hydrateHealthItems([parent(attachments.map((a) => a.id))], options);
+  const plan = await context.Preflight.PreflightCore.createHealthScan({
     scope: { kind: 'selection', libraryID: 1 },
     items: snapshots
   });

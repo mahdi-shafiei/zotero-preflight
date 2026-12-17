@@ -66,7 +66,7 @@ test('an attachment with no stored path copies only what its folder holds of tex
 // --- end to end, over a database made here ----------------------------------------------------
 
 function tempDir(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-fixture-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-fixture-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

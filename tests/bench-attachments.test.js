@@ -448,16 +448,16 @@ async function runSeed(host, env) {
   };
   host.context.Zotero.getMainWindow = () => win;
   host.context.Zotero.Utilities = { Internal: { quit: () => {} } };
-  Object.assign(host.context.Zotero, runningIn('/tmp/paper-reconciler-bench.t'));
+  Object.assign(host.context.Zotero, runningIn('/tmp/preflight-bench.t'));
   host.context.collectCurrentLibraryItemIDs = async () => [...host.items.keys()];
   const result = await runDisposableBench(host.context, {
     env: {
-      PAPER_RECONCILER_BENCH_PROFILE: '/tmp/paper-reconciler-bench.t',
-      PAPER_RECONCILER_BENCH_DATA_DIR: '/tmp/paper-reconciler-bench.t/zotero-data',
-      PAPER_RECONCILER_BENCH_RESULT: '/tmp/paper-reconciler-bench.t/seed.json',
-      PAPER_RECONCILER_BENCH_MODE: 'seed',
-      PAPER_RECONCILER_BENCH_SIZE: '300',
-      PAPER_RECONCILER_BENCH_SEED: '11',
+      PREFLIGHT_BENCH_PROFILE: '/tmp/preflight-bench.t',
+      PREFLIGHT_BENCH_DATA_DIR: '/tmp/preflight-bench.t/zotero-data',
+      PREFLIGHT_BENCH_RESULT: '/tmp/preflight-bench.t/seed.json',
+      PREFLIGHT_BENCH_MODE: 'seed',
+      PREFLIGHT_BENCH_SIZE: '300',
+      PREFLIGHT_BENCH_SEED: '11',
       ...env
     },
     writeTextFile: async (filePath, text) => { written[filePath] = text; }
@@ -473,7 +473,7 @@ test('seed mode plants attachments only when asked, and reports what the host en
   assert.equal([...plainHost.items.values()].filter((i) => i.itemType === 'attachment').length, 0);
 
   const richHost = fakeHost();
-  const rich = await runSeed(richHost, { PAPER_RECONCILER_BENCH_ATTACHMENTS: '1' });
+  const rich = await runSeed(richHost, { PREFLIGHT_BENCH_ATTACHMENTS: '1' });
   assert.equal(rich.result.ok, true, JSON.stringify(rich.result.attachments?.failures));
   assert.equal(rich.result.attachments.written, rich.result.planted.attachments.total);
   assert.deepEqual(rich.result.attachments.queues, { extraction: 0, attachmentIndex: 0, noteIndex: 0 });
@@ -483,6 +483,6 @@ test('seed mode plants attachments only when asked, and reports what the host en
 });
 
 test('CONTROL: a seed whose attachments did not settle is not ok', async () => {
-  const { result } = await runSeed(fakeHost({ stuckQueue: true }), { PAPER_RECONCILER_BENCH_ATTACHMENTS: '1' });
+  const { result } = await runSeed(fakeHost({ stuckQueue: true }), { PREFLIGHT_BENCH_ATTACHMENTS: '1' });
   assert.equal(result.ok, false);
 });

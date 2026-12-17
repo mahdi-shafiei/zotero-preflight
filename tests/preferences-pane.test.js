@@ -93,12 +93,12 @@ test('every setting in a grid carries a hint', () => {
   // explanation inline, and it is not in a grid.
   const rows = [...markup.matchAll(/<html:input id="([a-z-]+)"[^>]*preference="[^"]+"\/>\s*\n(\s*<html:div class="pr-hint">)?/g)];
   const missing = rows.filter(([, , hint]) => !hint).map(([, id]) => id);
-  assert.deepEqual(missing, ['paper-reconciler-show-replacements'], `settings with no hint: ${missing.join(', ')}`);
+  assert.deepEqual(missing, ['preflight-show-replacements'], `settings with no hint: ${missing.join(', ')}`);
 });
 
 test('every hint names the preference whose default it shows', () => {
   const hints = [...pane().matchAll(/data-pr-default="([A-Za-z0-9]+)"/g)].map((m) => m[1]);
-  const declared = new Set([...read('plugin/prefs.js').matchAll(/pref\("extensions\.paperReconciler\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
+  const declared = new Set([...read('plugin/prefs.js').matchAll(/pref\("extensions\.preflight\.([A-Za-z0-9]+)"/g)].map((m) => m[1]));
   const unknown = hints.filter((name) => !declared.has(name));
   assert.deepEqual(unknown, [], `hint shows a default for an undeclared preference: ${unknown.join(', ')}`);
   assert.ok(hints.length > 10, `only ${hints.length} hints found, so the sweep is broken`);
@@ -119,14 +119,14 @@ test('the restore buttons between them cover every declared preference', () => {
   const restorable = new Set(
     [...pane().matchAll(/data-pr-restore="([^"]+)"/g)].flatMap((m) => m[1].trim().split(/\s+/))
   );
-  const declared = [...read('plugin/prefs.js').matchAll(/pref\("extensions\.paperReconciler\.([A-Za-z0-9]+)"/g)].map((m) => m[1]);
+  const declared = [...read('plugin/prefs.js').matchAll(/pref\("extensions\.preflight\.([A-Za-z0-9]+)"/g)].map((m) => m[1]);
   const uncovered = declared.filter((name) => !restorable.has(name));
   assert.deepEqual(uncovered, [], `declared but not restorable: ${uncovered.join(', ')}`);
 });
 
 test('the pane calls into the window-scope object its script publishes', () => {
-  assert.match(pane(), /onload="PaperReconcilerPreferences\.init\(\)"/);
-  assert.match(read('plugin/preferences.js'), /root\.PaperReconcilerPreferences\s*=/);
+  assert.match(pane(), /onload="PreflightPreferences\.init\(\)"/);
+  assert.match(read('plugin/preferences.js'), /root\.PreflightPreferences\s*=/);
 });
 
 test('the pane carries no inline styles, so the stylesheet is the only source', () => {
@@ -144,7 +144,7 @@ test('every CSS rule is scoped to this pane', () => {
     .flatMap((group) => group.split(',').map((one) => one.trim()))
     .filter(Boolean);
   assert.ok(selectors.length > 5, `only ${selectors.length} selectors parsed, so the sweep is broken`);
-  const unscoped = selectors.filter((selector) => !selector.startsWith('#paper-reconciler-preferences'));
+  const unscoped = selectors.filter((selector) => !selector.startsWith('#preflight-preferences'));
   assert.deepEqual(unscoped, [], `unscoped selectors would leak into other panes: ${unscoped.join(' | ')}`);
 });
 
@@ -155,7 +155,7 @@ test('every CSS rule is scoped to this pane', () => {
 // drift silently and the pane would then explain one set while scans used the other.
 test('the scoring defaults in prefs.js and core/duplicates.js agree', () => {
   const prefs = Object.fromEntries(
-    [...read('plugin/prefs.js').matchAll(/pref\("extensions\.paperReconciler\.(weight[A-Za-z]+|duplicateThreshold)", (\d+)\)/g)]
+    [...read('plugin/prefs.js').matchAll(/pref\("extensions\.preflight\.(weight[A-Za-z]+|duplicateThreshold)", (\d+)\)/g)]
       .map((m) => [m[1], Number(m[2])])
   );
   const core = read('plugin/core/duplicates.js');

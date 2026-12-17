@@ -98,7 +98,7 @@ test('CONTROL: a report-only change beside a write adds nothing to the applied c
   assert.equal(summary.results[0].appliedChanges, 1);
 });
 
-const STORE = '/data/paper-reconciler/declined.json';
+const STORE = '/data/preflight/declined.json';
 
 function storeHost({ content, canWrite = true, canRead = true } = {}) {
   const writes = [];

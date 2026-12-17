@@ -13,13 +13,13 @@ const repoRoot = path.resolve(__dirname, '..');
 // or a library that loses a check, fails here rather than at someone's own Zotero.
 
 const SCRIPTS = [
-  { file: 'scripts/smoke-zotero.sh', prefix: 'paper-reconciler-smoke' },
-  { file: 'scripts/run-zotero-e2e.sh', prefix: 'paper-reconciler-e2e' },
-  { file: 'scripts/benchmark-zotero.sh', prefix: 'paper-reconciler-bench', env: { BENCH_SIZE: '10' } }
+  { file: 'scripts/smoke-zotero.sh', prefix: 'preflight-smoke' },
+  { file: 'scripts/run-zotero-e2e.sh', prefix: 'preflight-e2e' },
+  { file: 'scripts/benchmark-zotero.sh', prefix: 'preflight-bench', env: { BENCH_SIZE: '10' } }
 ];
 
 function tempDir(t, name) {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-script-test-'));
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-script-test-'));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   return name ? path.join(parent, name) : parent;
 }
@@ -37,7 +37,7 @@ function fakeZotero(t, body = '') {
 // Some refusals come after the profile is prepared, which builds the XPI, so each run builds into a
 // directory of its own rather than the repository's dist/ (see runBenchmark).
 function refusal(script, env) {
-  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-dist-'));
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-dist-'));
   try {
     // Its own machine lock and heavy-job registry, for the same reason runBenchmark has them: a
     // refusal that happens AFTER the lock is taken would otherwise queue behind another session's
@@ -164,7 +164,7 @@ for (const { file, prefix, env = {} } of SCRIPTS) {
 test('the benchmark needs exactly one of BENCH_SIZE, BENCH_SOURCE_DB and BENCH_SOURCE_DIR', (t) => {
   const { bin } = fakeZotero(t);
   const message = /exactly one of BENCH_SIZE, BENCH_SOURCE_DB or BENCH_SOURCE_DIR/;
-  const none = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.none') });
+  const none = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.none') });
   assert.match(none.stderr, message);
   const pairs = [
     { BENCH_SIZE: '10', BENCH_SOURCE_DB: '/nonexistent/zotero.sqlite' },
@@ -172,7 +172,7 @@ test('the benchmark needs exactly one of BENCH_SIZE, BENCH_SOURCE_DB and BENCH_S
     { BENCH_SOURCE_DB: '/nonexistent/zotero.sqlite', BENCH_SOURCE_DIR: '/nonexistent' }
   ];
   for (const [i, pair] of pairs.entries()) {
-    const both = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `paper-reconciler-bench.both${i}`), ...pair });
+    const both = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `preflight-bench.both${i}`), ...pair });
     assert.match(both.stderr, message, JSON.stringify(pair));
   }
 });
@@ -196,7 +196,7 @@ function fixtureDir(t, { fulltext = true, storage = true, fixtureJson = true } =
 test('a fixture directory is copied whole: both databases, storage, and its planted counts', (t) => {
   const { bin } = fakeZotero(t);
   const fixture = fixtureDir(t);
-  const profile = tempDir(t, 'paper-reconciler-bench.fixture');
+  const profile = tempDir(t, 'preflight-bench.fixture');
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DIR: fixture });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   const data = path.join(profile, 'zotero-data');
@@ -212,18 +212,18 @@ test('a fixture without a database, or with an unfinished write, is refused befo
   const { bin } = fakeZotero(t);
   const empty = tempDir(t, 'empty-fixture');
   fs.mkdirSync(empty);
-  const none = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nodb'), BENCH_SOURCE_DIR: empty });
+  const none = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.nodb'), BENCH_SOURCE_DIR: empty });
   assert.match(none.stderr, /holds no zotero\.sqlite/);
   assert.doesNotMatch(none.stdout, /LAUNCHED/);
   const open = fixtureDir(t);
   fs.writeFileSync(path.join(open, 'zotero.sqlite-wal'), 'unfinished');
-  const wal = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.walfix'), BENCH_SOURCE_DIR: open });
+  const wal = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.walfix'), BENCH_SOURCE_DIR: open });
   assert.match(wal.stderr, /zotero\.sqlite-wal/);
   assert.doesNotMatch(wal.stdout, /LAUNCHED/);
   // The full-text index beside it is checked the same way.
   const openIndex = fixtureDir(t);
   fs.writeFileSync(path.join(openIndex, 'fulltext.sqlite-journal'), 'unfinished');
-  const journal = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.journalfix'), BENCH_SOURCE_DIR: openIndex });
+  const journal = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.journalfix'), BENCH_SOURCE_DIR: openIndex });
   assert.match(journal.stderr, /fulltext\.sqlite-journal/);
   assert.doesNotMatch(journal.stdout, /LAUNCHED/);
 });
@@ -237,7 +237,7 @@ test('a fixture without a database, or with an unfinished write, is refused befo
 test('a fixture directory without fixture.json is refused as unfinished, before launch', (t) => {
   const { bin } = fakeZotero(t);
   const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nojson'), BENCH_SOURCE_DIR: fixtureDir(t, { fixtureJson: false })
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.nojson'), BENCH_SOURCE_DIR: fixtureDir(t, { fixtureJson: false })
   });
   assert.match(stderr, /holds no fixture\.json/);
   assert.doesNotMatch(stdout, /LAUNCHED/);
@@ -245,7 +245,7 @@ test('a fixture directory without fixture.json is refused as unfinished, before 
 
 test('a copy that would not fit beside the profile is refused before anything is copied', (t) => {
   const { bin } = fakeZotero(t);
-  const profile = tempDir(t, 'paper-reconciler-bench.full');
+  const profile = tempDir(t, 'preflight-bench.full');
   const busy = path.join(tempDir(t), 'loadavg');
   fs.writeFileSync(busy, '99.00 99.00 99.00 1/500 12345\n');
   const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
@@ -261,33 +261,33 @@ test('a copy that would not fit beside the profile is refused before anything is
 
 test('CONTROL: the same copy with ordinary headroom is not refused for room', (t) => {
   const { bin } = fakeZotero(t);
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.room'), BENCH_SOURCE_DIR: fixtureDir(t), BENCH_COPY_HEADROOM_BYTES: '0' });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.room'), BENCH_SOURCE_DIR: fixtureDir(t), BENCH_COPY_HEADROOM_BYTES: '0' });
   assert.doesNotMatch(run.stderr, /Not enough room/);
   assert.match(run.stderr, /wrote no measure result/);
 });
 
 test('attachments are opt-in, for a synthetic library only, and reach the seeding Zotero', (t) => {
-  const { bin } = fakeZotero(t, 'echo "attachments: [$PAPER_RECONCILER_BENCH_ATTACHMENTS]"');
-  const bad = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.attbad'), BENCH_SIZE: '10', BENCH_ATTACHMENTS: 'yes' });
+  const { bin } = fakeZotero(t, 'echo "attachments: [$PREFLIGHT_BENCH_ATTACHMENTS]"');
+  const bad = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.attbad'), BENCH_SIZE: '10', BENCH_ATTACHMENTS: 'yes' });
   assert.match(bad.stderr, /BENCH_ATTACHMENTS must be 0 or 1/);
-  const copy = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.attcopy'), BENCH_SOURCE_DIR: fixtureDir(t), BENCH_ATTACHMENTS: '1' });
+  const copy = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.attcopy'), BENCH_SOURCE_DIR: fixtureDir(t), BENCH_ATTACHMENTS: '1' });
   assert.match(copy.stderr, /needs BENCH_SIZE/);
-  const on = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.atton'), BENCH_SIZE: '10', BENCH_ATTACHMENTS: '1' });
+  const on = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.atton'), BENCH_SIZE: '10', BENCH_ATTACHMENTS: '1' });
   assert.match(on.stderr, /attachments: \[1\]/);
-  const off = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.attoff'), BENCH_SIZE: '10' });
+  const off = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.attoff'), BENCH_SIZE: '10' });
   assert.match(off.stderr, /attachments: \[0\]/);
 });
 
 test('a fixture build needs a synthetic size, a new or empty directory, and measures nothing', (t) => {
   const { bin } = fakeZotero(t);
   const out = tempDir(t, 'fixture-out');
-  const copy = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.fxcopy'), BENCH_SOURCE_DIR: fixtureDir(t), BENCH_FIXTURE_OUT: out });
+  const copy = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.fxcopy'), BENCH_SOURCE_DIR: fixtureDir(t), BENCH_FIXTURE_OUT: out });
   assert.match(copy.stderr, /BENCH_FIXTURE_OUT builds a synthetic fixture/);
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, 'left-over'), '');
-  const busy = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.fxbusy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
+  const busy = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.fxbusy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
   assert.match(busy.stderr, /new or empty directory/);
-  const apply = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.fxapply'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: tempDir(t, 'fx2'), BENCH_APPLY: '1' });
+  const apply = refusal('scripts/benchmark-zotero.sh', { ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.fxapply'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: tempDir(t, 'fx2'), BENCH_APPLY: '1' });
   assert.match(apply.stderr, /measures nothing/);
 });
 
@@ -295,22 +295,22 @@ test('a fixture build needs a synthetic size, a new or empty directory, and meas
 // a data directory with both databases and a storage folder.
 function workingZotero(t, { seedOk = true, leaveWal = false, unreadableFile = false } = {}) {
   return fakeZotero(t, [
-    'data="$PAPER_RECONCILER_BENCH_DATA_DIR"',
-    'if [[ "$PAPER_RECONCILER_BENCH_MODE" == seed ]]; then',
+    'data="$PREFLIGHT_BENCH_DATA_DIR"',
+    'if [[ "$PREFLIGHT_BENCH_MODE" == seed ]]; then',
     '  mkdir -p "$data/storage/K1"; echo db > "$data/zotero.sqlite"; echo idx > "$data/fulltext.sqlite"',
     '  : > "$data/storage/K1/a.pdf"; echo text > "$data/storage/K1/.zotero-ft-cache"',
     leaveWal ? '  echo unfinished > "$data/zotero.sqlite-wal"' : '',
     unreadableFile ? '  echo bytes > "$data/storage/K1/b.pdf"; chmod 000 "$data/storage/K1/b.pdf"' : '',
-    `  echo '{"ok": ${seedOk}, "seedMs": 5, "written": 10, "planted": {"size": 10, "seed": 1}, "attachments": {"queues": {"extraction": 0}, "states": {}, "placeholders": 1, "contents": 1, "drain": {"passes": 1, "stalledPasses": 0}}}' > "$PAPER_RECONCILER_BENCH_RESULT"`,
+    `  echo '{"ok": ${seedOk}, "seedMs": 5, "written": 10, "planted": {"size": 10, "seed": 1}, "attachments": {"queues": {"extraction": 0}, "states": {}, "placeholders": 1, "contents": 1, "drain": {"passes": 1, "stalledPasses": 0}}}' > "$PREFLIGHT_BENCH_RESULT"`,
     'else',
-    '  echo \'{"ok": true, "runs": []}\' > "$PAPER_RECONCILER_BENCH_RESULT"',
+    '  echo \'{"ok": true, "runs": []}\' > "$PREFLIGHT_BENCH_RESULT"',
     'fi'
   ].join('\n'));
 }
 
 test('a fixture build copies the seeded data directory out, writes fixture.json, and stops', (t) => {
   const { bin } = workingZotero(t);
-  const profile = tempDir(t, 'paper-reconciler-bench.build');
+  const profile = tempDir(t, 'preflight-bench.build');
   const out = tempDir(t, 'built-fixture');
   // The machine lock is held by someone else for the whole run: a build is heavy work, so it must
   // not wait on it.
@@ -342,7 +342,7 @@ test('a fixture build that dies during the copy leaves nothing at the final path
   // read, so it fails after the databases are copied.
   const { bin } = workingZotero(t, { unreadableFile: true });
   const out = tempDir(t, 'killed-fixture');
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.killcopy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.killcopy'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
   assert.notEqual(run.status, 0, 'the failed copy fails the build');
   assert.match(run.stderr, /EACCES/, 'and it failed in the copy, not before it');
   assert.equal(fs.existsSync(out), false, 'nothing at the final path');
@@ -353,7 +353,7 @@ test('a fixture build that dies during the copy leaves nothing at the final path
 test('CONTROL: a seed that did not succeed writes no fixture', (t) => {
   const { bin } = workingZotero(t, { seedOk: false });
   const out = tempDir(t, 'failed-fixture');
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.buildfail'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.buildfail'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /no fixture was written/);
   assert.equal(fs.existsSync(path.join(out, 'zotero.sqlite')), false);
@@ -362,7 +362,7 @@ test('CONTROL: a seed that did not succeed writes no fixture', (t) => {
 test('a seeded library whose database was left open writes no fixture', (t) => {
   const { bin } = workingZotero(t, { leaveWal: true });
   const out = tempDir(t, 'open-fixture');
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.buildwal'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.buildwal'), BENCH_SIZE: '10', BENCH_FIXTURE_OUT: out });
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /zotero\.sqlite-wal/);
   assert.equal(fs.existsSync(out), false, 'nothing at the final path');
@@ -372,11 +372,11 @@ test('a seeded library whose database was left open writes no fixture', (t) => {
 
 test('a run that reaches its report removes the library it copied in, unless asked to keep it', (t) => {
   const { bin } = workingZotero(t);
-  const gone = tempDir(t, 'paper-reconciler-bench.cleanup');
+  const gone = tempDir(t, 'preflight-bench.cleanup');
   runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: gone, BENCH_SOURCE_DIR: fixtureDir(t) });
   assert.ok(fs.existsSync(path.join(gone, 'bench-results')), 'the results stay');
   assert.equal(fs.existsSync(path.join(gone, 'zotero-data')), false, 'the copied library is removed');
-  const kept = tempDir(t, 'paper-reconciler-bench.keep');
+  const kept = tempDir(t, 'preflight-bench.keep');
   runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: kept, BENCH_SOURCE_DIR: fixtureDir(t), BENCH_KEEP_DATA: '1' });
   assert.ok(fs.existsSync(path.join(kept, 'zotero-data', 'zotero.sqlite')), 'kept when asked');
 });
@@ -388,7 +388,7 @@ test('a run that reaches its report removes the library it copied in, unless ask
 // It builds the XPI into a directory of its own: test files run in parallel, and two of them
 // rebuilding the repository's dist/ at once deleted each other's build mid-way (2026-11-13).
 function runBenchmark(env) {
-  const quiet = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-load-')), 'loadavg');
+  const quiet = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-load-')), 'loadavg');
   fs.writeFileSync(quiet, '0.10 0.10 0.10 1/500 12345\n');
   const distDir = path.join(path.dirname(quiet), 'dist');
   // Its own machine lock and its own heavy-job registry. The real ones belong to the machine: a
@@ -439,7 +439,7 @@ test('the benchmark fails a launch that wrote no result, whatever an earlier run
   fs.writeFileSync(path.join(results, 'measure.progress'), 'an earlier run\'s last step\n');
   const run = runBenchmark({
     ZOTERO_BIN: bin,
-    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.stale'),
+    ZOTERO_PROFILE: tempDir(t, 'preflight-bench.stale'),
     BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'),
     BENCH_RESULT_DIR: results
   });
@@ -451,7 +451,7 @@ test('the benchmark fails a launch that wrote no result, whatever an earlier run
 test('the benchmark copies the full-text index that sits beside the source database', (t) => {
   const { bin } = fakeZotero(t);
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database', 'fulltext.sqlite': 'content index' });
-  const profile = tempDir(t, 'paper-reconciler-bench.withindex');
+  const profile = tempDir(t, 'preflight-bench.withindex');
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite') });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   assert.equal(fs.readFileSync(path.join(profile, 'zotero-data', 'zotero.sqlite'), 'utf8'), 'main database');
@@ -461,14 +461,14 @@ test('the benchmark copies the full-text index that sits beside the source datab
 test('the scripts that launch Zotero build and install the XPI from DIST_DIR, leaving dist/ alone', (t) => {
   const { bin } = fakeZotero(t);
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
-  const profile = tempDir(t, 'paper-reconciler-bench.distdir');
+  const profile = tempDir(t, 'preflight-bench.distdir');
   const distDir = tempDir(t, 'own-dist');
   const repoDist = path.join(repoRoot, 'dist');
   const before = fs.existsSync(repoDist) ? fs.statSync(repoDist).mtimeMs : null;
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'), DIST_DIR: distDir });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   const version = require('../package.json').version;
-  const built = path.join(distDir, `paper-reconciler-${version}.xpi`);
+  const built = path.join(distDir, `zotero-preflight-${version}.xpi`);
   assert.ok(fs.existsSync(built), 'built into DIST_DIR');
   // Byte-equal, not merely present: an install path still reading dist/ copies whatever stale XPI
   // an earlier build left there, and a presence check passed against exactly that.
@@ -483,7 +483,7 @@ test('the scripts that launch Zotero build and install the XPI from DIST_DIR, le
 test('CONTROL: a source with no full-text index beside it is copied alone', (t) => {
   const { bin } = fakeZotero(t);
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
-  const profile = tempDir(t, 'paper-reconciler-bench.noindex');
+  const profile = tempDir(t, 'preflight-bench.noindex');
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite') });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   assert.equal(fs.existsSync(path.join(profile, 'zotero-data', 'fulltext.sqlite')), false);
@@ -495,7 +495,7 @@ test('CONTROL: a source with no full-text index beside it is copied alone', (t) 
 test('the benchmark asks mozStorage for each statement and its time when BENCH_SQL_LOG is set', (t) => {
   const { bin } = fakeZotero(t, 'echo "sql log: [$MOZ_LOG] [$MOZ_LOG_FILE]"');
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
-  const profile = tempDir(t, 'paper-reconciler-bench.sqllog');
+  const profile = tempDir(t, 'preflight-bench.sqllog');
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'), BENCH_SQL_LOG: '1' });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   assert.match(run.stderr, new RegExp(`sql log: \\[timestamp,mozStorage:5\\] \\[${profile}/bench-results/sql\\.log\\]`));
@@ -507,7 +507,7 @@ test('the benchmark asks mozStorage for each statement and its time when BENCH_S
 test('CONTROL: without BENCH_SQL_LOG the measure run is launched with no SQL log variables at all', (t) => {
   const { bin } = fakeZotero(t, 'echo "sql log: [${MOZ_LOG-unset}] [${MOZ_LOG_FILE-unset}]"');
   const source = sourceLibrary(t, { 'zotero.sqlite': 'main database' });
-  const profile = tempDir(t, 'paper-reconciler-bench.nosqllog');
+  const profile = tempDir(t, 'preflight-bench.nosqllog');
   const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: profile, BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite'), MOZ_LOG: 'timestamp,mozStorage:5', MOZ_LOG_FILE: '/tmp/inherited.log' });
   assert.match(run.stderr, /wrote no measure result/, 'the run reached its launch');
   assert.match(run.stderr, /sql log: \[unset\] \[unset\]/);
@@ -519,7 +519,7 @@ test('the benchmark refuses a full-text index with an unfinished write-ahead log
     const source = sourceLibrary(t, { 'zotero.sqlite': 'main database', 'fulltext.sqlite': 'content index', [pending]: 'unfinished' });
     const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
       ZOTERO_BIN: bin,
-      ZOTERO_PROFILE: tempDir(t, `paper-reconciler-bench.${pending.replace(/\W/g, '')}`),
+      ZOTERO_PROFILE: tempDir(t, `preflight-bench.${pending.replace(/\W/g, '')}`),
       BENCH_SOURCE_DB: path.join(source, 'zotero.sqlite')
     });
     assert.match(stderr, new RegExp(pending.replace('.', '\\.')));
@@ -541,7 +541,7 @@ test('the benchmark refuses to start on a busy machine', (t) => {
   const { bin } = fakeZotero(t);
   const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
     ZOTERO_BIN: bin,
-    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.busy'),
+    ZOTERO_PROFILE: tempDir(t, 'preflight-bench.busy'),
     BENCH_SIZE: '10',
     BENCH_MAX_LOAD: '8',
     // The limit is what this test is about, so it declines the settle window. Without this it sat
@@ -560,7 +560,7 @@ test('CONTROL: a quiet machine passes the check and reaches the launch', (t) => 
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
     ZOTERO_BIN: bin,
-    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.quiet'),
+    ZOTERO_PROFILE: tempDir(t, 'preflight-bench.quiet'),
     BENCH_SIZE: '10',
     BENCH_MAX_LOAD: '8',
     BENCH_LOADAVG_FILE: loadFile(t, '1.27')
@@ -580,7 +580,7 @@ test('with no BENCH_MAX_LOAD the limit is nproc/3, and the run says which number
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
     ZOTERO_BIN: bin,
-    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.defaultlimit'),
+    ZOTERO_PROFILE: tempDir(t, 'preflight-bench.defaultlimit'),
     BENCH_SIZE: '10',
     BENCH_MAX_LOAD: undefined,
     BENCH_LOAD_SETTLE: '0',
@@ -603,7 +603,7 @@ test('the benchmark refuses a load limit that is not a number', (t) => {
   const { bin } = fakeZotero(t);
   const { stderr } = refusal('scripts/benchmark-zotero.sh', {
     ZOTERO_BIN: bin,
-    ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.badlimit'),
+    ZOTERO_PROFILE: tempDir(t, 'preflight-bench.badlimit'),
     BENCH_SIZE: '10',
     BENCH_MAX_LOAD: 'eight'
   });
@@ -766,7 +766,7 @@ test('the benchmark holds the machine lock for the whole run, not only at its st
   const marker = path.join(tempDir(t, 'lock-probe'), 'probe');
   fs.mkdirSync(path.dirname(marker), { recursive: true });
   const { bin } = fakeZotero(t, `flock -n -x "$BENCH_MACHINE_LOCK" -c true; echo "rc=$?" > "${marker}"`);
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.held'), BENCH_SIZE: '10' });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.held'), BENCH_SIZE: '10' });
   assert.match(run.stderr, /wrote no seed result/, 'the run reached its launch');
   assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'rc=1',
     'an exclusive request from inside the run was refused, so the lock was held throughout');
@@ -786,7 +786,7 @@ test('the benchmark refuses to start while another session holds the machine loc
   assert.ok(fs.existsSync(ready), 'the holder took the lock before the benchmark was run');
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.contended'),
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.contended'),
     BENCH_SIZE: '10', BENCH_MACHINE_LOCK: lock, BENCH_LOCK_WAIT: '0'
   });
   assert.equal(run.status, 75, `exit 75 is "someone else has the machine"; got ${run.status}`);
@@ -797,7 +797,7 @@ test('the benchmark refuses to start while a declared heavy job is running', (t)
   // every check that inferred the machine's state from process names, CPU or working directories.
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.busy'), BENCH_SIZE: '10',
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.busy'), BENCH_SIZE: '10',
     BENCH_HEAVY_JOBS_CMD: "echo 'agent-substrax-20261119T102513-9999.scope loaded active running'"
   });
   assert.equal(run.status, 75);
@@ -810,7 +810,7 @@ test('CONTROL: a heavy-job check that could not run means not quiet, never clear
   // and a run that read that as "nothing running" would measure against anything.
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.broken'), BENCH_SIZE: '10',
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.broken'), BENCH_SIZE: '10',
     BENCH_HEAVY_JOBS_CMD: 'echo "Failed to connect to bus" >&2; exit 1'
   });
   assert.equal(run.status, 75);
@@ -820,7 +820,7 @@ test('CONTROL: a heavy-job check that could not run means not quiet, never clear
 test('CONTROL: the lock can be declined explicitly, and the run says so rather than implying it held one', (t) => {
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.unlocked'),
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.unlocked'),
     BENCH_SIZE: '10', BENCH_MACHINE_LOCK: 'none'
   });
   assert.match(run.stderr, /wrote no seed result/, 'the run reached its launch');
@@ -836,7 +836,7 @@ test('CONTROL: the lock can be declined explicitly, and the run says so rather t
 // lock EXCLUSIVELY is what makes waiting correct rather than optimistic: nothing else can start.
 
 function loadFile(t, line) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-load-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-load-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'loadavg');
   fs.writeFileSync(file, line);
@@ -871,7 +871,7 @@ test('a run that holds the lock waits for the load its predecessor left behind',
   t.after(() => { try { process.kill(-falling.pid, 'SIGKILL'); } catch { /* already gone */ } });
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.settle'),
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.settle'),
     BENCH_SIZE: '10', BENCH_LOADAVG_FILE: quiet, BENCH_LOAD_SETTLE: '60',
     BENCH_MACHINE_LOCK: lock
   });
@@ -885,7 +885,7 @@ test('CONTROL: a load that never settles is still refused, with what it waited',
   const busy = loadFile(t, '9.63 4.10 3.00 1/500 12345\n');
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nosettle'),
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.nosettle'),
     BENCH_SIZE: '10', BENCH_LOADAVG_FILE: busy, BENCH_LOAD_SETTLE: '2'
   });
   assert.notEqual(run.status, 0);
@@ -897,7 +897,7 @@ test('CONTROL: a quiet machine is not delayed by the settle window', (t) => {
   const quiet = loadFile(t, '0.10 0.10 0.10 1/500 12345\n');
   const { bin } = fakeZotero(t);
   const run = runBenchmark({
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.alreadyquiet'),
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.alreadyquiet'),
     BENCH_SIZE: '10', BENCH_LOADAVG_FILE: quiet, BENCH_LOAD_SETTLE: '600'
   });
   assert.doesNotMatch(run.stdout, /waiting for the machine to settle/i, 'nothing to wait for');
@@ -912,13 +912,13 @@ const SHOW_CORE_PREF = 'p=""; while [ $# -gt 0 ]; do if [ "$1" = -profile ]; the
 
 test('the benchmark writes the core-count cap into the profile when asked', (t) => {
   const { bin } = fakeZotero(t, SHOW_CORE_PREF);
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.cores'), BENCH_SIZE: '10', BENCH_MAX_HARDWARE_CONCURRENCY: '2' });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.cores'), BENCH_SIZE: '10', BENCH_MAX_HARDWARE_CONCURRENCY: '2' });
   assert.match(run.stderr, /user_pref\("dom\.maxHardwareConcurrency", 2\);/);
 });
 
 test('the benchmark leaves the core count alone when not asked', (t) => {
   const { bin } = fakeZotero(t, SHOW_CORE_PREF);
-  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.nocores'), BENCH_SIZE: '10' });
+  const run = runBenchmark({ ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.nocores'), BENCH_SIZE: '10' });
   assert.match(run.stderr, /no core-count pref/);
 });
 
@@ -926,7 +926,7 @@ test('the benchmark refuses a core count that is not a positive whole number', (
   for (const bad of ['0', 'two', '2.5', '-1']) {
     const { bin } = fakeZotero(t);
     const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
-      ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `paper-reconciler-bench.badcores${bad.replace(/\W/g, '')}`), BENCH_SIZE: '10', BENCH_MAX_HARDWARE_CONCURRENCY: bad
+      ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, `preflight-bench.badcores${bad.replace(/\W/g, '')}`), BENCH_SIZE: '10', BENCH_MAX_HARDWARE_CONCURRENCY: bad
     });
     assert.match(stderr, /BENCH_MAX_HARDWARE_CONCURRENCY must be a positive whole number/, `refused ${bad}`);
     assert.doesNotMatch(stdout, /LAUNCHED/);
@@ -936,7 +936,7 @@ test('the benchmark refuses a core count that is not a positive whole number', (
 test('the benchmark refuses a no-text scan beside an apply', (t) => {
   const { bin } = fakeZotero(t);
   const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.skipapply'), BENCH_SIZE: '10', BENCH_SKIP_TEXT: '1', BENCH_APPLY: '1'
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.skipapply'), BENCH_SIZE: '10', BENCH_SKIP_TEXT: '1', BENCH_APPLY: '1'
   });
   assert.match(stderr, /BENCH_SKIP_TEXT=1 cannot be combined with BENCH_APPLY=1/);
   assert.doesNotMatch(stdout, /LAUNCHED/);
@@ -945,7 +945,7 @@ test('the benchmark refuses a no-text scan beside an apply', (t) => {
 test('the benchmark refuses a no-text flag that is not 0 or 1', (t) => {
   const { bin } = fakeZotero(t);
   const { stderr, stdout } = refusal('scripts/benchmark-zotero.sh', {
-    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'paper-reconciler-bench.skipbad'), BENCH_SIZE: '10', BENCH_SKIP_TEXT: 'yes'
+    ZOTERO_BIN: bin, ZOTERO_PROFILE: tempDir(t, 'preflight-bench.skipbad'), BENCH_SIZE: '10', BENCH_SKIP_TEXT: 'yes'
   });
   assert.match(stderr, /BENCH_SKIP_TEXT must be 0 or 1/);
   assert.doesNotMatch(stdout, /LAUNCHED/);

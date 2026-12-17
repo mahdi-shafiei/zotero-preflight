@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/duplicates'), ...require('../core/health') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 // Loaded before this module by bootstrap's `scripts` list, onto the same object.
 const { createNoticeBatcher } = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./notice-batcher')
@@ -12,7 +12,7 @@ const {
 } = core;
 
 // Fluent message ids for the undo stack entry a repair action leaves behind. Both are defined in
-// plugin/locale/en-US/paper-reconciler.ftl and formatted by Zotero through Zotero.ftl, so the
+// plugin/locale/en-US/preflight.ftl and formatted by Zotero through Zotero.ftl, so the
 // three have to stay in step; a test pins these against the duplicates runtime's own copy.
 //
 // The merge id is declared here rather than read off the duplicates runtime. Reading it across
@@ -21,8 +21,8 @@ const {
 // worse than a missing label: staging it would overwrite the label applyMergePlans has already
 // staged in this same transaction, and Zotero drops an entry whose action is falsy at commit, so
 // a merge applied from a health scan would lose its undo entry with no error anywhere.
-const UNDO_ACTION_REPAIR_METADATA = 'paper-reconciler-undo-repair-metadata';
-const UNDO_ACTION_MERGE_DUPLICATES = 'paper-reconciler-undo-merge-duplicates';
+const UNDO_ACTION_REPAIR_METADATA = 'preflight-undo-repair-metadata';
+const UNDO_ACTION_MERGE_DUPLICATES = 'preflight-undo-merge-duplicates';
 
 // Identity rather than object reference, because the merge path and a sibling attachment change
 // can write the same item without handing back the same instance.
@@ -695,7 +695,7 @@ const healthRuntimeApi = {
 Object.assign(root, healthRuntimeApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = healthRuntimeApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

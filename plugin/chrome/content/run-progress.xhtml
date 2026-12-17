@@ -6,14 +6,14 @@
 <window
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
   xmlns:html="http://www.w3.org/1999/xhtml"
-  title="Paper Reconciler Progress"
-  windowtype="paper-reconciler:run-progress"
+  title="Preflight Progress"
+  windowtype="preflight:run-progress"
   width="640"
   height="460"
   style="min-width: 520px; min-height: 360px; display: flex;"
   persist="screenX screenY width height"
-  onload="PaperReconcilerRunProgress.init();"
-  onunload="PaperReconcilerRunProgress.shutdown();">
+  onload="PreflightRunProgress.init();"
+  onunload="PreflightRunProgress.shutdown();">
   <script type="application/javascript" src="dialog-tree.js"/>
   <script type="application/javascript"><![CDATA[
     // The progress window of an apply, in the shape of Zotero's own window for long
@@ -21,7 +21,7 @@
     // whole run and one per repair rule, the failures alone with their reasons, the file renames
     // the preview listed that were not made, each with why, and Stop and Minimize. Everything it shows is the view the plugin side writes on `io`; the rules behind
     // it live in modules/run-progress.js. Stop only sets a flag the apply reads between changes.
-    var PaperReconcilerRunProgress = {
+    var PreflightRunProgress = {
       HTML: 'http://www.w3.org/1999/xhtml',
       io: null,
       timer: null,
@@ -68,7 +68,7 @@
       // What a group's count says. A rule always shows "N / M"; a phase still to come shows nothing,
       // one under way its count -- or, with no count to give, what it is doing -- and one over, Done.
       countText(view, group) {
-        const tree = PaperReconcilerDialogTree;
+        const tree = PreflightDialogTree;
         if (view.phased && group.state === 'waiting') return '';
         if (view.phased && group.state === 'done') return 'Done';
         if (group.indeterminate) return group.state === 'active' ? 'Checking…' : '';
@@ -78,7 +78,7 @@
       // A list of records, each with why -- the failures, or the listed renames not made -- under
       // its heading; hidden when there are none.
       outcomeList(id, rows, heading) {
-        const tree = PaperReconcilerDialogTree;
+        const tree = PreflightDialogTree;
         document.getElementById(`${id}-section`).hidden = rows.length === 0;
         document.getElementById(`${id}-heading`).setAttribute('value', heading);
         const list = document.getElementById(id);
@@ -92,7 +92,7 @@
       },
 
       render() {
-        const tree = PaperReconcilerDialogTree;
+        const tree = PreflightDialogTree;
         const view = this.io?.view || {};
         this.renderedAt = this.io?.updatedAt;
         // The plugin side closes the window by asking, as when a scan hands over to its preview.
@@ -102,7 +102,7 @@
         }
         const total = view.total || 0;
 
-        document.getElementById('title').setAttribute('value', view.title || 'Paper Reconciler');
+        document.getElementById('title').setAttribute('value', view.title || 'Preflight');
         document.getElementById('eta').setAttribute('value', view.finished ? '' : this.timeLeft(view.etaMs));
         const bar = document.getElementById('bar');
         bar.setAttribute('max', Math.max(total, 1));
@@ -148,7 +148,7 @@
   ]]></script>
   <vbox flex="1" style="min-height: 0;">
     <hbox class="pr-header" align="center">
-      <label id="title" class="pp-heading" value="Paper Reconciler" flex="1"/>
+      <label id="title" class="pp-heading" value="Preflight" flex="1"/>
       <label id="eta" class="pr-muted" value=""/>
     </hbox>
     <html:progress id="bar" class="pp-bar" max="1" value="0"/>
@@ -165,10 +165,10 @@
     </vbox>
     <spacer flex="1"/>
     <hbox class="pr-footer" align="center">
-      <button id="stop" label="Stop after this change" oncommand="PaperReconcilerRunProgress.stop();"/>
+      <button id="stop" label="Stop after this change" oncommand="PreflightRunProgress.stop();"/>
       <spacer flex="1"/>
-      <button id="minimize" label="Minimize" oncommand="PaperReconcilerRunProgress.minimize();"/>
-      <button id="close" label="Close" hidden="true" oncommand="PaperReconcilerRunProgress.closeWindow();"/>
+      <button id="minimize" label="Minimize" oncommand="PreflightRunProgress.minimize();"/>
+      <button id="close" label="Close" hidden="true" oncommand="PreflightRunProgress.closeWindow();"/>
     </hbox>
   </vbox>
 </window>

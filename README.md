@@ -1,4 +1,4 @@
-# Paper Reconciler
+# Preflight for Zotero
 
 A Zotero 10 plugin that finds what is wrong in a research library — stale or missing metadata,
 duplicate records, duplicate PDFs, messy tags and citation keys — and repairs it only after you have
@@ -37,24 +37,24 @@ scan -> repair plan -> preview: you select changes -> apply the selected ones ->
   Dismissals are kept in a file in Zotero's data directory and are not synced.
 - Each applied change is its own entry in Zotero's **Edit → Undo**; a duplicate merge is one entry.
   Undoing a duplicate merge moves its "Values from merged records" note to the Trash, and undoing
-  the filing that created the "Paper Reconciler Review" collection moves that collection to the
+  the filing that created the "Preflight Review" collection moves that collection to the
   Trash; Redo restores either.
 - Merged duplicate records and duplicate PDFs go to the Trash. Nothing is erased.
 
 ## Compatibility and installation
 
-Paper Reconciler supports **Zotero 10.0** (`strict_min_version` 10.0, `strict_max_version`
-10.0.\*). Zotero 9 is not supported; [v0.1.1](https://github.com/mahdi-shafiei/paper-reconciler/tree/v0.1.1)
+Preflight supports **Zotero 10.0** (`strict_min_version` 10.0, `strict_max_version`
+10.0.\*). Zotero 9 is not supported; [v0.1.1](https://github.com/mahdi-shafiei/zotero-preflight/tree/v0.1.1)
 is the last version built for it.
 
 To install:
 
-1. Download `paper-reconciler.xpi` from the
-   [latest release](https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/paper-reconciler.xpi).
+1. Download `zotero-preflight.xpi` from the
+   [latest release](https://github.com/mahdi-shafiei/zotero-preflight/releases/latest/download/zotero-preflight.xpi).
    In Firefox, right-click the link and choose **Save Link As…**, or Firefox tries to install it.
 2. In Zotero, open **Tools → Plugins**, then the gear menu → **Install Plugin From File…**, and pick
    that file.
-3. Right-click any record and open **Paper Reconciler**.
+3. Right-click any record and open **Preflight**.
 
 To build the file locally from a checkout instead (no release download required), run
 `npm run package:xpi`; it writes the plugin to `dist/`.
@@ -64,7 +64,7 @@ setting.
 
 ## Commands
 
-Right-click records in the item list and open **Paper Reconciler**:
+Right-click records in the item list and open **Preflight**:
 
 | Command | What it does |
 | --- | --- |
@@ -154,14 +154,14 @@ Thresholds, score weights, which record a duplicate merge keeps (**Merging** / `
 **Latest Correct Version** by default, or **Earliest Added**, **Latest Added**, **Latest Modified**,
 and **Most Detailed**; preprint-into-published merges always keep the published record), timeouts,
 batch size, yield interval, preview limits and API keys are settings, under
-**Edit → Settings → Paper Reconciler**. The
+**Edit → Settings → Preflight**. The
 [setup guide](docs/guides/setup.md#3-find-its-settings) describes each one.
 
 ## Guides
 
-- [Setting up Paper Reconciler](docs/guides/setup.md): build the plugin, install it, and find its
+- [Setting up Preflight](docs/guides/setup.md): build the plugin, install it, and find its
   settings.
-- [Using Paper Reconciler](docs/guides/usage.md): what each command does, and the preview where you
+- [Using Preflight](docs/guides/usage.md): what each command does, and the preview where you
   choose what is written.
 
 ## Development
@@ -178,7 +178,7 @@ bash scripts/run-zotero-e2e.sh  # seeded end-to-end run in a real Zotero (dispos
 
 The smoke and e2e scripts launch Zotero Desktop. **Never point them at your own profile or
 library.** Before launching, each refuses a profile that is not empty or not named for it
-(`paper-reconciler-smoke.*` or `paper-reconciler-e2e.*`, with `-` also accepted after the prefix),
+(`preflight-smoke.*` or `preflight-e2e.*`, with `-` also accepted after the prefix),
 a data directory outside that profile, and any running Zotero from the same installation, so
 close Zotero first. They run headless under `xvfb-run` when it is installed. The hosted workflows
 below run them on a throwaway runner.
@@ -209,7 +209,7 @@ Layout:
 - `.github/workflows/release.yml` runs only for `v*` tags. It checks that the tag, `package.json`
   and `plugin/manifest.json` versions match, builds and verifies the XPI, and publishes it with its
   checksum and update manifest as a GitHub Release. The XPI is attached twice: under its versioned
-  name, which `update.json` points at, and as `paper-reconciler.xpi`, which the download link above
+  name, which `update.json` points at, and as `zotero-preflight.xpi`, which the download link above
   uses. A hyphenated version such as `v0.2.0-beta.1` is published as a prerelease, which keeps it
   out of `releases/latest`, so neither the download link nor Zotero's update check offers it.
   It also refuses a version that `CHANGELOG.md` does not describe. [RELEASING.md](RELEASING.md)
@@ -232,7 +232,7 @@ Project history is in [CHANGELOG.md](CHANGELOG.md). This README describes the pl
 
 ## Reporting a problem
 
-Open an [issue](https://github.com/mahdi-shafiei/paper-reconciler/issues) with your Zotero version,
+Open an [issue](https://github.com/mahdi-shafiei/zotero-preflight/issues) with your Zotero version,
 the plugin version, the command you ran, and what the preview or progress window showed. A Zotero
 debug log (**Help → Debug Output Logging**) helps; check it for anything private before attaching
 it.
@@ -241,7 +241,7 @@ it.
 
 Copyright © 2026 Mahdi Shafiei.
 
-Paper Reconciler is free software: you can redistribute it and/or modify it under the terms of the
+Preflight is free software: you can redistribute it and/or modify it under the terms of the
 [GNU Affero General Public License](LICENSE), version 3 or (at your option) any later version.
 
 Two functions are derived from Zotero, which is Copyright © Corporation for Digital Scholarship

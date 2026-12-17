@@ -1,10 +1,10 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/registry'), ...require('../core/duplicates'), ...require('../core/duplicate-classes'), ...require('../core/item-types') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const health = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('../core/health')
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { isBlank, groupDuplicates, buildMergePlan, itemRef, itemRefKey,
   classifyDuplicateGroup, duplicateClassWording, EVIDENCE_TIERS, isTypeChangeSchema,
   typeChangeFieldPlan, discardedFieldValues, describeMergeOffer, describeMergeCarry,
@@ -152,7 +152,7 @@ root.previewMergePlans = function previewMergePlans(plans, labels = null) {
     const also = describeMergeCarry(plan.carry).join('; ');
     return `${idx + 1}. Keep ${name(plan.survivor)}\n   Move to trash: ${mergeFrom}\n   Writes: ${updates}\n   Also: ${also}`;
   });
-  return `Paper Reconciler merge preview\n\n${lines.join('\n\n')}`;
+  return `Preflight merge preview\n\n${lines.join('\n\n')}`;
 };
 
 // The labels previewMergePlans wants, for a set of live items.
@@ -441,7 +441,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = {
   createDuplicateRepairPlan
 };
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

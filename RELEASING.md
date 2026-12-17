@@ -1,4 +1,4 @@
-# Releasing Paper Reconciler
+# Releasing Preflight
 
 A release is a `v*` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which
 tests, builds, verifies and publishes the plugin as a GitHub Release. Everything before the tag is
@@ -79,12 +79,12 @@ gh run list --workflow Release --limit 1
 gh release view v<version> --json isPrerelease,assets --jq '.isPrerelease, .assets[].name'
 ```
 
-A release carries four files: `paper-reconciler-<version>.xpi`, `paper-reconciler.xpi` (the same
-file, for the README's download link), `paper-reconciler-<version>.xpi.sha256` and `update.json`.
+A release carries four files: `zotero-preflight-<version>.xpi`, `zotero-preflight.xpi` (the same
+file, for the README's download link), `zotero-preflight-<version>.xpi.sha256` and `update.json`.
 Download `update.json` and check that its `strict_min_version` and `strict_max_version` are the
 Zotero range this release supports.
 
-Then install `paper-reconciler.xpi` from the release in a Zotero you can afford to test in, and
+Then install `zotero-preflight.xpi` from the release in a Zotero you can afford to test in, and
 confirm the plugin's menu appears.
 
 ## If something goes wrong
@@ -97,7 +97,7 @@ confirm the plugin's menu appears.
 
 ## The add-on ID
 
-- The add-on ID in `plugin/manifest.json` is `paper-reconciler@mahdi-shafiei.github.io`, settled
+- The add-on ID in `plugin/manifest.json` is `zotero-preflight@mahdi-shafiei.github.io`, settled
   before 0.3.1. It follows Zotero's documented convention of `myplugin@mydomain.org` — a name at a
   domain the author controls — and the `@<user>.github.io` form that GitHub-hosted plugins use.
   **It must never change again.** Zotero matches an installed plugin to its update manifest by the

@@ -134,11 +134,11 @@ test('forgetting a key removes it and leaves the others', async () => {
 test('the date a surviving key was first declined is not reset by forgetting another', async () => {
   const host = fakeHost();
   await recordDeclinedKeys(host, ['k1', 'k2']);
-  const before = JSON.parse(host.files['/data/paper-reconciler/declined.json']).declined.k1;
+  const before = JSON.parse(host.files['/data/preflight/declined.json']).declined.k1;
 
   await forgetDeclinedKeys(host, ['k2']);
 
-  const after = JSON.parse(host.files['/data/paper-reconciler/declined.json']).declined.k1;
+  const after = JSON.parse(host.files['/data/preflight/declined.json']).declined.k1;
   assert.equal(after, before, 'k1 was declined once and that moment does not change');
 });
 
@@ -175,6 +175,6 @@ test('forgetting every key leaves a readable, empty store rather than a broken o
 
   assert.equal(await forgetDeclinedKeys(host, ['k1', 'k2']), 2);
   assert.deepEqual([...(await readDeclinedKeys(host))], []);
-  const parsed = JSON.parse(host.files['/data/paper-reconciler/declined.json']);
+  const parsed = JSON.parse(host.files['/data/preflight/declined.json']);
   assert.deepEqual(parsed.declined, {});
 });

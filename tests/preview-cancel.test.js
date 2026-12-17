@@ -35,7 +35,7 @@ function planOf(actions) {
 async function startedPlugin() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return context;
 }
 
@@ -53,7 +53,7 @@ function dialogWindow(onOpen) {
 
 test('a cancelled dialog reports a cancel, which is not the same answer as "could not open"', async () => {
   const cancelled = await openRepairPlanDialog(planOf([action('a1')]), {
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: dialogWindow((io) => {
       io.selectedActionIDs = ['a1'];
       io.accepted = false;
@@ -65,7 +65,7 @@ test('a cancelled dialog reports a cancel, which is not the same answer as "coul
   assert.deepEqual([...cancelled.restored], []);
 
   const unopened = await openRepairPlanDialog(planOf([action('a1')]), {
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: {}
   });
   assert.equal(unopened, null, 'only a dialog that never opened answers null');
@@ -74,16 +74,16 @@ test('a cancelled dialog reports a cancel, which is not the same answer as "coul
 test('cancelling the preview dialog applies nothing and opens no second preview', async () => {
   const context = await startedPlugin();
   const calls = [];
-  context.PaperReconciler.openRepairPlanDialog = async () => {
+  context.Preflight.openRepairPlanDialog = async () => {
     calls.push('dialog');
     return { cancelled: true, selected: [], dismissed: [], restored: [] };
   };
-  context.PaperReconciler.confirmRepairPlanPreview = () => {
+  context.Preflight.confirmRepairPlanPreview = () => {
     calls.push('prompt');
     return ['a1'];
   };
 
-  const answer = await context.PaperReconciler.selectRepairActions(planOf([action('a1')]));
+  const answer = await context.Preflight.selectRepairActions(planOf([action('a1')]));
 
   assert.deepEqual(calls, ['dialog'], 'the prompt fallback is for a dialog that could not open');
   assert.deepEqual([...answer.selected], []);
@@ -104,12 +104,12 @@ test('a cancel in the real dialog route never reaches the prompt fallback', asyn
     }
   });
   let prompted = 0;
-  context.PaperReconciler.confirmRepairPlanPreview = () => {
+  context.Preflight.confirmRepairPlanPreview = () => {
     prompted += 1;
     return ['a1'];
   };
 
-  const answer = await context.PaperReconciler.selectRepairActions(planOf([action('a1')]));
+  const answer = await context.Preflight.selectRepairActions(planOf([action('a1')]));
 
   assert.equal(opened.length, 1, 'the dialog itself must have been opened for this to test anything');
   assert.equal(prompted, 0);
@@ -121,15 +121,15 @@ test('a command whose preview is cancelled writes nothing', async () => {
   const item = { key: 'A', libraryID: 1 };
   let applied = 0;
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => planOf([action('a1')]);
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ cancelled: true, selected: [], dismissed: [], restored: [] });
-  context.PaperReconciler.confirmRepairPlanPreview = () => ['a1'];
-  context.PaperReconciler.applyRepairPlan = async () => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async () => planOf([action('a1')]);
+  context.Preflight.openRepairPlanDialog = async () => ({ cancelled: true, selected: [], dismissed: [], restored: [] });
+  context.Preflight.confirmRepairPlanPreview = () => ['a1'];
+  context.Preflight.applyRepairPlan = async () => {
     applied += 1;
     return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   assert.equal(applied, 0);
 });
@@ -137,16 +137,16 @@ test('a command whose preview is cancelled writes nothing', async () => {
 test('CONTROL: a dialog that could not open still falls back to the prompt', async () => {
   const context = await startedPlugin();
   const calls = [];
-  context.PaperReconciler.openRepairPlanDialog = async () => {
+  context.Preflight.openRepairPlanDialog = async () => {
     calls.push('dialog');
     return null;
   };
-  context.PaperReconciler.confirmRepairPlanPreview = () => {
+  context.Preflight.confirmRepairPlanPreview = () => {
     calls.push('prompt');
     return ['a1'];
   };
 
-  const answer = await context.PaperReconciler.selectRepairActions(planOf([action('a1')]));
+  const answer = await context.Preflight.selectRepairActions(planOf([action('a1')]));
 
   assert.deepEqual(calls, ['dialog', 'prompt']);
   assert.deepEqual([...answer.selected], ['a1']);
@@ -166,7 +166,7 @@ test('a blank answer in the prompt fallback applies nothing', async () => {
   const context = await startedPlugin();
   const asked = answering(context, '');
 
-  const selected = context.PaperReconciler.confirmRepairPlanPreview(planOf([action('a1'), action('a2')]));
+  const selected = context.Preflight.confirmRepairPlanPreview(planOf([action('a1'), action('a2')]));
 
   assert.deepEqual([...selected], []);
   assert.match(asked[0], /blank to apply nothing/i, 'the prompt must say what a blank answer does');
@@ -177,7 +177,7 @@ test('"all" in the prompt fallback applies only the actions the prompt listed', 
   answering(context, 'all');
   const actions = Array.from({ length: 60 }, (_, index) => action(`a${index + 1}`));
 
-  const selected = context.PaperReconciler.confirmRepairPlanPreview(planOf(actions));
+  const selected = context.Preflight.confirmRepairPlanPreview(planOf(actions));
 
   assert.equal(selected.length, 50, 'the prompt lists 50 actions, so "all" means those 50');
   assert.equal(selected.includes('a51'), false, 'an action never shown is never applied');
@@ -189,7 +189,7 @@ test('a number in the prompt fallback applies the action listed under that numbe
   // Interleaved categories: the prompt groups by category, so it lists m1, m2, t1.
   const plan = planOf([action('m1', 'metadata'), action('t1', 'tags'), action('m2', 'metadata')]);
 
-  const selected = context.PaperReconciler.confirmRepairPlanPreview(plan);
+  const selected = context.Preflight.confirmRepairPlanPreview(plan);
 
   assert.match(asked[0], /2\. \[safe\] Action m2/, 'the prompt lists m2 second');
   assert.deepEqual([...selected], ['m2']);
@@ -199,7 +199,7 @@ test('CONTROL: a declined prompt applies nothing, whatever was typed', async () 
   const context = await startedPlugin();
   answering(context, 'all', false);
 
-  const selected = context.PaperReconciler.confirmRepairPlanPreview(planOf([action('a1')]));
+  const selected = context.Preflight.confirmRepairPlanPreview(planOf([action('a1')]));
 
   assert.deepEqual([...selected], []);
 });
@@ -210,7 +210,7 @@ test('the confirm-only fallback applies only the actions it listed', async () =>
   context.Services.prompt.confirm = () => true;
   const actions = Array.from({ length: 60 }, (_, index) => action(`a${index + 1}`));
 
-  const selected = context.PaperReconciler.confirmRepairPlanPreview(planOf(actions));
+  const selected = context.Preflight.confirmRepairPlanPreview(planOf(actions));
 
   assert.equal(selected.length, 50);
   assert.equal(selected.includes('a60'), false);

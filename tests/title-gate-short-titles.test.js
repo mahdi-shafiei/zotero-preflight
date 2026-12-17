@@ -62,7 +62,7 @@ test('the gate works with only the modules Zotero has loaded before core/openale
   for (const script of ['plugin/core/common.js', 'plugin/core/preprints.js', 'plugin/core/openalex.js']) {
     runSubScript(context, target, script);
   }
-  const core = target.PaperReconcilerCore;
+  const core = target.PreflightCore;
   assert.equal(typeof core.isDiscriminatingTitle, 'function', 'the floor must be loaded before openalex');
   assert.equal(core.isHighConfidenceTitleMatch(ITEM('SPADE', []), WORK('SPADE', ['Anton Bankevich'])), false);
   assert.equal(

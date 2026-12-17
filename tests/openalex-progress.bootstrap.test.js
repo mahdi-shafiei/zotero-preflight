@@ -9,7 +9,7 @@ const { runScript, makeBootstrapContext } = require('./helpers/bootstrap-context
 test('a failed lookup is listed with its message, and Stop cancels the rest with no preview', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   context.Zotero.alert = (_window, title, message) => alerts.push(message);
   const items = ['A', 'B', 'C'].map((key) => ({ key, libraryID: 1, itemTypeID: 2, getDisplayTitle: () => `Paper ${key}` }));
@@ -17,7 +17,7 @@ test('a failed lookup is listed with its message, and Stop cancels the rest with
   const window = () => context.menuCalls.find((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url))?.[1];
   let previewOpened = false;
   let cancelledSeen = null;
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
     runtime.reportProgress({ item: items[0], status: 'checking', message: 'Looking up OpenAlex metadata' });
     runtime.reportProgress({ item: items[0], status: 'failed', message: 'api.openalex.org unavailable: HTTP 429, rate limited, not retried' });
     window().io.stopRequested = true;
@@ -26,9 +26,9 @@ test('a failed lookup is listed with its message, and Stop cancels the rest with
     runtime.reportProgress({ item: items[2], status: 'cancelled', message: 'Cancelled' });
     return { id: 'openalex', scope: { kind: 'selection', libraryID: 1, itemCount: 3 }, summary: { issueCount: 0, actionCount: 0, byCategory: {} }, issues: [], actions: [] };
   };
-  context.PaperReconciler.selectRepairActions = async () => { previewOpened = true; return { selected: [], dismissed: [] }; };
+  context.Preflight.selectRepairActions = async () => { previewOpened = true; return { selected: [], dismissed: [] }; };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   const { view } = window().io;
   assert.equal(cancelledSeen, true, 'the lookups see Stop as their cancel');

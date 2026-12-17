@@ -131,7 +131,7 @@ function scanPlugin(preview) {
       readHealthOptions: () => ({}),
       collectCurrentLibraryItemIDs: async () => { time += 1; return [1, 2]; },
       hydrateHealthItemIDs: async (ids) => ({ snapshots: ids.map((id) => ({ id })), itemByRef: new Map() }),
-      PaperReconcilerCore: { createHealthScan: async () => plan },
+      PreflightCore: { createHealthScan: async () => plan },
       partitionForPreview: async (scanned) => ({ plan: scanned }),
       openPreviewThenCancel: async () => preview
     }
@@ -171,7 +171,7 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
     readHealthOptions: () => ({}),
     collectCurrentLibraryItemIDs: async () => { calls.push('ids'); time += 1; return [1, 2, 3]; },
     hydrateHealthItemIDs: async (ids) => ({ snapshots: ids.map((id) => ({ id })), itemByRef: new Map() }),
-    PaperReconcilerCore: { createHealthScan: async () => plan },
+    PreflightCore: { createHealthScan: async () => plan },
     partitionForPreview: async (scanned) => ({ plan: scanned }),
     openPreviewThenCancel: async () => ({ ran: true, cancelled: true, loadedAfterMs: 1 }),
     createRepairPlanDialogModel: (p) => ({ groups: [{ actions: p.actions.map((a) => ({ id: a.id, selectedByDefault: true })) }] }),
@@ -196,7 +196,7 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
   };
   const host = { context, calls, quit: false, written: {} };
   context.Zotero = {
-    ...runningIn('/tmp/paper-reconciler-bench.u'),
+    ...runningIn('/tmp/preflight-bench.u'),
     Libraries: { userLibraryID: 1, get: () => ({ waitForDataLoad: async () => {} }) },
     getMainWindow: () => win,
     Utilities: { Internal: { quit: () => { host.quit = true; } } },
@@ -207,11 +207,11 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
     }
   };
   host.env = (env) => ({
-    PAPER_RECONCILER_BENCH_PROFILE: '/tmp/paper-reconciler-bench.u',
-    PAPER_RECONCILER_BENCH_DATA_DIR: '/tmp/paper-reconciler-bench.u/zotero-data',
-    PAPER_RECONCILER_BENCH_RESULT: '/tmp/paper-reconciler-bench.u/measure.json',
-    PAPER_RECONCILER_BENCH_SETTLE_MS: '1',
-    PAPER_RECONCILER_BENCH_WARM_RUNS: '0',
+    PREFLIGHT_BENCH_PROFILE: '/tmp/preflight-bench.u',
+    PREFLIGHT_BENCH_DATA_DIR: '/tmp/preflight-bench.u/zotero-data',
+    PREFLIGHT_BENCH_RESULT: '/tmp/preflight-bench.u/measure.json',
+    PREFLIGHT_BENCH_SETTLE_MS: '1',
+    PREFLIGHT_BENCH_WARM_RUNS: '0',
     ...env
   });
   host.options = (env) => ({
@@ -223,21 +223,21 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
   return host;
 }
 
-const PROGRESS = '/tmp/paper-reconciler-bench.u/measure.progress';
+const PROGRESS = '/tmp/preflight-bench.u/measure.progress';
 const stepsOf = (text) => text.trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
 
 test('a run with no result path is refused before it waits for any window', async () => {
   const host = benchHost();
   let asked = false;
   host.context.Zotero.getMainWindow = () => { asked = true; return null; };
-  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_RESULT: '' }), /^Error: PAPER_RECONCILER_BENCH_RESULT is required$/);
+  await assert.rejects(host.run({ PREFLIGHT_BENCH_RESULT: '' }), /^Error: PREFLIGHT_BENCH_RESULT is required$/);
   assert.equal(asked, false);
 });
 
 test('a sort-probe run takes the probe before the scans and after them, and says where each was', async () => {
   // No rowProvider, so each probe refuses; what is pinned is that both run, where, and in order.
   const host = benchHost();
-  const result = await host.run({ PAPER_RECONCILER_BENCH_SORT_PROBE: '1', PAPER_RECONCILER_BENCH_PROGRESS: PROGRESS });
+  const result = await host.run({ PREFLIGHT_BENCH_SORT_PROBE: '1', PREFLIGHT_BENCH_PROGRESS: PROGRESS });
   assert.deepEqual(result.sortCost, [
     { at: 'before the scans', measured: false, reason: 'no items view with a sort to probe' },
     { at: 'after the scans', measured: false, reason: 'no items view with a sort to probe' }
@@ -274,7 +274,7 @@ test('CONTROL: a window with no focus method or visibility reports both as null'
 
 test('an apply run notes its first and last change, and skips the ones between inside ten seconds', async () => {
   const host = benchHost({ actions: 4 });
-  const result = await host.run({ PAPER_RECONCILER_BENCH_APPLY: '1', PAPER_RECONCILER_BENCH_PROGRESS: PROGRESS });
+  const result = await host.run({ PREFLIGHT_BENCH_APPLY: '1', PREFLIGHT_BENCH_PROGRESS: PROGRESS });
   assert.equal(result.apply.selected, 4);
   assert.equal(result.apply.selectionKind, 'default');
   const steps = stepsOf(host.written[PROGRESS]);
@@ -283,14 +283,14 @@ test('an apply run notes its first and last change, and skips the ones between i
 
 test('an apply run with named rules applies exactly those, split on semicolons', async () => {
   const host = benchHost({ actions: 3 });
-  const result = await host.run({ PAPER_RECONCILER_BENCH_APPLY: '1', PAPER_RECONCILER_BENCH_APPLY_RULES: ' metadata / x ; ;other' });
+  const result = await host.run({ PREFLIGHT_BENCH_APPLY: '1', PREFLIGHT_BENCH_APPLY_RULES: ' metadata / x ; ;other' });
   assert.equal(result.apply.selectionKind, 'named rules');
   assert.equal(result.apply.selected, 3);
 });
 
 test('a seed-mode run with no size is refused with the variable named', async () => {
   const host = benchHost();
-  await assert.rejects(host.run({ PAPER_RECONCILER_BENCH_MODE: 'seed' }), /PAPER_RECONCILER_BENCH_SIZE must be a positive integer/);
+  await assert.rejects(host.run({ PREFLIGHT_BENCH_MODE: 'seed' }), /PREFLIGHT_BENCH_SIZE must be a positive integer/);
 });
 
 // --- starting it --------------------------------------------------------------------------------
@@ -304,16 +304,16 @@ function scheduledFailure(host, env) {
 
 test('a scheduled run that throws writes its error as the result and quits Zotero', async () => {
   const host = benchHost();
-  const { job } = scheduledFailure(host, { PAPER_RECONCILER_BENCH: '1', PAPER_RECONCILER_BENCH_RESULT: '' });
+  const { job } = scheduledFailure(host, { PREFLIGHT_BENCH: '1', PREFLIGHT_BENCH_RESULT: '' });
   // No result path: the throw is the missing variable, and there is nowhere to write it.
   await job();
   assert.deepEqual(host.written, {});
   assert.equal(host.quit, true);
 
   const other = benchHost();
-  const second = scheduledFailure(other, { PAPER_RECONCILER_BENCH: '1', PAPER_RECONCILER_BENCH_PROFILE: '/home/me/profile' });
+  const second = scheduledFailure(other, { PREFLIGHT_BENCH: '1', PREFLIGHT_BENCH_PROFILE: '/home/me/profile' });
   await second.job();
-  const written = JSON.parse(other.written['/tmp/paper-reconciler-bench.u/measure.json']);
+  const written = JSON.parse(other.written['/tmp/preflight-bench.u/measure.json']);
   assert.equal(written.ok, false);
   assert.match(written.error, /disposable/);
   assert.equal(other.quit, true);
@@ -322,18 +322,18 @@ test('a scheduled run that throws writes its error as the result and quits Zoter
 test('CONTROL: a scheduled run that throws, told not to quit, leaves Zotero running', async () => {
   const host = benchHost();
   const { job } = scheduledFailure(host, {
-    PAPER_RECONCILER_BENCH: '1', PAPER_RECONCILER_BENCH_PROFILE: '/home/me/profile', PAPER_RECONCILER_BENCH_QUIT: '0'
+    PREFLIGHT_BENCH: '1', PREFLIGHT_BENCH_PROFILE: '/home/me/profile', PREFLIGHT_BENCH_QUIT: '0'
   });
   await job();
   assert.equal(host.quit, false);
-  assert.equal(JSON.parse(host.written['/tmp/paper-reconciler-bench.u/measure.json']).ok, false);
+  assert.equal(JSON.parse(host.written['/tmp/preflight-bench.u/measure.json']).ok, false);
 });
 
 test('CONTROL: a failing result write does not replace the run\'s own failure with another throw', async () => {
   const host = benchHost();
   let job = null;
   const options = {
-    ...host.options({ PAPER_RECONCILER_BENCH: '1', PAPER_RECONCILER_BENCH_PROFILE: '/home/me/profile' }),
+    ...host.options({ PREFLIGHT_BENCH: '1', PREFLIGHT_BENCH_PROFILE: '/home/me/profile' }),
     writeTextFile: async () => { throw new Error('disk full'); },
     setTimeout: (fn) => { job = fn; }
   };

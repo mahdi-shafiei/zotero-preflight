@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/duplicates'), ...require('../core/health'), ...require('../core/file-renames') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 // Loaded before this module by bootstrap's `scripts` list, onto the same object.
 const { previewRecordChanges } = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? require('./health-runtime')

@@ -42,18 +42,18 @@ function plan(keys) {
 async function host() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const alerts = [];
   context.Zotero.alert = (_window, _title, message) => alerts.push(message);
   const io = () => context.menuCalls.filter((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url)).at(-1)?.[1].io;
-  return { context, reconciler: context.PaperReconciler, alerts, io };
+  return { context, preflight: context.Preflight, alerts, io };
 }
 
-async function healthApply({ reconciler }, { onSave } = {}) {
+async function healthApply({ preflight }, { onSave } = {}) {
   const items = new Map(['A', 'B'].map((key) => [`1:${key}`, item(key, onSave)]));
-  reconciler.PaperReconcilerCore.createHealthScan = async () => plan(['A', 'B']);
-  reconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
-  return reconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: 2 } });
+  preflight.PreflightCore.createHealthScan = async () => plan(['A', 'B']);
+  preflight.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
+  return preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: 2 } });
 }
 
 test('a health apply with its window open ends in the window, with no alert repeating it', async () => {
@@ -84,13 +84,13 @@ test('a health apply whose window the person closed before it ended says how it 
   assert.deepEqual(run.alerts, ['Library health repairs complete. Updated: 2; skipped: 0; failed: 0.']);
 });
 
-async function duplicateApply({ context, reconciler }) {
+async function duplicateApply({ context, preflight }) {
   const items = ['A', 'B'].map((key) => item(key));
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  reconciler.collectDuplicateEnrichment = async () => ({ enrichment: new Map(), confirmedPublishedDois: new Set() });
-  reconciler.createDuplicateRepairPlan = async () => plan(['A', 'B']);
-  reconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
-  await reconciler.onReconcileSelectedItems();
+  preflight.collectDuplicateEnrichment = async () => ({ enrichment: new Map(), confirmedPublishedDois: new Set() });
+  preflight.createDuplicateRepairPlan = async () => plan(['A', 'B']);
+  preflight.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
+  await preflight.onReconcileSelectedItems();
 }
 
 test('a duplicate apply with its window open ends in the window, with no alert repeating it', async () => {
@@ -103,16 +103,16 @@ test('a duplicate apply with its window open ends in the window, with no alert r
 });
 
 // OpenAlex's lookups stubbed as openalex-update.js reports them; `found` is the plan they return.
-async function openAlexRun({ context, reconciler }, { found = plan(['A', 'B']), during = () => {} } = {}) {
+async function openAlexRun({ context, preflight }, { found = plan(['A', 'B']), during = () => {} } = {}) {
   const items = ['A', 'B'].map((key) => item(key));
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  reconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+  preflight.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
     for (const looked of items) runtime.reportProgress({ item: looked, status: found.actions.length ? 'updates' : 'unchanged', message: '' });
     during(runtime);
     return found;
   };
-  reconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
-  await reconciler.onUpdateSelectedItemsFromOpenAlex();
+  preflight.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
+  await preflight.onUpdateSelectedItemsFromOpenAlex();
 }
 
 test('an OpenAlex apply with its window open ends in the window, with no alert repeating it', async () => {

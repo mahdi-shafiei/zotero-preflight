@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./duplicates') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { hashText, itemRefKey } = core;
 
 // A merge change carries a nested copy of its own plan -- the same survivor, mergeFrom and
@@ -162,10 +162,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = declinedAp
 // Extend the shared namespace in place rather than rebuilding it. Ten files capture this
 // object once at load time, and a capture taken before a later core module loads would be
 // frozen forever if this replaced the object instead of mutating it.
-root.PaperReconcilerCore = root.PaperReconcilerCore || {};
-Object.assign(root.PaperReconcilerCore, declinedApi);
+root.PreflightCore = root.PreflightCore || {};
+Object.assign(root.PreflightCore, declinedApi);
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

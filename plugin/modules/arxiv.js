@@ -6,7 +6,7 @@ const core = typeof require === 'function'
   // Zotero every core module is already on the one namespace, so a short require here fails ONLY
   // under Node -- which is how this was caught rather than shipped.
   ? { ...require('../core/common'), ...require('../core/arxiv'), ...require('../core/duplicates') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { extractArxivId, enrichMetadataFromResolvers, itemRef, itemRefKey } = core;
 
 function zoteroItemToMetadata(item) {
@@ -108,7 +108,7 @@ async function collectDuplicateEnrichment(items = [], { enrich, runTasks, concur
 
 root.collectDuplicateEnrichment = collectDuplicateEnrichment;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given --
-// bootstrap passes the PaperReconciler object, and bootstrap reads these exports back off
+// bootstrap passes the Preflight object, and bootstrap reads these exports back off
 // it. Do not resolve this as `globalThis`: measured on Zotero 10.0.1, a loaded sub-script's
 // globalThis is the plugin's sandbox global, a DIFFERENT object, so the exports landed where
 // nothing read them and every command failed on first use while startup still succeeded.

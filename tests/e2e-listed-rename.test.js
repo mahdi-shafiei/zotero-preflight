@@ -10,8 +10,8 @@ const { FILE_RENAME_SKIP } = require('../plugin/core/file-renames');
 // only letter case (listed through the folder's own listing, and renamed), and one named by hand
 // (never listed). What readListedRenameOutcome stores for a run that did all of that:
 function passing(overrides = {}) {
-  const seeded = 'Lovelace - 2026 - Paper Reconciler Disposable E2E Listed Rename.pdf';
-  const to = 'Lovelace - 2026 - Paper Reconciler Disposable E2E Listed Rename Corrected.pdf';
+  const seeded = 'Lovelace - 2026 - Preflight Disposable E2E Listed Rename.pdf';
+  const to = 'Lovelace - 2026 - Preflight Disposable E2E Listed Rename Corrected.pdf';
   return {
     ran: true,
     summary: { applied: 4, failed: 0, renamedFiles: 2 },

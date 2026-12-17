@@ -51,21 +51,21 @@ const listed = (key) => ({ recordRef: ref(key), attachmentRef: ref(`${key}-PDF`)
 async function healthApply({ outcome, windowOpens = true, keys = ['A', 'B'], actions, renamedRecord = (action) => action.itemRefs[0].key, onSave = () => {} }) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  const reconciler = context.PaperReconciler;
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  const preflight = context.Preflight;
   const alerts = [];
   context.Zotero.alert = (_window, _title, message) => alerts.push(message);
   if (!windowOpens) context.mockWindow.openDialog = () => null;
   const window = () => context.menuCalls.filter((call) => call[0] === 'dialog' && /run-progress\.xhtml$/.test(call[1].url)).at(-1)?.[1].io;
   const items = new Map(keys.map((key) => [`1:${key}`, item(key, (saved) => onSave(saved, window()))]));
-  reconciler.PaperReconcilerCore.createHealthScan = async () => plan(keys, actions);
-  reconciler.annotateFileRenames = async (scanned) => ({
+  preflight.PreflightCore.createHealthScan = async () => plan(keys, actions);
+  preflight.annotateFileRenames = async (scanned) => ({
     ...scanned,
     actions: scanned.actions.map((action) => ({ ...action, fileRenames: [listed(renamedRecord(action))], fileRenameSkips: [] }))
   });
-  reconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
-  reconciler.renameListedFile = async (rename) => outcome(rename, window());
-  await reconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: keys.length } });
+  preflight.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
+  preflight.renameListedFile = async (rename) => outcome(rename, window());
+  await preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: items, scope: { kind: 'selection', libraryID: 1, itemCount: keys.length } });
   return { io: window(), alerts };
 }
 

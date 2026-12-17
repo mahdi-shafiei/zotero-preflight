@@ -271,7 +271,7 @@ const citedFieldsApi = { CITED_FIELDS, citedFieldsOf };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = citedFieldsApi;
 // Extend the shared namespace in place, as every core file does: later files capture it at load.
-root.PaperReconcilerCore = root.PaperReconcilerCore || {};
-Object.assign(root.PaperReconcilerCore, citedFieldsApi);
-// `this` is the object Zotero's loadSubScript was given (bootstrap passes PaperReconciler).
+root.PreflightCore = root.PreflightCore || {};
+Object.assign(root.PreflightCore, citedFieldsApi);
+// `this` is the object Zotero's loadSubScript was given (bootstrap passes Preflight).
 })(this);

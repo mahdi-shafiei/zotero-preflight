@@ -2,9 +2,9 @@
 # Times Scan Current Library in a real Zotero, in a disposable profile, and how long the main
 # thread goes unanswered while it runs. Optionally times applying the changes the preview ticks by
 # default. Never point it at your own profile or library: it refuses anything but an empty profile
-# named paper-reconciler-bench.*, with its data directory inside.
+# named preflight-bench.*, with its data directory inside.
 #
-#   ZOTERO_BIN=/path/to/zotero ZOTERO_PROFILE=$(mktemp -d /tmp/paper-reconciler-bench.XXXXXX) \
+#   ZOTERO_BIN=/path/to/zotero ZOTERO_PROFILE=$(mktemp -d /tmp/preflight-bench.XXXXXX) \
 #     BENCH_SIZE=100000 bash scripts/benchmark-zotero.sh
 #
 # Exactly one library source:
@@ -104,7 +104,7 @@ cd "$repo_root"
 source scripts/lib/disposable-zotero.sh
 
 : "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 10 executable for the benchmark}"
-: "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable paper-reconciler-bench profile directory}"
+: "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable preflight-bench profile directory}"
 
 sources=0
 for source_var in BENCH_SIZE BENCH_SOURCE_DB BENCH_SOURCE_DIR; do
@@ -324,7 +324,7 @@ bench_prefs=(
 if [[ -n "${BENCH_MAX_HARDWARE_CONCURRENCY:-}" ]]; then
   bench_prefs+=("user_pref(\"dom.maxHardwareConcurrency\", ${BENCH_MAX_HARDWARE_CONCURRENCY});")
 fi
-pr_prepare_disposable_profile paper-reconciler-bench "${bench_prefs[@]}"
+pr_prepare_disposable_profile preflight-bench "${bench_prefs[@]}"
 
 # The allocated size of the named paths, which is what a copy of them needs on the far side, and
 # the bytes free beside the profile. Each status is captured on its own line: a df or du in a pipe
@@ -530,24 +530,24 @@ run_zotero() {
   fi
   set +e
   env -u MOZ_LOG -u MOZ_LOG_FILE "${profiler_env[@]}" "${sql_log_env[@]}" \
-    PAPER_RECONCILER_BENCH=1 \
-    PAPER_RECONCILER_BENCH_MODE="$mode" \
-    PAPER_RECONCILER_BENCH_PROFILE="$ZOTERO_PROFILE" \
-    PAPER_RECONCILER_BENCH_DATA_DIR="$zotero_data_dir" \
-    PAPER_RECONCILER_BENCH_RESULT="$result" \
-    PAPER_RECONCILER_BENCH_PROGRESS="$progress" \
-    PAPER_RECONCILER_BENCH_SIZE="${BENCH_SIZE:-}" \
-    PAPER_RECONCILER_BENCH_SEED="${BENCH_SEED:-1}" \
-    PAPER_RECONCILER_BENCH_ATTACHMENTS="${BENCH_ATTACHMENTS:-0}" \
-    PAPER_RECONCILER_BENCH_WARM_RUNS="${BENCH_WARM_RUNS:-3}" \
-    PAPER_RECONCILER_BENCH_APPLY="${BENCH_APPLY:-0}" \
-    PAPER_RECONCILER_BENCH_APPLY_LIMIT="${BENCH_APPLY_LIMIT:-0}" \
-    PAPER_RECONCILER_BENCH_APPLY_PER_RULE="${BENCH_APPLY_PER_RULE:-0}" \
-    PAPER_RECONCILER_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
-    PAPER_RECONCILER_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
-    PAPER_RECONCILER_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
-    PAPER_RECONCILER_BENCH_SKIP_TEXT="${BENCH_SKIP_TEXT:-0}" \
-    PAPER_RECONCILER_BENCH_SORT_PROBE_SIZES="${BENCH_SORT_PROBE_SIZES:-}" \
+    PREFLIGHT_BENCH=1 \
+    PREFLIGHT_BENCH_MODE="$mode" \
+    PREFLIGHT_BENCH_PROFILE="$ZOTERO_PROFILE" \
+    PREFLIGHT_BENCH_DATA_DIR="$zotero_data_dir" \
+    PREFLIGHT_BENCH_RESULT="$result" \
+    PREFLIGHT_BENCH_PROGRESS="$progress" \
+    PREFLIGHT_BENCH_SIZE="${BENCH_SIZE:-}" \
+    PREFLIGHT_BENCH_SEED="${BENCH_SEED:-1}" \
+    PREFLIGHT_BENCH_ATTACHMENTS="${BENCH_ATTACHMENTS:-0}" \
+    PREFLIGHT_BENCH_WARM_RUNS="${BENCH_WARM_RUNS:-3}" \
+    PREFLIGHT_BENCH_APPLY="${BENCH_APPLY:-0}" \
+    PREFLIGHT_BENCH_APPLY_LIMIT="${BENCH_APPLY_LIMIT:-0}" \
+    PREFLIGHT_BENCH_APPLY_PER_RULE="${BENCH_APPLY_PER_RULE:-0}" \
+    PREFLIGHT_BENCH_APPLY_WINDOW="${BENCH_APPLY_WINDOW:-0}" \
+    PREFLIGHT_BENCH_APPLY_RULES="${BENCH_APPLY_RULES:-}" \
+    PREFLIGHT_BENCH_SORT_PROBE="${BENCH_SORT_PROBE:-0}" \
+    PREFLIGHT_BENCH_SKIP_TEXT="${BENCH_SKIP_TEXT:-0}" \
+    PREFLIGHT_BENCH_SORT_PROBE_SIZES="${BENCH_SORT_PROBE_SIZES:-}" \
     timeout "$timeout_seconds" "${runner[@]}" -no-remote -profile "$ZOTERO_PROFILE" >"$log" 2>&1
   status=$?
   set -e

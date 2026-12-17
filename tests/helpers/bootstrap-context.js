@@ -23,7 +23,7 @@ function runScript(context, relativePath) {
 // Zotero loads the plugin's modules with Services.scriptloader.loadSubScript(url, target), which
 // puts `target` on the script's scope chain -- top-level `this` is the target -- while leaving
 // `globalThis` as the plugin's own sandbox global, a DIFFERENT object. Measured on Zotero 10.0.1:
-// inside a loaded module, `this === PaperReconciler` is true and `this === globalThis` is false.
+// inside a loaded module, `this === Preflight` is true and `this === globalThis` is false.
 //
 // Aliasing globalThis to the target here instead, as this harness used to, collapses the two into
 // one object -- the single dimension in which they differ in Zotero -- so a module that resolves
@@ -37,7 +37,7 @@ function runSubScript(bootstrapContext, target, relativePath) {
 }
 
 function makeBootstrapContext({ chromeRegistration = false } = {}) {
-  const rootURI = 'resource://paper-reconciler/';
+  const rootURI = 'resource://preflight/';
   const menuCalls = [];
   const ftlCalls = [];
   const chromeCalls = [];
@@ -98,13 +98,13 @@ function makeBootstrapContext({ chromeRegistration = false } = {}) {
       // global:true. That is why nothing here could see that the plugin was reading a key no part
       // of Zotero ever writes: Zotero.Plugins.setDefaultPrefs loads a plugin's prefs.js against
       // getDefaultBranch("") (plugins.js:508), so prefs.js and preferences.xhtml both live at the
-      // full 'extensions.paperReconciler.*' key.
+      // full 'extensions.preflight.*' key.
       Prefs: {
         get(key, global) {
           return {
-            'extensions.paperReconciler.duplicateThreshold': 12,
-            'extensions.paperReconciler.requestTimeoutMs': 8000,
-            'extensions.paperReconciler.showReplacementMetadata': true
+            'extensions.preflight.duplicateThreshold': 12,
+            'extensions.preflight.requestTimeoutMs': 8000,
+            'extensions.preflight.showReplacementMetadata': true
           }[global ? key : `extensions.zotero.${key}`];
         }
       },
@@ -373,7 +373,7 @@ function contextWithPrefs(stored) {
     }
   };
   runScript(context, 'plugin/bootstrap.js');
-  return context.PaperReconciler;
+  return context.Preflight;
 }
 
 // The promise declining makes is about the SECOND scan, so these drive the command twice against a

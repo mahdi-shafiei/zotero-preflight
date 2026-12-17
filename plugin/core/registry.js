@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('./common'), ...require('./preprints'), ...require('./openalex') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { normalizeComparisonText, normalizeComparableTitle, sanitizeFieldText, isDiscriminatingTitle, extractYear } = core;
 // core/preprints.js loads before this file (bootstrap.js's script list): which DOIs a preprint server holds.
 const { isPreprintDoi } = core;
@@ -701,8 +701,8 @@ const registryApi = {
 if (typeof module !== 'undefined' && module.exports) module.exports = registryApi;
 // Extend the shared namespace in place rather than rebuilding it: files capture this object once
 // at load time (see core/metadata.js).
-root.PaperReconcilerCore = root.PaperReconcilerCore || {};
-Object.assign(root.PaperReconcilerCore, registryApi);
+root.PreflightCore = root.PreflightCore || {};
+Object.assign(root.PreflightCore, registryApi);
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given; see
 // core/metadata.js for why this is not `globalThis`.
 })(this);

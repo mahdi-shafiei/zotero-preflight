@@ -1,7 +1,7 @@
 ((root) => {
 const core = typeof require === 'function' && typeof module !== 'undefined' && module.exports
   ? { ...require('../core/common'), ...require('../core/registry') }
-  : root.PaperReconcilerCore;
+  : root.PreflightCore;
 const { fetchJsonWithRetry, crossrefWorkToRecord, dataciteToRecord } = core;
 // The shared pause, read by property: the lookup's own option of the same name overrides it in tests.
 const defaultSleep = core.sleep;

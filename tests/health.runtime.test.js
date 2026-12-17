@@ -228,10 +228,10 @@ test('applyRepairPlan stages one undo action per applied action inside that acti
   // transaction, between that transaction's start and end, counting the items it wrote.
   assert.deepEqual(calls.filter((call) => call[0] !== 'setField' && call[0] !== 'save'), [
     ['tx:start'],
-    ['stage', 'paper-reconciler-undo-repair-metadata', { count: 1 }],
+    ['stage', 'preflight-undo-repair-metadata', { count: 1 }],
     ['tx:end'],
     ['tx:start'],
-    ['stage', 'paper-reconciler-undo-repair-metadata', { count: 2 }],
+    ['stage', 'preflight-undo-repair-metadata', { count: 2 }],
     ['tx:end']
   ]);
 });
@@ -389,7 +389,7 @@ test('applyRepairPlan labels a merge that also writes attachments as a duplicate
       // Mirrors the real applyMergePlans: it stages its own label in this same
       // transaction and reports how many items it wrote.
       applyMergePlans: async (_plans, runtime) => {
-        runtime.stageUndoAction?.('paper-reconciler-undo-merge-duplicates', { count: 3 });
+        runtime.stageUndoAction?.('preflight-undo-merge-duplicates', { count: 3 });
         return { savedItemCount: 3 };
       },
       stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
@@ -398,9 +398,9 @@ test('applyRepairPlan labels a merge that also writes attachments as a duplicate
 
   assert.equal(summary.applied, 1);
   // 3 merged records plus the kept and trashed PDF attachments.
-  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 5 }]);
+  assert.deepEqual(staged.at(-1), ['preflight-undo-merge-duplicates', { count: 5 }]);
   assert.ok(
-    !staged.some(([action]) => action === 'paper-reconciler-undo-repair-metadata'),
+    !staged.some(([action]) => action === 'preflight-undo-repair-metadata'),
     'a duplicates action must never be labelled as a metadata repair'
   );
 });
@@ -429,14 +429,14 @@ test('applyRepairPlan keeps the merge label for a merge-only action', async () =
       getItemByRef: () => null,
       runTx: async (fn) => fn(),
       applyMergePlans: async (_plans, runtime) => {
-        runtime.stageUndoAction?.('paper-reconciler-undo-merge-duplicates', { count: 2 });
+        runtime.stageUndoAction?.('preflight-undo-merge-duplicates', { count: 2 });
         return { savedItemCount: 2 };
       },
       stageUndoAction: (action, actionArgs) => staged.push([action, actionArgs])
     }
   });
 
-  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 2 }]);
+  assert.deepEqual(staged.at(-1), ['preflight-undo-merge-duplicates', { count: 2 }]);
 });
 
 // Replaces an earlier test that asserted this path stages nothing at all. That asserted the
@@ -613,7 +613,7 @@ test('applyRepairPlan counts items written by both the merge and its sibling cha
   });
 
   // Four distinct items were written, not 4 + 2.
-  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 4 }]);
+  assert.deepEqual(staged.at(-1), ['preflight-undo-merge-duplicates', { count: 4 }]);
 });
 
 test('applyRepairPlan falls back to the reported count when a merge reports no item keys', async () => {
@@ -650,7 +650,7 @@ test('applyRepairPlan falls back to the reported count when a merge reports no i
   });
 
   // No keys to compare, so the two cannot be de-duplicated; 2 merged plus the kept attachment.
-  assert.deepEqual(staged.at(-1), ['paper-reconciler-undo-merge-duplicates', { count: 3 }]);
+  assert.deepEqual(staged.at(-1), ['preflight-undo-merge-duplicates', { count: 3 }]);
 });
 
 // Every planner builds a merge change with its plan (core/health.js, modules/duplicates.js), and

@@ -8,12 +8,12 @@
 <window
   xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
   xmlns:html="http://www.w3.org/1999/xhtml"
-  title="Paper Reconciler Repair Plan"
-  windowtype="paper-reconciler:repair-plan"
+  title="Preflight Repair Plan"
+  windowtype="preflight:repair-plan"
   style="min-width: 900px; min-height: 620px; display: flex;"
   tooltip="html-tooltip"
   persist="screenX screenY width height"
-  onload="PaperReconcilerRepairPlanDialog.init();">
+  onload="PreflightRepairPlanDialog.init();">
   <!-- A top-level window gets no tooltips for free. Zotero 7 replaced the legacy XUL tooltip
        attribute with `title`, which the main window renders because it already carries this
        element; a window opened with openDialog() has to supply it and point at it, or every
@@ -32,7 +32,7 @@
     // What the user decided lives here, in three sets, never in the DOM: a row that was never
     // rendered, or was rendered and then scrolled away by a re-render, keeps its tick. accept() and
     // dismiss() read the sets, so the answer does not depend on which rows happen to be on screen.
-    var PaperReconcilerRepairPlanDialog = {
+    var PreflightRepairPlanDialog = {
       PAGE: 200,
       io: null,
       sections: [],
@@ -90,7 +90,7 @@
 
       // The building blocks are shared with the progress window (dialog-tree.js).
       count(n) {
-        return PaperReconcilerDialogTree.count(n);
+        return PreflightDialogTree.count(n);
       },
 
       sectionCount(section) {
@@ -105,11 +105,11 @@
       // --- building blocks ---------------------------------------------------------------------
 
       node(tag, attributes = {}, text = null) {
-        return PaperReconcilerDialogTree.node(tag, attributes, text);
+        return PreflightDialogTree.node(tag, attributes, text);
       },
 
       clear(element) {
-        PaperReconcilerDialogTree.clear(element);
+        PreflightDialogTree.clear(element);
       },
 
       // The category menu lists only the categories this plan holds, in the tree's own order.
@@ -179,7 +179,7 @@
           const rules = section.rules.filter((rule) => this.visibleRows(rule).length);
           if (this.filtering() && !rules.length) continue;
           const isOpen = this.filtering() || this.openSections.has(section.id);
-          list.appendChild(PaperReconcilerDialogTree.sectionRow({
+          list.appendChild(PreflightDialogTree.sectionRow({
             id: section.id,
             title: section.title,
             count: this.sectionCount(section),
@@ -243,7 +243,7 @@
       },
 
       startedOnTick(event) {
-        return PaperReconcilerDialogTree.startedOnTick(event);
+        return PreflightDialogTree.startedOnTick(event);
       },
 
       ruleCount(section, rule) {
@@ -472,12 +472,12 @@
     </hbox>
     <label id="selection" class="pr-selection" value=""/>
     <hbox class="pr-footer" align="center">
-      <button label="Select Safe" title="Select the safe changes that write something" oncommand="PaperReconcilerRepairPlanDialog.selectDefault();"/>
-      <button label="Deselect All" oncommand="PaperReconcilerRepairPlanDialog.selectNone();"/>
+      <button label="Select Safe" title="Select the safe changes that write something" oncommand="PreflightRepairPlanDialog.selectDefault();"/>
+      <button label="Deselect All" oncommand="PreflightRepairPlanDialog.selectNone();"/>
       <spacer flex="1"/>
-      <button label="Cancel" oncommand="PaperReconcilerRepairPlanDialog.cancel();"/>
-      <button label="Dismiss Selected" title="Dismiss the findings selected for dismissal, and apply nothing" oncommand="PaperReconcilerRepairPlanDialog.dismiss();"/>
-      <button id="apply" label="Apply Selected" default="true" oncommand="PaperReconcilerRepairPlanDialog.accept();"/>
+      <button label="Cancel" oncommand="PreflightRepairPlanDialog.cancel();"/>
+      <button label="Dismiss Selected" title="Dismiss the findings selected for dismissal, and apply nothing" oncommand="PreflightRepairPlanDialog.dismiss();"/>
+      <button id="apply" label="Apply Selected" default="true" oncommand="PreflightRepairPlanDialog.accept();"/>
     </hbox>
   </vbox>
 </window>

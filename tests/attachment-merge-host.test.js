@@ -12,7 +12,7 @@ const TEXT = 'Results across every replicate measured in this experiment were co
 async function plugin() {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return context;
 }
 
@@ -31,18 +31,18 @@ function pdf(key, text) {
 
 test('the apply-time fingerprint is the planner\'s fingerprint of the scan\'s own snapshot', async () => {
   const context = await plugin();
-  const reconciler = context.PaperReconciler;
+  const preflight = context.Preflight;
   const item = pdf('PDFA', TEXT);
-  const snapshot = await reconciler.zoteroAttachmentToHealthSnapshot(pdf('PDFA', TEXT), reconciler.readHealthOptions());
-  const planned = reconciler.PaperReconcilerCore.attachmentFingerprint(snapshot);
+  const snapshot = await preflight.zoteroAttachmentToHealthSnapshot(pdf('PDFA', TEXT), preflight.readHealthOptions());
+  const planned = preflight.PreflightCore.attachmentFingerprint(snapshot);
 
   assert.ok(planned, 'the control: the planner fingerprints this text');
-  assert.equal(await reconciler.repairApplyRuntime(() => null).attachmentFingerprint(item), planned);
+  assert.equal(await preflight.repairApplyRuntime(() => null).attachmentFingerprint(item), planned);
 });
 
 test('the apply-time fingerprint tells a different file apart, and matches the same text re-cased', async () => {
   const context = await plugin();
-  const fingerprint = context.PaperReconciler.repairApplyRuntime(() => null).attachmentFingerprint;
+  const fingerprint = context.Preflight.repairApplyRuntime(() => null).attachmentFingerprint;
   const one = await fingerprint(pdf('PDFA', TEXT));
 
   assert.equal(await fingerprint(pdf('PDFB', TEXT.toUpperCase())), one, 'the preview groups these');
@@ -93,7 +93,7 @@ function relationHost(context) {
 test('a trashed copy\'s annotations move to the kept copy through Zotero\'s own moveChildItems', async () => {
   const context = await plugin();
   const host = relationHost(context);
-  await context.PaperReconciler.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to);
+  await context.Preflight.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to);
 
   assert.deepEqual(host.calls[0], ['moveChildItems', 'LOSER', 'KEEPER', { includeTrashed: true, skipEditCheck: true }]);
 });
@@ -101,7 +101,7 @@ test('a trashed copy\'s annotations move to the kept copy through Zotero\'s own 
 test('relations move to the kept copy, and the kept copy records the one it replaced', async () => {
   const context = await plugin();
   const host = relationHost(context);
-  await context.PaperReconciler.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to);
+  await context.Preflight.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to);
 
   assert.deepEqual([...host.to.getRelationsByPredicate('dc:relation')], ['http://zotero.org/users/1/items/OTHER']);
   assert.deepEqual(
@@ -118,7 +118,7 @@ test('relations move to the kept copy, and the kept copy records the one it repl
 test('a record merge moves relations through the same port as a PDF merge', async () => {
   const context = await plugin();
   const host = relationHost(context);
-  await context.PaperReconciler.repairApplyRuntime(() => null).moveRelations(host.from, host.to);
+  await context.Preflight.repairApplyRuntime(() => null).moveRelations(host.from, host.to);
 
   assert.deepEqual([...host.to.getRelationsByPredicate('dc:relation')], ['http://zotero.org/users/1/items/OTHER']);
   assert.ok(host.to.getRelationsByPredicate('dc:replaces').includes(host.uri(host.from)), 'the kept record records the one it replaced');
@@ -133,7 +133,7 @@ test('an item re-pointed at the kept record is saved with the merge\'s notices, 
   const context = await plugin();
   const host = relationHost(context);
   const queue = { id: 'merge-queue' };
-  await context.PaperReconciler.repairApplyRuntime(() => null).moveRelations(host.from, host.to, { notifierQueue: queue });
+  await context.Preflight.repairApplyRuntime(() => null).moveRelations(host.from, host.to, { notifierQueue: queue });
   const save = host.calls.find(([kind, key]) => kind === 'save' && key === 'ELSEWHERE');
   assert.ok(save, 'the item pointing at the trashed record is saved');
   assert.equal(save[2]?.notifierQueue, queue);
@@ -144,7 +144,7 @@ test('a PDF merge passes the same options to the relations it moves', async () =
   const context = await plugin();
   const host = relationHost(context);
   const queue = { id: 'merge-queue' };
-  await context.PaperReconciler.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to, { notifierQueue: queue });
+  await context.Preflight.repairApplyRuntime(() => null).moveAttachmentChildren(host.from, host.to, { notifierQueue: queue });
   const save = host.calls.find(([kind, key]) => kind === 'save' && key === 'ELSEWHERE');
   assert.equal(save[2]?.notifierQueue, queue);
   assert.equal(save[2]?.notifierData?.skipRenameFile, true);
@@ -154,7 +154,7 @@ test('a moved note\'s links to the trashed record are rewritten by Zotero\'s own
   const context = await plugin();
   const calls = [];
   context.Zotero.Notes = { replaceItemKey: (note, fromKey, toKey) => calls.push([note.key, fromKey, toKey]) };
-  context.PaperReconciler.repairApplyRuntime(() => null).replaceNoteItemKey({ key: 'NOTE0001' }, 'LOSER', 'KEEPER');
+  context.Preflight.repairApplyRuntime(() => null).replaceNoteItemKey({ key: 'NOTE0001' }, 'LOSER', 'KEEPER');
 
   assert.deepEqual(calls, [['NOTE0001', 'LOSER', 'KEEPER']]);
 });
@@ -177,7 +177,7 @@ test('the note that keeps a merge\'s dropped values is a Zotero child note of th
     { field: 'editor', kind: 'creator', value: 'Smith, Bo', from: { key: 'TRSHREC1', libraryID: 3 } }
   ];
 
-  const note = context.PaperReconciler.repairApplyRuntime(() => null).buildMergeNote(survivor, values, [duplicate]);
+  const note = context.Preflight.repairApplyRuntime(() => null).buildMergeNote(survivor, values, [duplicate]);
 
   assert.equal(made.length, 1);
   assert.equal(note, made[0]);

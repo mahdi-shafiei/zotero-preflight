@@ -86,14 +86,14 @@ function runDialog(plan, { selected, dismissed = null } = {}) {
   const shared = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'chrome', 'content', 'dialog-tree.js'), 'utf8');
   const closes = [];
   const context = vm.createContext({ document, window: { arguments: [io], close: () => closes.push(true) } });
-  vm.runInContext(`${shared}\n${source}\nPaperReconcilerRepairPlanDialog.init();`, context);
+  vm.runInContext(`${shared}\n${source}\nPreflightRepairPlanDialog.init();`, context);
   const tree = () => flatten(document.getElementById('actions'));
   const detail = () => flatten(document.getElementById('detail'));
   return {
     io,
     closes,
     document,
-    dialog: context.PaperReconcilerRepairPlanDialog,
+    dialog: context.PreflightRepairPlanDialog,
     tree,
     detail,
     detailText: () => detail().filter((node) => node.tag === 'description').map((node) => node.textContent),

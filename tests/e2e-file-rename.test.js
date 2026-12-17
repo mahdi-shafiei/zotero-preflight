@@ -15,10 +15,10 @@ function passing(overrides = {}) {
     probeTitle: FILE_RENAME_SEED.correctedTitle,
     controlHeard: true,
     probeHeard: false,
-    seededName: 'Lovelace - 2026 - Paper Reconciler Disposable E2E Record.pdf',
-    probeName: 'Lovelace - 2026 - Paper Reconciler Disposable E2E Record.pdf',
-    controlSeededName: 'Lovelace - 2026 - Paper Reconciler Disposable E2E Control Record.pdf',
-    controlName: 'Lovelace - 2026 - Paper Reconciler Disposable E2E Control Record Retitled.pdf',
+    seededName: 'Lovelace - 2026 - Preflight Disposable E2E Record.pdf',
+    probeName: 'Lovelace - 2026 - Preflight Disposable E2E Record.pdf',
+    controlSeededName: 'Lovelace - 2026 - Preflight Disposable E2E Control Record.pdf',
+    controlName: 'Lovelace - 2026 - Preflight Disposable E2E Control Record Retitled.pdf',
     ...overrides
   };
 }
@@ -28,7 +28,7 @@ test('a corrected title leaves the record\'s PDF named as it was, while Zotero r
 });
 
 test('the leg fails where Zotero renamed the record\'s PDF after a plugin apply', () => {
-  assert.equal(assessFileRename(passing({ probeName: 'Lovelace - 2026 - Paper Reconciler Disposable E2E Record With Its Title Corrected.pdf' })), false);
+  assert.equal(assessFileRename(passing({ probeName: 'Lovelace - 2026 - Preflight Disposable E2E Record With Its Title Corrected.pdf' })), false);
   assert.equal(assessFileRename(passing({ probeHeard: true })), false, 'the attachment was saved again, whatever its name now reads');
 });
 

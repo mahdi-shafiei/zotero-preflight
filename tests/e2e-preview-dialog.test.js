@@ -32,7 +32,7 @@ const item = { key: 'PROBE1', libraryID: 1 };
 // What the live window measured when the dialog was broken (see the commit introducing this leg).
 const BROKEN = Object.freeze({
   opened: true,
-  windowType: 'paper-reconciler:repair-plan',
+  windowType: 'preflight:repair-plan',
   innerWidth: 900,
   innerHeight: 620,
   styleSheets: 0,
@@ -120,7 +120,7 @@ function fakeWindow({ glyph = { width: 16, height: 16 }, sheets = 4, buttonTop =
   const list = { ...box({ top: 40, left: 0, width: 600, height: 540 }), scrollHeight: 1612, clientHeight: 540 };
   const listeners = {};
   const document = {
-    documentElement: { getAttribute: (name) => (name === 'windowtype' ? 'paper-reconciler:repair-plan' : null) },
+    documentElement: { getAttribute: (name) => (name === 'windowtype' ? 'preflight:repair-plan' : null) },
     styleSheets: { length: sheets },
     getElementById: (id) => (id === 'actions' ? list : null),
     querySelectorAll: (selector) => {
@@ -143,7 +143,7 @@ function fakeWindow({ glyph = { width: 16, height: 16 }, sheets = 4, buttonTop =
 
 test('measuring reads the window, the footer buttons, a tick\'s glyph and the list', () => {
   const measured = measurePreviewWindow(fakeWindow());
-  assert.equal(measured.windowType, 'paper-reconciler:repair-plan');
+  assert.equal(measured.windowType, 'preflight:repair-plan');
   assert.equal(measured.styleSheets, 4);
   assert.deepEqual(measured.buttons.map((button) => button.label), ['Select Safe', 'Deselect All', 'Cancel', 'Dismiss Selected', 'Apply Selected']);
   assert.equal(measured.tickGlyph.width, 16);
@@ -202,17 +202,17 @@ test('CONTROL: without the dialog route the probe records that it did not run', 
 // The host-side half. A result whose own `ok` is true must still fail the script unless the
 // preview leg ran and passed: in node the leg cannot run, so the driver alone cannot insist on it.
 function runE2EWith(result) {
-  return runE2EScript(`printf '%s' '${JSON.stringify(result)}' > "$PAPER_RECONCILER_E2E_RESULT"`);
+  return runE2EScript(`printf '%s' '${JSON.stringify(result)}' > "$PREFLIGHT_E2E_RESULT"`);
 }
 
 // The script, run against a stand-in Zotero whose whole body is `fakeBody`, with `env` added.
 function runE2EScript(fakeBody, env = {}) {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-fake-zotero.'));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-fake-zotero.'));
   const fake = path.join(bin, 'zotero');
   fs.writeFileSync(fake, `#!/usr/bin/env bash\n${fakeBody}\n`);
   fs.chmodSync(fake, 0o755);
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-e2e-parent.'));
-  const profile = path.join(parent, 'paper-reconciler-e2e.fake');
+  const profile = path.join(parent, 'preflight-e2e.fake');
   // Its own build directory: test files run in parallel, and sharing dist/ let another file's
   // rebuild delete this one's XPI mid-way.
   try {
@@ -237,26 +237,26 @@ test('CONTROL: the e2e script passes a result in which every leg ran in full and
   assert.equal(run.status, 0, run.stderr);
 });
 
-// PAPER_RECONCILER_E2E_RESULT may name a file outside the (empty) profile, so a passing result
+// PREFLIGHT_E2E_RESULT may name a file outside the (empty) profile, so a passing result
 // from an earlier run can be sitting there when this launch starts. A Zotero that writes nothing
 // must fail the script, not be credited with the earlier run's pass.
 test('the e2e script fails a launch that wrote no result, whatever an earlier run left at the result path', (t) => {
-  const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-stale-result.'));
+  const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-stale-result.'));
   t.after(() => fs.rmSync(kept, { recursive: true, force: true }));
   const resultPath = path.join(kept, 'result.json');
   fs.writeFileSync(resultPath, JSON.stringify(hostResult()));
-  const run = runE2EScript('exit 0', { PAPER_RECONCILER_E2E_RESULT: resultPath });
+  const run = runE2EScript('exit 0', { PREFLIGHT_E2E_RESULT: resultPath });
   assert.notEqual(run.status, 0, run.stdout);
   assert.match(run.stderr, /result was not written/);
   assert.doesNotMatch(run.stdout, /e2e test passed/);
 });
 
 test('CONTROL: the same stale-result setup passes when this launch writes a passing result', (t) => {
-  const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-reconciler-stale-result.'));
+  const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-stale-result.'));
   t.after(() => fs.rmSync(kept, { recursive: true, force: true }));
   const resultPath = path.join(kept, 'result.json');
   fs.writeFileSync(resultPath, JSON.stringify(hostResult()));
-  const run = runE2EScript(`printf '%s' '${JSON.stringify(hostResult())}' > "$PAPER_RECONCILER_E2E_RESULT"`, { PAPER_RECONCILER_E2E_RESULT: resultPath });
+  const run = runE2EScript(`printf '%s' '${JSON.stringify(hostResult())}' > "$PREFLIGHT_E2E_RESULT"`, { PREFLIGHT_E2E_RESULT: resultPath });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /e2e test passed/);
 });

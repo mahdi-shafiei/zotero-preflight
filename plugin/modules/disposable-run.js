@@ -37,13 +37,13 @@ const RUNNING_DIRECTORIES = Object.freeze([
  * @param {object} [paths] profileDir, dataDir: the disposable directories the environment names
  * @param {object} [running] profileDir, dataDir: the directories Zotero is running in
  *   (Zotero.Profile.dir and Zotero.DataDirectory.dir; see disposableRunningPaths)
- * @param {object} kind prefix (e.g. `paper-reconciler-e2e`) and label (e.g. `E2E`) for messages
+ * @param {object} kind prefix (e.g. `preflight-e2e`) and label (e.g. `E2E`) for messages
  * @returns {boolean} true, or it throws
  * @throws {Error} when any condition fails
  */
 function assertDisposablePaths({ profileDir, dataDir } = {}, running = {}, { prefix, label }) {
   if (!new RegExp(`^${prefix}[._-]`).test(basename(profileDir))) {
-    throw new Error(`${label} requires a disposable Paper Reconciler profile directory`);
+    throw new Error(`${label} requires a disposable Preflight profile directory`);
   }
   if (!isInside(profileDir, dataDir)) {
     throw new Error(`${label} Zotero data dir must be inside the disposable profile`);
@@ -113,7 +113,7 @@ async function writeTextFile(rootContext, filePath, text) {
     require('node:fs').writeFileSync(filePath, text);
     return;
   }
-  throw new Error('No text-file writer is available for a Paper Reconciler result');
+  throw new Error('No text-file writer is available for a Preflight result');
 }
 
 // A pause that does not assume a global setTimeout: a sub-script's sandbox need not have one, which
@@ -189,6 +189,6 @@ const api = {
 Object.assign(root, api);
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given -- bootstrap
-// passes the PaperReconciler object. Do not resolve this as `globalThis`: a loaded sub-script's
+// passes the Preflight object. Do not resolve this as `globalThis`: a loaded sub-script's
 // globalThis is the plugin's sandbox global, a different object (measured on Zotero 10.0.1).
 })(typeof module !== 'undefined' && module.exports ? module.exports : this);

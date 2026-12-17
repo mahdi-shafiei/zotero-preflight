@@ -31,33 +31,33 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   const context = makeBootstrapContext();
 
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.extractArxivId, 'function');
-  assert.equal(typeof context.PaperReconciler.enrichArxivMetadata, 'function');
-  assert.equal(typeof context.PaperReconciler.findDuplicateGroups, 'function');
-  assert.equal(typeof context.PaperReconciler.applyMergePlans, 'function');
-  assert.equal(typeof context.PaperReconciler.openRepairPlanDialog, 'function');
-  assert.equal(typeof context.PaperReconciler.openRunProgressWindow, 'function');
-  assert.equal(typeof context.PaperReconciler.runDisposableE2E, 'function');
-  assert.equal(typeof context.PaperReconciler.PaperReconcilerCore.fetchOpenAlexMetadataForItem, 'function');
+  assert.equal(typeof context.Preflight.PreflightCore.extractArxivId, 'function');
+  assert.equal(typeof context.Preflight.enrichArxivMetadata, 'function');
+  assert.equal(typeof context.Preflight.findDuplicateGroups, 'function');
+  assert.equal(typeof context.Preflight.applyMergePlans, 'function');
+  assert.equal(typeof context.Preflight.openRepairPlanDialog, 'function');
+  assert.equal(typeof context.Preflight.openRunProgressWindow, 'function');
+  assert.equal(typeof context.Preflight.runDisposableE2E, 'function');
+  assert.equal(typeof context.Preflight.PreflightCore.fetchOpenAlexMetadataForItem, 'function');
   assert.equal(context.menuCalls.filter((call) => call[0] === 'register').length, 1);
   assert.equal(context.menuCalls[0][0], 'register');
   assert.equal(context.menuCalls[0][1].target, 'main/library/item');
-  assert.deepEqual(context.ftlCalls, [['insert', 'paper-reconciler.ftl']]);
+  assert.deepEqual(context.ftlCalls, [['insert', 'preflight.ftl']]);
   const rootMenu = context.menuCalls[0][1].menus[0];
   assert.equal(rootMenu.menuType, 'submenu');
-  assert.equal(rootMenu.l10nID, 'paper-reconciler-menu-root');
+  assert.equal(rootMenu.l10nID, 'preflight-menu-root');
   assert.equal(rootMenu.label, undefined);
   assert.deepEqual(
     Array.from(rootMenu.menus.map((menu) => menu.l10nID)),
     [
-      'paper-reconciler-menu-update-openalex',
-      'paper-reconciler-menu-check-doi-registration',
-      'paper-reconciler-menu-reconcile-duplicates',
-      'paper-reconciler-menu-scan-selection',
-      'paper-reconciler-menu-scan-collection',
-      'paper-reconciler-menu-scan-library'
+      'preflight-menu-update-openalex',
+      'preflight-menu-check-doi-registration',
+      'preflight-menu-reconcile-duplicates',
+      'preflight-menu-scan-selection',
+      'preflight-menu-scan-collection',
+      'preflight-menu-scan-library'
     ]
   );
   assert.ok(rootMenu.menus.every((menu) => menu.menuType === 'menuitem'));
@@ -66,62 +66,62 @@ test('bootstrap startup loads core and runtime modules without CommonJS globals'
   assert.ok(context.menuCalls.some((call) => call[0] === 'preferences'));
   const preferenceCall = context.menuCalls.find((call) => call[0] === 'preferences');
   assert.equal(preferenceCall[1].src, 'preferences.xhtml');
-  assert.equal(preferenceCall[1].image, 'icons/paper-reconciler.svg');
-  assert.deepEqual(Array.from(context.PaperReconciler.preferencePaneIDs), [context.addonID]);
+  assert.equal(preferenceCall[1].image, 'icons/preflight.svg');
+  assert.deepEqual(Array.from(context.Preflight.preferencePaneIDs), [context.addonID]);
 
-  context.PaperReconciler.shutdown();
+  context.Preflight.shutdown();
   assert.deepEqual(context.ftlCalls.slice(-2), [
-    ['queryAll', '[href="paper-reconciler.ftl"]'],
-    ['remove', '[href="paper-reconciler.ftl"]']
+    ['queryAll', '[href="preflight.ftl"]'],
+    ['remove', '[href="preflight.ftl"]']
   ]);
-  assert.deepEqual(context.menuCalls.at(-1), ['unregister', 'paper-reconciler-update-openalex']);
+  assert.deepEqual(context.menuCalls.at(-1), ['unregister', 'preflight-update-openalex']);
 });
 
 test('bootstrap registers plugin chrome content for dialog windows and unregisters on shutdown', async () => {
   const context = makeBootstrapContext({ chromeRegistration: true });
 
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   assert.deepEqual(JSON.parse(JSON.stringify(context.chromeCalls.slice(0, 2))), [
     ['service', 'amIAddonManagerStartup'],
     ['registerChrome', `${context.rootURI}manifest.json`, [
-      ['content', 'paper-reconciler', `${context.rootURI}chrome/content/`]
+      ['content', 'preflight', `${context.rootURI}chrome/content/`]
     ]]
   ]);
-  assert.equal(context.PaperReconciler.chromeURI, 'chrome://paper-reconciler/content/');
+  assert.equal(context.Preflight.chromeURI, 'chrome://preflight/content/');
 
-  context.PaperReconciler.shutdown();
+  context.Preflight.shutdown();
   assert.deepEqual(context.chromeCalls.at(-1), ['destruct']);
 });
 
 test('onReconcileSelectedItems applies accepted merge plans transactionally', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1 };
   const plans = [{ survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: { DOI: '10.1/x' } }];
   const calls = [];
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.enrichArxivMetadata = async (selected) => selected;
-  context.PaperReconciler.findDuplicateGroups = () => [[item]];
-  context.PaperReconciler.buildMergePlans = () => plans;
+  context.Preflight.enrichArxivMetadata = async (selected) => selected;
+  context.Preflight.findDuplicateGroups = () => [[item]];
+  context.Preflight.buildMergePlans = () => plans;
   // The command now previews through the repair-plan dialog rather than a text confirm, so the
   // gate is "the user selected these actions". What is asserted below is unchanged: the merge
   // still reaches applyMergePlans with a runtime that resolves a ref and runs a transaction.
-  context.PaperReconciler.openRepairPlanDialog = async (plan) => ({
+  context.Preflight.openRepairPlanDialog = async (plan) => ({
     selected: plan.actions.map((action) => action.id),
     dismissed: []
   });
-  context.PaperReconciler.applyMergePlans = async (receivedPlans, runtime) => {
+  context.Preflight.applyMergePlans = async (receivedPlans, runtime) => {
     calls.push(['plans', receivedPlans]);
     calls.push(['lookup', runtime.getItemByRef({ key: 'A', libraryID: 1 })]);
     await runtime.runTx(async () => calls.push(['tx']));
   };
 
-  await context.PaperReconciler.onReconcileSelectedItems();
+  await context.Preflight.onReconcileSelectedItems();
 
   // Compared element by element, and by SHAPE for the plans. applyRepairPlan builds the array it
   // hands applyMergePlans inside the plugin's own realm, so comparing it against an array built
@@ -151,7 +151,7 @@ test('onReconcileSelectedItems applies accepted merge plans transactionally', as
 test('the arXiv enrichment runs one request at a time, not all at once', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = Array.from({ length: 12 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
   let inFlight = 0;
@@ -159,7 +159,7 @@ test('the arXiv enrichment runs one request at a time, not all at once', async (
   const order = [];
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  context.PaperReconciler.enrichArxivMetadata = async (item) => {
+  context.Preflight.enrichArxivMetadata = async (item) => {
     inFlight += 1;
     peak = Math.max(peak, inFlight);
     await new Promise((resolve) => setTimeout(resolve, 1));
@@ -167,12 +167,12 @@ test('the arXiv enrichment runs one request at a time, not all at once', async (
     order.push(item.key);
     return item;
   };
-  context.PaperReconciler.findDuplicateGroups = () => [];
-  context.PaperReconciler.buildMergePlans = () => [];
-  context.PaperReconciler.previewMergePlans = () => 'preview';
-  context.PaperReconciler.confirmMergePreview = () => false;
+  context.Preflight.findDuplicateGroups = () => [];
+  context.Preflight.buildMergePlans = () => [];
+  context.Preflight.previewMergePlans = () => 'preview';
+  context.Preflight.confirmMergePreview = () => false;
 
-  await context.PaperReconciler.onReconcileSelectedItems();
+  await context.Preflight.onReconcileSelectedItems();
 
   assert.equal(peak, 1, `at most one arXiv request in flight, saw ${peak}`);
   assert.equal(order.length, items.length, 'every selected item is still enriched');
@@ -185,27 +185,27 @@ test('the arXiv enrichment runs one request at a time, not all at once', async (
 test('an item whose arXiv lookup fails is still compared, unenriched', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = [{ key: 'OK1', libraryID: 1 }, { key: 'BAD', libraryID: 1 }, { key: 'OK2', libraryID: 1 }];
   let seenItems = null;
   let seenEnrichment = null;
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  context.PaperReconciler.enrichArxivMetadata = async (item) => {
+  context.Preflight.enrichArxivMetadata = async (item) => {
     if (item.key === 'BAD') throw new Error('api.arxiv.org unavailable: HTTP 429, rate limited, not retried');
     return { DOI: `10.1/${item.key}` };
   };
-  context.PaperReconciler.findDuplicateGroups = (received, options) => {
+  context.Preflight.findDuplicateGroups = (received, options) => {
     seenItems = received;
     seenEnrichment = options?.enrichment;
     return [];
   };
-  context.PaperReconciler.buildMergePlans = () => [];
-  context.PaperReconciler.previewMergePlans = () => 'preview';
-  context.PaperReconciler.confirmMergePreview = () => false;
+  context.Preflight.buildMergePlans = () => [];
+  context.Preflight.previewMergePlans = () => 'preview';
+  context.Preflight.confirmMergePreview = () => false;
 
-  await context.PaperReconciler.onReconcileSelectedItems();
+  await context.Preflight.onReconcileSelectedItems();
 
   assert.deepEqual([...seenItems].map((item) => item.key), ['OK1', 'BAD', 'OK2'], 'no item is dropped');
   assert.deepEqual([...seenEnrichment.keys()].sort(), ['1:OK1', '1:OK2'], 'only the lookups that answered');
@@ -219,28 +219,28 @@ test('an item whose arXiv lookup fails is still compared, unenriched', async () 
 test('each item gets its own registry answer, whatever order the lookups finish in', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const items = Array.from({ length: 6 }, (_, index) => ({ key: `K${index}`, libraryID: 1 }));
   let seenItems = null;
   let seenEnrichment = null;
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  context.PaperReconciler.enrichArxivMetadata = async (item) => {
+  context.Preflight.enrichArxivMetadata = async (item) => {
     const index = Number(item.key.slice(1));
     await new Promise((resolve) => setTimeout(resolve, (6 - index) * 2));
     return { DOI: `10.1/${item.key}` };
   };
-  context.PaperReconciler.findDuplicateGroups = (received, options) => {
+  context.Preflight.findDuplicateGroups = (received, options) => {
     seenItems = received;
     seenEnrichment = options?.enrichment;
     return [];
   };
-  context.PaperReconciler.buildMergePlans = () => [];
-  context.PaperReconciler.previewMergePlans = () => 'preview';
-  context.PaperReconciler.confirmMergePreview = () => false;
+  context.Preflight.buildMergePlans = () => [];
+  context.Preflight.previewMergePlans = () => 'preview';
+  context.Preflight.confirmMergePreview = () => false;
 
-  await context.PaperReconciler.onReconcileSelectedItems();
+  await context.Preflight.onReconcileSelectedItems();
 
   // `seenItems` is an Array from the sandbox realm, so deepStrictEqual would reject it on
   // prototype identity alone; spreading it into this realm is what makes the comparison about
@@ -263,7 +263,7 @@ test('each item gets its own registry answer, whatever order the lookups finish 
 test('the text preview says what will be written, to which record, and why', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const plan = {
     id: 'plan-1',
@@ -288,7 +288,7 @@ test('the text preview says what will be written, to which record, and why', asy
     }]
   };
 
-  const text = context.PaperReconciler.previewRepairPlan(plan);
+  const text = context.Preflight.previewRepairPlan(plan);
   assert.match(text, /Flux shifts in green algae/, 'the record, not its key');
   assert.match(text, /set DOI to "10\.1038\/s41586-025-08628-5"/, 'the field and the value');
   assert.match(text, /why: The item has no DOI, but one appears in its url\./, 'the finding behind it');
@@ -298,14 +298,14 @@ test('the text preview says what will be written, to which record, and why', asy
 test('CONTROL: the text preview still says so when there is nothing to do', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.equal(context.PaperReconciler.previewRepairPlan({ actions: [] }), 'No repair actions found.');
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.equal(context.Preflight.previewRepairPlan({ actions: [] }), 'No repair actions found.');
 });
 
 test('the reconcile command writes nothing to an item before the preview', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const writes = [];
   const items = [{
@@ -323,12 +323,12 @@ test('the reconcile command writes nothing to an item before the preview', async
   const originalFetch = globalThis.fetch;
   globalThis.fetch = () => { throw new Error('this test must not reach the network'); };
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => items });
-  context.PaperReconciler.buildMergePlans = () => [];
-  context.PaperReconciler.previewMergePlans = () => 'preview';
-  context.PaperReconciler.confirmMergePreview = () => false;
+  context.Preflight.buildMergePlans = () => [];
+  context.Preflight.previewMergePlans = () => 'preview';
+  context.Preflight.confirmMergePreview = () => false;
 
   try {
-    await context.PaperReconciler.onReconcileSelectedItems();
+    await context.Preflight.onReconcileSelectedItems();
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -340,7 +340,7 @@ test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through pr
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const calls = [];
@@ -354,19 +354,19 @@ test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through pr
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (items, runtime) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async (items, runtime) => {
     calls.push(['plan', items]);
     calls.push(['field', runtime.resolveField(item, 'publicationTitle')]);
     calls.push(['fetcher', typeof runtime.fetchOpenAlexMetadataForItem]);
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async ({ runtime }) => {
     await runtime.runTx(async () => calls.push(['tx']));
     return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   assert.deepEqual(calls, [
     ['plan', [item]],
@@ -375,7 +375,7 @@ test('onUpdateSelectedItemsFromOpenAlex passes Zotero runtime helpers through pr
     ['tx']
   ]);
   // The apply's window says how it went; with it open, no alert repeats that.
-  const applyWindow = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress').at(-1);
+  const applyWindow = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'preflight-run-progress').at(-1);
   assert.equal(applyWindow[1].io.view.message, 'OpenAlex update complete. Updated: 1; skipped: 0; failed: 0.');
   assert.deepEqual(alerts, []);
 });
@@ -385,7 +385,7 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
   const alerts = [];
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const plan = {
@@ -398,7 +398,7 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (items, runtime) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async (items, runtime) => {
     calls.push(['plan', items, typeof runtime.fetchOpenAlexMetadataForItem]);
     return plan;
   };
@@ -406,18 +406,18 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
   // harness's main window in place, whose dialog closes without accepting -- a Cancel -- and the
   // test passed because a cancelled preview fell through to the prompt, which was the defect
   // preview-cancel.test.js holds.
-  context.PaperReconciler.openRepairPlanDialog = async () => null;
-  context.PaperReconciler.confirmRepairPlanPreview = (receivedPlan) => {
+  context.Preflight.openRepairPlanDialog = async () => null;
+  context.Preflight.confirmRepairPlanPreview = (receivedPlan) => {
     calls.push(['preview', receivedPlan.id]);
     return ['action-1'];
   };
-  context.PaperReconciler.applyRepairPlan = async ({ plan: receivedPlan, selectedActionIDs, runtime }) => {
+  context.Preflight.applyRepairPlan = async ({ plan: receivedPlan, selectedActionIDs, runtime }) => {
     calls.push(['apply', receivedPlan.id, selectedActionIDs]);
     await runtime.runTx(async () => calls.push(['tx']));
     return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   assert.deepEqual(calls, [
     ['plan', [item], 'function'],
@@ -426,7 +426,7 @@ test('onUpdateSelectedItemsFromOpenAlex previews repair plan before applying sel
     ['tx']
   ]);
   // The apply's window says how it went; with it open, no alert repeats that.
-  const applyWindow = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress').at(-1);
+  const applyWindow = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'preflight-run-progress').at(-1);
   assert.equal(applyWindow[1].io.view.message, 'OpenAlex update complete. Updated: 1; skipped: 0; failed: 0.');
   assert.deepEqual(alerts, []);
 });
@@ -435,7 +435,7 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
   const context = makeBootstrapContext({ chromeRegistration: true });
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2, getDisplayTitle: () => 'Paper A' };
   const plan = {
@@ -447,22 +447,22 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
   };
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
     runtime.reportProgress({ item, status: 'checking', message: 'Looking up OpenAlex metadata' });
     runtime.reportProgress({ item, status: 'updates', message: '1 metadata change available' });
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   // The lookups have a window of their own, a bar per outcome out of every item looked up; it
   // closes when the preview opens, and the apply then opens one of its own.
-  const windows = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress');
+  const windows = context.menuCalls.filter((call) => call[0] === 'dialog' && call[1].name === 'preflight-run-progress');
   assert.equal(windows.length, 2, 'one window for the lookups, one for the apply');
   const [lookups, apply] = windows.map((call) => call[1]);
-  assert.equal(lookups.url, 'chrome://paper-reconciler/content/run-progress.xhtml');
+  assert.equal(lookups.url, 'chrome://preflight/content/run-progress.xhtml');
   assert.equal(lookups.io.view.title, 'Checking OpenAlex metadata');
   assert.deepEqual(JSON.parse(JSON.stringify(lookups.io.view.groups.map(({ label, done, total }) => [label, done, total]))), [
     ['Updates found', 1, 1],
@@ -480,7 +480,7 @@ test('onUpdateSelectedItemsFromOpenAlex opens a modeless progress window and rep
 test('onUpdateSelectedItemsFromOpenAlex opens progress and goes through the previewed plan', async () => {
   const context = makeBootstrapContext({ chromeRegistration: true });
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2, getDisplayTitle: () => 'Paper A' };
   const plan = {
@@ -492,16 +492,16 @@ test('onUpdateSelectedItemsFromOpenAlex opens progress and goes through the prev
   };
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
     runtime.reportProgress({ item, status: 'checking', message: 'Looking up OpenAlex metadata' });
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
-  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress');
+  const progressWindow = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'preflight-run-progress');
   assert.ok(progressWindow);
 });
 
@@ -509,29 +509,29 @@ test('onUpdateSelectedItemsFromOpenAlex reports when OpenAlex finds no metadata 
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => ({
+  context.Preflight.createOpenAlexUpdateRepairPlan = async () => ({
     id: 'openalex-empty',
     scope: { kind: 'selection', libraryID: 1, itemCount: 1 },
     summary: { issueCount: 0, actionCount: 0, byCategory: {} },
     issues: [],
     actions: []
   });
-  context.PaperReconciler.selectRepairActions = async () => {
+  context.Preflight.selectRepairActions = async () => {
     throw new Error('repair dialog must not open when there are no actions');
   };
-  context.PaperReconciler.applyRepairPlan = async () => {
+  context.Preflight.applyRepairPlan = async () => {
     throw new Error('empty OpenAlex plans must not be applied');
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   // The lookups' window says so; with it open, no alert repeats that.
-  const lookups = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'paper-reconciler-run-progress');
+  const lookups = context.menuCalls.find((call) => call[0] === 'dialog' && call[1].name === 'preflight-run-progress');
   assert.equal(lookups[1].io.view.message, 'No OpenAlex metadata updates found.');
   assert.deepEqual(alerts, []);
 });
@@ -540,7 +540,7 @@ test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before pro
   const context = makeBootstrapContext();
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const plan = {
@@ -552,20 +552,20 @@ test('onUpdateSelectedItemsFromOpenAlex uses selectable repair dialog before pro
   };
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => plan;
-  context.PaperReconciler.openRepairPlanDialog = async (receivedPlan) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async () => plan;
+  context.Preflight.openRepairPlanDialog = async (receivedPlan) => {
     calls.push(['dialog', receivedPlan.id]);
     return { selected: ['action-1'], dismissed: [] };
   };
-  context.PaperReconciler.confirmRepairPlanPreview = () => {
+  context.Preflight.confirmRepairPlanPreview = () => {
     throw new Error('prompt fallback must not run when dialog returns a selection');
   };
-  context.PaperReconciler.applyRepairPlan = async ({ selectedActionIDs }) => {
+  context.Preflight.applyRepairPlan = async ({ selectedActionIDs }) => {
     calls.push(['apply', selectedActionIDs]);
     return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   assert.deepEqual(calls, [
     ['dialog', 'openalex'],
@@ -577,7 +577,7 @@ test('selectRepairActions falls back to prompt selection when the dialog is unav
   const context = makeBootstrapContext();
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const plan = {
     id: 'plan',
@@ -587,16 +587,16 @@ test('selectRepairActions falls back to prompt selection when the dialog is unav
     actions: [{ id: 'A1', category: 'metadata', risk: 'safe', label: 'One', itemRefs: [], changes: [] }]
   };
 
-  context.PaperReconciler.openRepairPlanDialog = async () => {
+  context.Preflight.openRepairPlanDialog = async () => {
     calls.push(['dialog']);
     return null;
   };
-  context.PaperReconciler.confirmRepairPlanPreview = () => {
+  context.Preflight.confirmRepairPlanPreview = () => {
     calls.push(['prompt']);
     return ['A1'];
   };
 
-  const fallback = await context.PaperReconciler.selectRepairActions(plan);
+  const fallback = await context.Preflight.selectRepairActions(plan);
   assert.deepEqual([...fallback.selected], ['A1']);
   assert.deepEqual([...fallback.dismissed], [], 'the prompt fallback has no way to express a dismissal');
   assert.deepEqual(calls, [['dialog'], ['prompt']]);
@@ -605,9 +605,9 @@ test('selectRepairActions falls back to prompt selection when the dialog is unav
 test('previewRepairPlan caps prompt lines for large plans', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  const preview = context.PaperReconciler.previewRepairPlan({
+  const preview = context.Preflight.previewRepairPlan({
     summary: { issueCount: 1000, actionCount: 1000, byCategory: { metadata: 1000 }, truncated: true },
     actions: Array.from({ length: 1000 }, (_, index) => ({
       id: `A${index}`,
@@ -627,14 +627,14 @@ test('previewRepairPlan caps prompt lines for large plans', async () => {
 test('confirmRepairPlanPreview allows selecting specific action numbers', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Services.prompt.prompt = (_window, _title, _message, input) => {
     input.value = '2, 3';
     return true;
   };
 
-  const selected = context.PaperReconciler.confirmRepairPlanPreview({
+  const selected = context.Preflight.confirmRepairPlanPreview({
     summary: { issueCount: 3, actionCount: 3, byCategory: { metadata: 3 } },
     actions: [
       { id: 'A1', category: 'metadata', risk: 'safe', label: 'One', itemRefs: [], changes: [] },
@@ -652,7 +652,7 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
   const batches = [];
   const scanCalls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1] });
@@ -680,15 +680,15 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
       }));
     }
   };
-  context.PaperReconciler.runHealthScanForItems = async () => {
+  context.Preflight.runHealthScanForItems = async () => {
     throw new Error('whole-library scan must not build a live item array');
   };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items, scope }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items, scope }) => {
     scanCalls.push({ keys: items.map((item) => item.key), scope: { ...scope } });
     return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
   };
 
-  await context.PaperReconciler.onScanCurrentLibrary();
+  await context.Preflight.onScanCurrentLibrary();
 
   assert.deepEqual(batches, [[10, 11, 12]]);
   assert.equal(scanCalls.length, 1);
@@ -696,7 +696,7 @@ test('whole-library scan hydrates item IDs in batches without unbounded live-ite
   assert.deepEqual(JSON.parse(JSON.stringify(scanCalls[0].scope)), { kind: 'library', libraryID: 1, itemCount: 3 });
   // No refusal ("no library items", "several libraries"), and the empty plan is now said out loud
   // rather than ending in silence -- see empty-scan.test.js.
-  assert.deepEqual(alerts, [['Paper Reconciler', 'No repair actions found for the 3 scanned items.']]);
+  assert.deepEqual(alerts, [['Preflight', 'No repair actions found for the 3 scanned items.']]);
 });
 
 test('current-collection scan normalizes collection item ids through Zotero item lookup', async () => {
@@ -704,7 +704,7 @@ test('current-collection scan normalizes collection item ids through Zotero item
   const item = { id: 10, key: 'A', libraryID: 1 };
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 10 ? item : null) };
   const library = makeZotero10Library({ libraryID: 1 });
@@ -713,11 +713,11 @@ test('current-collection scan normalizes collection item ids through Zotero item
     collections: [{ libraryID: 1, getChildItems: async () => [10] }],
     libraryIDs: [1]
   });
-  context.PaperReconciler.runHealthScanForItems = async (items, scope) => {
+  context.Preflight.runHealthScanForItems = async (items, scope) => {
     calls.push(['scan', items, scope]);
   };
 
-  await context.PaperReconciler.onScanCurrentCollection();
+  await context.Preflight.onScanCurrentCollection();
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], 'scan');
@@ -759,18 +759,18 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
   };
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.Items = { get: (id) => (id === 20 ? attachment : null) };
   context.IOUtils = { stat: async (path) => ({ size: path === '/storage/PDF/paper.pdf' ? 123 : 0 }) };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items, options }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items, options }) => {
     calls.push(['snapshot', items[0].attachments[0].key, items[0].attachments[0].size]);
     calls.push(['abstract', items[0].abstractNote]);
     calls.push(['options', options.duplicateThreshold, options.requestTimeoutMs, options.showReplacements]);
     return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
   };
 
-  await context.PaperReconciler.runHealthScanForItems([item], { kind: 'selection', libraryID: 1, itemCount: 1 });
+  await context.Preflight.runHealthScanForItems([item], { kind: 'selection', libraryID: 1, itemCount: 1 });
 
   assert.deepEqual(calls, [
     ['snapshot', 'PDF', 123],
@@ -782,15 +782,15 @@ test('health scan hydrates child attachment snapshots and applies preferences', 
 test('startup registers the plugin FTL with Zotero.ftl and shutdown removes it', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  assert.deepEqual(context.localizationCalls, [['add', ['paper-reconciler.ftl']]]);
+  assert.deepEqual(context.localizationCalls, [['add', ['preflight.ftl']]]);
 
-  context.PaperReconciler.shutdown();
+  context.Preflight.shutdown();
 
   assert.deepEqual(context.localizationCalls, [
-    ['add', ['paper-reconciler.ftl']],
-    ['remove', ['paper-reconciler.ftl']]
+    ['add', ['preflight.ftl']],
+    ['remove', ['preflight.ftl']]
   ]);
 });
 
@@ -801,27 +801,27 @@ test('startup and shutdown succeed on a Zotero without ftl or UndoHistory', asyn
   assert.equal(context.Zotero.ftl, undefined);
   assert.equal(context.Zotero.UndoHistory, undefined);
 
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.equal(context.PaperReconciler.initialized, true);
-  context.PaperReconciler.shutdown();
-  assert.equal(context.PaperReconciler.initialized, false);
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.equal(context.Preflight.initialized, true);
+  context.Preflight.shutdown();
+  assert.equal(context.Preflight.initialized, false);
 });
 
 test('stageUndoAction reaches Zotero.UndoHistory only from inside a transaction', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   // Outside a transaction the real API throws, so the plugin must not call it.
-  assert.equal(context.PaperReconciler.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 1 }), false);
+  assert.equal(context.Preflight.stageUndoAction('preflight-undo-repair-metadata', { count: 1 }), false);
   assert.deepEqual(context.undoCalls, []);
 
-  const staged = await context.PaperReconciler.runZoteroTransaction(
-    async () => context.PaperReconciler.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 3 })
+  const staged = await context.Preflight.runZoteroTransaction(
+    async () => context.Preflight.stageUndoAction('preflight-undo-repair-metadata', { count: 3 })
   );
 
   assert.equal(staged, true);
-  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-repair-metadata', { count: 3 }]]);
+  assert.deepEqual(context.undoCalls, [['preflight-undo-repair-metadata', { count: 3 }]]);
 });
 
 // Zotero's Undo records only changes to objects that existed before, so an item a repair creates
@@ -832,13 +832,13 @@ test('stageUndoAction reaches Zotero.UndoHistory only from inside a transaction'
 test('stageUndoOfCreation stages the new item\'s deleted flag from true to false, inside a transaction only', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const note = { objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE' };
 
-  assert.equal(context.PaperReconciler.stageUndoOfCreation(note), false);
+  assert.equal(context.Preflight.stageUndoOfCreation(note), false);
   assert.deepEqual(context.undoChanges, []);
 
-  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoOfCreation(note));
+  const staged = await context.Preflight.runZoteroTransaction(async () => context.Preflight.stageUndoOfCreation(note));
 
   assert.equal(staged, true);
   assert.deepEqual(context.undoChanges, [{ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE', fields: { deleted: { old: true, new: false } } }]);
@@ -851,13 +851,13 @@ async function startedWithoutUndoHistory() {
   const context = makeBootstrapContext();
   context.Zotero.DB = makeZoteroDB();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return context;
 }
 
 test('stageUndoOfCreation is a no-op when Zotero.UndoHistory is absent, even inside a transaction', async () => {
   const context = await startedWithoutUndoHistory();
-  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoOfCreation({ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE' }));
+  const staged = await context.Preflight.runZoteroTransaction(async () => context.Preflight.stageUndoOfCreation({ objectType: 'item', id: 41, libraryID: 1, key: 'MERGNOTE' }));
   assert.equal(staged, false);
 });
 
@@ -867,10 +867,10 @@ test('stageUndoOfCreation is a no-op when Zotero.UndoHistory is absent, even ins
 test('stageUndoOfCreation stages a new collection under its own object type', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   const collection = { objectType: 'collection', id: 1000, libraryID: 1, key: 'REVIEWCO' };
 
-  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoOfCreation(collection));
+  const staged = await context.Preflight.runZoteroTransaction(async () => context.Preflight.stageUndoOfCreation(collection));
 
   assert.equal(staged, true);
   assert.deepEqual(context.undoChanges, [{ objectType: 'collection', id: 1000, libraryID: 1, key: 'REVIEWCO', fields: { deleted: { old: true, new: false } } }]);
@@ -881,10 +881,10 @@ test('stageUndoOfCreation stages a new collection under its own object type', as
 test('stageUndoOfCreation refuses an object that names no object type, and stages nothing', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   await assert.rejects(
-    () => context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoOfCreation({ id: 41, libraryID: 1, key: 'MERGNOTE' })),
+    () => context.Preflight.runZoteroTransaction(async () => context.Preflight.stageUndoOfCreation({ id: 41, libraryID: 1, key: 'MERGNOTE' })),
     /object type/
   );
   assert.deepEqual(context.undoChanges, []);
@@ -893,48 +893,48 @@ test('stageUndoOfCreation refuses an object that names no object type, and stage
 test('the repair apply runtime offers stageUndoOfCreation, so a merge that keeps values can run', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  const runtime = context.PaperReconciler.repairApplyRuntime(() => null);
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  const runtime = context.Preflight.repairApplyRuntime(() => null);
   assert.equal(typeof runtime.stageUndoOfCreation, 'function');
 });
 
 test('stageUndoAction is a no-op when Zotero.UndoHistory is absent, even inside a transaction', async () => {
   const context = await startedWithoutUndoHistory();
-  const staged = await context.PaperReconciler.runZoteroTransaction(async () => context.PaperReconciler.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 }));
+  const staged = await context.Preflight.runZoteroTransaction(async () => context.Preflight.stageUndoAction('preflight-undo-merge-duplicates', { count: 2 }));
   assert.equal(staged, false);
 });
 
 test('onReconcileSelectedItems hands applyMergePlans a runtime that can stage undo actions', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1 };
   const plans = [{ survivor: { key: 'A', libraryID: 1 }, mergeFrom: [{ key: 'B', libraryID: 1 }], updates: {} }];
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.enrichArxivMetadata = async (selected) => selected;
-  context.PaperReconciler.findDuplicateGroups = () => [[item]];
-  context.PaperReconciler.buildMergePlans = () => plans;
-  context.PaperReconciler.openRepairPlanDialog = async (plan) => ({
+  context.Preflight.enrichArxivMetadata = async (selected) => selected;
+  context.Preflight.findDuplicateGroups = () => [[item]];
+  context.Preflight.buildMergePlans = () => plans;
+  context.Preflight.openRepairPlanDialog = async (plan) => ({
     selected: plan.actions.map((action) => action.id),
     dismissed: []
   });
-  context.PaperReconciler.applyMergePlans = async (_plans, runtime) => {
+  context.Preflight.applyMergePlans = async (_plans, runtime) => {
     await runtime.runTx(async () => {
-      runtime.stageUndoAction('paper-reconciler-undo-merge-duplicates', { count: 2 });
+      runtime.stageUndoAction('preflight-undo-merge-duplicates', { count: 2 });
     });
   };
 
-  await context.PaperReconciler.onReconcileSelectedItems();
+  await context.Preflight.onReconcileSelectedItems();
 
-  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-merge-duplicates', { count: 2 }]]);
+  assert.deepEqual(context.undoCalls, [['preflight-undo-merge-duplicates', { count: 2 }]]);
 });
 
 test('the repair-plan runtime can stage undo actions', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2 };
   const plan = {
@@ -946,31 +946,31 @@ test('the repair-plan runtime can stage undo actions', async () => {
   };
 
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [item] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async () => plan;
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async () => plan;
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: ['action-1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async ({ runtime }) => {
     await runtime.runTx(async () => {
-      runtime.stageUndoAction('paper-reconciler-undo-repair-metadata', { count: 1 });
+      runtime.stageUndoAction('preflight-undo-repair-metadata', { count: 1 });
     });
     return { applied: 1, skipped: 0, failed: 0, results: [] };
   };
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
-  assert.deepEqual(context.undoCalls, [['paper-reconciler-undo-repair-metadata', { count: 1 }]]);
+  assert.deepEqual(context.undoCalls, [['preflight-undo-repair-metadata', { count: 1 }]]);
 });
 
 test('every undo message id the runtimes stage is defined in the shipped FTL file', () => {
   const { UNDO_ACTION_REPAIR_METADATA } = require('../plugin/modules/health-runtime');
   const { UNDO_ACTION_MERGE_DUPLICATES } = require('../plugin/modules/duplicates-runtime');
-  const ftl = fs.readFileSync(path.join(repoRoot, 'plugin/locale/en-US/paper-reconciler.ftl'), 'utf8');
+  const ftl = fs.readFileSync(path.join(repoRoot, 'plugin/locale/en-US/preflight.ftl'), 'utf8');
 
   for (const messageID of [UNDO_ACTION_REPAIR_METADATA, UNDO_ACTION_MERGE_DUPLICATES]) {
     assert.ok(messageID, 'runtime must export a non-empty undo message id');
     assert.match(
       ftl,
       new RegExp(`^${messageID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} =`, 'm'),
-      `expected ${messageID} to be defined in plugin/locale/en-US/paper-reconciler.ftl`
+      `expected ${messageID} to be defined in plugin/locale/en-US/preflight.ftl`
     );
     // Zotero formats the label through Zotero.ftl with { count }, so the
     // message has to select on $count rather than ignore it.
@@ -981,7 +981,7 @@ test('current-collection scan refuses more than one selected collection', async 
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({
@@ -991,11 +991,11 @@ test('current-collection scan refuses more than one selected collection', async 
     ],
     libraryIDs: [1]
   });
-  context.PaperReconciler.runHealthScanForItems = async () => {
+  context.Preflight.runHealthScanForItems = async () => {
     throw new Error('a multi-collection selection must not reach the scan');
   };
 
-  await context.PaperReconciler.onScanCurrentCollection();
+  await context.Preflight.onScanCurrentCollection();
 
   assert.equal(alerts.length, 1);
   assert.match(alerts[0][1], /one collection at a time/i);
@@ -1005,18 +1005,18 @@ test('whole-library scan refuses more than one selected library', async () => {
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [1, 2] });
   context.Zotero.Search = function Search() {
     throw new Error('a multi-library selection must not build a search');
   };
-  context.PaperReconciler.runHealthScanForItemIDs = async () => {
+  context.Preflight.runHealthScanForItemIDs = async () => {
     throw new Error('a multi-library selection must not reach the scan');
   };
 
-  await context.PaperReconciler.onScanCurrentLibrary();
+  await context.Preflight.onScanCurrentLibrary();
 
   assert.equal(alerts.length, 1);
   assert.match(alerts[0][1], /one library at a time/i);
@@ -1026,7 +1026,7 @@ test('library scan falls back to the user library when the pane selects nothing'
   const context = makeBootstrapContext();
   const searches = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.getActiveZoteroPane = () => makeZotero10Pane({ libraryIDs: [] });
   context.Zotero.Libraries = { userLibraryID: 7 };
@@ -1038,7 +1038,7 @@ test('library scan falls back to the user library when the pane selects nothing'
     };
   };
 
-  const ids = await context.PaperReconciler.collectCurrentLibraryItemIDs();
+  const ids = await context.Preflight.collectCurrentLibraryItemIDs();
 
   assert.deepEqual(ids, []);
   assert.deepEqual(searches, [7]);
@@ -1050,15 +1050,15 @@ test('health snapshots carry the url and item type the ported rules read', async
   const context = makeBootstrapContext();
   const seen = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.ItemTypes = { getName: (id) => (id === 7 ? 'webpage' : '') };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items }) => {
     seen.push(...items.map((item) => ({ key: item.key, url: item.url, itemType: item.itemType })));
     return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
   };
 
-  await context.PaperReconciler.runHealthScanForItems([
+  await context.Preflight.runHealthScanForItems([
     {
       id: 1,
       key: 'STR',
@@ -1095,7 +1095,7 @@ test('attachment snapshots resolve the attachmentText promise', async () => {
   const context = makeBootstrapContext();
   let seen = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const attachment = {
     id: 20,
@@ -1108,12 +1108,12 @@ test('attachment snapshots resolve the attachmentText promise', async () => {
     getTags: () => []
   };
   context.Zotero.Items = { get: (id) => (id === 20 ? attachment : null) };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items }) => {
     seen = items[0].attachments[0];
     return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
   };
 
-  await context.PaperReconciler.runHealthScanForItems([{
+  await context.Preflight.runHealthScanForItems([{
     id: 10,
     key: 'A',
     libraryID: 1,
@@ -1133,19 +1133,19 @@ test('attachment snapshots resolve the attachmentText promise', async () => {
   assert.equal(seen.attachmentText, undefined);
   assert.deepEqual(
     { ...seen.textSignals },
-    { ...context.PaperReconciler.PaperReconcilerCore.attachmentTextSignals('real extracted text '.repeat(20)) }
+    { ...context.Preflight.PreflightCore.attachmentTextSignals('real extracted text '.repeat(20)) }
   );
   assert.match(seen.textSignals.textFingerprint, /^text:/);
 });
 
 // The getter can extract PDF text on demand (Zotero.PDFWorker.getFullText), so a slow
 // attachment must not stall a whole-library scan. This is the first consumer of the
-// long-standing extensions.paperReconciler.attachmentTextTimeoutMs pref.
+// long-standing extensions.preflight.attachmentTextTimeoutMs pref.
 test('a hanging attachmentText falls back to empty text within the timeout', async () => {
   const context = makeBootstrapContext();
   let seen = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const attachment = {
     id: 21,
@@ -1158,13 +1158,13 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
     getTags: () => []
   };
   context.Zotero.Items = { get: (id) => (id === 21 ? attachment : null) };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async ({ items }) => {
+  context.Preflight.PreflightCore.createHealthScan = async ({ items }) => {
     seen = items[0].attachments[0];
     return { summary: { issueCount: 0, actionCount: 0, byCategory: {} }, actions: [] };
   };
 
-  const options = { ...context.PaperReconciler.readHealthOptions(), attachmentTextTimeoutMs: 20 };
-  const { snapshots } = await context.PaperReconciler.hydrateHealthItems([{
+  const options = { ...context.Preflight.readHealthOptions(), attachmentTextTimeoutMs: 20 };
+  const { snapshots } = await context.Preflight.hydrateHealthItems([{
     id: 11,
     key: 'B',
     libraryID: 1,
@@ -1188,14 +1188,14 @@ test('a hanging attachmentText falls back to empty text within the timeout', asy
 test('runZoteroTransaction waits for a transaction it did not open', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const db = makeZoteroDB();
   context.Zotero.DB = db;
   const foreign = await openForeignTransaction(db);
   const ranIn = [];
 
-  const ours = context.PaperReconciler.runZoteroTransaction(async () => {
+  const ours = context.Preflight.runZoteroTransaction(async () => {
     ranIn.push(db.requireTransaction());
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -1212,7 +1212,7 @@ test('runZoteroTransaction still opens a transaction when none is open', async (
   const context = makeBootstrapContext();
   const calls = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.DB = {
     inTransaction: () => false,
@@ -1222,7 +1222,7 @@ test('runZoteroTransaction still opens a transaction when none is open', async (
     }
   };
 
-  const result = await context.PaperReconciler.runZoteroTransaction(async () => 'done');
+  const result = await context.Preflight.runZoteroTransaction(async () => 'done');
 
   assert.equal(result, 'done');
   assert.deepEqual(calls, ['executeTransaction']);
@@ -1231,7 +1231,7 @@ test('runZoteroTransaction still opens a transaction when none is open', async (
 test('a merge action inside a repair plan does not nest transactions', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   // A nested executeTransaction waits on its own outer transaction (db.js:453), so a merge that
   // opened a second one instead of joining would time out here.
@@ -1239,7 +1239,7 @@ test('a merge action inside a repair plan does not nest transactions', async () 
   context.Zotero.Items = { get: () => null };
   const merged = [];
 
-  const summary = await context.PaperReconciler.applyRepairPlan({
+  const summary = await context.Preflight.applyRepairPlan({
     plan: {
       id: 'scan-nesting',
       scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
@@ -1262,7 +1262,7 @@ test('a merge action inside a repair plan does not nest transactions', async () 
     selectedActionIDs: ['duplicates-1'],
     runtime: {
       getItemByRef: (ref) => ({ key: ref.key, libraryID: 1, id: ref.key === 'A' ? 1 : 2 }),
-      runTx: (fn) => context.PaperReconciler.runZoteroTransaction(fn),
+      runTx: (fn) => context.Preflight.runZoteroTransaction(fn),
       applyMergePlans: async (plans, runtime) => {
         // Reproduces bootstrap's own wiring: the merge helper opens a transaction too.
         await runtime.runTx(async () => { merged.push(plans.length); });
@@ -1280,7 +1280,7 @@ test('a merge action inside a repair plan does not nest transactions', async () 
 test('a repair plan applied while Zotero holds a transaction writes each action in its own', async () => {
   const context = makeZotero10UndoContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const db = context.Zotero.DB;
   const savedIn = [];
@@ -1303,7 +1303,7 @@ test('a repair plan applied while Zotero holds a transaction writes each action 
   });
 
   const foreign = await openForeignTransaction(db);
-  const applying = context.PaperReconciler.applyRepairPlan({
+  const applying = context.Preflight.applyRepairPlan({
     plan: {
       id: 'scan-foreign',
       scope: { kind: 'selection', libraryID: 1, itemCount: 2 },
@@ -1314,8 +1314,8 @@ test('a repair plan applied while Zotero holds a transaction writes each action 
     runtime: {
       getItemByRef: (ref) => items[ref.key],
       resolveField: (_item, field) => field,
-      runTx: (fn) => context.PaperReconciler.runZoteroTransaction(fn),
-      stageUndoAction: (action, actionArgs) => context.PaperReconciler.stageUndoAction(action, actionArgs)
+      runTx: (fn) => context.Preflight.runZoteroTransaction(fn),
+      stageUndoAction: (action, actionArgs) => context.Preflight.stageUndoAction(action, actionArgs)
     }
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -1345,15 +1345,15 @@ test('a failing menu command is reported instead of escaping into Zotero', async
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
-  context.PaperReconciler.onScanSelectedItems = async () => {
+  context.Preflight.onScanSelectedItems = async () => {
     throw new Error('scan exploded');
   };
 
   const registered = context.menuCalls.find((call) => call[0] === 'register')[1];
-  const scanItem = registered.menus[0].menus.find((m) => m.l10nID === 'paper-reconciler-menu-scan-selection');
+  const scanItem = registered.menus[0].menus.find((m) => m.l10nID === 'preflight-menu-scan-selection');
 
   // Must resolve, not reject: Zotero does not catch what a hook throws.
   await scanItem.onCommand();
@@ -1366,15 +1366,15 @@ test('a synchronously throwing menu command also stays contained', async () => {
   const context = makeBootstrapContext();
   const alerts = [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   context.Zotero.alert = (_window, title, message) => alerts.push([title, message]);
-  context.PaperReconciler.onReconcileSelectedItems = () => {
+  context.Preflight.onReconcileSelectedItems = () => {
     throw new Error('sync boom');
   };
 
   const registered = context.menuCalls.find((call) => call[0] === 'register')[1];
-  const item = registered.menus[0].menus.find((m) => m.l10nID === 'paper-reconciler-menu-reconcile-duplicates');
+  const item = registered.menus[0].menus.find((m) => m.l10nID === 'preflight-menu-reconcile-duplicates');
 
   await item.onCommand();
 
@@ -1388,7 +1388,7 @@ test('a synchronously throwing menu command also stays contained', async () => {
 test('shutdown removes every localization link, not just the first', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const links = [{ removed: false }, { removed: false }];
   for (const link of links) link.remove = () => { link.removed = true; };
@@ -1397,7 +1397,7 @@ test('shutdown removes every localization link, not just the first', async () =>
     querySelectorAll: () => links.filter((l) => !l.removed)
   };
 
-  context.PaperReconciler.shutdown();
+  context.Preflight.shutdown();
 
   assert.deepEqual(links.map((l) => l.removed), [true, true]);
 });
@@ -1420,12 +1420,12 @@ test('startup after shutdown leaves exactly one localization link', async () => 
     querySelectorAll: () => present.map(() => ({ remove: () => present.pop() }))
   };
 
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.deepEqual(present, ['paper-reconciler.ftl']);
-  context.PaperReconciler.shutdown();
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.deepEqual(present, ['preflight.ftl']);
+  context.Preflight.shutdown();
   assert.deepEqual(present, []);
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.deepEqual(present, ['paper-reconciler.ftl']);
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.deepEqual(present, ['preflight.ftl']);
 });
 
 // The apply loop's yield is inert unless bootstrap puts the settings in the runtime, so the
@@ -1434,19 +1434,19 @@ test('the apply runtime carries the yield settings', async () => {
   const context = makeBootstrapContext();
   let seen = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+  context.Preflight.PreflightCore.createHealthScan = async () => ({
     summary: { issueCount: 0, actionCount: 1, byCategory: {} },
     actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'x', itemRefs: [], changes: [] }]
   });
-  context.PaperReconciler.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+  context.Preflight.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async ({ runtime }) => {
     seen = runtime;
     return { applied: 1, skipped: 0, failed: 0 };
   };
 
-  await context.PaperReconciler.runHealthScanForSnapshots({
+  await context.Preflight.runHealthScanForSnapshots({
     snapshots: [],
     itemByRef: new Map(),
     scope: { kind: 'selection', libraryID: 1, itemCount: 0 }
@@ -1462,22 +1462,22 @@ test('the e2e driver is handed Services by bootstrap', async () => {
   const context = makeBootstrapContext();
   let passed = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  context.PaperReconciler.startDisposableE2E = (_root, options) => {
+  context.Preflight.startDisposableE2E = (_root, options) => {
     passed = options;
     return true;
   };
 
-  assert.equal(context.PaperReconciler.startDisposableE2EIfRequested(), true);
+  assert.equal(context.Preflight.startDisposableE2EIfRequested(), true);
   assert.ok(passed, 'startDisposableE2E was not called');
   assert.equal(Object.prototype.hasOwnProperty.call(passed, 'services'), true);
 });
 
 // Every core module ends by REPLACING the shared namespace:
-//   root.PaperReconcilerCore = { ...(root.PaperReconcilerCore || {}), ...someApi }
+//   root.PreflightCore = { ...(root.PreflightCore || {}), ...someApi }
 // The final object is complete whichever order they load in, because each rebuild spreads the
-// current value. What is not safe is a CAPTURE: ten files read `root.PaperReconcilerCore` once
+// current value. What is not safe is a CAPTURE: ten files read `root.PreflightCore` once
 // into a `const` at load time (twelve sites), and a capture taken before a later replacement is
 // frozen -- it can never gain anything added afterwards. Today bootstrap's `scripts` order
 // happens to be dependency-correct, so the trap is latent; a reorder, or a core module gaining a
@@ -1491,14 +1491,14 @@ test('a namespace capture taken before a later core module still gains that modu
 
   runSubScript(context, target, 'plugin/core/common.js');
   // This is what every core and runtime module does at load time.
-  const capturedEarly = target.PaperReconcilerCore;
+  const capturedEarly = target.PreflightCore;
   assert.equal(typeof capturedEarly, 'object');
   assert.equal(typeof capturedEarly.isBlank, 'function', 'the capture should see what was loaded before it');
 
   runSubScript(context, target, 'plugin/core/duplicates.js');
 
   assert.equal(
-    target.PaperReconcilerCore,
+    target.PreflightCore,
     capturedEarly,
     'the namespace must keep its object identity, or every earlier capture is silently frozen'
   );
@@ -1549,7 +1549,7 @@ test('no two core modules export the same name into the shared namespace', () =>
 test('startup reports nothing when every required collaborator is wired', async () => {
   const { context, debugLines } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const complaints = debugLines.filter((line) => /wiring/i.test(line));
   assert.deepEqual(complaints, [], `healthy startup must not complain: ${complaints.join(' | ')}`);
@@ -1558,11 +1558,11 @@ test('startup reports nothing when every required collaborator is wired', async 
 test('startup names a module method that never reached the plugin object', async () => {
   const { context, debugLines } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   debugLines.length = 0;
 
-  delete context.PaperReconciler.applyRepairPlan;
-  const report = context.PaperReconciler.verifyModuleWiring();
+  delete context.Preflight.applyRepairPlan;
+  const report = context.Preflight.verifyModuleWiring();
 
   assert.equal(report.ok, false);
   assert.ok(report.missing.includes('applyRepairPlan'), JSON.stringify(report.missing));
@@ -1575,13 +1575,13 @@ test('startup names a module method that never reached the plugin object', async
 test('startup names a core api member that never reached the namespace', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  delete context.PaperReconciler.PaperReconcilerCore.createHealthScan;
-  const report = context.PaperReconciler.verifyModuleWiring();
+  delete context.Preflight.PreflightCore.createHealthScan;
+  const report = context.Preflight.verifyModuleWiring();
 
   assert.equal(report.ok, false);
-  assert.ok(report.missing.includes('PaperReconcilerCore.createHealthScan'), JSON.stringify(report.missing));
+  assert.ok(report.missing.includes('PreflightCore.createHealthScan'), JSON.stringify(report.missing));
 });
 
 // A missing CONSTANT is as fatal as a missing function: `new Set(MERGE_UPDATE_FIELDS)` on
@@ -1591,14 +1591,14 @@ test('startup names a core api member that never reached the namespace', async (
 test('startup names a core api constant that never reached the namespace', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  delete context.PaperReconciler.PaperReconcilerCore.MERGE_UPDATE_FIELDS;
-  const report = context.PaperReconciler.verifyModuleWiring();
+  delete context.Preflight.PreflightCore.MERGE_UPDATE_FIELDS;
+  const report = context.Preflight.verifyModuleWiring();
 
   assert.equal(report.ok, false);
   assert.ok(
-    report.missing.includes('PaperReconcilerCore.MERGE_UPDATE_FIELDS'),
+    report.missing.includes('PreflightCore.MERGE_UPDATE_FIELDS'),
     JSON.stringify(report.missing)
   );
 });
@@ -1606,10 +1606,10 @@ test('startup names a core api constant that never reached the namespace', async
 test('startup reports a missing undo action id', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  context.PaperReconciler.UNDO_ACTION_MERGE_DUPLICATES = '';
-  const report = context.PaperReconciler.verifyModuleWiring();
+  context.Preflight.UNDO_ACTION_MERGE_DUPLICATES = '';
+  const report = context.Preflight.verifyModuleWiring();
 
   assert.equal(report.ok, false);
   assert.ok(report.missing.includes('UNDO_ACTION_MERGE_DUPLICATES'), JSON.stringify(report.missing));
@@ -1618,15 +1618,15 @@ test('startup reports a missing undo action id', async () => {
 test('the whole namespace being absent is reported once, not as every member', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  delete context.PaperReconciler.PaperReconcilerCore;
-  const report = context.PaperReconciler.verifyModuleWiring();
+  delete context.Preflight.PreflightCore;
+  const report = context.Preflight.verifyModuleWiring();
 
   assert.equal(report.ok, false);
-  assert.ok(report.missing.includes('PaperReconcilerCore'));
+  assert.ok(report.missing.includes('PreflightCore'));
   assert.equal(
-    report.missing.some((name) => name.startsWith('PaperReconcilerCore.')),
+    report.missing.some((name) => name.startsWith('PreflightCore.')),
     false,
     'a missing namespace must not also list each of its members'
   );
@@ -1637,11 +1637,11 @@ test('the whole namespace being absent is reported once, not as every member', a
 test('a wiring failure does not stop startup or menu registration', async () => {
   const { context } = wiringContext();
   runScript(context, 'plugin/bootstrap.js');
-  context.PaperReconciler.scripts = [];
+  context.Preflight.scripts = [];
 
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  assert.equal(context.PaperReconciler.initialized, true);
+  assert.equal(context.Preflight.initialized, true);
   assert.ok(
     context.menuCalls.some((call) => call[0] === 'register'),
     'menus must still register when the wiring check fails'
@@ -1656,24 +1656,24 @@ test('a wiring failure does not stop startup or menu registration', async () => 
 //
 //     pref = global ? pref : ZOTERO_CONFIG.PREF_BRANCH + pref;
 //
-// The plugin passed a full 'extensions.paperReconciler.<key>' and no global flag, so every read
-// resolved to 'extensions.zotero.extensions.paperReconciler.<key>'. Meanwhile plugin/prefs.js
+// The plugin passed a full 'extensions.preflight.<key>' and no global flag, so every read
+// resolved to 'extensions.zotero.extensions.preflight.<key>'. Meanwhile plugin/prefs.js
 // declares its defaults at the full key -- Zotero.Plugins.setDefaultPrefs loads a plugin's
 // prefs.js against Services.prefs.getDefaultBranch("") (plugins.js:508), the ROOT branch -- and
 // every input in preferences.xhtml binds the same full key.
 //
 // Measured in Zotero 10 on a disposable profile with both candidates set:
 //
-//     extensions.paperReconciler.duplicateThreshold                   = 42   <- pane, prefs.js
-//     extensions.zotero.extensions.paperReconciler.duplicateThreshold = 77
+//     extensions.preflight.duplicateThreshold                   = 42   <- pane, prefs.js
+//     extensions.zotero.extensions.preflight.duplicateThreshold = 77
 //     the plugin read                                                   77
 //
 // Nothing caught it because the test fake was a plain lookup on the unprefixed string, modelling
 // every call as though it passed global:true. The fake is faithful now, which is what lets these
 // assertions mean anything.
 
-const PANE_KEY = 'extensions.paperReconciler.duplicateThreshold';
-const WRONG_KEY = 'extensions.zotero.extensions.paperReconciler.duplicateThreshold';
+const PANE_KEY = 'extensions.preflight.duplicateThreshold';
+const WRONG_KEY = 'extensions.zotero.extensions.preflight.duplicateThreshold';
 
 test('a preference is read from the key the pane writes and prefs.js declares', () => {
   const plugin = contextWithPrefs({ [PANE_KEY]: 42 });
@@ -1701,8 +1701,8 @@ test('CONTROL: an unset preference still falls back', () => {
 
 test('booleans and strings come through the same branch', () => {
   const plugin = contextWithPrefs({
-    'extensions.paperReconciler.showReplacementMetadata': true,
-    'extensions.paperReconciler.scanScopeDefault': 'library'
+    'extensions.preflight.showReplacementMetadata': true,
+    'extensions.preflight.scanScopeDefault': 'library'
   });
   assert.equal(plugin.getBooleanPref('showReplacementMetadata', false), true);
   assert.equal(plugin.getPref('scanScopeDefault', 'selection'), 'library');
@@ -1712,21 +1712,21 @@ test('booleans and strings come through the same branch', () => {
 // reach it rather than inferring it from the pane.
 test('every preference readHealthOptions names reaches the scan', () => {
   const stored = {
-    'extensions.paperReconciler.duplicateThreshold': 11,
-    'extensions.paperReconciler.maxDuplicateBucketSize': 12,
-    'extensions.paperReconciler.weightDoi': 13,
-    'extensions.paperReconciler.weightArxivId': 14,
-    'extensions.paperReconciler.weightTitle': 15,
-    'extensions.paperReconciler.weightYear': 16,
-    'extensions.paperReconciler.weightAbstract': 17,
-    'extensions.paperReconciler.requestTimeoutMs': 18,
-    'extensions.paperReconciler.attachmentTextTimeoutMs': 19,
-    'extensions.paperReconciler.scanBatchSize': 20,
-    'extensions.paperReconciler.scanYieldEvery': 21,
-    'extensions.paperReconciler.maxPreviewIssues': 22,
-    'extensions.paperReconciler.maxPreviewActions': 23,
-    'extensions.paperReconciler.showReplacementMetadata': true,
-    'extensions.paperReconciler.keptRecord': 'earliestAdded'
+    'extensions.preflight.duplicateThreshold': 11,
+    'extensions.preflight.maxDuplicateBucketSize': 12,
+    'extensions.preflight.weightDoi': 13,
+    'extensions.preflight.weightArxivId': 14,
+    'extensions.preflight.weightTitle': 15,
+    'extensions.preflight.weightYear': 16,
+    'extensions.preflight.weightAbstract': 17,
+    'extensions.preflight.requestTimeoutMs': 18,
+    'extensions.preflight.attachmentTextTimeoutMs': 19,
+    'extensions.preflight.scanBatchSize': 20,
+    'extensions.preflight.scanYieldEvery': 21,
+    'extensions.preflight.maxPreviewIssues': 22,
+    'extensions.preflight.maxPreviewActions': 23,
+    'extensions.preflight.showReplacementMetadata': true,
+    'extensions.preflight.keptRecord': 'earliestAdded'
   };
   const options = contextWithPrefs(stored).readHealthOptions();
 
@@ -1753,7 +1753,7 @@ test('the scan is given Zotero\'s own attachment titles, localised', () => {
   const strings = { 'file-type-pdf': 'PDF', 'attachment.fullText': 'Volltext', 'attachment.submittedVersion': 'Eingereichte Version' };
   context.Zotero.getString = (id) => strings[id];
   runScript(context, 'plugin/bootstrap.js');
-  const titles = context.PaperReconciler.readHealthOptions().attachmentStageTitles;
+  const titles = context.Preflight.readHealthOptions().attachmentStageTitles;
   assert.deepEqual({ generic: [...titles.generic], submitted: titles.submitted }, { generic: ['PDF', 'Volltext', 'Full Text PDF'], submitted: 'Eingereichte Version' });
 });
 
@@ -1765,35 +1765,35 @@ test('CONTROL: a Zotero without Prefs at all still yields the fallbacks', () => 
   const context = makeBootstrapContext();
   delete context.Zotero.Prefs;
   runScript(context, 'plugin/bootstrap.js');
-  assert.equal(context.PaperReconciler.getNumericPref('duplicateThreshold', 10), 10);
+  assert.equal(context.Preflight.getNumericPref('duplicateThreshold', 10), 10);
 });
 
 test('CONTROL: a Prefs.get that throws yields the fallback rather than breaking the scan', () => {
   const context = makeBootstrapContext();
   context.Zotero.Prefs = { get() { throw new Error('pref service unavailable'); } };
   runScript(context, 'plugin/bootstrap.js');
-  assert.equal(context.PaperReconciler.getNumericPref('duplicateThreshold', 10), 10);
+  assert.equal(context.Preflight.getNumericPref('duplicateThreshold', 10), 10);
 });
 
 // ------------------------------------------------------- declined findings, end to end
 
 test('dismissing a finding records it, and the next scan does not offer it', async () => {
   const { context, files } = contextWithDeclinedStore();
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const shown = [];
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
-  context.PaperReconciler.openRepairPlanDialog = async (plan) => {
+  context.Preflight.PreflightCore.createHealthScan = async () => scannedPlan();
+  context.Preflight.openRepairPlanDialog = async (plan) => {
     shown.push(plan.actions.map((action) => action.id));
     return { selected: [], dismissed: [DECLINABLE_ACTION.id] };
   };
-  context.PaperReconciler.applyRepairPlan = async () => { throw new Error('nothing was selected'); };
+  context.Preflight.applyRepairPlan = async () => { throw new Error('nothing was selected'); };
 
-  const first = await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  const first = await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.equal(first, null, 'dismissing applies nothing');
   assert.equal(Object.keys(files).length, 1, 'the dismissal was written');
 
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.deepEqual([...shown[0]], [DECLINABLE_ACTION.id], 'offered the first time');
   // The promise declining makes is that a dismissed finding is not OFFERED again, and it is not: the
   // second scan's plan is empty.
@@ -1810,23 +1810,23 @@ test('dismissing a finding records it, and the next scan does not offer it', asy
 // The whole reason the key is not the action id.
 test('a changed proposal about the same field is asked again', async () => {
   const { context } = contextWithDeclinedStore();
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const shown = [];
   let doi = '10.1/x';
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => {
+  context.Preflight.PreflightCore.createHealthScan = async () => {
     const plan = scannedPlan();
     plan.actions[0].changes[0].fields.DOI = doi;
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async (plan) => {
+  context.Preflight.openRepairPlanDialog = async (plan) => {
     shown.push(plan.actions.length);
     return { selected: [], dismissed: plan.actions.map((action) => action.id) };
   };
 
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   doi = '10.1/y';
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.deepEqual(shown, [1, 1], 'a different value is a new question, not a silenced one');
 });
 
@@ -1836,24 +1836,24 @@ test('CONTROL: an unreadable store shows every finding rather than none', async 
   context.IOUtils = { async readUTF8() { throw new Error('EACCES'); }, async writeUTF8() {}, async makeDirectory() {} };
   context.Zotero.DataDirectory = { dir: '/data' };
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   let offered = null;
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
-  context.PaperReconciler.openRepairPlanDialog = async (plan) => { offered = plan.actions.length; return { selected: [], dismissed: [] }; };
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  context.Preflight.PreflightCore.createHealthScan = async () => scannedPlan();
+  context.Preflight.openRepairPlanDialog = async (plan) => { offered = plan.actions.length; return { selected: [], dismissed: [] }; };
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.equal(offered, 1);
 });
 
 test('CONTROL: applying without dismissing records nothing', async () => {
   const { context, files } = contextWithDeclinedStore();
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scannedPlan();
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: [DECLINABLE_ACTION.id], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
+  context.Preflight.PreflightCore.createHealthScan = async () => scannedPlan();
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: [DECLINABLE_ACTION.id], dismissed: [] });
+  context.Preflight.applyRepairPlan = async () => ({ applied: 1, skipped: 0, failed: 0, results: [] });
 
-  await context.PaperReconciler.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
+  await context.Preflight.runHealthScanForSnapshots({ snapshots: [], itemByRef: new Map(), scope: { kind: 'selection', libraryID: 1 } });
   assert.deepEqual(Object.keys(files), [], 'unticking is not declining, and neither is applying');
 });
 
@@ -1868,11 +1868,11 @@ test('CONTROL: applying without dismissing records nothing', async () => {
 test('bootstrap builds an item-type schema that computes the conversion from the host', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  const schema = context.PaperReconciler.itemTypeSchema();
+  const schema = context.Preflight.itemTypeSchema();
   assert.ok(schema, 'the host can answer, so a schema must be built');
-  const plan = context.PaperReconciler.PaperReconcilerCore.typeChangeFieldPlan('preprint', 'journalArticle', schema);
+  const plan = context.Preflight.PreflightCore.typeChangeFieldPlan('preprint', 'journalArticle', schema);
   // Spread before comparing: the plan is built inside the vm context, so its arrays and objects
   // carry that realm's prototypes and deepStrictEqual rejects them on identity alone.
   assert.deepEqual([...plan.dropped], ['genre', 'archiveID', 'seriesNumber']);
@@ -1884,8 +1884,8 @@ test('bootstrap builds an item-type schema that computes the conversion from the
 test('CONTROL: a host that cannot answer yields no schema rather than a guess', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.equal(context.PaperReconciler.itemTypeSchema(), null);
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.equal(context.Preflight.itemTypeSchema(), null);
 });
 
 test('CONTROL: a host whose schema answers nothing useful yields no schema', async () => {
@@ -1893,8 +1893,8 @@ test('CONTROL: a host whose schema answers nothing useful yields no schema', asy
   // Every call works and every answer is empty -- the probe is what catches this.
   context.Zotero.ItemFields.getItemTypeFields = () => [];
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
-  assert.equal(context.PaperReconciler.itemTypeSchema(), null);
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
+  assert.equal(context.Preflight.itemTypeSchema(), null);
 });
 
 // The conversion is planned on the OpenAlex path, because that is where published-venue evidence
@@ -1904,7 +1904,7 @@ test('CONTROL: a host whose schema answers nothing useful yields no schema', asy
 test('the OpenAlex preview runtime is handed the schema and the type resolver', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   let seen = null;
   const plan = {
@@ -1915,16 +1915,16 @@ test('the OpenAlex preview runtime is handed the schema and the type resolver', 
     actions: []
   };
   context.Zotero.getActiveZoteroPane = () => ({ getSelectedItems: () => [{ key: 'A', libraryID: 1, itemTypeID: 38 }] });
-  context.PaperReconciler.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
+  context.Preflight.createOpenAlexUpdateRepairPlan = async (_items, runtime) => {
     seen = runtime;
     return plan;
   };
-  context.PaperReconciler.openRepairPlanDialog = async () => ({ selected: [], dismissed: [] });
+  context.Preflight.openRepairPlanDialog = async () => ({ selected: [], dismissed: [] });
 
-  await context.PaperReconciler.onUpdateSelectedItemsFromOpenAlex();
+  await context.Preflight.onUpdateSelectedItemsFromOpenAlex();
 
   assert.ok(seen, 'createOpenAlexUpdateRepairPlan was not called');
-  assert.equal(context.PaperReconciler.PaperReconcilerCore.isTypeChangeSchema(seen.itemTypeSchema), true);
+  assert.equal(context.Preflight.PreflightCore.isTypeChangeSchema(seen.itemTypeSchema), true);
   assert.equal(typeof seen.resolveItemTypeID, 'function');
   assert.equal(seen.resolveItemTypeID('journalArticle'), 11);
   assert.equal(seen.resolveItemTypeID('notAType'), null);
@@ -1935,21 +1935,21 @@ test('the OpenAlex preview runtime is handed the schema and the type resolver', 
 test('the health apply runtime can resolve an item type to the id Zotero wants', async () => {
   const context = withItemTypeSchema(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   let seen = null;
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+  context.Preflight.PreflightCore.createHealthScan = async () => ({
     summary: { issueCount: 0, actionCount: 1, byCategory: {} },
     issues: [],
     actions: [{ id: 'a1', category: 'metadata', risk: 'review', label: 'x', itemRefs: [], changes: [] }]
   });
-  context.PaperReconciler.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+  context.Preflight.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async ({ runtime }) => {
     seen = runtime;
     return { applied: 1, skipped: 0, failed: 0 };
   };
 
-  await context.PaperReconciler.runHealthScanForSnapshots({
+  await context.Preflight.runHealthScanForSnapshots({
     snapshots: [],
     itemByRef: new Map(),
     scope: { kind: 'selection', libraryID: 1, itemCount: 0 }
@@ -1967,13 +1967,13 @@ test('the health apply runtime can resolve an item type to the id Zotero wants',
 test('a venue held under another field name reaches the snapshot', async () => {
   const context = withVenueFields(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
-  assert.equal(context.PaperReconciler.safeGetVenue(item), 'Proceedings of Everything');
-  assert.equal(context.PaperReconciler.venueFieldFor(item), 'proceedingsTitle');
+  assert.equal(context.Preflight.safeGetVenue(item), 'Proceedings of Everything');
+  assert.equal(context.Preflight.venueFieldFor(item), 'proceedingsTitle');
 
-  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const snapshot = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(snapshot.publicationTitle, 'Proceedings of Everything');
   assert.equal(snapshot.venueField, 'proceedingsTitle');
 });
@@ -1988,10 +1988,10 @@ test('CONTROL: the same item reads blank without the base mapping', () => {
 test('a type whose venue is literally publicationTitle is unaffected', async () => {
   const context = withVenueFields(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = venueItem({ itemTypeID: 11, venue: 'Nature', venueFieldName: 'publicationTitle' });
-  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const snapshot = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(snapshot.publicationTitle, 'Nature');
   assert.equal(snapshot.venueField, 'publicationTitle');
 });
@@ -1999,10 +1999,10 @@ test('a type whose venue is literally publicationTitle is unaffected', async () 
 test('a type with no venue field says so, rather than saying nothing', async () => {
   const context = withVenueFields(makeBootstrapContext());
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { key: 'A', libraryID: 1, itemTypeID: 2, itemType: 'book', getField: () => '', getAttachments: () => [] };
-  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const snapshot = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(snapshot.venueField, '', 'the empty string is the answer "this type has no venue"');
 });
 
@@ -2011,10 +2011,10 @@ test('a type with no venue field says so, rather than saying nothing', async () 
 test('CONTROL: a host that cannot answer leaves venueField empty', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = venueItem({ itemTypeID: 32, venue: 'Proceedings of Everything', venueFieldName: 'proceedingsTitle' });
-  assert.equal(context.PaperReconciler.venueFieldFor(item), '');
+  assert.equal(context.Preflight.venueFieldFor(item), '');
 });
 
 // ------------------------------------------------------------- the native citation key field
@@ -2026,11 +2026,11 @@ test('CONTROL: a host that cannot answer leaves venueField empty', async () => {
 test('the native citation key reaches the snapshot', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const fields = { title: 'A paper', citationKey: 'smithDeepLearning2024', extra: '' };
   const item = { key: 'A', libraryID: 1, itemTypeID: 11, getField: (field) => fields[field] || '', getAttachments: () => [] };
-  const snapshot = await context.PaperReconciler.zoteroItemToHealthSnapshot(item, new Map(), {});
+  const snapshot = await context.Preflight.zoteroItemToHealthSnapshot(item, new Map(), {});
   assert.equal(snapshot.citationKey, 'smithDeepLearning2024');
   assert.equal(snapshot.extra, '', 'the key is not copied into Extra on the way');
 });
@@ -2040,25 +2040,25 @@ test('the native citation key reaches the snapshot', async () => {
 test('the scan command applies through repairApplyRuntime, looking items up in the scan\'s map', async () => {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
   const item = { id: 7, key: 'A' };
-  const itemByRef = new Map([[context.PaperReconciler.PaperReconcilerCore.itemRefKey({ libraryID: 1, key: 'A' }), item]]);
+  const itemByRef = new Map([[context.Preflight.PreflightCore.itemRefKey({ libraryID: 1, key: 'A' }), item]]);
   let lookup = null;
   let seen = null;
   const marker = { marker: true };
-  context.PaperReconciler.repairApplyRuntime = (getItemByRef) => { lookup = getItemByRef; return marker; };
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => ({
+  context.Preflight.repairApplyRuntime = (getItemByRef) => { lookup = getItemByRef; return marker; };
+  context.Preflight.PreflightCore.createHealthScan = async () => ({
     summary: { issueCount: 0, actionCount: 1, byCategory: {} },
     actions: [{ id: 'a1', category: 'metadata', risk: 'safe', label: 'x', itemRefs: [], changes: [] }]
   });
-  context.PaperReconciler.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
-  context.PaperReconciler.applyRepairPlan = async ({ runtime }) => {
+  context.Preflight.selectRepairActions = async () => ({ selected: ['a1'], dismissed: [] });
+  context.Preflight.applyRepairPlan = async ({ runtime }) => {
     seen = runtime;
     return { applied: 1, skipped: 0, failed: 0 };
   };
 
-  await context.PaperReconciler.runHealthScanForSnapshots({
+  await context.Preflight.runHealthScanForSnapshots({
     snapshots: [],
     itemByRef,
     scope: { kind: 'library', libraryID: 1, itemCount: 0 }
@@ -2079,14 +2079,14 @@ test('the benchmark driver is handed Services by bootstrap', async () => {
   const context = makeBootstrapContext();
   let passed = null;
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
 
-  context.PaperReconciler.startDisposableBench = (_root, options) => {
+  context.Preflight.startDisposableBench = (_root, options) => {
     passed = options;
     return true;
   };
 
-  assert.equal(context.PaperReconciler.startDisposableBenchIfRequested(), true);
+  assert.equal(context.Preflight.startDisposableBenchIfRequested(), true);
   assert.ok(passed, 'startDisposableBench was not called');
   assert.equal(Object.prototype.hasOwnProperty.call(passed, 'services'), true);
 });

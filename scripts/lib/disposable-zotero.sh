@@ -83,7 +83,7 @@ pr_refuse_if_zotero_running() {
 pr_install_xpi() {
   local version xpi addon_id
   version="$(node -p "require('./package.json').version")"
-  xpi="${DIST_DIR:-dist}/paper-reconciler-${version}.xpi"
+  xpi="${DIST_DIR:-dist}/zotero-preflight-${version}.xpi"
   bash scripts/package-xpi.sh >/dev/null
   mkdir -p "$ZOTERO_PROFILE/extensions" "$zotero_data_dir"
   # Zotero loads a profile extension from a file named after the add-on id, so this name is not

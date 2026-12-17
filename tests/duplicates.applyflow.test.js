@@ -256,7 +256,7 @@ test('applyMergePlans stages exactly one undo action for the whole merge inside 
   // every item the merge wrote: two survivors plus two trashed duplicates.
   assert.deepEqual(calls.filter((call) => call[0] !== 'set' && call[0] !== 'save'), [
     ['tx:start'],
-    ['stage', 'paper-reconciler-undo-merge-duplicates', { count: 4 }],
+    ['stage', 'preflight-undo-merge-duplicates', { count: 4 }],
     ['tx:end']
   ]);
 });
@@ -301,7 +301,7 @@ test('applyMergePlans counts reparented children and the trashed duplicate recor
   });
 
   // survivor A, children ATT and NOTE, trashed duplicate B
-  assert.deepEqual(staged, [['paper-reconciler-undo-merge-duplicates', { count: 4 }]]);
+  assert.deepEqual(staged, [['preflight-undo-merge-duplicates', { count: 4 }]]);
 });
 
 test('applyMergePlans stages nothing when a plan is rejected before writing', async () => {

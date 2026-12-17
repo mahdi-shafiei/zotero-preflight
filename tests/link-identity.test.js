@@ -119,5 +119,5 @@ test('the module works with only the modules Zotero has loaded before it', () =>
   for (const script of ['common', 'preprints', 'openalex', 'arxiv', 'duplicates', 'link-identity']) {
     runSubScript(context, target, `plugin/core/${script}.js`);
   }
-  assert.equal(target.PaperReconcilerCore.linkConflicts(EYGFAKE2).length, 1);
+  assert.equal(target.PreflightCore.linkConflicts(EYGFAKE2).length, 1);
 });

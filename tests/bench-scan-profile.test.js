@@ -49,7 +49,7 @@ function profiledPlugin({
       }
       return { snapshots: ids.map((id) => ({ id, attachments: snaps })), itemByRef: new Map() };
     },
-    PaperReconcilerCore: {
+    PreflightCore: {
       createHealthScan: async ({ options }) => {
         for (const [phase, ms] of yields) { c.advance(ms); await options.onYield(10, phase); }
         c.advance(scanTailMs);

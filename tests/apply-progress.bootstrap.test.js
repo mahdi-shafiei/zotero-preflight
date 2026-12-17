@@ -51,12 +51,12 @@ function plan() {
 async function scanAndApply({ onSave, scanned = plan } = {}) {
   const context = makeBootstrapContext();
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   context.Zotero.alert = () => {};
   const items = new Map(['A', 'B', 'C'].map((key) => [`1:${key}`, item(key, (savedKey) => onSave?.(savedKey, context))]));
-  context.PaperReconciler.PaperReconcilerCore.createHealthScan = async () => scanned();
-  context.PaperReconciler.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
-  const summary = await context.PaperReconciler.runHealthScanForSnapshots({
+  context.Preflight.PreflightCore.createHealthScan = async () => scanned();
+  context.Preflight.selectRepairActions = async (scanned) => ({ selected: scanned.actions.map((action) => action.id), dismissed: [] });
+  const summary = await context.Preflight.runHealthScanForSnapshots({
     snapshots: [],
     itemByRef: items,
     scope: { kind: 'selection', libraryID: 1, itemCount: 3 }

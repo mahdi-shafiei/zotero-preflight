@@ -115,7 +115,7 @@ test('the undo entry counts only the items actually written', async () => {
   // the undo must describe the one item that was written, never the two the plan proposed. This is
   // a sharper probe than asserting nothing is staged, because a broken filter shows up here as
   // `count: 2` even if every other assertion were somehow satisfied.
-  assert.deepEqual(staged, [['paper-reconciler-undo-repair-metadata', { count: 1 }]]);
+  assert.deepEqual(staged, [['preflight-undo-repair-metadata', { count: 1 }]]);
 });
 
 test('selecting nothing writes nothing, whatever the plan proposes', async () => {

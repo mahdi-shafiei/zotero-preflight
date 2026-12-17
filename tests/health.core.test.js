@@ -92,7 +92,7 @@ test('createHealthScan reports metadata, tag, citation-key, duplicate, attachmen
   const longText = 'A paper about content duplicate detection. '.repeat(10);
   const plan = await createHealthScan({
     scope: { kind: 'selection', libraryID: 1 },
-    options: { reviewCollectionName: 'Paper Reconciler Review' },
+    options: { reviewCollectionName: 'Preflight Review' },
     items: [
       {
         key: 'A',
@@ -245,7 +245,7 @@ test('organization health reports import-inbox candidates', async () => {
   });
 
   assert.ok(plan.issues.some((issue) => issue.category === 'organization' && /import inbox/i.test(issue.title)));
-  assert.ok(plan.actions.some((action) => action.changes.some((change) => change.kind === 'addTags' && change.tags.includes('Paper Reconciler Review'))));
+  assert.ok(plan.actions.some((action) => action.changes.some((change) => change.kind === 'addTags' && change.tags.includes('Preflight Review'))));
 });
 
 test('createHealthScan yields during large scans without dropping issues', async () => {

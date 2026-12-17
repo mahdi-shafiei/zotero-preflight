@@ -7,20 +7,20 @@ cd "$repo_root"
 source scripts/lib/disposable-zotero.sh
 
 : "${ZOTERO_BIN:?Set ZOTERO_BIN to a Zotero 10 executable for the e2e test}"
-: "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable paper-reconciler-e2e profile directory}"
+: "${ZOTERO_PROFILE:?Set ZOTERO_PROFILE to an empty disposable preflight-e2e profile directory}"
 
-pr_prepare_disposable_profile paper-reconciler-e2e
+pr_prepare_disposable_profile preflight-e2e
 
 timeout_seconds="${ZOTERO_E2E_TIMEOUT:-45}"
-log_path="${ZOTERO_E2E_LOG:-$ZOTERO_PROFILE/paper-reconciler-zotero-e2e.log}"
-result_path="${PAPER_RECONCILER_E2E_RESULT:-$ZOTERO_PROFILE/paper-reconciler-zotero-e2e-result.json}"
+log_path="${ZOTERO_E2E_LOG:-$ZOTERO_PROFILE/preflight-zotero-e2e.log}"
+result_path="${PREFLIGHT_E2E_RESULT:-$ZOTERO_PROFILE/preflight-zotero-e2e-result.json}"
 
-export PAPER_RECONCILER_E2E=1
-export PAPER_RECONCILER_E2E_PROFILE="$ZOTERO_PROFILE"
-export PAPER_RECONCILER_E2E_DATA_DIR="$zotero_data_dir"
-export PAPER_RECONCILER_E2E_RESULT="$result_path"
+export PREFLIGHT_E2E=1
+export PREFLIGHT_E2E_PROFILE="$ZOTERO_PROFILE"
+export PREFLIGHT_E2E_DATA_DIR="$zotero_data_dir"
+export PREFLIGHT_E2E_RESULT="$result_path"
 
-# PAPER_RECONCILER_E2E_RESULT may name a file outside the empty profile, where an earlier run's
+# PREFLIGHT_E2E_RESULT may name a file outside the empty profile, where an earlier run's
 # passing result can still sit. Removed before the launch, so the result read below is this one's.
 rm -f -- "$result_path"
 
@@ -38,7 +38,7 @@ if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
 fi
 
 if [[ ! -f "$result_path" ]]; then
-  echo "Paper Reconciler E2E result was not written: $result_path" >&2
+  echo "Preflight E2E result was not written: $result_path" >&2
   tail -100 "$log_path" >&2 || true
   exit 1
 fi

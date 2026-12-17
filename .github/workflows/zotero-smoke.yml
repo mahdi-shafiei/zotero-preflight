@@ -46,7 +46,7 @@ jobs:
       - name: Create disposable Zotero profile
         id: profile
         run: |
-          profile="$(mktemp -d "${RUNNER_TEMP:-/tmp}/paper-reconciler-smoke.XXXXXX")"
+          profile="$(mktemp -d "${RUNNER_TEMP:-/tmp}/preflight-smoke.XXXXXX")"
           echo "path=$profile" >> "$GITHUB_OUTPUT"
       - name: Build XPI
         run: npm run package:xpi
@@ -56,13 +56,13 @@ jobs:
         run: bash scripts/smoke-zotero.sh
         env:
           ZOTERO_PROFILE: ${{ steps.profile.outputs.path }}
-          ZOTERO_SMOKE_LOG: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log
+          ZOTERO_SMOKE_LOG: ${{ runner.temp }}/preflight-zotero-smoke.log
           ZOTERO_SMOKE_TIMEOUT: 90
       - name: Upload Zotero smoke log
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: zotero-smoke-log
-          path: ${{ runner.temp }}/paper-reconciler-zotero-smoke.log
+          path: ${{ runner.temp }}/preflight-zotero-smoke.log
           if-no-files-found: ignore
           retention-days: 7

@@ -1,6 +1,6 @@
-# Setting up Paper Reconciler
+# Setting up Preflight
 
-Paper Reconciler is a Zotero 10 plugin. This guide gets the plugin file, installs it, and shows
+Preflight is a Zotero 10 plugin. This guide gets the plugin file, installs it, and shows
 where its settings are. To use it once it is installed, see the [usage guide](usage.md).
 
 Nothing in this guide touches your library. Installing the plugin adds a menu and a settings pane;
@@ -13,16 +13,16 @@ The plugin is one `.xpi` file. Download it from a release, or build it from sour
 
 ### Download it from a release
 
-Each release carries the plugin as `paper-reconciler.xpi`. Download it from the
-[latest release](https://github.com/mahdi-shafiei/paper-reconciler/releases/latest/download/paper-reconciler.xpi).
+Each release carries the plugin as `zotero-preflight.xpi`. Download it from the
+[latest release](https://github.com/mahdi-shafiei/zotero-preflight/releases/latest/download/zotero-preflight.xpi).
 In Firefox, right-click the link and choose **Save Link As…**; a plain click makes Firefox try to
 install the file as a Firefox add-on.
 
 Releases from v0.2.0 on are for Zotero 10; v0.1.1 is the last release for Zotero 9.
 
-To check a download, take `paper-reconciler-<version>.xpi` and its `.sha256` file from the same
-release into one folder and run `sha256sum -c paper-reconciler-<version>.xpi.sha256` there.
-`paper-reconciler.xpi` is the same file under a fixed name.
+To check a download, take `zotero-preflight-<version>.xpi` and its `.sha256` file from the same
+release into one folder and run `sha256sum -c zotero-preflight-<version>.xpi.sha256` there.
+`zotero-preflight.xpi` is the same file under a fixed name.
 
 ### Build it from source
 
@@ -36,14 +36,14 @@ This writes four files to `dist/`:
 
 | file | what it is |
 | --- | --- |
-| `paper-reconciler-<version>.xpi` | the plugin, built from `plugin/` |
-| `paper-reconciler.xpi` | the same file under a fixed name, for the latest-release download link |
-| `paper-reconciler-<version>.xpi.sha256` | its checksum |
+| `zotero-preflight-<version>.xpi` | the plugin, built from `plugin/` |
+| `zotero-preflight.xpi` | the same file under a fixed name, for the latest-release download link |
+| `zotero-preflight-<version>.xpi.sha256` | its checksum |
 | `update.json` | the manifest Zotero reads to update the plugin |
 
 To check the built file rather than the source, run the artefact check. It confirms that the
 required files are inside the XPI, that nothing from `tests/` leaked in, that the checksum and the
-update manifest match, and that `paper-reconciler.xpi` is the same file:
+update manifest match, and that `zotero-preflight.xpi` is the same file:
 
 ```bash
 bash scripts/verify-xpi.sh
@@ -62,21 +62,21 @@ In the Plugins Manager, open the gear menu and choose **Install Plugin From File
 
 ![The Plugins Manager's gear menu with Install Plugin From File highlighted](images/setup-install-from-file.png)
 
-Paper Reconciler is then listed under **Enabled**.
+Preflight is then listed under **Enabled**.
 
-![Paper Reconciler listed as an enabled plugin](images/setup-plugin-enabled.png)
+![Preflight listed as an enabled plugin](images/setup-plugin-enabled.png)
 
 The plugin's commands are in the item context menu: right-click any record and open
-**Paper Reconciler**. The [usage guide](usage.md) walks through each one.
+**Preflight**. The [usage guide](usage.md) walks through each one.
 
 ## 3. Find its settings
 
-Open **Edit → Settings** (**Zotero → Settings** on macOS) and choose **Paper Reconciler** at the
+Open **Edit → Settings** (**Zotero → Settings** on macOS) and choose **Preflight** at the
 bottom of the list.
 
 ![The Edit menu with Settings highlighted](images/setup-edit-settings.png)
 
-![The Paper Reconciler settings pane](images/setup-settings-pane.png)
+![The Preflight settings pane](images/setup-settings-pane.png)
 
 The defaults suit most libraries. Every setting below is declared in `plugin/prefs.js`, shown by
 `plugin/preferences.xhtml`, and read by `plugin/bootstrap.js` when a command runs. A change

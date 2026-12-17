@@ -32,7 +32,7 @@ function makeZoteroItem(key, { libraryID = 1, collections = [] } = {}, calls = [
   return item;
 }
 
-function reviewPlan(refs, collectionName = 'Paper Reconciler Review') {
+function reviewPlan(refs, collectionName = 'Preflight Review') {
   return {
     id: 'scan-review',
     scope: { kind: 'selection', libraryID: 1, itemCount: refs.length },
@@ -126,7 +126,7 @@ test('a collection lookup that answers nothing fails the action rather than writ
 
   assert.equal(summary.applied, 0);
   assert.equal(summary.failed, 1);
-  assert.match(summary.results[0].error, /Paper Reconciler Review/);
+  assert.match(summary.results[0].error, /Preflight Review/);
   assert.deepEqual(item.getCollections(), []);
 });
 
@@ -164,20 +164,20 @@ async function startedContext(existing = [], { makeContext = makeBootstrapContex
   const context = makeContext();
   const collections = withCollections(context, existing);
   runScript(context, 'plugin/bootstrap.js');
-  await context.PaperReconciler.startup({ id: context.addonID, rootURI: context.rootURI });
+  await context.Preflight.startup({ id: context.addonID, rootURI: context.rootURI });
   return { context, collections };
 }
 
 test('the lookup returns the top-level collection of that name in that library', async () => {
   const { context, collections } = await startedContext([
-    { id: 1, name: 'Paper Reconciler Review', libraryID: 2 },
-    { id: 2, name: 'Paper Reconciler Review', libraryID: 1, parentKey: 'PARENT' },
-    { id: 3, name: 'Paper Reconciler Review', libraryID: 1, deleted: true },
-    { id: 4, name: 'paper reconciler review', libraryID: 1 },
-    { id: 5, name: 'Paper Reconciler Review', libraryID: 1 }
+    { id: 1, name: 'Preflight Review', libraryID: 2 },
+    { id: 2, name: 'Preflight Review', libraryID: 1, parentKey: 'PARENT' },
+    { id: 3, name: 'Preflight Review', libraryID: 1, deleted: true },
+    { id: 4, name: 'preflight review', libraryID: 1 },
+    { id: 5, name: 'Preflight Review', libraryID: 1 }
   ]);
 
-  const found = await context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review');
+  const found = await context.Preflight.findOrCreateCollection(1, 'Preflight Review');
 
   assert.equal(found.id, 5);
   assert.equal(collections.created.length, 0);
@@ -185,15 +185,15 @@ test('the lookup returns the top-level collection of that name in that library',
 
 test('the lookup creates the collection in the item library when there is none', async () => {
   const { context, collections } = await startedContext([
-    { id: 1, name: 'Paper Reconciler Review', libraryID: 2 }
+    { id: 1, name: 'Preflight Review', libraryID: 2 }
   ]);
 
-  const created = await context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review');
+  const created = await context.Preflight.findOrCreateCollection(1, 'Preflight Review');
 
   assert.equal(collections.created.length, 1);
   assert.equal(created.id, 1000);
   assert.equal(created.libraryID, 1);
-  assert.equal(created.name, 'Paper Reconciler Review');
+  assert.equal(created.name, 'Preflight Review');
   assert.equal(created.parentKey, false);
 });
 
@@ -204,8 +204,8 @@ test('the lookup creates the collection in the item library when there is none',
 test('a collection the lookup creates inside a transaction is staged for Undo as a creation', async () => {
   const { context, collections } = await startedContext([], { makeContext: makeZotero10UndoContext });
 
-  const created = await context.PaperReconciler.runZoteroTransaction(
-    () => context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review')
+  const created = await context.Preflight.runZoteroTransaction(
+    () => context.Preflight.findOrCreateCollection(1, 'Preflight Review')
   );
 
   assert.equal(collections.created.length, 1);
@@ -216,10 +216,10 @@ test('a collection the lookup creates inside a transaction is staged for Undo as
 
 // A collection that already existed is not the action's to take back: Undo leaves it where it was.
 test('a collection the lookup finds is not staged for Undo', async () => {
-  const { context } = await startedContext([{ id: 5, name: 'Paper Reconciler Review', libraryID: 1 }], { makeContext: makeZotero10UndoContext });
+  const { context } = await startedContext([{ id: 5, name: 'Preflight Review', libraryID: 1 }], { makeContext: makeZotero10UndoContext });
 
-  const found = await context.PaperReconciler.runZoteroTransaction(
-    () => context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review')
+  const found = await context.Preflight.runZoteroTransaction(
+    () => context.Preflight.findOrCreateCollection(1, 'Preflight Review')
   );
 
   assert.equal(found.id, 5);
@@ -231,7 +231,7 @@ test('a collection the lookup finds is not staged for Undo', async () => {
 test('outside a transaction the lookup creates the collection and stages nothing', async () => {
   const { context, collections } = await startedContext([], { makeContext: makeZotero10UndoContext });
 
-  await context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review');
+  await context.Preflight.findOrCreateCollection(1, 'Preflight Review');
 
   assert.equal(collections.created.length, 1);
   assert.deepEqual(context.undoChanges, []);
@@ -239,20 +239,20 @@ test('outside a transaction the lookup creates the collection and stages nothing
 
 test('the lookup refuses when two top-level collections share the name', async () => {
   const { context, collections } = await startedContext([
-    { id: 1, name: 'Paper Reconciler Review', libraryID: 1 },
-    { id: 2, name: 'Paper Reconciler Review', libraryID: 1 }
+    { id: 1, name: 'Preflight Review', libraryID: 1 },
+    { id: 2, name: 'Preflight Review', libraryID: 1 }
   ]);
 
   await assert.rejects(
-    () => context.PaperReconciler.findOrCreateCollection(1, 'Paper Reconciler Review'),
-    /2 collections named "Paper Reconciler Review"/
+    () => context.Preflight.findOrCreateCollection(1, 'Preflight Review'),
+    /2 collections named "Preflight Review"/
   );
   assert.equal(collections.created.length, 0);
 });
 
 test('the lookup refuses a blank collection name', async () => {
   const { context, collections } = await startedContext();
-  await assert.rejects(() => context.PaperReconciler.findOrCreateCollection(1, '  '), /collection name/);
+  await assert.rejects(() => context.Preflight.findOrCreateCollection(1, '  '), /collection name/);
   assert.equal(collections.created.length, 0);
 });
 
@@ -260,7 +260,7 @@ test('the lookup refuses a blank collection name', async () => {
 // must carry the lookup: a runtime missing a collaborator is what made this a silent no-op.
 test('the health and duplicate apply runtimes both carry the collection lookup', async () => {
   const { context } = await startedContext();
-  const plugin = context.PaperReconciler;
+  const plugin = context.Preflight;
   const runtime = plugin.repairApplyRuntime(() => null);
   assert.equal(typeof runtime.findOrCreateCollection, 'function');
   assert.equal(typeof runtime.getItemByRef, 'function');
@@ -300,14 +300,14 @@ async function fileUnfiledThroughScan(plugin) {
 
 test('an unfiled item from a real scan ends up in the review collection, created once for two items', async () => {
   const { context, collections } = await startedContext();
-  const { items, offered, summary } = await fileUnfiledThroughScan(context.PaperReconciler);
+  const { items, offered, summary } = await fileUnfiledThroughScan(context.Preflight);
 
   assert.equal(offered.length, 2);
   assert.equal(summary.failed, 0);
   assert.equal(summary.applied, 2);
   assert.equal(collections.created.length, 1);
   const [review] = collections.created;
-  assert.equal(review.name, 'Paper Reconciler Review');
+  assert.equal(review.name, 'Preflight Review');
   for (const item of items) assert.deepEqual(item.getCollections(), [review.id]);
 });
 
@@ -315,7 +315,7 @@ test('an unfiled item from a real scan ends up in the review collection, created
 // collection stages its creation, so undoing the other leaves the collection in place.
 test('across two filings the created collection is staged for Undo once', async () => {
   const { context, collections } = await startedContext([], { makeContext: makeZotero10UndoContext });
-  const { summary } = await fileUnfiledThroughScan(context.PaperReconciler);
+  const { summary } = await fileUnfiledThroughScan(context.Preflight);
 
   assert.equal(summary.applied, 2);
   assert.equal(context.undoCalls.length, 2, 'one undo step per action');
@@ -380,7 +380,7 @@ test('an action that edits a field of the item it files still updates its Date M
     const ref = { key: 'A', libraryID: 1 };
     const changes = {
       setFields: { kind: 'setFields', itemRef: ref, fields: { title: 'Corrected title' } },
-      addToReviewCollection: { kind: 'addToReviewCollection', itemRef: ref, collectionName: 'Paper Reconciler Review' }
+      addToReviewCollection: { kind: 'addToReviewCollection', itemRef: ref, collectionName: 'Preflight Review' }
     };
     const plan = reviewPlan([ref]);
     plan.actions[0].changes = order.map((kind) => changes[kind]);

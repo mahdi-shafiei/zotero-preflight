@@ -50,5 +50,5 @@ const noticeBatcherApi = { createNoticeBatcher };
 Object.assign(root, noticeBatcherApi);
 if (typeof module !== 'undefined' && module.exports) module.exports = noticeBatcherApi;
 // `this` at a sub-script's top level is the object Zotero's loadSubScript was given -- the
-// PaperReconciler object bootstrap reads exports back off; see health-runtime.js's tail.
+// Preflight object bootstrap reads exports back off; see health-runtime.js's tail.
 })(typeof module !== 'undefined' && module.exports ? module.exports : this);

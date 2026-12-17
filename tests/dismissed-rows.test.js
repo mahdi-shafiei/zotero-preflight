@@ -95,7 +95,7 @@ test('a restore is reported separately from a selection and a dismissal', async 
 
   const result = await openRepairPlanDialog(live, {
     dismissed,
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: {
       ww: {
         openWindow(_parent, _url, _name, _features, dialogIo) {
@@ -123,7 +123,7 @@ test('a restored id is validated against the dismissed plan, not the live one', 
 
   const result = await openRepairPlanDialog(live, {
     dismissed,
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: {
       ww: {
         openWindow(_parent, _url, _name, _features, io) {
@@ -141,7 +141,7 @@ test('a restored id is validated against the dismissed plan, not the live one', 
 
 test('CONTROL: a dialog that reports no restores returns an empty list, never undefined', async () => {
   const result = await openRepairPlanDialog(planOf([action('a1')]), {
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: {
       ww: {
         openWindow(_parent, _url, _name, _features, io) {
@@ -158,7 +158,7 @@ test('CONTROL: a dialog that reports no restores returns an empty list, never un
 test('CONTROL: a cancelled dialog restores nothing, whatever it had ticked', async () => {
   const result = await openRepairPlanDialog(planOf([action('a1')]), {
     dismissed: planOf([action('d1')]),
-    rootURI: 'resource://paper-reconciler/',
+    rootURI: 'resource://preflight/',
     windowServices: {
       ww: {
         openWindow(_parent, _url, _name, _features, io) {
