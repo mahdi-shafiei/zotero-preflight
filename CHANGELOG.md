@@ -4,6 +4,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+### Fixed
+
+- **A scan's "Checking for duplicates" bar no longer moves before that check starts.** The check has
+  no count, so its bar moves rather than fills; it moved from the moment the window opened, which
+  read as duplicates being checked while records were still loading. It is now empty until the check
+  starts, moves while it runs, and is full once it is over (it used to empty again then).
+
 ## 0.5.0 - 2026-12-11
 
 ### Added

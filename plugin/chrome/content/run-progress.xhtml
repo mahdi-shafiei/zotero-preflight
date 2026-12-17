@@ -57,6 +57,14 @@
         return bar;
       },
 
+      // A group's bar. One with no count moves only while its phase is under way: empty before it,
+      // so a phase still to come does not look like one running, and full once it is over.
+      groupBar(group) {
+        if (!group.indeterminate) return this.bar(group.total, group.done, 'rp-rule-bar');
+        if (group.state === 'active') return this.bar(0, 0, 'rp-rule-bar', true);
+        return this.bar(1, group.state === 'done' ? 1 : 0, 'rp-rule-bar');
+      },
+
       // What a group's count says. A rule always shows "N / M"; a phase still to come shows nothing,
       // one under way its count -- or, with no count to give, what it is doing -- and one over, Done.
       countText(view, group) {
@@ -109,7 +117,7 @@
           const state = group.state === 'active' ? ' rp-active' : group.state === 'done' ? ' rp-done' : '';
           const row = tree.node('hbox', { class: `rp-rule-row${state}`, align: 'center', 'data-rule-id': group.id });
           row.appendChild(tree.node('label', { class: 'rp-rule', crop: 'end' }, group.label));
-          row.appendChild(this.bar(group.total, group.done, 'rp-rule-bar', group.indeterminate && group.state !== 'done'));
+          row.appendChild(this.groupBar(group));
           row.appendChild(tree.node('label', { class: 'rp-rule-count' }, this.countText(view, group)));
           groups.appendChild(row);
         }

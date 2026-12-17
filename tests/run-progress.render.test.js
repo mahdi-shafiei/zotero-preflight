@@ -141,6 +141,35 @@ test('a phase without a count draws an indeterminate bar and says it is checking
   assert.equal(value(byID('summary')), '100 records');
 });
 
+// The bar moves only while its phase is under way. One moving before its phase began read as a
+// check already running beside the loading; one left empty after it ended read as a check that
+// never ran.
+test('a phase without a count is an empty bar before it starts and a full one once it is over', () => {
+  const scan = createRunProgress({
+    title: 'Scanning the library',
+    groups: [
+      { id: 'metadata', label: 'Checking metadata', total: 100 },
+      { id: 'duplicates', label: 'Checking for duplicates', total: null },
+      { id: 'tags', label: 'Checking tags', total: 100 }
+    ],
+    estimate: false,
+    phased: true,
+    describe: () => '100 records'
+  });
+  const duplicatesBar = () => {
+    const [, duplicates] = runWindow(scan.view()).byID('groups').children;
+    const bar = flatten(duplicates).find((node) => node.tag === 'progress');
+    return [bar.getAttribute('max'), bar.getAttribute('value')];
+  };
+
+  scan.progress('metadata', 40);
+  assert.deepEqual(duplicatesBar(), ['1', '0'], 'still to come: an empty bar, not a moving one');
+  scan.progress('duplicates', 0);
+  assert.deepEqual(duplicatesBar(), [undefined, undefined], 'under way: indeterminate');
+  scan.progress('tags', 0);
+  assert.deepEqual(duplicatesBar(), ['1', '1'], 'over: a full bar beside its Done');
+});
+
 test('the plugin side can close the window, as when a scan hands over to its preview', () => {
   const opened = runWindow(scanView());
   opened.io.closeRequested = true;
