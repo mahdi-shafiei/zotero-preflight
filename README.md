@@ -47,6 +47,10 @@ flowchart LR
   Trash; Redo restores either.
 - Merged duplicate records and duplicate PDFs go to the Trash. Nothing is erased.
 
+Preflight changes a library only through Zotero's own item API (`item.save()`,
+`Zotero.Items.moveChildItems` and the like, inside Zotero's transactions). It never writes to
+`zotero.sqlite` directly, so its changes sync like edits made in Zotero itself.
+
 ## Compatibility and installation
 
 Preflight supports **Zotero 10.0** (`strict_min_version` 10.0, `strict_max_version`
@@ -58,9 +62,13 @@ To install:
 1. Download `zotero-preflight.xpi` from the
    [latest release](https://github.com/mahdi-shafiei/zotero-preflight/releases/latest/download/zotero-preflight.xpi).
    In Firefox, right-click the link and choose **Save Link As…**, or Firefox tries to install it.
+   The **Source code** archives on the release page are not the plugin.
 2. In Zotero, open **Tools → Plugins**, then the gear menu → **Install Plugin From File…**, and pick
    that file.
 3. Right-click any record and open **Preflight**.
+
+Every release XPI is built by CI from the tagged commit and checked against that source before it
+is published ([CI/CD](#cicd)).
 
 To build the file locally from a checkout instead (no release download required), run
 `npm run package:xpi`; it writes the plugin to `dist/`.
