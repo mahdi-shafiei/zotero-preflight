@@ -656,6 +656,24 @@ test('CONTROL: a quiet machine proceeds without waiting', (t) => {
   assert.ok(Date.now() - started < 3000, 'a quiet machine must not sleep');
 });
 
+// A disposable Zotero listening on the connector port (23119) takes whatever the machine sends to
+// Zotero while it runs: a browser Connector save landed in a benchmark's throwaway library, queued
+// a note for indexing mid-measurement, and was deleted with the profile.
+test('a disposable profile starts Zotero without its local HTTP server', (t) => {
+  const profile = tempDir(t);
+  execFileSync('bash', ['-c',
+    'set -e; source scripts/lib/disposable-zotero.sh; zotero_data_dir=/data; '
+    + `ZOTERO_PROFILE=${profile} pr_write_user_js 'user_pref("example.extra", 1);'`],
+  { cwd: repoRoot, encoding: 'utf8' });
+  const prefs = new Map(fs.readFileSync(path.join(profile, 'user.js'), 'utf8').split('\n')
+    .map((line) => /^user_pref\("([^"]+)", (.+)\);$/.exec(line))
+    .filter(Boolean)
+    .map(([, name, value]) => [name, value]));
+  assert.equal(prefs.get('extensions.zotero.dataDir'), '"/data"', 'the writer produced the profile');
+  assert.equal(prefs.get('example.extra'), '1', 'extra prefs still follow');
+  assert.equal(prefs.get('extensions.zotero.httpServer.enabled'), 'false');
+});
+
 // gawk refuses its own builtin and keyword names as `-v` variables, fatally, while mawk accepts
 // them: `-v load=` passed every local run and killed two CI legs. Any awk variable the scripts
 // pass is checked against that list here, so the next collision fails in `npm test`.
