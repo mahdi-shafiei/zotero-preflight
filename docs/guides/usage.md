@@ -22,11 +22,22 @@ Right-click any record and open **Preflight**:
 | [Update Metadata from OpenAlex](#update-metadata-from-openalex) | what OpenAlex holds for the records you selected |
 | [Check DOI Registration](#check-doi-registration) | whether doi.org knows the DOIs of the records you selected |
 
+https://github.com/user-attachments/assets/fe2ad261-8584-42b7-a546-e718423ad930
+
+*Reconcile Duplicates asks arXiv, Update Metadata from OpenAlex asks OpenAlex, and Check DOI
+Registration only reports; each ends in the same preview. GitHub plays the recordings in this guide
+in place; elsewhere the link opens them.*
+
 The screenshots come from a throwaway library of ten well-known papers, so every preview here is
 short. A real library is far larger. Scanning one of 184,802 records found 599,304 actions, which
 is why the preview groups them and lists each rule a page at a time.
 
 ## The preview
+
+https://github.com/user-attachments/assets/a1f71725-6045-4e1e-a6c3-9e7c7b8ae688
+
+*Each row says what it would write and why the change is safe; a merge names the record it keeps and
+the values it fills in, and review rows start unticked.*
 
 ![The preview: filters by category, risk and text above a tree of rules on the left, and the selected row's detail on the right](images/usage-preview.png)
 
@@ -50,6 +61,11 @@ is why the preview groups them and lists each rule a page at a time.
 - The line above the buttons always says how many changes are selected, and that nothing is written
   until you press **Apply Selected**.
 
+https://github.com/user-attachments/assets/0cedc42c-c117-471b-9937-e25f800d91f4
+
+*Narrowing the preview to merges, ticking one, and going back to all categories: the merge is still
+selected.*
+
 The buttons:
 
 | button | what it does |
@@ -59,6 +75,15 @@ The buttons:
 | Cancel | closes the preview. Nothing is written, dismissed or restored |
 | Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
 | Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
+
+https://github.com/user-attachments/assets/d5918387-3d40-4089-9c65-6d71d45e8c9d
+
+*Apply Selected writes only the selected changes: three copies become one complete record, and the
+others go to the Trash.*
+
+https://github.com/user-attachments/assets/0eaf2ed6-494f-4c42-a820-35ab6a5157ed
+
+*Edit, Undo takes the merge back, and the three records return.*
 
 Each applied change is its own entry in Zotero's **Undo**. Zotero keeps the last 100 entries by
 default (its `undoHistory.steps` preference, in the Config Editor), so after an apply of more
@@ -116,12 +141,6 @@ first 5,000"*. The setting that sets that number is in the [setup guide](setup.m
 
 ## Scan Selected Items
 
-https://github.com/user-attachments/assets/e6aa9766-6843-483a-a761-a0b7c7b35af3
-
-*A 33-second screen recording of a real Zotero 10 with a disposable library: select records, scan
-them, narrow the preview to duplicates, select the merge, go back to all categories, and apply. GitHub
-plays it in place; elsewhere the link opens it. The same steps follow as still images.*
-
 1. Select the records to check, right-click one, and choose
    **Preflight → Scan Selected Items**.
 
@@ -147,7 +166,17 @@ Fix the record by hand, or dismiss the finding so the next scan stops reporting 
 
 ![A report-only row selected: no checkbox on any of its rows, and the detail pane says nothing is to apply](images/usage-report-only.png)
 
+https://github.com/user-attachments/assets/934568e6-68ac-4fea-a3bf-aac5bbd9bbb5
+
+*Dismissing a report-only finding: the next scan keeps it apart, under Previously dismissed, with
+Restore.*
+
 ## Scan Current Collection
+
+https://github.com/user-attachments/assets/b4fa7dbf-3bff-4422-b297-c40158fa93e7
+
+*Scan Current Collection from the right-click menu: the scan only reads, and its findings land in
+one preview, with report-only findings listed and never written.*
 
 Select a collection in the left pane, right-click any record in it, and choose
 **Scan Current Collection**. The preview is the same as above, over every record in the

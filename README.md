@@ -4,10 +4,12 @@ A Zotero 10 plugin that finds what is wrong in a research library — stale or m
 duplicate records, duplicate PDFs, messy tags and citation keys — and repairs it only after you have
 seen each change and selected it.
 
-https://github.com/user-attachments/assets/e6aa9766-6843-483a-a761-a0b7c7b35af3
+https://github.com/user-attachments/assets/5235b0e7-bebc-4d38-a9d0-5539e7a4d3f0
 
-*A scan of ten records in a real Zotero 10: the preview opens with nothing written, is narrowed to
-duplicates, one merge is selected, and Apply Selected writes the three selected changes.*
+*A walkthrough in a real Zotero 10 with a disposable library: a scan from the right-click menu, the
+preview with nothing written, narrowing it to merges, applying one, taking it back with Undo,
+dismissing a finding, and the three lookup commands. The [usage guide](docs/guides/usage.md) has
+each part on its own.*
 
 ## Nothing is written until you select it
 
