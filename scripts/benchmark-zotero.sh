@@ -811,13 +811,21 @@ if (mix) {
 }
 if (measure.apply) {
   const a = measure.apply;
+  // The samplers run on after the apply returns (afterMs), because Zotero re-renders in response
+  // to it after that; every share below is of the whole sampled span. An older result has no
+  // sampledMs: its samplers stopped at the return, and its span is the apply alone.
+  const spanMs = a.sampledMs ?? a.totalMs;
+  const spanLabel = a.sampledMs === undefined ? 'the apply' : `the apply and the ${s(a.afterMs)} s after it`;
+  const share = (ms) => `${(100 * ms / spanMs).toFixed(1)}% of ${spanLabel}`;
   console.log(`Apply ${a.selected} ${a.selectionKind === 'named rules' ? 'changes of named rules (NOT the default selection)' : 'default-ticked changes'}: ${s(a.totalMs)} s, applied ${a.summary.applied}, skipped ${a.summary.skipped}, failed ${a.summary.failed}; longest stall ${a.lag.maxMs.toFixed(0)} ms`);
+  console.log(`  stalls (ticks over 50 ms late) across ${spanLabel}: ${a.lag.over100} over 100 ms, ${a.lag.over1000} over 1 s, `
+    + `${s(a.lag.stalledMs)} s stalled (${share(a.lag.stalledMs)})`);
   // What the window did while that ran. `frozenMs` is the time in gaps over 100 ms, which is the
-  // share of the apply a person would have seen as frozen rather than merely slow.
+  // share a person would have seen as frozen rather than merely slow.
   if (a.frames) {
     console.log(`  frames while applying: ${a.frames.frames} painted, longest gap ${a.frames.maxMs.toFixed(0)} ms, `
       + `${a.frames.over100} gaps over 100 ms / ${a.frames.over500} over 500 ms / ${a.frames.over1000} over 1 s, `
-      + `${s(a.frames.frozenMs)} s in gaps over 100 ms (${(100 * a.frames.frozenMs / a.totalMs).toFixed(1)}% of the apply)`);
+      + `${s(a.frames.frozenMs)} s in gaps over 100 ms (${share(a.frames.frozenMs)})`);
   }
   else {
     console.log('  frames while applying: not measured (no requestAnimationFrame on the measured window)');

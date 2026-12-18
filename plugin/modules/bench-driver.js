@@ -2178,6 +2178,10 @@ function spreadFailures(runs, spread) {
   return [];
 }
 
+// How long the sampler control reads the thread at rest. The apply's samplers run on for the same
+// span after it returns (AFTER_APPLY_MS).
+const CONTROL_IDLE_MS = 1000;
+
 /**
  * Prove the sampler on the thread it will measure, before any measurement: an idle stretch must
  * read as idle (or the timer is throttled), and a deliberate busy stretch must read as a stall.
@@ -2186,7 +2190,7 @@ function spreadFailures(runs, spread) {
  * @param {object} [tuning] idleMs, busyMs, intervalMs
  * @returns {Promise<object>} the idle and busy summaries, and whether both checks passed
  */
-async function runSamplerControl(clock, { idleMs = 1000, busyMs = 500, intervalMs = 20 } = {}) {
+async function runSamplerControl(clock, { idleMs = CONTROL_IDLE_MS, busyMs = 500, intervalMs = 20 } = {}) {
   const wait = (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms));
   const idle = createLagSampler({ ...clock, intervalMs });
   idle.start();
@@ -2871,25 +2875,35 @@ function windowClock(win) {
  * The sampler is handed to the work so a window inside it can be read off this one; a second
  * sampler would perturb the thread it measures and would miss the stalls between the windows.
  *
+ * `after`, when given, runs once the work has returned and before the samplers stop, so what the
+ * host does in response to the work -- a view re-rendering after the work's notices -- is read as
+ * part of it. `sampledMs` is the whole span the samplers ran, the work and `after` together.
+ *
  * @param {object} clock now, setTimeout, clearTimeout -- the measured window's own
  * @param {Function} work told the sampler, resolving to the object the summary is added to
- * @returns {Promise<object>} what the work returned, with `lag` added in place
+ * @param {object} [options] after: an async function the samplers keep running through
+ * @returns {Promise<object>} what the work returned, with `lag`, `frames` and `sampledMs` added
+ *   in place
  */
-async function sampled(clock, work) {
+async function sampled(clock, work, { after = null } = {}) {
   const sampler = createLagSampler(clock);
   // Beside the lag sampler, not instead of it: lateness says the event loop was blocked, frames
   // say the window stopped painting, and the second is what a person sees. `frames` is null in its
   // summary where the window has no requestAnimationFrame.
   const frames = createFrameSampler(clock);
+  const started = clock.now();
   sampler.start();
   frames.start();
   try {
     // The work is handed both so a window inside it -- one notice delivery -- can be
     // read off these rather than starting a second pair that would perturb the thread.
     const result = await work(sampler, frames);
+    if (after) await after();
+    const sampledMs = clock.now() - started;
     return Object.assign(result, {
       lag: summarizeLateness(sampler.stop()),
-      frames: summarizeFrameGaps(frames.stop())
+      frames: summarizeFrameGaps(frames.stop()),
+      sampledMs
     });
   } catch (error) {
     sampler.stop();
@@ -3179,10 +3193,26 @@ async function measureScans(rootContext, options, { env, clock, libraryID, progr
   return { runs, warmup };
 }
 
+// How long the apply's samplers run on after it returns, unless PREFLIGHT_BENCH_AFTER_APPLY_MS
+// says otherwise. Zotero's tag selector re-renders AFTER an apply returns: its notify ends in a
+// React setState after an await (tagSelectorContainer.jsx at 10.0.6), so the render is scheduled
+// once notify has resolved. Measured 2026-12-18 on a real library copy, it started 7-8 ms after
+// the return and its freeze ended 226-235 ms after it, with and without the progress window. A
+// person sees that freeze as part of the apply. The span is fixed at the length of the sampler
+// control's idle reading, not fitted to that measurement: an aftermath inside it is counted in the
+// apply, and one that outlasts it reaches the control's reading, which follows and refuses the run.
+const AFTER_APPLY_MS = CONTROL_IDLE_MS;
+
 // The apply step: the last scan's plan, applied under its own stall and frame samplers, with the
-// selection and the progress window the environment names.
+// selection and the progress window the environment names. The samplers run on for `afterMs`
+// after the apply returns.
 async function benchApply(rootContext, { env, clock, progress }, runs) {
   progress.note('apply');
+  const afterMs = Number(env('PREFLIGHT_BENCH_AFTER_APPLY_MS') || AFTER_APPLY_MS);
+  const after = () => {
+    progress.note('after the apply');
+    return new Promise((resolve) => clock.setTimeout(resolve, afterMs));
+  };
   const onProgress = applyProgressNotes(clock, progress);
   const applyLimit = Number(env('PREFLIGHT_BENCH_APPLY_LIMIT') || 0);
   const applyPerRule = Number(env('PREFLIGHT_BENCH_APPLY_PER_RULE') || 0);
@@ -3202,9 +3232,9 @@ async function benchApply(rootContext, { env, clock, progress }, runs) {
       frames,
       withProgressWindow: applyWithWindow
     }
-  ));
+  ), { after });
   debug(rootContext, `apply ${apply.selected} actions: ${Math.round(apply.totalMs)} ms`);
-  return apply;
+  return Object.assign(apply, { afterMs });
 }
 
 // The apply's progress notes: its first change, its last, and one every PROGRESS_EVERY_MS between.

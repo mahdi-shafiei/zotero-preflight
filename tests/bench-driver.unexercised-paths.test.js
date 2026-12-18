@@ -211,6 +211,7 @@ function benchHost({ actions = 2, itemsView: viewOverrides = {}, document = {} }
     PREFLIGHT_BENCH_DATA_DIR: '/tmp/preflight-bench.u/zotero-data',
     PREFLIGHT_BENCH_RESULT: '/tmp/preflight-bench.u/measure.json',
     PREFLIGHT_BENCH_SETTLE_MS: '1',
+    PREFLIGHT_BENCH_AFTER_APPLY_MS: '1',
     PREFLIGHT_BENCH_WARM_RUNS: '0',
     ...env
   });
