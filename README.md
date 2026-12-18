@@ -15,8 +15,12 @@ each part on its own.*
 
 Every command ends in the same preview, and only what you select there is written:
 
-```text
-scan -> repair plan -> preview: you select changes -> apply the selected ones -> summary
+```mermaid
+flowchart LR
+    scan[Scan] --> plan[Repair plan]
+    plan --> preview["Preview: you select changes"]
+    preview --> apply["Apply the selected ones"]
+    apply --> summary[Summary]
 ```
 
 - Each row shows the record, what the change would write, any attachment file rename it would
