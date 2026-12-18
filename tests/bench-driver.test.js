@@ -1328,6 +1328,43 @@ test('sampled hands its sampler to the work, so a delivery can be read off the r
   assert.equal(typeof given?.since, 'function');
 });
 
+// Measured 2026-12-18 on a real library copy: Zotero's tag selector re-renders AFTER the apply
+// returns -- its notify ends in a React setState after an await -- and the freeze that render costs
+// (216-225 ms over 113 changes, 377 ms over 5,013) fell outside the apply's figures and inside the
+// sampler control that followed, which refused the run. A person sees that freeze as part of the
+// apply, so the apply's samplers keep running through `after` before they stop.
+test('a stall landing after the work returns is counted when `after` keeps the samplers running', async () => {
+  const clock = realClock();
+  let afterTookMs = 0;
+  const result = await sampled(clock, async () => {
+    setTimeout(() => blockFor(120), 10);
+    return {};
+  }, {
+    after: async () => {
+      const started = clock.now();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      afterTookMs = clock.now() - started;
+    }
+  });
+  assert.ok(result.lag.maxMs >= 100, `the stall after the return must be read, got ${result.lag.maxMs}`);
+  // Against what `after` took on the same clock, not the timer's 300: Node counts a timer on
+  // libuv's loop clock, in whole milliseconds cached per loop turn, so on performance.now() it can
+  // fire up to about a millisecond early (299.89 ms was read here once).
+  assert.ok(afterTookMs > 0 && result.sampledMs >= afterTookMs,
+    `the sampled span covers the wait after the work: sampled ${result.sampledMs} ms, after took ${afterTookMs} ms`);
+});
+
+test('CONTROL: without `after` the samplers stop at the return, and that stall is not read', async () => {
+  const clock = realClock();
+  const result = await sampled(clock, async () => {
+    setTimeout(() => blockFor(120), 10);
+    return {};
+  });
+  assert.ok(result.lag.maxMs < 100, `nothing kept the samplers running, got ${result.lag.maxMs}`);
+  // Let the scheduled block run here, not inside the next test's window.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+});
+
 // Twice in one session a field was added to `deliver()` and never plumbed into the benchmark's
 // row, so the measurement it existed for was absent from the result while every test passed.
 // This compares the key sets rather than a list, so a new field in deliver() must be plumbed or
@@ -1426,6 +1463,7 @@ function fakeBenchHost() {
       PREFLIGHT_BENCH_RESULT: '/tmp/preflight-bench.t/measure.json',
       PREFLIGHT_BENCH_MODE: 'measure',
       PREFLIGHT_BENCH_SETTLE_MS: '1',
+      PREFLIGHT_BENCH_AFTER_APPLY_MS: '1',
       ...env
     },
     controlTuning: { idleMs: 30, busyMs: 60, intervalMs: 5 },
@@ -1583,8 +1621,26 @@ test('an apply run writes how many of its changes it has started, as it goes', a
   const progressPath = '/tmp/preflight-bench.t/measure.progress';
   await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0', PREFLIGHT_BENCH_APPLY: '1', PREFLIGHT_BENCH_PROGRESS: progressPath });
   const steps = host.written[progressPath].trim().split('\n').map((line) => line.split(/\s{2,}/).at(-1));
-  assert.deepEqual(steps.slice(-6), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes',
-    'sampler control (after the work)', 'host queues (after the work)', 'write result']);
+  // The second after the apply is sampled as part of it, BEFORE the control: the control says
+  // whether something else was on the thread, so the apply's own aftermath must not reach it.
+  assert.deepEqual(steps.slice(-7), ['apply', 'apply 1 of 2 changes', 'apply 2 of 2 changes',
+    'after the apply', 'sampler control (after the work)', 'host queues (after the work)', 'write result']);
+});
+
+// The environment names the wait the window is asked for. That the samplers run through it is
+// sampled()'s own test, which compares the span with what the wait took on the same clock: a timer's
+// nominal delay is no floor (see "a stall landing after the work returns").
+test('the apply\'s sampled span runs past its return by the time the environment names', async () => {
+  const host = fakeBenchHost();
+  const win = host.context.Zotero.getMainWindow();
+  const asked = [];
+  const setTimeoutOfWindow = win.setTimeout;
+  win.setTimeout = (fn, ms) => { asked.push(ms); return setTimeoutOfWindow(fn, ms); };
+  const result = await host.run({ PREFLIGHT_BENCH_WARM_RUNS: '0', PREFLIGHT_BENCH_APPLY: '1', PREFLIGHT_BENCH_AFTER_APPLY_MS: '40' });
+  assert.equal(result.apply.afterMs, 40);
+  assert.ok(asked.includes(40), `the run asks the window for the 40 ms wait, asked ${asked.join(', ')}`);
+  // The scans write nothing, so nothing of theirs renders later: their span stays the work's.
+  assert.equal(result.runs[0].afterMs, undefined);
 });
 
 test('CONTROL: a run without a progress path writes nothing but its result', async () => {
