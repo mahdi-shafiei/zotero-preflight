@@ -147,8 +147,11 @@ test('the required job waits for every other CI job and runs whatever they did',
   assert.ok(needs, 'required lists its needs');
   const others = jobIds(workflow).filter((id) => id !== 'required').sort();
   assert.deepEqual(needs[1].split(',').map((id) => id.trim()).sort(), others);
-  // Only a merge that repeats a proven pull request may stand work down.
-  assertIncludes(required, "allowed-skips: ${{ github.event_name == 'push' && 'test, lint, package' || '' }}");
+  // Only a merge that repeats a proven pull request may stand work down: every job but the one
+  // that decides it, named in the order the workflow runs them.
+  const skippable = jobIds(workflow).filter((id) => id !== 'required' && id !== 'already_tested');
+  assert.ok(skippable.length >= 4, `the skippable jobs were read (${skippable})`);
+  assertIncludes(required, `allowed-skips: \${{ github.event_name == 'push' && '${skippable.join(', ')}' || '' }}`);
 });
 
 // A tag can be moved to other code; a commit cannot. Each action is pinned by its full commit,
@@ -368,6 +371,27 @@ test('CI workflow verifies XPI without requiring Zotero GUI runner', () => {
   assertIncludes(ci, 'bash scripts/verify-xpi.sh');
   assertIncludes(release, 'bash scripts/verify-xpi.sh');
   assert.doesNotMatch(ci, /smoke-zotero\.sh/);
+});
+
+// zoteroplugins.org grades a listed plugin from its release XPI; CI runs the same check on the XPI
+// it built. The check is third-party code, so it runs apart from the job that builds and uploads
+// the artifact the release publishes, on a downloaded copy, with no token permissions.
+test('CI fails an XPI the plugin catalogue would grade B or C, away from the release artifact', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const grader = 'uses: iliasbeshimov/zoteroplugins.org@';
+  for (const id of jobIds(workflow).filter((job) => job !== 'catalogue_grade')) {
+    assert.ok(!jobText(workflow, id).includes(grader), `${id} does not run the catalogue check`);
+  }
+  const grade = jobText(workflow, 'catalogue_grade');
+  assertIncludes(grade, 'needs: [already_tested, package]');
+  assertIncludes(grade, 'permissions: {}');
+  assert.doesNotMatch(grade, /upload-artifact/);
+  const download = grade.indexOf('uses: actions/download-artifact@');
+  const check = grade.indexOf(grader);
+  assert.ok(download >= 0 && check > download, 'download, then grade');
+  assertIncludes(grade, 'name: zotero-preflight-xpi');
+  assertIncludes(grade, 'xpi: dist/zotero-preflight-*.xpi');
+  assertIncludes(grade, 'fail-on: B');
 });
 
 test('Zotero smoke workflow downloads Zotero onto a hosted runner and uses a disposable profile', () => {
