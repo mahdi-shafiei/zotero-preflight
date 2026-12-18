@@ -76,7 +76,9 @@ gh workflow run Release --ref v<version>
 
 The workflow runs the whole of CI on the tagged commit, then refuses to publish unless:
 
-- every CI job passed, and `scripts/verify-xpi.sh` accepts the XPI that CI built;
+- every CI job passed, and `scripts/verify-xpi.sh` accepts the files CI built: the XPI matches
+  `plugin/` byte for byte, the checksum and `update.json` match what the tree writes for that XPI,
+  and nothing else is in `dist/`. Those four files are then published by name;
 - it was started from a tag, not a branch;
 - the tag, `package.json` and `plugin/manifest.json` carry the same version;
 - `scripts/check-changelog.sh` finds the version's dated section and nothing left under Unreleased.

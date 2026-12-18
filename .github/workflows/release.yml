@@ -68,7 +68,16 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             flags+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"
+          # The four files the build writes and verify-xpi.sh checks against the tree, by name: a
+          # glob would publish whatever else the downloaded artifact held.
+          version="$(node -p "require('./package.json').version")"
+          files=(
+            "dist/zotero-preflight-${version}.xpi"
+            "dist/zotero-preflight-${version}.xpi.sha256"
+            dist/zotero-preflight.xpi
+            dist/update.json
+          )
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" "${flags[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

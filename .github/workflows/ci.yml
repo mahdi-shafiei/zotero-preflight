@@ -125,10 +125,12 @@ jobs:
   # analyzer and rules (reading the file on this runner; nothing is sent) on the XPI CI built, and
   # fails on a B or a C, which fails the release too. It is third-party code, so it runs in a job of
   # its own with no token permissions, on a downloaded copy, and uploads nothing. Every job of a run
-  # can still reach the run's artifact service, so a change to the pin re-reads the bundle first: at
-  # this commit check.mjs imports only node:crypto, fs, fs/promises, path, url, zlib and module (no
-  # http, https, net or child_process) and calls no fetch. Pinned by commit: the check-v1 tag moves
-  # as the catalogue's tables are rebuilt, and the report warns once they are more than 45 days old.
+  # can still reach the run's artifact service; the release therefore checks each file it publishes
+  # against the tagged tree (scripts/verify-xpi.sh) and publishes them by name. A change to the pin
+  # also re-reads the bundle: at this commit check.mjs imports only node:crypto, fs, fs/promises,
+  # path, url, zlib and module (no http, https, net or child_process) and calls no fetch. Pinned by
+  # commit: the check-v1 tag moves as the catalogue's tables are rebuilt, and the report warns once
+  # they are more than 45 days old.
   catalogue_grade:
     name: Catalogue grade
     needs: [already_tested, package]
