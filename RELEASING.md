@@ -1,8 +1,12 @@
 # Releasing Preflight
 
-A release is a `v*` tag on `main`. Pushing the tag runs `.github/workflows/release.yml`, which
-tests, builds, verifies and publishes the plugin as a GitHub Release. Everything before the tag is
-done by hand and is listed here.
+A release is a `v*` tag on `main`, published by `.github/workflows/release.yml` when it is started
+by hand from that tag. No commit or tag push publishes anything by itself. The workflow runs the
+whole of CI on the tagged commit and publishes the XPI that CI built and verified as a GitHub
+Release. Everything else is done by hand and is listed here.
+
+`main` changes only through a pull request whose `required` check passed, merged by rebase. Only
+the release tag is pushed directly.
 
 ## 1. Choose the version
 
@@ -31,7 +35,7 @@ On a branch from `main`:
    bash scripts/check-changelog.sh <version>
    ```
 
-4. Run the gate, open the pull request, and merge it once CI passes:
+4. Run the gate, open the pull request, and merge it by rebase once its `required` check passes:
 
    ```bash
    npm ci --prefix tools/lint   # once
@@ -39,12 +43,14 @@ On a branch from `main`:
    npm test
    npm run package:xpi
    bash scripts/verify-xpi.sh
+   gh pr create --base main --fill
+   gh pr merge --rebase   # once its checks have passed
    ```
 
 ## 3. Run the Zotero checks on `main`
 
-The release workflow runs the Node tests and the XPI check, not a real Zotero. Run the two hosted
-Zotero workflows on the merged `main`, and wait for both to pass:
+The release workflow runs CI (the Node tests, the lint and the XPI check), not a real Zotero. Run
+the two hosted Zotero workflows on the merged `main`, and wait for both to pass:
 
 ```bash
 gh workflow run "Zotero Smoke" --ref main
@@ -56,21 +62,27 @@ gh run list --workflow "Zotero E2E" --limit 1
 Each downloads the current Zotero release, so the log records which Zotero version the release was
 checked against.
 
-## 4. Tag and push
+## 4. Tag, push the tag, and start the release
 
-Tag the commit that passed, not a later one:
+Tag the commit that passed, not a later one, push only the tag, and start the **Release** workflow
+from it:
 
 ```bash
 git fetch origin
 git tag -a v<version> -m "v<version>" origin/main
 git push origin v<version>
+gh workflow run Release --ref v<version>
 ```
 
-The **Release** workflow then refuses to publish unless:
+The workflow runs the whole of CI on the tagged commit, then refuses to publish unless:
 
+- every CI job passed, and `scripts/verify-xpi.sh` accepts the XPI that CI built;
+- it was started from a tag, not a branch;
 - the tag, `package.json` and `plugin/manifest.json` carry the same version;
-- `scripts/check-changelog.sh` finds the version's dated section and nothing left under Unreleased;
-- `npm test` passes and `scripts/verify-xpi.sh` accepts the built XPI.
+- `scripts/check-changelog.sh` finds the version's dated section and nothing left under Unreleased.
+
+Started from a branch, it runs CI and the XPI check, stops at the tag check, and publishes
+nothing, which makes it a dry run of a release.
 
 ## 5. Check what was published
 
@@ -89,9 +101,10 @@ confirm the plugin's menu appears.
 
 ## If something goes wrong
 
-- **The Release workflow fails before publishing.** Nothing was released. Delete the tag
-  (`git push origin :refs/tags/v<version>` and `git tag -d v<version>`), fix the cause through a
-  pull request, and tag the fixed commit.
+- **The Release workflow fails before publishing.** Nothing was released. If the failure was in
+  the run rather than the code (a runner or network fault), start it again from the same tag.
+  Otherwise delete the tag (`git push origin :refs/tags/v<version>` and `git tag -d v<version>`),
+  fix the cause through a pull request, and tag the fixed commit.
 - **A published release is wrong.** Do not move or reuse its tag: people may have installed it, and
   Zotero compares versions to decide what to update. Publish a new PATCH version with the fix.
 

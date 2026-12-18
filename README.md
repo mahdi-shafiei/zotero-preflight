@@ -211,15 +211,19 @@ Layout:
 - `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`. It tests on Node 22 and
   24, runs the `lint` job (`npm run lint`, enforcing function complexity and length limits on Node
   24 via `tools/lint`), then builds and verifies the XPI (`scripts/verify-xpi.sh`) and keeps it, its
-  checksum and the update manifest as workflow artifacts for 14 days. It never launches Zotero.
-- `.github/workflows/release.yml` runs only for `v*` tags. It checks that the tag, `package.json`
-  and `plugin/manifest.json` versions match, builds and verifies the XPI, and publishes it with its
-  checksum and update manifest as a GitHub Release. The XPI is attached twice: under its versioned
-  name, which `update.json` points at, and as `zotero-preflight.xpi`, which the download link above
-  uses. A hyphenated version such as `v0.2.0-beta.1` is published as a prerelease, which keeps it
-  out of `releases/latest`, so neither the download link nor Zotero's update check offers it.
-  It also refuses a version that `CHANGELOG.md` does not describe. [RELEASING.md](RELEASING.md)
-  lists the steps before and after the tag.
+  checksum and the update manifest as workflow artifacts for 14 days. It never launches Zotero. Its
+  last job, `required`, passes only when every other job did, and it is the one check `main`
+  requires: `main` changes only through a pull request, merged by rebase. A push to `main` that
+  carries exactly the tree its pull request tested skips the jobs it would repeat.
+- `.github/workflows/release.yml` runs only when started by hand from a `v*` tag; pushing a tag
+  publishes nothing. It runs the whole of `ci.yml` on the tagged commit, checks that the tag,
+  `package.json` and `plugin/manifest.json` versions match, verifies the XPI that CI built, and
+  publishes it with its checksum and update manifest as a GitHub Release. The XPI is attached
+  twice: under its versioned name, which `update.json` points at, and as `zotero-preflight.xpi`,
+  which the download link above uses. A hyphenated version such as `v0.2.0-beta.1` is published as
+  a prerelease, which keeps it out of `releases/latest`, so neither the download link nor Zotero's
+  update check offers it. It also refuses a version that `CHANGELOG.md` does not describe.
+  [RELEASING.md](RELEASING.md) lists the steps before and after the tag.
 - `.github/workflows/zotero-smoke.yml` (**Zotero Smoke**) and `.github/workflows/zotero-e2e.yml`
   (**Zotero E2E**) run only when started by hand. Each downloads the current Zotero release onto a
   GitHub-hosted Linux runner, records the version, and runs the matching script against a fresh
@@ -241,7 +245,7 @@ Project history is in [CHANGELOG.md](CHANGELOG.md). This README describes the pl
 Open an [issue](https://github.com/mahdi-shafiei/zotero-preflight/issues) with your Zotero version,
 the plugin version, the command you ran, and what the preview or progress window showed. A Zotero
 debug log (**Help → Debug Output Logging**) helps; check it for anything private before attaching
-it.
+it. Report a suspected security problem privately instead, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 

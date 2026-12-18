@@ -111,25 +111,86 @@ test('CI workflow tests and uploads XPI artifact with read-only permissions', ()
   assertIncludes(workflow, 'permissions:');
   assertIncludes(workflow, 'contents: read');
   assert.doesNotMatch(workflow, /contents:\s*write/);
-  assertIncludes(workflow, 'actions/checkout@v6');
-  assertIncludes(workflow, 'actions/setup-node@v6');
   assertIncludes(workflow, 'npm test');
   assertIncludes(workflow, 'npm run package:xpi');
-  assertIncludes(workflow, 'actions/upload-artifact@v7');
+  assertIncludes(workflow, 'name: zotero-preflight-xpi');
   assertIncludes(workflow, 'dist/*.xpi');
   assertIncludes(workflow, 'dist/update.json');
 });
 
-test('release workflow is tag-gated and publishes XPI with explicit write permission', () => {
-  const workflow = read('.github/workflows/release.yml');
+/** The text of one top-level job of a workflow: its key line through the line before the next job. */
+function jobText(workflow, job) {
+  const lines = workflow.split('\n');
+  const start = lines.indexOf(`  ${job}:`);
+  assert.notEqual(start, -1, `the workflow has a ${job} job`);
+  const end = lines.findIndex((line, index) => index > start && /^  [A-Za-z_-]+:\s*$/.test(line));
+  return lines.slice(start, end === -1 ? undefined : end).join('\n');
+}
 
-  assertIncludes(workflow, "tags: ['v*']");
-  assertIncludes(workflow, 'contents: write');
-  assertIncludes(workflow, 'npm test');
-  assertIncludes(workflow, 'npm run package:xpi');
-  assertIncludes(workflow, 'test "$version" = "$tag"');
-  assertIncludes(workflow, 'test -f dist/update.json');
-  assertIncludes(workflow, 'GH_TOKEN: ${{ github.token }}');
+/** The ids of every top-level job of a workflow, read from the lines under `jobs:`. */
+function jobIds(workflow) {
+  const lines = workflow.split('\n');
+  const jobs = lines.indexOf('jobs:');
+  assert.notEqual(jobs, -1, 'the workflow has jobs');
+  return lines.slice(jobs + 1).filter((line) => /^  [A-Za-z_-]+:\s*$/.test(line)).map((line) => line.trim().slice(0, -1));
+}
+
+// main's ruleset requires the one check `required`, so a job it does not wait for is a job a pull
+// request can merge past while it fails. Every other job must be in its needs.
+test('the required job waits for every other CI job and runs whatever they did', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const required = jobText(workflow, 'required');
+  assertIncludes(required, 'name: required');
+  assertIncludes(required, 'if: always()');
+  assertIncludes(required, 're-actors/alls-green@');
+  const needs = required.match(/needs: \[([^\]]*)\]/);
+  assert.ok(needs, 'required lists its needs');
+  const others = jobIds(workflow).filter((id) => id !== 'required').sort();
+  assert.deepEqual(needs[1].split(',').map((id) => id.trim()).sort(), others);
+  // Only a merge that repeats a proven pull request may stand work down.
+  assertIncludes(required, "allowed-skips: ${{ github.event_name == 'push' && 'test, lint, package' || '' }}");
+});
+
+// A tag can be moved to other code; a commit cannot. Each action is pinned by its full commit,
+// with the release it is in a comment beside it, as the avitai repositories pin theirs.
+test('every workflow pins each action it uses by commit', () => {
+  const dir = path.join(repoRoot, '.github/workflows');
+  const files = fs.readdirSync(dir).filter((name) => name.endsWith('.yml'));
+  assert.ok(files.length >= 4, 'the four workflows are read');
+  let seen = 0;
+  for (const name of files) {
+    for (const line of read(`.github/workflows/${name}`).split('\n')) {
+      const use = line.match(/^\s*(?:- )?uses:\s*(\S+)(.*)$/);
+      if (!use || use[1].startsWith('./')) continue;
+      seen += 1;
+      assert.match(use[1], /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${line.trim()}`);
+      assert.match(use[2], /^ # v\d/, `${name}: ${line.trim()} names its release`);
+    }
+  }
+  assert.ok(seen >= 10, `the pinned uses were found (${seen})`);
+});
+
+// No push publishes: the tag names the merged commit, and the release is started from it by hand.
+test('the release runs the whole of CI on the tagged commit and publishes what CI built', () => {
+  const workflow = read('.github/workflows/release.yml');
+  const on = workflow.slice(workflow.indexOf('\non:'), workflow.indexOf('\njobs:'));
+  assertIncludes(on, 'workflow_dispatch:');
+  assert.doesNotMatch(on, /push:|tags:|release:/);
+  assertIncludes(workflow, 'permissions: {}');
+  assertIncludes(jobText(workflow, 'validate'), 'uses: ./.github/workflows/ci.yml');
+
+  const publish = jobText(workflow, 'publish');
+  assertIncludes(publish, 'needs: validate');
+  assertIncludes(publish, 'contents: write');
+  assert.doesNotMatch(jobText(workflow, 'validate'), /write/);
+  assert.doesNotMatch(publish, /npm run package:xpi|npm test/, 'nothing is built twice');
+  assertIncludes(publish, 'name: zotero-preflight-xpi');
+  assertIncludes(publish, 'test "$GITHUB_REF_TYPE" = tag');
+  assertIncludes(publish, 'test "$version" = "$tag"');
+  assertIncludes(publish, 'test -f dist/update.json');
+  assertIncludes(publish, 'GH_TOKEN: ${{ github.token }}');
+  assert.ok(publish.indexOf('bash scripts/verify-xpi.sh') < publish.indexOf('gh release create'),
+    'the downloaded XPI is verified before it is published');
 });
 
 /**
@@ -174,6 +235,7 @@ test('a plain version tag is published as a full release with every dist file', 
   const args = publishArgumentsFor(t, 'v0.2.0');
   assert.deepEqual(args.slice(0, 3), ['release', 'create', 'v0.2.0']);
   assert.ok(args.includes('--generate-notes'));
+  assert.ok(args.includes('--verify-tag'), 'a release is only made for a tag that exists');
   assert.ok(!args.includes('--prerelease'), JSON.stringify(args));
 });
 
