@@ -219,8 +219,10 @@ Layout:
 - `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`. It tests on Node 22 and
   24, runs the `lint` job (`npm run lint`, enforcing function complexity and length limits on Node
   24 via `tools/lint`), then builds and verifies the XPI (`scripts/verify-xpi.sh`) and keeps it, its
-  checksum and the update manifest as workflow artifacts for 14 days. It never launches Zotero. Its
-  last job, `required`, passes only when every other job did, and it is the one check `main`
+  checksum and the update manifest as workflow artifacts for 14 days. A separate job, with no token
+  permissions, runs the [zoteroplugins.org](https://zoteroplugins.org/how-we-grade) plugin check on
+  a downloaded copy of that XPI and fails on a grade of B or C. The workflow never launches Zotero.
+  Its last job, `required`, passes only when every other job did, and it is the one check `main`
   requires: `main` changes only through a pull request, merged by rebase. A push to `main` that
   carries exactly the tree its pull request tested skips the jobs it would repeat.
 - `.github/workflows/release.yml` runs only when started by hand from a `v*` tag; pushing a tag

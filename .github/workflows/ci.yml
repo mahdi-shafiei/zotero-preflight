@@ -121,12 +121,37 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # zoteroplugins.org grades a listed plugin from its release XPI. This runs the catalogue's own
+  # analyzer and rules (reading the file on this runner; nothing is sent) on the XPI CI built, and
+  # fails on a B or a C, which fails the release too. It is third-party code, so it runs in a job of
+  # its own with no token permissions, on a downloaded copy, and uploads nothing. Every job of a run
+  # can still reach the run's artifact service, so a change to the pin re-reads the bundle first: at
+  # this commit check.mjs imports only node:crypto, fs, fs/promises, path, url, zlib and module (no
+  # http, https, net or child_process) and calls no fetch. Pinned by commit: the check-v1 tag moves
+  # as the catalogue's tables are rebuilt, and the report warns once they are more than 45 days old.
+  catalogue_grade:
+    name: Catalogue grade
+    needs: [already_tested, package]
+    if: needs.already_tested.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zotero-preflight-xpi
+          path: dist
+      - uses: iliasbeshimov/zoteroplugins.org@5c4373d095c734bb49308fab342d19ff376d3064 # v1.0.0 (tag check-v1, tables 2026-12-14)
+        with:
+          xpi: dist/zotero-preflight-*.xpi
+          fail-on: B
+
   required:
     name: required
     # Runs whatever the jobs above did, and fails unless each succeeded or was skipped on purpose:
     # a proven merge stands the work down, a pull request may skip nothing.
     if: always()
-    needs: [already_tested, test, lint, package]
+    needs: [already_tested, test, lint, package, catalogue_grade]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -135,4 +160,4 @@ jobs:
           jobs: ${{ toJSON(needs) }}
           # `&&` and `||` return an operand and '' is falsy, so the non-empty value is the middle
           # one: `cond && '' || 'list'` would give 'list' on a pull request too.
-          allowed-skips: ${{ github.event_name == 'push' && 'test, lint, package' || '' }}
+          allowed-skips: ${{ github.event_name == 'push' && 'test, lint, package, catalogue_grade' || '' }}
