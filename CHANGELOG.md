@@ -4,6 +4,13 @@ All notable project changes are tracked here. The project is still pre-release a
 
 ## Unreleased
 
+## 0.5.2 - 2026-12-17
+
+### Added
+
+- **Preflight is licensed under the GNU Affero General Public License, version 3 or (at your
+  option) any later version.** The full text is in `LICENSE`.
+
 ### Changed
 
 - **The plugin is now Preflight for Zotero, formerly Paper Reconciler.** The menus, windows,
