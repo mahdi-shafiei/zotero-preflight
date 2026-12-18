@@ -22,7 +22,7 @@ Right-click any record and open **Preflight**:
 | [Update Metadata from OpenAlex](#update-metadata-from-openalex) | what OpenAlex holds for the records you selected |
 | [Check DOI Registration](#check-doi-registration) | whether doi.org knows the DOIs of the records you selected |
 
-https://github.com/user-attachments/assets/fe2ad261-8584-42b7-a546-e718423ad930
+https://github.com/user-attachments/assets/1ef50bce-468b-4dfd-bb99-afe760e21551
 
 *Reconcile Duplicates asks arXiv, Update Metadata from OpenAlex asks OpenAlex, and Check DOI
 Registration only reports; each ends in the same preview. GitHub plays the recordings in this guide
@@ -34,7 +34,7 @@ is why the preview groups them and lists each rule a page at a time.
 
 ## The preview
 
-https://github.com/user-attachments/assets/a1f71725-6045-4e1e-a6c3-9e7c7b8ae688
+https://github.com/user-attachments/assets/f9c10193-61d0-4824-9a94-ff1bc28780e3
 
 *Each row says what it would write and why the change is safe; a merge names the record it keeps and
 the values it fills in, and review rows start unticked.*
@@ -61,7 +61,7 @@ the values it fills in, and review rows start unticked.*
 - The line above the buttons always says how many changes are selected, and that nothing is written
   until you press **Apply Selected**.
 
-https://github.com/user-attachments/assets/0cedc42c-c117-471b-9937-e25f800d91f4
+https://github.com/user-attachments/assets/ca185ee8-c242-4480-ac83-afd9e0e82c0f
 
 *Narrowing the preview to merges, ticking one, and going back to all categories: the merge is still
 selected.*
@@ -76,12 +76,12 @@ The buttons:
 | Dismiss Selected | records the findings you selected to dismiss, and applies nothing |
 | Apply Selected | writes the selected changes. Any dismissals and restores you selected are recorded with them |
 
-https://github.com/user-attachments/assets/d5918387-3d40-4089-9c65-6d71d45e8c9d
+https://github.com/user-attachments/assets/0b9dbaad-7b2c-42c4-a316-203df15f8a19
 
 *Apply Selected writes only the selected changes: three copies become one complete record, and the
 others go to the Trash.*
 
-https://github.com/user-attachments/assets/0eaf2ed6-494f-4c42-a820-35ab6a5157ed
+https://github.com/user-attachments/assets/09da64b2-ff47-4730-b66d-951c5780e6e0
 
 *Edit, Undo takes the merge back, and the three records return.*
 
@@ -166,14 +166,14 @@ Fix the record by hand, or dismiss the finding so the next scan stops reporting 
 
 ![A report-only row selected: no checkbox on any of its rows, and the detail pane says nothing is to apply](images/usage-report-only.png)
 
-https://github.com/user-attachments/assets/934568e6-68ac-4fea-a3bf-aac5bbd9bbb5
+https://github.com/user-attachments/assets/21086119-752f-4a1f-b4f5-58ecab3afcb9
 
 *Dismissing a report-only finding: the next scan keeps it apart, under Previously dismissed, with
 Restore.*
 
 ## Scan Current Collection
 
-https://github.com/user-attachments/assets/b4fa7dbf-3bff-4422-b297-c40158fa93e7
+https://github.com/user-attachments/assets/5a860a14-9d86-47c9-b9b8-1a816589228c
 
 *Scan Current Collection from the right-click menu: the scan only reads, and its findings land in
 one preview, with report-only findings listed and never written.*
