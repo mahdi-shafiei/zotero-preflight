@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
+const { updateManifestText } = require('../scripts/lib/update-manifest.js');
 
 const repoRoot = path.resolve(__dirname, '..');
 
@@ -248,6 +249,20 @@ test('a hyphenated version tag is published as a prerelease, kept out of release
   assert.ok(args.includes('--prerelease'), JSON.stringify(args));
 });
 
+// A glob publishes whatever the artifact holds. The release names the four files the build writes
+// and the verifier checks, so nothing else in dist/ can reach the release page.
+test('the release publishes the four built files by name and nothing else', (t) => {
+  const version = require('../package.json').version;
+  const published = publishArgumentsFor(t, `v${version}`).filter((arg) => arg.startsWith('dist/'));
+  assert.deepEqual(published.sort(), [
+    `dist/zotero-preflight-${version}.xpi`,
+    `dist/zotero-preflight-${version}.xpi.sha256`,
+    'dist/update.json',
+    'dist/zotero-preflight.xpi',
+  ].sort());
+  assert.doesNotMatch(publishStepScript(), /dist\/\*/, 'no glob decides what is published');
+});
+
 test('XPI verifier checks archive layout and update manifest hash', () => {
   const script = read('scripts/verify-xpi.sh');
 
@@ -468,17 +483,42 @@ function buildThen(t, mutate) {
   fs.copyFileSync(xpi, path.join(distDir, 'zotero-preflight.xpi'));
   const digest = execFileSync('sha256sum', [path.basename(xpi)], { cwd: distDir, encoding: 'utf8' });
   fs.writeFileSync(`${xpi}.sha256`, digest);
-  const update = JSON.parse(fs.readFileSync(path.join(distDir, 'update.json'), 'utf8'));
-  const addonID = require('../plugin/manifest.json').applications.zotero.id;
-  update.addons[addonID].updates[0].update_hash = `sha256:${digest.split(' ')[0]}`;
-  fs.writeFileSync(path.join(distDir, 'update.json'), `${JSON.stringify(update, null, 2)}\n`);
+  const manifest = require('../plugin/manifest.json');
+  const update = updateManifestText(manifest, digest.split(' ')[0]);
+  fs.writeFileSync(path.join(distDir, 'update.json'), update);
+  return runVerifier(env);
+}
 
+/** Runs verify-xpi.sh with `env`, returning its exit status and stderr instead of throwing. */
+function runVerifier(env) {
   try {
     execFileSync('bash', ['scripts/verify-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
   } catch (error) {
     return { status: error.status, stderr: `${error.stderr}` };
   }
   return { status: 0, stderr: '' };
+}
+
+/**
+ * Packages a build, lets `alter` change dist/ after the build wrote it, and runs the verifier. The
+ * XPI itself is left alone, so only a check on the files published beside it can refuse the build.
+ */
+function verifyAfter(t, alter) {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-dist-'));
+  t.after(() => fs.rmSync(distDir, { recursive: true, force: true }));
+  const env = { ...process.env, DIST_DIR: distDir };
+  execFileSync('bash', ['scripts/package-xpi.sh'], { cwd: repoRoot, stdio: 'pipe', env });
+  alter(distDir, require('../package.json').version);
+  return runVerifier(env);
+}
+
+/** Rewrites the single update entry of dist/update.json, in the build's own formatting. */
+function editUpdateEntry(distDir, edit) {
+  const file = path.join(distDir, 'update.json');
+  const update = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const addonID = require('../plugin/manifest.json').applications.zotero.id;
+  edit(update.addons[addonID].updates[0]);
+  fs.writeFileSync(file, `${JSON.stringify(update, null, 2)}\n`);
 }
 
 // Writes `relativePath` into the archive with the given content, replacing any entry already there.
@@ -519,5 +559,49 @@ test('XPI verifier refuses an entry that is in no source file at all', (t) => {
 
 test('CONTROL: a build straight from the tree passes the correspondence check', (t) => {
   const { status, stderr } = buildThen(t, () => {});
+  assert.equal(status, 0, `an untouched build must pass: ${stderr}`);
+});
+
+// Every file a release publishes has to be derived from the tagged tree, not only the XPI. The
+// verifier used to read one field of update.json, its hash, so an update.json that sent Zotero to
+// another download, or widened the Zotero versions it installs on, passed as long as the hash was
+// left alone. The release artifact can be rewritten by any job of the run that built it, so each
+// published byte is checked against what the tree produces.
+test('XPI verifier refuses an update.json whose download link is not the release’s', (t) => {
+  const { status, stderr } = verifyAfter(t, (distDir) => editUpdateEntry(distDir, (entry) => {
+    entry.update_link = 'https://example.invalid/zotero-preflight.xpi';
+  }));
+  assert.notEqual(status, 0, 'an update.json naming another download must be refused');
+  assert.match(stderr, /update\.json/);
+});
+
+test('XPI verifier refuses an update.json that widens the Zotero versions', (t) => {
+  const { status, stderr } = verifyAfter(t, (distDir) => editUpdateEntry(distDir, (entry) => {
+    entry.applications.zotero.strict_max_version = '*';
+  }));
+  assert.notEqual(status, 0, 'an update.json the manifest did not produce must be refused');
+  assert.match(stderr, /update\.json/);
+});
+
+test('XPI verifier refuses a checksum file that names another file', (t) => {
+  const { status, stderr } = verifyAfter(t, (distDir, version) => {
+    const file = path.join(distDir, `zotero-preflight-${version}.xpi.sha256`);
+    const [hash] = fs.readFileSync(file, 'utf8').split(/\s+/);
+    fs.writeFileSync(file, `${hash}  something-else.xpi\n`);
+  });
+  assert.notEqual(status, 0, 'a checksum sha256sum -c cannot use beside the XPI must be refused');
+  assert.match(stderr, /\.sha256/);
+});
+
+test('XPI verifier refuses a file in dist/ that the build does not write', (t) => {
+  const { status, stderr } = verifyAfter(t, (distDir) => {
+    fs.writeFileSync(path.join(distDir, 'extra-download.js'), 'smuggled\n');
+  });
+  assert.notEqual(status, 0, 'dist/ may hold the four built files and nothing else');
+  assert.match(stderr, /extra-download\.js/);
+});
+
+test('CONTROL: an unaltered build passes the checks on the files beside the XPI', (t) => {
+  const { status, stderr } = verifyAfter(t, () => {});
   assert.equal(status, 0, `an untouched build must pass: ${stderr}`);
 });

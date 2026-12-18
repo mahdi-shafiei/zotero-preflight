@@ -6,7 +6,7 @@ cd "$repo_root"
 
 version="$(node -p "require('./package.json').version")"
 dist_dir="${DIST_DIR:-dist}"
-xpi="${1:-${dist_dir}/zotero-preflight-${version}.xpi}"
+xpi="${dist_dir}/zotero-preflight-${version}.xpi"
 checksum="${xpi}.sha256"
 fixed_xpi="${dist_dir}/zotero-preflight.xpi"
 update_manifest="${dist_dir}/update.json"
@@ -25,6 +25,22 @@ require_build_artifact "$xpi"
 require_build_artifact "$checksum"
 require_build_artifact "$fixed_xpi"
 require_build_artifact "$update_manifest"
+
+# A release publishes these four files and nothing else. Anything more in the output directory was
+# not written by the build, so it is named and refused rather than left for a glob to publish.
+unexpected_count=0
+while IFS= read -r -d '' present; do
+  case "$present" in
+    "$xpi" | "$checksum" | "$fixed_xpi" | "$update_manifest") ;;
+    *)
+      echo "The build did not write this file: $present" >&2
+      unexpected_count=$((unexpected_count + 1))
+      ;;
+  esac
+done < <(find "$dist_dir" -mindepth 1 -maxdepth 1 -print0)
+if [[ "$unexpected_count" -gt 0 ]]; then
+  exit 1
+fi
 
 archive_list="$(unzip -l "$xpi")"
 required_files=(
@@ -125,11 +141,15 @@ if [[ "$drifted" -gt 0 || "$absent" -gt 0 ]]; then
 fi
 
 actual_hash="$(sha256sum "$xpi" | cut -d ' ' -f1)"
-recorded_hash="$(cut -d ' ' -f1 "$checksum")"
-if [[ "$actual_hash" != "$recorded_hash" ]]; then
-  echo "XPI checksum mismatch for $xpi" >&2
-  echo "  recorded: $recorded_hash" >&2
-  echo "  actual:   $actual_hash" >&2
+
+# The files published beside the XPI are written again here, from the tree and the hash of the XPI
+# just checked against it, and must match byte for byte. Checking only the hash inside them let an
+# update.json that named another download, or other Zotero versions, through.
+expected_checksum="$(printf '%s  %s' "$actual_hash" "$(basename "$xpi")")"
+if ! printf '%s\n' "$expected_checksum" | cmp -s - "$checksum"; then
+  echo "$checksum is not the checksum of $xpi" >&2
+  echo "  expected: $expected_checksum" >&2
+  echo "  recorded: $(cat "$checksum")" >&2
   exit 1
 fi
 
@@ -142,13 +162,11 @@ if [[ "$fixed_hash" != "$actual_hash" ]]; then
   exit 1
 fi
 
-DIST_DIR="$dist_dir" UPDATE_HASH="sha256:${actual_hash}" node <<'NODE'
-const fs = require('node:fs');
-const manifest = require('./plugin/manifest.json');
-const updateManifest = JSON.parse(fs.readFileSync(`${process.env.DIST_DIR || 'dist'}/update.json`, 'utf8'));
-const updates = updateManifest.addons?.[manifest.applications.zotero.id]?.updates || [];
-if (updates.length !== 1) throw new Error('expected exactly one update entry');
-if (updates[0].update_hash !== process.env.UPDATE_HASH) {
-  throw new Error(`update_hash mismatch: ${updates[0].update_hash}`);
-}
-NODE
+expected_update="$(mktemp)"
+trap 'rm -f "$expected_update"' EXIT
+node scripts/lib/update-manifest.js "$actual_hash" > "$expected_update"
+if ! cmp -s "$expected_update" "$update_manifest"; then
+  echo "$update_manifest is not the update.json this tree writes for $xpi:" >&2
+  diff -u "$expected_update" "$update_manifest" >&2 || true
+  exit 1
+fi

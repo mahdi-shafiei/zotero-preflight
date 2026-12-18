@@ -13,25 +13,10 @@ done
 
 version="$(node -p "require('./package.json').version")"
 manifest_version="$(node -p "require('./plugin/manifest.json').version")"
-addon_id="$(node -p "require('./plugin/manifest.json').applications.zotero.id")"
-update_url="$(node -p "require('./plugin/manifest.json').applications.zotero.update_url")"
-strict_min_version="$(node -p "require('./plugin/manifest.json').applications.zotero.strict_min_version")"
-strict_max_version="$(node -p "require('./plugin/manifest.json').applications.zotero.strict_max_version")"
 if [[ "$version" != "$manifest_version" ]]; then
   echo "package.json version ($version) does not match plugin/manifest.json version ($manifest_version)" >&2
   exit 1
 fi
-release_base="$(
-  UPDATE_URL="$update_url" node <<'NODE'
-const updateURL = process.env.UPDATE_URL;
-const suffix = '/releases/latest/download/update.json';
-if (!updateURL || !updateURL.endsWith(suffix)) {
-  console.error(`Unsupported update_url: ${updateURL}`);
-  process.exit(1);
-}
-console.log(`${updateURL.slice(0, -suffix.length)}/releases/download`);
-NODE
-)"
 
 # The test suite builds into its own DIST_DIR so it never removes the gate's artifact.
 dist_dir="${DIST_DIR:-dist}"
@@ -52,37 +37,7 @@ hash="$(cut -d ' ' -f1 "$xpi.sha256")"
 # pointing at the versioned file, which never changes once released.
 cp "$xpi" "${dist_dir}/zotero-preflight.xpi"
 
-DIST_DIR="$dist_dir" \
-ADDON_ID="$addon_id" \
-VERSION="$version" \
-UPDATE_LINK="${release_base}/v${version}/zotero-preflight-${version}.xpi" \
-UPDATE_HASH="sha256:${hash}" \
-STRICT_MIN_VERSION="$strict_min_version" \
-STRICT_MAX_VERSION="$strict_max_version" \
-node <<'NODE'
-const fs = require('node:fs');
-
-const updateManifest = {
-  addons: {
-    [process.env.ADDON_ID]: {
-      updates: [
-        {
-          version: process.env.VERSION,
-          update_link: process.env.UPDATE_LINK,
-          update_hash: process.env.UPDATE_HASH,
-          applications: {
-            zotero: {
-              strict_min_version: process.env.STRICT_MIN_VERSION,
-              strict_max_version: process.env.STRICT_MAX_VERSION,
-            },
-          },
-        },
-      ],
-    },
-  },
-};
-
-fs.writeFileSync(`${process.env.DIST_DIR || 'dist'}/update.json`, `${JSON.stringify(updateManifest, null, 2)}\n`);
-NODE
+# verify-xpi.sh writes update.json again with the same module and compares the two.
+node scripts/lib/update-manifest.js "$hash" > "${dist_dir}/update.json"
 
 echo "$xpi"
