@@ -118,6 +118,11 @@ const prefs = [
   // to the user's own ~/.config/libreoffice, and runs in quick succession contend for its lock.
   // None of it exercises this plugin.
   'user_pref("extensions.zoteroOpenOfficeIntegration.skipInstallation", true);',
+  // Zotero listens on its connector port (23119) unless httpServer.enabled is false (zotero.js:718,
+  // 10.0.6). A disposable Zotero would take whatever the machine sends there -- a browser Connector
+  // save is written into the throwaway library, queues full-text work mid-run, and is lost with the
+  // profile. Nothing a disposable run does uses the server.
+  'user_pref("extensions.zotero.httpServer.enabled", false);',
   ...process.argv.slice(2),
 ];
 fs.writeFileSync(path.join(profile, 'user.js'), `${prefs.join('\n')}\n`);
