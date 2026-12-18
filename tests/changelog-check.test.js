@@ -94,9 +94,11 @@ test('entries still under Unreleased refuse the release', (t) => {
   assert.match(refusal('0.2.0', changelog(t, text)), /Unreleased/);
 });
 
-test('the release workflow runs the check with the package version before it builds', () => {
+test('the release workflow runs the check with the package version before it publishes', () => {
   const workflow = fs.readFileSync(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8');
   const checkAt = workflow.indexOf('bash scripts/check-changelog.sh "$version"');
   assert.notEqual(checkAt, -1, 'release.yml runs the CHANGELOG check');
-  assert.ok(checkAt < workflow.indexOf('npm run package:xpi'), 'and runs it before building');
+  const publishAt = workflow.indexOf('gh release create');
+  assert.notEqual(publishAt, -1, 'release.yml publishes');
+  assert.ok(checkAt < publishAt, 'and runs the check before publishing');
 });

@@ -21,6 +21,12 @@ All notable project changes are tracked here. The project is still pre-release a
   enter the OpenAlex and USPTO API keys again in its settings, which are kept under
   `extensions.preflight.*`. A "Paper Reconciler Review" collection is no longer used; rename it to
   "Preflight Review" to keep filing into it.
+- **A release is started by hand from its tag, and publishes the XPI that CI built.** Pushing a
+  tag no longer publishes anything. `gh workflow run Release --ref v<version>` runs the whole of CI
+  on the tagged commit, checks the version, tag and changelog, and attaches the XPI, checksum and
+  `update.json` from CI's Package XPI job; `RELEASING.md` lists the steps. CI ends in one
+  `required` check, every workflow pins its actions by commit, and the repository has a security
+  policy (`SECURITY.md`) and issue and pull request templates.
 
 ## 0.5.1 - 2026-12-17
 

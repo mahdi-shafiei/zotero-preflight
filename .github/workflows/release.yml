@@ -1,44 +1,68 @@
 name: Release
 
-on:
-  push:
-    tags: ['v*']
+# Publish a GitHub Release when started by hand from a version tag:
+#
+#   gh workflow run Release --ref v<version>
+#
+# No commit or tag push publishes anything by itself (RELEASING.md). A release runs the whole of
+# CI (ci.yml) on the tagged commit and publishes the XPI, checksum and update manifest that CI's
+# Package XPI job built and verified; nothing here builds. The form is the avitai repositories'
+# release workflow, `publish.yml` in https://github.com/avitai/utilifex. Run from a branch,
+# everything up to the publish step still runs, and the tag check refuses to publish.
 
-permissions:
-  contents: write
+on:
+  workflow_dispatch:
+
+# Nothing by default; each job is granted what it needs.
+permissions: {}
 
 jobs:
-  release:
+  # A called job holds no more than its caller grants: these are what ci.yml's jobs ask for.
+  validate:
+    name: CI on the released commit
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    uses: ./.github/workflows/ci.yml
+
+  publish:
     name: Publish GitHub Release
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.x
-      - name: Install dependencies when lockfile exists
+      - name: Download the XPI CI built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zotero-preflight-xpi
+          path: dist
+      # The checkout is the commit CI built, so the verifier compares the XPI with that tree.
+      - name: Verify XPI
+        run: bash scripts/verify-xpi.sh
+      - name: Verify the tag and the version
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          fi
-      - name: Run tests
-        run: npm test
-      - name: Verify tag and build XPI
-        run: |
+          test "$GITHUB_REF_TYPE" = tag || { echo "run this from the tag v<version>, not $GITHUB_REF" >&2; exit 1; }
           version="$(node -p "require('./package.json').version")"
           manifest_version="$(node -p "require('./plugin/manifest.json').version")"
           tag="${GITHUB_REF_NAME#v}"
           test "$version" = "$manifest_version"
           test "$version" = "$tag"
           bash scripts/check-changelog.sh "$version"
-          npm run package:xpi
+          test -f "dist/zotero-preflight-$version.xpi"
           test -f dist/update.json
-      - name: Verify XPI
-        run: bash scripts/verify-xpi.sh
       - name: Publish release
         run: |
-          flags=(--generate-notes)
+          flags=(--verify-tag --generate-notes)
           # A hyphenated version (v0.2.0-beta.1) is a prerelease. GitHub's releases/latest skips
           # prereleases, so neither update_url nor the README's download link offers a beta.
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
@@ -47,3 +71,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

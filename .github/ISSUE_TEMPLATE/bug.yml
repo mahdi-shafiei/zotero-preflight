@@ -1,0 +1,73 @@
+name: Bug report
+description: Preflight did something unexpected, or proposed a change it should not have.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please check that the bug still happens with the latest release.
+
+  - type: input
+    id: version
+    attributes:
+      label: Preflight version
+      description: Shown in Zotero under Tools → Plugins.
+      placeholder: "0.5.2"
+    validations:
+      required: true
+
+  - type: input
+    id: zotero
+    attributes:
+      label: Zotero version
+      description: Shown in Zotero under Help → About Zotero.
+      placeholder: "10.0.9"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: The command you ran (for example Scan Selected Items) and what you selected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: >-
+        What the preview or the progress window showed. Item titles, notes and file names from
+        your library may be private; replace any you would not publish before pasting, as the
+        issue is public.
+    validations:
+      required: true
+
+  - type: textarea
+    id: extras
+    attributes:
+      label: Anything else?
+      description: >-
+        Screenshots, Zotero's debug output (Help → Debug Output Logging), related issues. Redact
+        anything from your library you would not publish.

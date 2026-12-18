@@ -1,20 +1,57 @@
 name: CI
 
+# The one workflow a pull request runs. `required` is the one check main's ruleset requires: it
+# passes only when every job did. Actions are pinned by commit, with the release in a comment, as
+# in the avitai repositories this workflow follows (`ci.yml` in https://github.com/avitai/utilifex).
+
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  # release.yml runs the whole of CI on the commit it releases, then publishes the XPI built here.
+  workflow_call:
+
+concurrency:
+  # The event is part of the group, so a merge's run and a release's call never cancel each other.
+  # Called from release.yml, github.workflow names the caller; the suffix keeps this group apart
+  # from the caller's own.
+  group: ${{ github.workflow }}-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  already_tested:
+    name: Tree already tested
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The action reads the merged pull request and its checks; a private repository's token
+    # reads them only with these.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      skip: ${{ steps.compare.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A merge repeats the pull request; a manual run or a release's call is asked for. When the
+      # step does not run the output is empty, which every job reads as "test it".
+      - id: compare
+        if: github.event_name == 'push'
+        uses: avitai/substrax/.github/actions/already-tested@e54bbbcdbff21c122ccad19f1cf0d0bde8396f77 # v0.1.43
+
   test:
     name: Node ${{ matrix.node-version }}
+    needs: already_tested
+    if: needs.already_tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -22,8 +59,10 @@ jobs:
       matrix:
         node-version: [22.x, 24.x]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
       - name: Install dependencies when lockfile exists
@@ -39,11 +78,15 @@ jobs:
   # installs reaches the XPI or the release job.
   lint:
     name: Rule 2 lint
+    needs: already_tested
+    if: needs.already_tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.x
       - name: Install the pinned linter
@@ -53,19 +96,22 @@ jobs:
 
   package:
     name: Package XPI
+    needs: [already_tested, test]
+    if: needs.already_tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: test
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.x
       - name: Build XPI
         run: npm run package:xpi
       - name: Verify archive layout
         run: bash scripts/verify-xpi.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zotero-preflight-xpi
           path: |
@@ -74,3 +120,19 @@ jobs:
             dist/update.json
           if-no-files-found: error
           retention-days: 14
+
+  required:
+    name: required
+    # Runs whatever the jobs above did, and fails unless each succeeded or was skipped on purpose:
+    # a proven merge stands the work down, a pull request may skip nothing.
+    if: always()
+    needs: [already_tested, test, lint, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          # `&&` and `||` return an operand and '' is falsy, so the non-empty value is the middle
+          # one: `cond && '' || 'list'` would give 'list' on a pull request too.
+          allowed-skips: ${{ github.event_name == 'push' && 'test, lint, package' || '' }}
